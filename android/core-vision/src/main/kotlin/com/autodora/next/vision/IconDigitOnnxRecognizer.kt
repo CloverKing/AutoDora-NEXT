@@ -63,6 +63,8 @@ class IconDigitOnnxRecognizer(
     private val assetModelPath: String = DEFAULT_MODEL_ASSET_PATH,
     private val assetMetaPath: String = DEFAULT_META_ASSET_PATH
 ) {
+    private val sessionLock = Any()
+
     @Volatile
     private var env: OrtEnvironment? = null
 
@@ -95,8 +97,7 @@ class IconDigitOnnxRecognizer(
         return assetAvailable
     }
 
-    @Synchronized
-    private fun ensureLoaded(): Boolean {
+    private fun ensureLoaded(): Boolean = synchronized(sessionLock) {
         if (mappedSession != null) return true
         if (!hasModel()) return false
         return runCatching {
@@ -123,8 +124,6 @@ class IconDigitOnnxRecognizer(
         iconClasses: List<String>
     ): List<IconDigitPrediction?> {
         if (stripBoxes.isEmpty() || !ensureLoaded()) return List(stripBoxes.size) { null }
-        val sess = mappedSession?.session ?: return List(stripBoxes.size) { null }
-        val ortEnv = env ?: return List(stripBoxes.size) { null }
 
         val batchSize = stripBoxes.size
         val perRoiFloats = 3 * ROI_H * ROI_W
@@ -138,30 +137,33 @@ class IconDigitOnnxRecognizer(
 
         return runCatching {
             val shape = longArrayOf(batchSize.toLong(), 3L, ROI_H.toLong(), ROI_W.toLong())
-            OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(batchFloats), shape).use { tensor ->
-                sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
-                    @Suppress("UNCHECKED_CAST")
-                    val valLogits = result[0].value as Array<FloatArray>
-                    @Suppress("UNCHECKED_CAST")
-                    val opLogits = result[1].value as Array<FloatArray>
-                    @Suppress("UNCHECKED_CAST")
-                    val unitLogits = result[2].value as Array<FloatArray>
+            synchronized(sessionLock) {
+                val sess = mappedSession?.session ?: return List(stripBoxes.size) { null }
+                val ortEnv = env ?: return List(stripBoxes.size) { null }
+                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(batchFloats), shape).use { tensor ->
+                    sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
+                        @Suppress("UNCHECKED_CAST")
+                        val valLogits = result[0].value as Array<FloatArray>
+                        @Suppress("UNCHECKED_CAST")
+                        val opLogits = result[1].value as Array<FloatArray>
+                        @Suppress("UNCHECKED_CAST")
+                        val unitLogits = result[2].value as Array<FloatArray>
 
-                    List(batchSize) { b ->
-                        decodeLogits(
-                            valueLogits = valLogits[b],
-                            opLogits = opLogits[b],
-                            unitLogits = unitLogits[b],
-                            config = metaConfig
-                        )
+                        List(batchSize) { b ->
+                            decodeLogits(
+                                valueLogits = valLogits[b],
+                                opLogits = opLogits[b],
+                                unitLogits = unitLogits[b],
+                                config = metaConfig
+                            )
+                        }
                     }
                 }
             }
         }.getOrElse { List(batchSize) { null } }
     }
 
-    @Synchronized
-    fun close() {
+    fun close() = synchronized(sessionLock) {
         mappedSession?.close()
         mappedSession = null
     }

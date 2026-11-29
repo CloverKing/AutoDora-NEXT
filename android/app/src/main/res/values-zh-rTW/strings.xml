@@ -25,6 +25,7 @@
     <string name="perm_overlay_sub">顯示懸浮控制列、路徑預覽與遊戲內調參抽屜</string>
     <string name="perm_a11y_title">2. 無障礙自動轉珠</string>
     <string name="perm_a11y_sub">支援連續斜轉、角色珠下拉與全版問號珠按住重算</string>
+    <string name="perm_a11y_fault_sub">系統服務未綁定（顯示故障時，請點「去重開」關閉後再開啟一次）</string>
     <string name="perm_capture_title">3. 螢幕擷取權限</string>
     <string name="perm_capture_sub">系統彈窗請保持選擇「整個螢幕」</string>
     <string name="perm_notif_title">4. 前景服務通知</string>
@@ -32,6 +33,7 @@
     <string name="perm_ready">已就緒</string>
     <string name="perm_grant">授權</string>
     <string name="perm_enable">去開啟</string>
+    <string name="perm_reenable">去重開</string>
     <string name="guide_title">懸浮膠囊操作說明</string>
     <string name="guide_line_1">• 懸浮圖示列：點擊圖示可一鍵計算、執行、急停、開關路徑預覽、查看結果卡片、校準網格或開啟調參抽屜；拖動懸浮球鬆手自動吸附螢幕左/右邊緣。</string>
     <string name="guide_line_2">• 試跑確認開啟時，先點計算預覽路線，確認後再點執行轉珠；關閉試跑確認時，點執行直接算路並自動轉珠。</string>
@@ -335,8 +337,8 @@
     <string name="mode_weijian_sub">向上探查第 6～8 行並受血條隔離保護防誤判</string>
     <string name="mode_badges_title">路徑預覽顯示識盤珠色角標</string>
     <string name="mode_badges_sub">畫線預覽時在每格顯示辨識出的珠色，方便核對首消連擊</string>
-    <string name="mode_ai_vision_title">端側 AI 混合識盤（ONNX XNNPACK FP32）</string>
-    <string name="mode_ai_vision_sub">運行 4 執行緒 XNNPACK 原生 FP32 雙幀動態 ONNX（支援 6×5/6×8 違建與 7 大種族），異常自動回退純規則 CV</string>
+    <string name="mode_ai_vision_title">端側 AI 混合識盤（ORT 4T FP32）</string>
+    <string name="mode_ai_vision_sub">運行 4 執行緒 ARM64 NEON 原生 FP32 雙幀動態 ONNX（支援 6×5/6×8 違建與 7 大種族），異常自動回退純規則 CV</string>
     <string name="mode_question_mem_title">全版問號珠記憶</string>
     <string name="mode_question_mem_sub">背景靜默記住翻面前盤面；若進場直接全版問號，點擊計算圖示將自動按住微移顯形重算。</string>
     <string name="mode_human_title">擬人化微抖動滑動</string>

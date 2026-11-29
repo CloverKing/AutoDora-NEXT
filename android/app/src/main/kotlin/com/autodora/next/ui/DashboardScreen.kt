@@ -61,7 +61,8 @@ data class PermissionHealthState(
     val accessibilityConnected: Boolean,
     val mediaProjectionReady: Boolean,
     val notificationsGranted: Boolean,
-    val overlayRunning: Boolean
+    val overlayRunning: Boolean,
+    val accessibilityFaulted: Boolean = false
 )
 
 data class AiModelsStatus(
@@ -601,9 +602,13 @@ private fun OverviewTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 PermissionItemRow(
                     title = stringResource(R.string.perm_a11y_title),
-                    subtitle = stringResource(R.string.perm_a11y_sub),
+                    subtitle = stringResource(
+                        if (health.accessibilityFaulted) R.string.perm_a11y_fault_sub else R.string.perm_a11y_sub
+                    ),
                     granted = health.accessibilityConnected,
-                    actionLabel = stringResource(R.string.perm_enable),
+                    actionLabel = stringResource(
+                        if (health.accessibilityFaulted) R.string.perm_reenable else R.string.perm_enable
+                    ),
                     allowAlwaysClick = true,
                     onAction = onOpenAccessibility
                 )

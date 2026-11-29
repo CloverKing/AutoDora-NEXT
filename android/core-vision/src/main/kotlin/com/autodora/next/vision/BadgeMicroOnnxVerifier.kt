@@ -32,6 +32,8 @@ class BadgeMicroOnnxVerifier(
     private val context: Context,
     private val assetModelPath: String = DEFAULT_MODEL_ASSET_PATH
 ) {
+    private val sessionLock = Any()
+
     @Volatile
     private var env: OrtEnvironment? = null
 
@@ -57,8 +59,7 @@ class BadgeMicroOnnxVerifier(
         return assetAvailable
     }
 
-    @Synchronized
-    private fun ensureLoaded(): Boolean {
+    private fun ensureLoaded(): Boolean = synchronized(sessionLock) {
         if (mappedSession != null) return true
         if (!hasModel()) return false
         return runCatching {
@@ -88,8 +89,6 @@ class BadgeMicroOnnxVerifier(
         val candidates = selectCandidateCellIndices(cvResult, predictions, visualHints)
         if (candidates.isEmpty() || !ensureLoaded()) return predictions
 
-        val sess = mappedSession?.session ?: return predictions
-        val ortEnv = env ?: return predictions
         val batchSize = candidates.size
         val perCellFloats = 3 * PATCH_SIZE * PATCH_SIZE
         val batchBuf = FloatArray(batchSize * perCellFloats)
@@ -101,27 +100,31 @@ class BadgeMicroOnnxVerifier(
 
         val outputs = runCatching {
             val shape = longArrayOf(batchSize.toLong(), 3L, PATCH_SIZE.toLong(), PATCH_SIZE.toLong())
-            OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(batchBuf), shape).use { tensor ->
-                sess.run(Collections.singletonMap(inputName, tensor)).use { res ->
-                    @Suppress("UNCHECKED_CAST")
-                    val rOut = res[0].value as Array<FloatArray>
-                    @Suppress("UNCHECKED_CAST")
-                    val mOut = res[1].value as Array<FloatArray>
-                    @Suppress("UNCHECKED_CAST")
-                    val tOut = res[2].value as Array<FloatArray>
-                    @Suppress("UNCHECKED_CAST")
-                    val moOut = res[3].value as Array<FloatArray>
-                    @Suppress("UNCHECKED_CAST")
-                    val axOut = res[4].value as Array<FloatArray>
+            synchronized(sessionLock) {
+                val sess = mappedSession?.session ?: return predictions
+                val ortEnv = env ?: return predictions
+                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(batchBuf), shape).use { tensor ->
+                    sess.run(Collections.singletonMap(inputName, tensor)).use { res ->
+                        @Suppress("UNCHECKED_CAST")
+                        val rOut = res[0].value as Array<FloatArray>
+                        @Suppress("UNCHECKED_CAST")
+                        val mOut = res[1].value as Array<FloatArray>
+                        @Suppress("UNCHECKED_CAST")
+                        val tOut = res[2].value as Array<FloatArray>
+                        @Suppress("UNCHECKED_CAST")
+                        val moOut = res[3].value as Array<FloatArray>
+                        @Suppress("UNCHECKED_CAST")
+                        val axOut = res[4].value as Array<FloatArray>
 
-                    List(batchSize) { b ->
-                        BadgeMicroCellOutput(
-                            raceProbs = rOut[b],
-                            markProbs = mOut[b],
-                            trafficProbs = tOut[b],
-                            monoElemProbs = moOut[b],
-                            auxProbs = axOut[b]
-                        )
+                        List(batchSize) { b ->
+                            BadgeMicroCellOutput(
+                                raceProbs = rOut[b],
+                                markProbs = mOut[b],
+                                trafficProbs = tOut[b],
+                                monoElemProbs = moOut[b],
+                                auxProbs = axOut[b]
+                            )
+                        }
                     }
                 }
             }
@@ -130,8 +133,7 @@ class BadgeMicroOnnxVerifier(
         return refinePredictions(predictions, candidates, outputs, cvResult, visualHints)
     }
 
-    @Synchronized
-    fun close() {
+    fun close() = synchronized(sessionLock) {
         mappedSession?.close()
         mappedSession = null
     }

@@ -9,12 +9,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Pure-ONNX FP32 XNNPACK Two-Stage (`#1 BoardMasterGridNetV3-XL` + `#2 BadgeMicroNet-XL`) + Rule-CV
+ * Pure-ONNX FP32 ARM64 NEON Two-Stage (`#1 BoardMasterGridNetV3-XL` + `#2 BadgeMicroNet-XL`) + Rule-CV
  * Hybrid Board Recognizer (Phase 4 V3-XL):
  *  - Stage 0: Executes calibrated [CvBoardRecognizer] baseline (preserving Starting Buoy, Jordan-curve
  *    Puzzle Polygons, Traffic Light Start/End, and Storm full-column tornado tips).
- *  - Stage 1: Runs `#1 BoardMasterGridNetV3-XL` (`board_master_v3.onnx`, `24.81M FP32`) via 4-thread
- *    `XNNPACKExecutionProvider` on dynamic `6x5` / `6x8` dual-frame boards.
+ *  - Stage 1: Runs `#1 BoardMasterGridNetV3-XL` (`board_master_v3.onnx`, `25.00M FP32`) via 4-thread
+ *    ARM64 NEON MLAS `CPUExecutionProvider` on dynamic `6x5` / `6x8` dual-frame boards.
  *  - Stage 2: On-demand triggers `#2 BadgeMicroNet-XL` (`badge_micro_v3.onnx`, `5.39M FP32`) over
  *    `0 ~ 10` uncertain Race / Monochrome / `?` candidate cells cropped directly from the native `1080p`
  *    [VisionFrame] (`64x64` box-area anti-aliased) before final [HybridFusionPolicy] arbitration.
@@ -46,9 +46,9 @@ class HybridBoardRecognizer(
     fun modelDisplayStatus(): String = when {
         !hasAiModel() -> "CV Fallback (No ONNX model asset)"
         !useAiModel -> "Pure CV Mode (AI Paused)"
-        customModelFile != null -> "Hybrid Custom ONNX (XNNPACK FP32) + CV Active"
-        badgeMicroVerifier.hasModel() -> "Hybrid BoardMasterV3 + BadgeMicro (XNNPACK 4T FP32) + CV Active"
-        else -> "Hybrid BoardMaster ONNX (XNNPACK 4T FP32) + CV Active"
+        customModelFile != null -> "Hybrid Custom ONNX (ORT 4T FP32) + CV Active"
+        badgeMicroVerifier.hasModel() -> "Hybrid BoardMasterV3 + BadgeMicro (ORT 4T FP32) + CV Active"
+        else -> "Hybrid BoardMaster ONNX (ORT 4T FP32) + CV Active"
     }
 
     fun close() {

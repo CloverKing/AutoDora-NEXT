@@ -670,7 +670,7 @@ object EnemyIconChipMapper {
 
 /**
  * On-device `#3 EnemyIconNetV3-XL` (`10.36M FP32`) + `#4 IconDigitRoIHead-XL` (`3.38M FP32`)
- * collaborative upper-strip multi-instance enemy skill & numeric badge detector (`XNNPACK 4T FP32`, `mmap`).
+ * collaborative upper-strip multi-instance enemy skill & numeric badge detector (`ORT NEON 4T FP32`, `mmap`).
  */
 class EnemyIconOnnxClassifier(
     private val context: Context,
@@ -678,6 +678,8 @@ class EnemyIconOnnxClassifier(
     private val assetMetaPath: String = DEFAULT_META_ASSET_PATH,
     val iconDigitRecognizer: IconDigitOnnxRecognizer = IconDigitOnnxRecognizer(context)
 ) {
+    private val sessionLock = Any()
+
     @Volatile
     private var env: OrtEnvironment? = null
 
@@ -717,8 +719,7 @@ class EnemyIconOnnxClassifier(
 
     fun hasDigitModel(): Boolean = iconDigitRecognizer.hasModel()
 
-    @Synchronized
-    private fun ensureLoaded(): Boolean {
+    private fun ensureLoaded(): Boolean = synchronized(sessionLock) {
         if (mappedSession != null) return true
         if (!hasModel()) return false
         val path = resolvedModelPath ?: return false
@@ -744,8 +745,6 @@ class EnemyIconOnnxClassifier(
 
     fun classifyVisionFrame(frame: VisionFrame, excludeRect: IntArray? = null): EnemyIconInferenceResult? {
         if (!ensureLoaded()) return null
-        val sess = mappedSession?.session ?: return null
-        val ortEnv = env ?: return null
         val t0 = System.nanoTime()
 
         return runCatching {
@@ -755,101 +754,122 @@ class EnemyIconOnnxClassifier(
             val nchw = EnemyIconStripPreprocessor.fillStripNchw(frame, excludeRect, stripH = sh, stripW = sw)
             val shape = longArrayOf(1L, 3L, sh.toLong(), sw.toLong())
 
-            OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
-                sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
-                    @Suppress("UNCHECKED_CAST")
-                    val probs = (result[0].value as Array<FloatArray>).firstOrNull() ?: return null
+            data class RawIconRun(
+                val probs: FloatArray,
+                val v3Boxes: Array<FloatArray>?,
+                val v3Scores: FloatArray?,
+                val v3ClsIds: LongArray?,
+                val v3Attrs: Array<FloatArray>?,
+                val legacyPeaks: Array<FloatArray>?
+            )
 
-                    // V3-XL 5-output contract: [icon_probs, det_boxes, det_scores, det_classes, det_attrs]
-                    if (result.size() >= 5) {
+            val runOut = synchronized(sessionLock) {
+                val sess = mappedSession?.session ?: return null
+                val ortEnv = env ?: return null
+                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
+                    sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
                         @Suppress("UNCHECKED_CAST")
-                        val boxes = (result[1].value as Array<Array<FloatArray>>)[0]
-                        @Suppress("UNCHECKED_CAST")
-                        val scores = (result[2].value as Array<FloatArray>)[0]
-                        @Suppress("UNCHECKED_CAST")
-                        val clsIds = (result[3].value as Array<LongArray>)[0]
-                        @Suppress("UNCHECKED_CAST")
-                        val attrs = (result[4].value as Array<Array<FloatArray>>)[0]
-
-                        val rawCandidates = ArrayList<EnemyIconDetectedInstance>(boxes.size)
-                        val digitRoiBoxes = ArrayList<FloatArray>()
-                        val digitRoiClasses = ArrayList<String>()
-                        val digitSlotIndices = ArrayList<Int>()
-
-                        for (k in boxes.indices) {
-                            val cIdx = clsIds[k].toInt()
-                            val clsName = cfg.classes.getOrNull(cIdx) ?: continue
-                            val th = cfg.thresholds[clsName] ?: 1.01f
-                            if (probs.getOrElse(cIdx) { 0f } < th || scores[k] < (th - 0.04f).coerceAtLeast(0.45f)) {
-                                continue
-                            }
-                            val at = attrs[k]
-                            var eMask = 0
-                            for (bit in 0..5) {
-                                if (at.getOrElse(bit) { 0f } >= 0.48f) {
-                                    eMask = eMask or (1 shl bit)
-                                }
-                            }
-                            val strict = at.getOrElse(6) { 0f } >= 0.50f
-                            val ench = at.getOrElse(7) { 0f } >= 0.50f
-                            val hasDig = at.getOrElse(8) { 0f } >= 0.38f || clsName in EnemyIconChipMapper.NUMERIC_ELIGIBLE_V3_CLASSES
-
-                            val instIdx = rawCandidates.size
-                            rawCandidates.add(
-                                EnemyIconDetectedInstance(
-                                    classId = clsName,
-                                    score = scores[k],
-                                    stripBoxNorm = boxes[k],
-                                    elemMask = eMask,
-                                    isStrict = strict,
-                                    isEnchanted = ench,
-                                    hasDigit = hasDig
-                                )
-                            )
-                            if (hasDig) {
-                                digitSlotIndices.add(instIdx)
-                                digitRoiBoxes.add(boxes[k])
-                                digitRoiClasses.add(clsName)
-                            }
+                        val probs = (result[0].value as Array<FloatArray>).firstOrNull() ?: return null
+                        if (result.size() >= 5) {
+                            @Suppress("UNCHECKED_CAST")
+                            val boxes = (result[1].value as Array<Array<FloatArray>>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val scores = (result[2].value as Array<FloatArray>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val clsIds = (result[3].value as Array<LongArray>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val attrs = (result[4].value as Array<Array<FloatArray>>)[0]
+                            RawIconRun(probs, boxes, scores, clsIds, attrs, null)
+                        } else {
+                            @Suppress("UNCHECKED_CAST")
+                            val rawPeaks = if (result.size() >= 2) {
+                                runCatching { (result[1].value as? Array<Array<FloatArray>>)?.firstOrNull() }.getOrNull()
+                            } else null
+                            RawIconRun(probs, null, null, null, null, rawPeaks)
                         }
-
-                        var usedDigitHead = false
-                        if (digitRoiBoxes.isNotEmpty() && iconDigitRecognizer.hasModel()) {
-                            val preds = iconDigitRecognizer.recognizeStripBoxes(frame, digitRoiBoxes, digitRoiClasses)
-                            usedDigitHead = true
-                            for (j in digitSlotIndices.indices) {
-                                val slot = digitSlotIndices[j]
-                                val dp = preds.getOrNull(j)
-                                if (dp != null) {
-                                    rawCandidates[slot] = rawCandidates[slot].copy(digitPrediction = dp)
-                                }
-                            }
-                        }
-
-                        val mapped = EnemyIconChipMapper.mapV3Instances(
-                            iconProbs = probs,
-                            config = cfg,
-                            rawInstances = rawCandidates,
-                            frame = frame,
-                            excludeRect = excludeRect,
-                            usedDedicatedDigitModel = usedDigitHead
-                        )
-                        return mapped.copy(elapsedMs = (System.nanoTime() - t0) / 1_000_000.0)
                     }
-
-                    @Suppress("UNCHECKED_CAST")
-                    val rawPeaks = if (result.size() >= 2) {
-                        runCatching { (result[1].value as? Array<Array<FloatArray>>)?.firstOrNull() }.getOrNull()
-                    } else null
-                    val mapped = EnemyIconChipMapper.mapDetections(probs, cfg, rawPeaks, frame, excludeRect)
-                    mapped.copy(elapsedMs = (System.nanoTime() - t0) / 1_000_000.0)
                 }
             }
+
+            val probs = runOut.probs
+            val boxes = runOut.v3Boxes
+            if (boxes != null && runOut.v3Scores != null && runOut.v3ClsIds != null && runOut.v3Attrs != null) {
+                val scores = runOut.v3Scores
+                val clsIds = runOut.v3ClsIds
+                val attrs = runOut.v3Attrs
+
+                val rawCandidates = ArrayList<EnemyIconDetectedInstance>(boxes.size)
+                val digitRoiBoxes = ArrayList<FloatArray>()
+                val digitRoiClasses = ArrayList<String>()
+                val digitSlotIndices = ArrayList<Int>()
+
+                for (k in boxes.indices) {
+                    val cIdx = clsIds[k].toInt()
+                    val clsName = cfg.classes.getOrNull(cIdx) ?: continue
+                    val th = cfg.thresholds[clsName] ?: 1.01f
+                    if (probs.getOrElse(cIdx) { 0f } < th || scores[k] < (th - 0.04f).coerceAtLeast(0.45f)) {
+                        continue
+                    }
+                    val at = attrs[k]
+                    var eMask = 0
+                    for (bit in 0..5) {
+                        if (at.getOrElse(bit) { 0f } >= 0.48f) {
+                            eMask = eMask or (1 shl bit)
+                        }
+                    }
+                    val strict = at.getOrElse(6) { 0f } >= 0.50f
+                    val ench = at.getOrElse(7) { 0f } >= 0.50f
+                    val hasDig = at.getOrElse(8) { 0f } >= 0.38f || clsName in EnemyIconChipMapper.NUMERIC_ELIGIBLE_V3_CLASSES
+
+                    val instIdx = rawCandidates.size
+                    rawCandidates.add(
+                        EnemyIconDetectedInstance(
+                            classId = clsName,
+                            score = scores[k],
+                            stripBoxNorm = boxes[k],
+                            elemMask = eMask,
+                            isStrict = strict,
+                            isEnchanted = ench,
+                            hasDigit = hasDig
+                        )
+                    )
+                    if (hasDig) {
+                        digitSlotIndices.add(instIdx)
+                        digitRoiBoxes.add(boxes[k])
+                        digitRoiClasses.add(clsName)
+                    }
+                }
+
+                var usedDigitHead = false
+                if (digitRoiBoxes.isNotEmpty() && iconDigitRecognizer.hasModel()) {
+                    val preds = iconDigitRecognizer.recognizeStripBoxes(frame, digitRoiBoxes, digitRoiClasses)
+                    usedDigitHead = true
+                    for (j in digitSlotIndices.indices) {
+                        val slot = digitSlotIndices[j]
+                        val dp = preds.getOrNull(j)
+                        if (dp != null) {
+                            rawCandidates[slot] = rawCandidates[slot].copy(digitPrediction = dp)
+                        }
+                    }
+                }
+
+                val mapped = EnemyIconChipMapper.mapV3Instances(
+                    iconProbs = probs,
+                    config = cfg,
+                    rawInstances = rawCandidates,
+                    frame = frame,
+                    excludeRect = excludeRect,
+                    usedDedicatedDigitModel = usedDigitHead
+                )
+                return mapped.copy(elapsedMs = (System.nanoTime() - t0) / 1_000_000.0)
+            }
+
+            val mapped = EnemyIconChipMapper.mapDetections(probs, cfg, runOut.legacyPeaks, frame, excludeRect)
+            mapped.copy(elapsedMs = (System.nanoTime() - t0) / 1_000_000.0)
         }.getOrNull()
     }
 
-    @Synchronized
-    fun close() {
+    fun close() = synchronized(sessionLock) {
         mappedSession?.close()
         mappedSession = null
         iconDigitRecognizer.close()

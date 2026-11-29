@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 
 /**
  * Pure-offline server-grade Traditional/Simplified Chinese OCR engine (Phase 4 V3-XL `#5` + `#6`)
- * backed by ONNX Runtime `1.32.0` (`XNNPACK 4T FP32` + zero-heap `MappedByteBuffer` `mmap`):
+ * backed by ONNX Runtime `1.32.0` (ARM64 NEON MLAS `4T FP32` + zero-heap `MappedByteBuffer` `mmap`):
  *  - `#5`: `ch_PP-OCRv5_det_server.onnx` (`FP32` DBNet++ server detector) accelerated by
  *    [PaddleOcrPostprocess.findTightDarkCardBounds] (`~0.3 ms` dark-card projection pre-crop).
  *  - `#6`: `ch_PP-OCRv5_rec_server.onnx` (`FP32` SVTR server recognizer, `18,383` char dictionary)
@@ -25,6 +25,8 @@ import kotlin.math.roundToInt
  *    ([maybeReleaseIfIdle]) so `~165 MB` server OCR weights occupy zero steady-state battle RAM!
  */
 class PaddleOcrOnnxEngine(private val context: Context) {
+
+    private val sessionLock = Any()
 
     @Volatile
     private var env: OrtEnvironment? = null
@@ -55,8 +57,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
 
     private val activeInferences = AtomicInteger(0)
 
-    @Synchronized
-    private fun ensureRecInitialized(): Boolean {
+    private fun ensureRecInitialized(): Boolean = synchronized(sessionLock) {
         lastUsedElapsedMs = SystemClock.elapsedRealtime()
         if (recMapped != null && vocab.isNotEmpty()) return true
         return runCatching {
@@ -84,8 +85,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
         }.getOrElse { false }
     }
 
-    @Synchronized
-    private fun ensureFullPopupInitialized(): Boolean {
+    private fun ensureFullPopupInitialized(): Boolean = synchronized(sessionLock) {
         lastUsedElapsedMs = SystemClock.elapsedRealtime()
         if (!ensureRecInitialized()) return false
         if (detMapped != null) return true
@@ -120,8 +120,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
      * Automatically releases `#5/#6 PP-OCRv5_server` sessions when no popup/badge OCR has run
      * for [idleTimeoutMs] (default `60_000L` = 60 seconds) and no inference is currently in flight.
      */
-    @Synchronized
-    fun maybeReleaseIfIdle(idleTimeoutMs: Long = DEFAULT_IDLE_UNLOAD_MS): Boolean {
+    fun maybeReleaseIfIdle(idleTimeoutMs: Long = DEFAULT_IDLE_UNLOAD_MS): Boolean = synchronized(sessionLock) {
         if (detMapped == null && recMapped == null) return false
         if (activeInferences.get() > 0) return false
         val last = lastUsedElapsedMs
@@ -193,11 +192,6 @@ class PaddleOcrOnnxEngine(private val context: Context) {
     }
 
     private fun recognizeRoi(roi: Bitmap): List<OcrTextLine> {
-        val ortEnv = env ?: return emptyList()
-        val dSess = detMapped?.session ?: return emptyList()
-        val rSess = recMapped?.session ?: return emptyList()
-        val curVocab = vocab
-
         val rw = roi.width
         val rh = roi.height
         val maxSide = max(rw, rh)
@@ -207,34 +201,39 @@ class PaddleOcrOnnxEngine(private val context: Context) {
 
         val detScaled = if (detW == rw && detH == rh) roi else Bitmap.createScaledBitmap(roi, detW, detH, true)
         val rawBoxes: List<OcrBox> = try {
-            val detTensor = bitmapToNchwFloatTensor(
-                ortEnv = ortEnv,
-                bmp = detScaled,
-                mean0 = 0.406f, mean1 = 0.456f, mean2 = 0.485f,
-                std0 = 0.225f, std1 = 0.224f, std2 = 0.229f,
-                bgr = true
-            )
-            detTensor.use { inp ->
-                dSess.run(Collections.singletonMap(detInputName, inp)).use { results ->
-                    val outTensor = results[0] as OnnxTensor
-                    val shape = outTensor.info.shape
-                    val outH = shape.getOrElse(2) { detH.toLong() }.toInt()
-                    val outW = shape.getOrElse(3) { detW.toLong() }.toInt()
-                    val buf = outTensor.floatBuffer
-                    val prob = FloatArray(buf.remaining())
-                    buf.get(prob)
-                    PaddleOcrPostprocess.extractBoxesFromProbMap(
-                        prob = prob,
-                        mapW = outW,
-                        mapH = outH,
-                        origW = rw,
-                        origH = rh,
-                        thresh = 0.30f,
-                        boxThresh = 0.45f,
-                        unclipRatio = 1.6f
-                    )
+            val (prob, outW, outH) = synchronized(sessionLock) {
+                val ortEnv = env ?: return emptyList()
+                val dSess = detMapped?.session ?: return emptyList()
+                val detTensor = bitmapToNchwFloatTensor(
+                    ortEnv = ortEnv,
+                    bmp = detScaled,
+                    mean0 = 0.406f, mean1 = 0.456f, mean2 = 0.485f,
+                    std0 = 0.225f, std1 = 0.224f, std2 = 0.229f,
+                    bgr = true
+                )
+                detTensor.use { inp ->
+                    dSess.run(Collections.singletonMap(detInputName, inp)).use { results ->
+                        val outTensor = results[0] as OnnxTensor
+                        val shape = outTensor.info.shape
+                        val oh = shape.getOrElse(2) { detH.toLong() }.toInt()
+                        val ow = shape.getOrElse(3) { detW.toLong() }.toInt()
+                        val buf = outTensor.floatBuffer
+                        val p = FloatArray(buf.remaining())
+                        buf.get(p)
+                        Triple(p, ow, oh)
+                    }
                 }
             }
+            PaddleOcrPostprocess.extractBoxesFromProbMap(
+                prob = prob,
+                mapW = outW,
+                mapH = outH,
+                origW = rw,
+                origH = rh,
+                thresh = 0.30f,
+                boxThresh = 0.45f,
+                unclipRatio = 1.6f
+            )
         } finally {
             if (detScaled !== roi && !detScaled.isRecycled) detScaled.recycle()
         }
@@ -255,33 +254,38 @@ class PaddleOcrOnnxEngine(private val context: Context) {
             val bh = (box.bottom - box.top).coerceAtLeast(1)
             val crop = Bitmap.createBitmap(roi, box.left, box.top, bw, bh)
             val rawRecW = (bw * (REC_IMG_H.toFloat() / bh)).roundToInt()
-            // Align width to 16px multiples for XNNPACK NEON/Oryon SIMD tile efficiency
+            // Align width to 16px multiples for ARM64 NEON SIMD tile efficiency
             val recW = (((rawRecW + 15) / 16) * 16).coerceIn(32, REC_MAX_W)
             val recScaled = Bitmap.createScaledBitmap(crop, recW, REC_IMG_H, true)
             try {
-                val recTensor = bitmapToNchwFloatTensor(
-                    ortEnv = ortEnv,
-                    bmp = recScaled,
-                    mean0 = 0.5f, mean1 = 0.5f, mean2 = 0.5f,
-                    std0 = 0.5f, std1 = 0.5f, std2 = 0.5f,
-                    bgr = false
-                )
-                val (text, conf) = recTensor.use { inp ->
-                    rSess.run(Collections.singletonMap(recInputName, inp)).use { results ->
-                        val outTensor = results[0] as OnnxTensor
-                        val shape = outTensor.info.shape
-                        val seqLen = shape.getOrElse(1) { 0L }.toInt()
-                        val vocabSize = shape.getOrElse(2) { curVocab.size.toLong() }.toInt()
-                        val buf = outTensor.floatBuffer
-                        val probs = FloatArray(buf.remaining())
-                        buf.get(probs)
-                        PaddleOcrPostprocess.ctcGreedyDecode(
-                            output = probs,
-                            seqLen = seqLen,
-                            vocabSize = vocabSize,
-                            vocab = curVocab,
-                            blankIndex = 0
-                        )
+                val (text, conf) = synchronized(sessionLock) {
+                    val ortEnv = env ?: return emptyList()
+                    val rSess = recMapped?.session ?: return emptyList()
+                    val curVocab = vocab
+                    val recTensor = bitmapToNchwFloatTensor(
+                        ortEnv = ortEnv,
+                        bmp = recScaled,
+                        mean0 = 0.5f, mean1 = 0.5f, mean2 = 0.5f,
+                        std0 = 0.5f, std1 = 0.5f, std2 = 0.5f,
+                        bgr = false
+                    )
+                    recTensor.use { inp ->
+                        rSess.run(Collections.singletonMap(recInputName, inp)).use { results ->
+                            val outTensor = results[0] as OnnxTensor
+                            val shape = outTensor.info.shape
+                            val seqLen = shape.getOrElse(1) { 0L }.toInt()
+                            val vocabSize = shape.getOrElse(2) { curVocab.size.toLong() }.toInt()
+                            val buf = outTensor.floatBuffer
+                            val probs = FloatArray(buf.remaining())
+                            buf.get(probs)
+                            PaddleOcrPostprocess.ctcGreedyDecode(
+                                output = probs,
+                                seqLen = seqLen,
+                                vocabSize = vocabSize,
+                                vocab = curVocab,
+                                blankIndex = 0
+                            )
+                        }
                     }
                 }
                 if (text.isBlank() || conf < MIN_LINE_CONFIDENCE) continue
@@ -411,22 +415,27 @@ class PaddleOcrOnnxEngine(private val context: Context) {
 
                     val shape = longArrayOf(1L, 3L, EnemyBadgeDigitExtractor.REC_H.toLong(), recW.toLong())
                     val readPair = runCatching {
-                        OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { inp ->
-                            rSess.run(Collections.singletonMap(recInputName, inp)).use { res ->
-                                val outTensor = res[0] as OnnxTensor
-                                val outShape = outTensor.info.shape
-                                val seqLen = outShape.getOrElse(1) { 0L }.toInt()
-                                val vocabSize = outShape.getOrElse(2) { vocab.size.toLong() }.toInt()
-                                val buf = outTensor.floatBuffer
-                                val probs = FloatArray(buf.remaining())
-                                buf.get(probs)
-                                EnemyBadgeDigitExtractor.ctcDecodeDigitsWhitelist(
-                                    probsAll = probs,
-                                    seqLen = seqLen,
-                                    vocabSize = vocabSize,
-                                    whitelistIndices = wlIdx,
-                                    whitelistChars = wlChars
-                                )
+                        synchronized(sessionLock) {
+                            val curEnv = env ?: return@synchronized null
+                            val curRecSess = recMapped?.session ?: return@synchronized null
+                            val curVocabSize = vocab.size.toLong()
+                            OnnxTensor.createTensor(curEnv, FloatBuffer.wrap(nchw), shape).use { inp ->
+                                curRecSess.run(Collections.singletonMap(recInputName, inp)).use { res ->
+                                    val outTensor = res[0] as OnnxTensor
+                                    val outShape = outTensor.info.shape
+                                    val seqLen = outShape.getOrElse(1) { 0L }.toInt()
+                                    val vocabSize = outShape.getOrElse(2) { curVocabSize }.toInt()
+                                    val buf = outTensor.floatBuffer
+                                    val probs = FloatArray(buf.remaining())
+                                    buf.get(probs)
+                                    EnemyBadgeDigitExtractor.ctcDecodeDigitsWhitelist(
+                                        probsAll = probs,
+                                        seqLen = seqLen,
+                                        vocabSize = vocabSize,
+                                        whitelistIndices = wlIdx,
+                                        whitelistChars = wlChars
+                                    )
+                                }
                             }
                         }
                     }.getOrNull()
@@ -447,8 +456,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
         }
     }
 
-    @Synchronized
-    fun release() {
+    fun release() = synchronized(sessionLock) {
         detMapped?.close()
         recMapped?.close()
         detMapped = null
