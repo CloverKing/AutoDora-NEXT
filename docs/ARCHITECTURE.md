@@ -238,7 +238,7 @@ flowchart TD
 | `android/core-data/` | DataStore 设置、`AutoDoraDatabase v4`（`MIGRATION_3_4` 三级分类关卡波次剧本 + 敌技库 + 训练样本）、`ActiveStrategyStore`（含 `S2→S1` 盘面闭环反哺、双向矩阵同步与协同图标合并）、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (6) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1)：**10 / 10** 通过 |
 | `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`） | 随 Release/Debug APK 与真机/模拟器测速验证 |
 | `android/app/` | 4-Tab 紧凑零截断启动台（`概览 / 策略 / 内嵌敌技中枢 / 设置` + 全抽屉 `(?)` 帮助）、4 态悬浮服务、3-Tab 同步单抽屉面板、6 抽屉盘面编排（含蓝色「自定义操作」）、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **864 / 864** |
-| `ml/` | `AutoDoraOrbNetV1`、`BoardMasterGridNetV2`（Stage 2A 双帧动态 ONNX）、`EnemyIconNetV2`（Stage 2B 36 类 CenterNet 双输出图标 ONNX）、权威库清洗与三级关卡百科编译器 | `test_ml_pipeline.py` (4) + `test_enemy_skill_cleaner.py` (4) + `test_stage_wiki_compiler.py` (1)：**9 / 9** 通过 |
+| `ml/` | `AutoDoraOrbNetV1`、`BoardMasterGridNetV2`（Stage 2A 双帧动态 ONNX）、`EnemyIconNetV2`（Stage 2B 36 类 CenterNet 双输出图标 ONNX）、`v3_annotator`（四视图半自动标定与主动学习工作台）、权威库清洗与三级关卡百科编译器 | `test_ml_pipeline.py` (4) + `test_enemy_skill_cleaner.py` (4) + `test_v3_annotator.py` (2) + `test_stage_wiki_compiler.py` (1)：**11 / 11** 通过 |
 
 ---
 

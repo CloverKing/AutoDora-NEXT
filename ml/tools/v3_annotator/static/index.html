@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoDora V3 半自动标定与主动学习工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">✦ AutoDora V3 半自动标定台</div>
+    <nav class="mode-tabs">
+      <button class="mode-tab active" data-mode="BOARD">① 盘面双帧画布</button>
+      <button class="mode-tab" data-mode="CLUSTER">② 缩略图墙批标 (10×)</button>
+      <button class="mode-tab" data-mode="STRIP">③ 敌技顶栏 3× 实框台</button>
+      <button class="mode-tab" data-mode="POPUP">④ 暗色弹窗 OCR 试算台</button>
+    </nav>
+    <div class="top-actions">
+      <span class="stat-pill" id="globalStatPill">加载统计中...</span>
+      <button class="btn" id="btnHelp">? 快捷键指南</button>
+      <button class="btn btn-success" id="btnExport">⚡ 导出 V3 黄金数据集</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace" id="mainWorkspace">
+    <!-- Left Queue / Cluster Sidebar -->
+    <aside class="panel panel-left">
+      <div class="filter-box" id="sampleFilterBox">
+        <div class="filter-row">
+          <select id="selTriage">
+            <option value="ALL">全部分流 (红区置顶)</option>
+            <option value="RED">🔴 红区高冲突优先</option>
+            <option value="AMBER">🟡 黄区待核验</option>
+            <option value="GREEN">🟢 绿区高置信直通</option>
+          </select>
+          <select id="selStatus">
+            <option value="ALL">全部状态</option>
+            <option value="PENDING">待审校</option>
+            <option value="REVIEWED">✓ 已精修</option>
+            <option value="AUTO_GREEN">自动直通</option>
+            <option value="REJECTED">✕ 已剔除</option>
+          </select>
+        </div>
+        <div class="filter-row">
+          <input type="text" id="inpMechanic" placeholder="按机制过滤 (如 PUZZLE / RACE_GOD / 6x8)" />
+        </div>
+        <div class="filter-row">
+          <input type="text" id="inpSearch" placeholder="搜视频标题 / ID..." />
+          <button class="btn" id="btnRefreshList">刷新</button>
+        </div>
+      </div>
+
+      <!-- Mode 2 Cluster Sidebar -->
+      <div class="filter-box hidden" id="clusterFilterBox">
+        <div class="filter-row">
+          <select id="selClusterGroup">
+            <option value="RACE">7大种族圆章聚类 (RACE)</option>
+            <option value="HAZARD">特殊状态/地形聚类 (HAZARD)</option>
+          </select>
+        </div>
+        <label class="toggle-row" style="padding:2px 0;">
+          <span>仅看未人工赋标切片</span>
+          <input type="checkbox" id="chkUnassignedOnly" />
+        </label>
+      </div>
+
+      <div class="sample-list" id="leftListContainer"></div>
+    </aside>
+
+    <!-- Center Interactive Stage -->
+    <section class="center-stage">
+      <!-- Toolbar for Mode 1 / 3 / 4 -->
+      <div class="canvas-toolbar" id="standardToolbar">
+        <div class="toolbar-group">
+          <button class="btn" id="btnPrev">← 上一张</button>
+          <button class="btn" id="btnNext">下一张 →</button>
+          <button class="btn active" id="btnFrameA">帧 A</button>
+          <button class="btn" id="btnFrameB">帧 B (Space 闪烁)</button>
+          <button class="btn" id="btnDiffHeat">D: 闪烁热力图</button>
+          <button class="btn" id="btnZoomOut">-</button>
+          <span class="stat-pill" id="zoomLabel">1.5×</span>
+          <button class="btn" id="btnZoomIn">+</button>
+        </div>
+        <div class="toolbar-group">
+          <button class="btn" id="btnUndo">↶ 撤销 (Ctrl+Z)</button>
+          <button class="btn" id="btnRedo">↷ 重做 (Ctrl+Y)</button>
+          <button class="btn btn-danger" id="btnReject">✕ 废帧剔除 (X)</button>
+          <button class="btn btn-primary" id="btnSaveNext">✓ 保存并下一张 (Enter)</button>
+        </div>
+      </div>
+
+      <!-- Toolbar for Mode 2 Thumbnail Wall -->
+      <div class="canvas-toolbar hidden" id="clusterToolbar">
+        <div class="toolbar-group">
+          <span class="stat-pill">鼠标左键拉框多选缩略图 (<b id="selPatchCount">0</b> 已选)</span>
+          <button class="btn" id="btnSelectAllPatches">全选本页</button>
+          <button class="btn" id="btnClearSelPatches">清空选择</button>
+        </div>
+        <div class="toolbar-group" id="clusterAssignButtons"></div>
+      </div>
+
+      <!-- Mode 1 & Mode 3 Canvas Viewport -->
+      <div class="canvas-viewport" id="canvasViewport">
+        <canvas id="mainCanvas" width="576" height="480"></canvas>
+      </div>
+
+      <!-- Mode 2 Thumbnail Wall Viewport -->
+      <div class="thumb-wall-container hidden" id="thumbWallViewport">
+        <div class="thumb-grid" id="thumbGrid"></div>
+        <div class="lasso-rect" id="lassoRect"></div>
+      </div>
+
+      <!-- Mode 4 Popup OCR Split Viewport -->
+      <div class="popup-split hidden" id="popupSplitViewport">
+        <div class="canvas-viewport" style="padding:4px;">
+          <canvas id="popupCanvas" width="460" height="720"></canvas>
+        </div>
+        <div class="ocr-lines-panel">
+          <div class="card-title">
+            <span>识别文本行校对 (支持切换 ⊘ 暗灰被无视行)</span>
+            <button class="btn" id="btnAddOcrLine">+ 新增文本行</button>
+          </div>
+          <div id="ocrLinesList" style="display:flex;flex-direction:column;gap:6px;"></div>
+          <div class="card" style="margin-top:8px;">
+            <div class="card-title">✦ TosEnemySkillParserV2 实时解析芯片预览</div>
+            <div class="chip-grid" id="popupParsedChips"></div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="toast-bar">
+        <span id="statusMessage">就绪 · 按 Space 快速闪烁对比 A/B 双帧，红框闪烁格为模型与规则分歧焦点</span>
+        <span id="sampleMetaInfo">-</span>
+      </footer>
+    </section>
+
+    <!-- Right Inspector / Palette Panel -->
+    <aside class="panel panel-right" id="rightInspector">
+      <!-- Mode 1 Board Brushes -->
+      <div id="boardPalettePane" style="display:flex;flex-direction:column;gap:9px;">
+        <div class="card">
+          <div class="card-title">全局盘面环境属性</div>
+          <label class="toggle-row"><span>有效战斗盘面 (取消则为硬负样本)</span><input type="checkbox" id="chkValidBoard" checked /></label>
+          <label class="toggle-row"><span>幽闭黑白灰度空间 (标真实底色!)</span><input type="checkbox" id="chkMonoBoard" /></label>
+          <label class="toggle-row"><span>全盘暗化环境</span><input type="checkbox" id="chkDimmedBoard" /></label>
+          <div class="toggle-row">
+            <span>起动浮标头像列 (0=无, 1~6)</span>
+            <input type="number" id="inpBuoyCol" min="0" max="6" value="0" style="width:64px;" />
+          </div>
+          <button class="btn" id="btnPropagateRace" title="将当前选中种族一键传播至同视频其余波次候选格">⚡ 同视频队伍种族一键传播 (Ctrl+Shift+R)</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>① 基础珠色画笔 (键 1~6 / Q)</span><span id="curBrushBadge" class="badge badge-GREEN">WATER</span></div>
+          <div class="chip-grid" id="paletteElements"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">② 珠型变体 (键 E 强化 / W 弱化)</div>
+          <div class="chip-grid" id="paletteVariants"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">③ 7大官方种族圆章 (键 G/M/H/B/L/F/J)</div>
+          <div class="chip-grid" id="paletteRaces"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>④ 17类符石状态 (可叠加 · 右键擦除)</span><button class="btn" id="btnClearCellStates" style="padding:2px 6px;font-size:10px;">橡皮擦模式</button></div>
+          <div class="chip-grid" id="paletteHazards"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">⑤ 8类跨格地形与拼图框 (支持拖拽拉框!)</div>
+          <div class="chip-grid" id="paletteOverlays"></div>
+          <div class="filter-row" style="margin-top:4px;">
+            <select id="selPuzzleSub">
+              <option value="NORMAL">普通拼图框</option>
+              <option value="STRICT">严格不黏连拼图</option>
+              <option value="DUAL_1">双拼图区域 1</option>
+              <option value="DUAL_2">双拼图区域 2</option>
+            </select>
+            <select id="selTrafficSub">
+              <option value="START_GO">绿灯起点 GO</option>
+              <option value="END_STOP">红灯停手终点</option>
+              <option value="BOTH">起终重叠</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">⑥ 4类敌技角标印记 (自动裁切 64×64 显微块)</div>
+          <div class="chip-grid" id="paletteMarks"></div>
+        </div>
+      </div>
+
+      <!-- Mode 3 Strip Box Inspector -->
+      <div id="stripInspectorPane" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="card">
+          <div class="card-title">顶栏全局操作</div>
+          <button class="btn" id="btnMarkCleanNeg">✓ 标为「无敌技图标纯净负样本」并下一张</button>
+          <div style="font-size:11px;color:var(--text-muted);line-height:1.4;">
+            操作说明：在左侧 3× 顶栏画布上 <b>左键拖拽</b> 新建紧致图标框，<b>单击</b> 选中框，<b>右键</b> 删除误报框，按 <span class="kbd">N</span> 转为怪物躯干硬负样本框。
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>当前选中框复合语义</span><span id="selBoxLabel" class="badge badge-AMBER">未选中</span></div>
+          <input type="text" id="inpIconFilter" placeholder="输入拼音/关键字秒搜 42 类图标 (如 pt / qx / lj)" />
+          <div class="chip-grid" id="iconClassList" style="max-height:195px;overflow-y:auto;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">6位元素多选掩码 (键 1~6 切换) & 修饰位</div>
+          <div class="chip-grid" id="stripElemButtons"></div>
+          <div class="filter-row" style="margin-top:4px;">
+            <button class="btn" id="btnToggleStrict" style="flex:1;">严格限形 (S)</button>
+            <button class="btn" id="btnToggleEnch" style="flex:1;">强化限定 (E)</button>
+            <button class="btn btn-danger" id="btnToggleHardNeg" style="flex:1;">硬负样本 (N)</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">数字角标速填 (自动裁切 48×64 读数切片!)</div>
+          <div class="filter-row">
+            <input type="text" id="inpQuickDigit" placeholder="速填如 >=7 / =5 / <=6 / 17" />
+            <button class="btn btn-primary" id="btnApplyQuickDigit">解析填入</button>
+          </div>
+          <div class="filter-row">
+            <select id="selDigitOp">
+              <option value="NONE">无比较符</option>
+              <option value=">=">&gt;= (以上)</option>
+              <option value="=">= (指定/恰好)</option>
+              <option value="<=">&lt;= (上限)</option>
+            </select>
+            <input type="number" id="inpDigitVal" min="0" max="99" placeholder="数值 0..99" />
+            <select id="selDigitUnit">
+              <option value="NONE">无单位</option>
+              <option value="COM">COM (连击)</option>
+              <option value="NUM">NUM (珠数)</option>
+              <option value="STEP">STEP (步数)</option>
+              <option value="PCT">% (百分比)</option>
+              <option value="CD_IGNORE">CD倒计时(忽略)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Help & Export Modal -->
+  <div class="modal-backdrop" id="infoModal">
+    <div class="modal-box">
+      <div class="card-title" style="font-size:15px;">
+        <span id="modalTitle">快捷键与高效标定指南</span>
+        <button class="btn" id="btnCloseModal">关闭</button>
+      </div>
+      <div id="modalBody" style="font-size:13px;line-height:1.7;color:var(--text-main);"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

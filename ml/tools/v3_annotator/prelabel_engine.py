@@ -1,0 +1,895 @@
+"""
+Offline 4-Teacher Pre-Labeling Engine, Real Xiaomi Video Extractor, and Active-Learning
+Triage / KMeans Patch Clusterer for `ml.tools.v3_annotator`.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import onnxruntime as ort
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+if str(REPO_ROOT / "ml" / "tools") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "ml" / "tools"))
+
+from extract_tos_dataset import detect_tos_board, find_game_column_span, resolve_ffmpeg, rgb_to_hsv_np  # noqa: E402
+from extract_youtube_frames import compute_dhash64, hamming_distance  # noqa: E402
+from ml.enemy_icon_arch import ENEMY_ICON_CLASSES as V2_ICON_CLASSES  # noqa: E402
+from ml.schema import (  # noqa: E402
+    ELEMENT_NAMES,
+    HAZARD_NAMES,
+    RACE_NAMES,
+    SLICE_ELEMENT,
+    SLICE_HAZARDS,
+    SLICE_RACE,
+    SLICE_TILE_OVERLAY,
+    SLICE_VARIANT,
+    TILE_OVERLAY_NAMES,
+    VARIANT_NAMES,
+)
+from ml.tools.build_phase4_dataset import hsv_base_classify_cell  # noqa: E402
+from ml.tools.build_phase4_v2_board_dataset import (  # noqa: E402
+    detect_race_medallion_cell64,
+    has_6x5_grid_periodicity,
+)
+from ml.tools.v3_annotator.db import AnnotatorDB  # noqa: E402
+from ml.tools.v3_annotator.schema_v3 import (  # noqa: E402
+    ENEMY_ICON_V3_CLASSES,
+    make_default_board_annotation,
+    make_default_cell,
+    vec_47_to_cell_dict,
+)
+
+TITLE_RACE_KEYWORDS = {
+    "GOD": ("神隊", "神族", "帝鴻", "刻琿", "阿努比斯"),
+    "DEMON": ("魔隊", "魔族", "宿儺", "無慘", "零覓", "莉莉絲"),
+    "HUMAN": ("人類", "人隊", "芙莉蓮", "魯迪", "炭治郎", "綠谷", "五條悟", "埼玉"),
+    "BEAST": ("獸隊", "獸族", "純獸", "凱撒", "賈比爾", "尼祿", "鈴子"),
+    "DRAGON": ("龍隊", "龍族", "尼德霍格", "卑彌呼", "青眼白龍", "毒龍"),
+    "ELF": ("妖精", "妖隊", "琉彩", "克洛怡", "潘朵拉"),
+    "MACHINA": ("機械", "純機械", "初音", "阿圖姆", "歐幾里得", "魯路修"),
+}
+
+TITLE_RARE_KEYWORDS = (
+    "黑白", "幽閉", "移形換影", "問號", "浮標", "拼圖", "紅綠燈", "起結",
+    "荊棘", "鋼線", "暴風", "碎裂", "燃燒", "灼熱", "血浴", "黑洞",
+    "石化", "凍結", "冰封", "凝結", "泡沫", "流光", "煉獄", "刺血",
+)
+
+
+def infer_prior_from_metadata(dimension: str, title: str, verified_hint: str | None = None) -> dict[str, Any]:
+    race_prior = verified_hint or ""
+    if not race_prior:
+        dim_map = {
+            "03_race_god": "GOD",
+            "03_race_demon": "DEMON",
+            "03_race_human": "HUMAN",
+            "03_race_beast": "BEAST",
+            "03_race_dragon": "DRAGON",
+            "03_race_elf": "ELF",
+            "03_race_machina": "MACHINA",
+        }
+        race_prior = dim_map.get(dimension, "")
+    if not race_prior:
+        for rname, kws in TITLE_RACE_KEYWORDS.items():
+            if any(kw in title for kw in kws):
+                race_prior = rname
+                break
+    has_rare_kw = any(kw in title for kw in TITLE_RARE_KEYWORDS) or dimension in (
+        "05_mono_question_buoy",
+        "06_hazards_marks",
+        "07_overlays_terrain",
+    )
+    return {"race_prior": race_prior, "has_rare_kw": has_rare_kw}
+
+
+def _is_dark_modal_frame(vp_rgb: np.ndarray) -> bool:
+    h, w, _ = vp_rgb.shape
+    if h < 120 or w < 100:
+        return False
+    _, ss, vv = rgb_to_hsv_np(vp_rgb)
+    mid_dark = float((vv[int(h * 0.42):int(h * 0.76), int(w * 0.08):int(w * 0.92)] < 0.26).mean())
+    bright_glyphs = float(
+        ((vv[int(h * 0.42):int(h * 0.76), int(w * 0.10):int(w * 0.90)] > 0.62)
+         & (ss[int(h * 0.42):int(h * 0.76), int(w * 0.10):int(w * 0.90)] < 0.35)).mean()
+    )
+    return mid_dark >= 0.56 and 0.012 <= bright_glyphs <= 0.25
+
+
+def _resolve_ffmpeg_robust() -> str:
+    try:
+        return resolve_ffmpeg()
+    except RuntimeError:
+        cands = sorted((REPO_ROOT / "backups").rglob("ffmpeg*.exe"))
+        if cands:
+            return str(cands[0])
+        raise
+
+
+def extract_real_videos_to_inbox(
+    video_paths: list[Path],
+    out_dir: Path,
+    fps: float = 3.0,
+    max_pairs_per_video: int = 24,
+) -> dict[str, Any]:
+    """
+    Extracts native static dual-frame `(FrameA, FrameB)` boards (+ full-res native board crop!),
+    `512x288` upper battle strips (+ native upper strip!), and dark enemy popups from real device `.mp4` videos.
+    """
+    ffmpeg_bin = _resolve_ffmpeg_robust()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary_items: list[dict[str, Any]] = []
+    tot_65, tot_68, tot_strips, tot_popups = 0, 0, 0, 0
+
+    for idx_v, vpath in enumerate(sorted(video_paths)):
+        if not vpath.is_file():
+            continue
+        vid_id = f"real_xm15_{idx_v:02d}_{vpath.stem[-8:]}"
+        v_out = out_dir / vid_id
+        meta_file = v_out / "metadata.json"
+        if meta_file.is_file():
+            m = json.loads(meta_file.read_text(encoding="utf-8"))
+            summary_items.append(m)
+            tot_65 += int(m.get("pairs_6x5", 0))
+            tot_68 += int(m.get("pairs_6x8", 0))
+            tot_strips += int(m.get("upper_strips", 0))
+            tot_popups += int(m.get("enemy_popups", 0))
+            continue
+
+        boards_dir = v_out / "boards"
+        native_dir = v_out / "boards_native"
+        b68_dir = v_out / "boards_6x8"
+        strips_dir = v_out / "upper_strips"
+        popups_dir = v_out / "enemy_popups"
+
+        kept_65, kept_68, kept_popups = 0, 0, 0
+        seen_b_hashes: list[int] = []
+        seen_p_hashes: list[int] = []
+
+        with tempfile.TemporaryDirectory(prefix=f"xm15_{idx_v:02d}_") as tmp:
+            raw_dir = Path(tmp)
+            cmd = [
+                ffmpeg_bin, "-hide_banner", "-loglevel", "error",
+                "-i", str(vpath),
+                "-vf", f"fps={fps:.2f}",
+                "-q:v", "2",
+                str(raw_dir / "f_%05d.jpg"),
+            ]
+            subprocess.run(cmd, check=False)
+            frames = sorted(raw_dir.glob("f_*.jpg"))
+
+            cached_box: tuple[int, int, int, int, int, int] | None = None
+            fi = 0
+            while fi + 1 < len(frames) and kept_65 < max_pairs_per_video:
+                pa, pb = frames[fi], frames[fi + 1]
+                try:
+                    ima = Image.open(pa).convert("RGB")
+                except Exception:
+                    fi += 1
+                    continue
+
+                arr_a = np.asarray(ima, dtype=np.uint8)
+                vx0, vx1 = find_game_column_span(arr_a)
+                vp_a = ima.crop((vx0, 0, vx1, ima.height))
+                if kept_popups < 6 and _is_dark_modal_frame(np.asarray(vp_a, dtype=np.uint8)):
+                    hp = compute_dhash64(vp_a)
+                    if all(hamming_distance(hp, prev) > 5 for prev in seen_p_hashes):
+                        popups_dir.mkdir(parents=True, exist_ok=True)
+                        vp_a.save(popups_dir / f"popup_{kept_popups:02d}_{hp:016x}.webp", format="WEBP", quality=94)
+                        seen_p_hashes.append(hp)
+                        kept_popups += 1
+                    fi += 2
+                    continue
+
+                coords = None
+                if cached_box is not None:
+                    bx0, by0, bx1, by1, cvx0, cvx1 = cached_box
+                    if bx1 <= ima.width and by1 <= ima.height:
+                        cand = np.asarray(ima.crop((bx0, by0, bx1, by1)).resize((384, 320), Image.Resampling.BILINEAR), dtype=np.uint8)
+                        ok_p, _ = has_6x5_grid_periodicity(cand)
+                        if ok_p:
+                            coords = cached_box
+
+                if coords is None:
+                    det = detect_tos_board(arr_a)
+                    if det is not None:
+                        cand = np.asarray(ima.crop((det.left, det.top, det.right, det.bottom)).resize((384, 320), Image.Resampling.BILINEAR), dtype=np.uint8)
+                        ok_p, _ = has_6x5_grid_periodicity(cand)
+                        if ok_p:
+                            coords = (det.left, det.top, det.right, det.bottom, vx0, vx1)
+                            cached_box = coords
+
+                if coords is None:
+                    fi += 1
+                    continue
+
+                x0, y0, x1, y1, vx0, vx1 = coords
+                crop_a_native = ima.crop((x0, y0, x1, y1))
+                ba_pil = crop_a_native.resize((384, 320), Image.Resampling.BILINEAR)
+                ha = compute_dhash64(ba_pil)
+                if any(hamming_distance(ha, prev) <= 4 for prev in seen_b_hashes):
+                    fi += 1
+                    continue
+
+                try:
+                    imb = Image.open(pb).convert("RGB")
+                except Exception:
+                    fi += 1
+                    continue
+                crop_b_native = imb.crop((x0, y0, x1, y1))
+                bb_pil = crop_b_native.resize((384, 320), Image.Resampling.BILINEAR)
+                hb = compute_dhash64(bb_pil)
+                if hamming_distance(ha, hb) > 4:
+                    fi += 1
+                    continue
+                ok_b, _ = has_6x5_grid_periodicity(np.asarray(bb_pil, dtype=np.uint8))
+                if not ok_b:
+                    fi += 1
+                    continue
+
+                boards_dir.mkdir(parents=True, exist_ok=True)
+                native_dir.mkdir(parents=True, exist_ok=True)
+                strips_dir.mkdir(parents=True, exist_ok=True)
+
+                stem = f"p{kept_65:03d}_{ha:016x}"
+                ba_pil.save(boards_dir / f"{stem}_a.webp", format="WEBP", quality=94)
+                bb_pil.save(boards_dir / f"{stem}_b.webp", format="WEBP", quality=94)
+                crop_a_native.save(native_dir / f"{stem}_native.webp", format="WEBP", quality=95)
+
+                vw = vx1 - vx0
+                vh = ima.height
+                sx0 = max(0, vx0 + int(vw * 0.04))
+                sx1 = min(ima.width, vx0 + int(vw * 0.96))
+                sy0 = int(vh * 0.08)
+                sy1 = max(sy0 + 40, min(y0, int(vh * 0.42)))
+                strip_native = ima.crop((sx0, sy0, sx1, sy1))
+                strip_native.resize((512, 288), Image.Resampling.BOX).save(
+                    strips_dir / f"{stem}_strip.webp", format="WEBP", quality=94
+                )
+                strip_native.save(strips_dir / f"{stem}_strip_native.webp", format="WEBP", quality=95)
+
+                ch_px = (y1 - y0) / 5.0
+                y0_68 = int(round(y0 - 3.0 * ch_px))
+                if y0_68 >= int(vh * 0.18):
+                    upper3 = np.asarray(ima.crop((x0, y0_68, x1, y0)).resize((384, 192), Image.Resampling.BILINEAR), dtype=np.uint8)
+                    uh, us, uv = rgb_to_hsv_np(upper3)
+                    pink_band = float((((uh >= 328.0) | (uh <= 20.0)) & (us >= 0.28) & (uv >= 0.45)).mean(axis=1).max())
+                    u_inters = [float(uv[r * 64 - 4:r * 64 + 4, c * 64 - 4:c * 64 + 4].mean()) for r in (1, 2) for c in range(1, 6)]
+                    if pink_band < 0.22 and sum(1 for v in u_inters if v < 0.44) >= 7:
+                        b68_dir.mkdir(parents=True, exist_ok=True)
+                        ima.crop((x0, y0_68, x1, y1)).resize((384, 512), Image.Resampling.BILINEAR).save(
+                            b68_dir / f"{stem}_6x8_a.webp", format="WEBP", quality=94
+                        )
+                        imb.crop((x0, y0_68, x1, y1)).resize((384, 512), Image.Resampling.BILINEAR).save(
+                            b68_dir / f"{stem}_6x8_b.webp", format="WEBP", quality=94
+                        )
+                        kept_68 += 1
+
+                seen_b_hashes.append(ha)
+                kept_65 += 1
+                fi += 3
+
+        rec = {
+            "video_id": vid_id,
+            "source_file": vpath.name,
+            "dimension": "00_xiaomi15_real",
+            "title": f"Xiaomi 15 Real Capture {vpath.name}",
+            "pairs_6x5": kept_65,
+            "pairs_6x8": kept_68,
+            "upper_strips": kept_65,
+            "enemy_popups": kept_popups,
+        }
+        v_out.mkdir(parents=True, exist_ok=True)
+        meta_file.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+        summary_items.append(rec)
+        tot_65 += kept_65
+        tot_68 += kept_68
+        tot_strips += kept_65
+        tot_popups += kept_popups
+
+    manifest = {
+        "total_videos": len(summary_items),
+        "total_pairs_6x5": tot_65,
+        "total_pairs_6x8": tot_68,
+        "total_upper_strips": tot_strips,
+        "total_enemy_popups": tot_popups,
+        "items": summary_items,
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest
+
+
+class FourTeacherPrelabeler:
+    """
+    Combines:
+      1) CV-Rule baseline (HSV + shift-tolerant race medallion + flicker diff + seam detector)
+      2) BoardMasterGridNetV2 (`board_master_v2.onnx`) & EnemyIconNetV2 (`enemy_icon_v1.onnx`)
+      3) PP-OCRv5 Mobile ONNX popup text detector/recognizer (for `ENEMY_POPUP`)
+      4) Video title & corpus dimension prior propagator
+    """
+
+    def __init__(self, repo_root: Path = REPO_ROOT) -> None:
+        self.repo_root = Path(repo_root)
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 4
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+
+        bm_path = self.repo_root / "android/app/src/main/assets/models/board_master_v2.onnx"
+        ei_path = self.repo_root / "android/app/src/main/assets/models/enemy_icon_v1.onnx"
+        ei_meta_path = self.repo_root / "android/app/src/main/assets/models/enemy_icon_meta.json"
+        det_path = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_mobile.onnx"
+        rec_path = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_mobile.onnx"
+        dict_path = self.repo_root / "android/app/src/main/assets/ocr/ppocrv5_dict.txt"
+
+        self.bm_sess = ort.InferenceSession(str(bm_path), sess_options=opts, providers=["CPUExecutionProvider"]) if bm_path.is_file() else None
+        self.ei_sess = ort.InferenceSession(str(ei_path), sess_options=opts, providers=["CPUExecutionProvider"]) if ei_path.is_file() else None
+        self.ei_thresholds: dict[str, float] = {}
+        if ei_meta_path.is_file():
+            meta = json.loads(ei_meta_path.read_text(encoding="utf-8"))
+            self.ei_thresholds = {k: float(v) for k, v in meta.get("class_thresholds", {}).items()}
+
+        self.det_sess = ort.InferenceSession(str(det_path), sess_options=opts, providers=["CPUExecutionProvider"]) if det_path.is_file() else None
+        self.rec_sess = ort.InferenceSession(str(rec_path), sess_options=opts, providers=["CPUExecutionProvider"]) if rec_path.is_file() else None
+        self.ocr_vocab: list[str] = ["blank"]
+        if dict_path.is_file():
+            self.ocr_vocab.extend(dict_path.read_text(encoding="utf-8").splitlines())
+            self.ocr_vocab.append(" ")
+
+    def prelabel_board_pair(
+        self,
+        img_a: Image.Image,
+        img_b: Image.Image,
+        cols: int = 6,
+        rows: int = 5,
+        prior: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], str, float, list[int], list[dict[str, Any]]]:
+        """
+        Returns `(annotation, triage_tier, uncertainty_score, disagreement_indices, patch_candidates)`.
+        """
+        prior = prior or {}
+        w_px, h_px = cols * 64, rows * 64
+        arr_a = np.asarray(img_a.resize((w_px, h_px), Image.Resampling.BILINEAR), dtype=np.uint8)
+        arr_b = np.asarray(img_b.resize((w_px, h_px), Image.Resampling.BILINEAR), dtype=np.uint8)
+
+        dual = np.concatenate(
+            [
+                np.transpose(arr_a.astype(np.float32) / 255.0, (2, 0, 1)),
+                np.transpose(arr_b.astype(np.float32) / 255.0, (2, 0, 1)),
+            ],
+            axis=0,
+        )[None, ...]
+
+        onnx_probs: np.ndarray | None = None
+        if self.bm_sess is not None:
+            inp_name = self.bm_sess.get_inputs()[0].name
+            onnx_probs = self.bm_sess.run(None, {inp_name: dual})[0][0]  # [R*C, 47]
+
+        ann = make_default_board_annotation(cols=cols, rows=rows, is_valid_board=True)
+        h_board, s_board, v_board = rgb_to_hsv_np(arr_a)
+        is_mono_board = float(np.percentile(s_board, 80)) < 0.16 and float(v_board.mean()) > 0.22
+        ann["is_monochrome_space"] = bool(is_mono_board)
+        ann["is_dimmed_board"] = bool(float(np.percentile(v_board, 85)) < 0.52)
+
+        disagreement_indices: list[int] = []
+        patch_candidates: list[dict[str, Any]] = []
+        cell_uncertainties: list[float] = []
+        race_prior = str(prior.get("race_prior") or "")
+        yy_c, xx_c = np.mgrid[0:64, 0:64]
+        ring_mask = (((xx_c - 31.5) ** 2 + (yy_c - 31.5) ** 2) <= (21.0 ** 2)) & ~((xx_c > 34.0) & (yy_c < 29.0))
+
+        for idx in range(cols * rows):
+            r_i, c_i = divmod(idx, cols)
+            ca = arr_a[r_i * 64:(r_i + 1) * 64, c_i * 64:(c_i + 1) * 64]
+            cb = arr_b[r_i * 64:(r_i + 1) * 64, c_i * 64:(c_i + 1) * 64]
+            ch_h = h_board[r_i * 64:(r_i + 1) * 64, c_i * 64:(c_i + 1) * 64]
+            ch_s = s_board[r_i * 64:(r_i + 1) * 64, c_i * 64:(c_i + 1) * 64]
+            ch_v = v_board[r_i * 64:(r_i + 1) * 64, c_i * 64:(c_i + 1) * 64]
+
+            viv_m = ring_mask & (ch_s >= 0.22) & (ch_v >= 0.18)
+            if float(viv_m.mean()) >= 0.08:
+                hv = ch_h[viv_m]
+                wv = ch_s[viv_m] * (0.4 + 0.6 * ch_v[viv_m])
+                votes = [
+                    float(wv[(hv > 162.0) & (hv <= 248.0)].sum()),  # WATER
+                    float(wv[(hv < 22.0) | (hv >= 346.0)].sum()),   # FIRE
+                    float(wv[(hv > 74.0) & (hv <= 162.0)].sum()),   # WOOD
+                    float(wv[(hv >= 22.0) & (hv <= 74.0)].sum()),   # LIGHT
+                    float(wv[(hv > 248.0) & (hv <= 316.0)].sum()),  # DARK
+                    float(wv[(hv > 316.0) & (hv < 346.0)].sum()),   # HEART
+                ]
+                cv_elem = ELEMENT_NAMES[int(np.argmax(votes))]
+            else:
+                cv_elem = "UNKNOWN"
+            cv_ench = float(((ch_v >= 0.94) & (ch_s <= 0.16) & ring_mask).mean()) >= 0.045
+            has_med, conf_no_med = detect_race_medallion_cell64(ca)
+            abs_diff = np.abs(ca.astype(np.float32) - cb.astype(np.float32)).mean(axis=2) / 255.0
+            flicker_diff = float(np.percentile(abs_diff, 95))
+
+            if onnx_probs is not None:
+                row47 = onnx_probs[idx]
+                cell = vec_47_to_cell_dict(row47)
+                elem_probs = row47[SLICE_ELEMENT[0]:SLICE_ELEMENT[1]]
+                max_elem_p = float(elem_probs.max())
+                race_probs = row47[SLICE_RACE[0]:SLICE_RACE[1]]
+                non_none_sum = float(1.0 - race_probs[0])
+                best_non_none_idx = int(1 + np.argmax(race_probs[1:]))
+                best_non_none_p = float(race_probs[best_non_none_idx])
+            else:
+                cell = make_default_cell(cv_elem)
+                if cv_ench:
+                    cell["variant"] = "ENCHANTED"
+                max_elem_p = 0.85
+                non_none_sum = 0.0
+                best_non_none_idx = 1
+                best_non_none_p = 0.0
+
+            if is_mono_board and "BLACK_WHITE" not in cell["hazards"]:
+                cell["hazards"].append("BLACK_WHITE")
+
+            # Reconcile Race Medallion between geometric CV, ONNX, and video title prior
+            disagreed = False
+            u_cell = max(0.0, 1.0 - max_elem_p)
+
+            if not is_mono_board and cv_elem in ("WATER", "FIRE", "WOOD", "LIGHT", "DARK", "HEART"):
+                if cell["element"] != cv_elem and max_elem_p < 0.85 and "QUESTION" not in cell["hazards"]:
+                    disagreed = True
+                    u_cell = max(u_cell, 0.78)
+
+            medallion_plausible = has_med and (bool(race_prior) or non_none_sum >= 0.22)
+            if medallion_plausible and cell["race"] == "NONE":
+                if race_prior in RACE_NAMES and race_prior != "NONE":
+                    cell["race"] = race_prior
+                else:
+                    cell["race"] = RACE_NAMES[best_non_none_idx] if best_non_none_p >= 0.14 else "GOD"
+                cell["variant"] = "RACE"
+                u_cell = max(u_cell, 0.44 if race_prior else 0.72)
+                if not race_prior and best_non_none_p < 0.50:
+                    disagreed = True
+            elif cell["race"] != "NONE" and conf_no_med:
+                disagreed = True
+                u_cell = max(u_cell, 0.72)
+
+            if medallion_plausible or cell["race"] != "NONE":
+                tr_patch = ca[0:32, 32:64].astype(np.float32) / 255.0
+                feat = np.concatenate([
+                    tr_patch.mean(axis=(0, 1)),
+                    tr_patch.std(axis=(0, 1)),
+                    np.histogram(tr_patch.mean(axis=2), bins=8, range=(0.0, 1.0))[0] / 1024.0,
+                ]).tolist()
+                patch_candidates.append({
+                    "cell_idx": idx,
+                    "target_group": "RACE",
+                    "pred_label": cell["race"] if cell["race"] != "NONE" else (race_prior or "GOD"),
+                    "confidence": float(best_non_none_p if best_non_none_p > 0 else 0.5),
+                    "feature": [round(float(x), 4) for x in feat],
+                })
+
+            if flicker_diff >= 0.28 and not cell["hazards"] and not cell["overlays"]:
+                u_cell = max(u_cell, 0.68)
+                disagreed = True
+
+            if cell["hazards"] or cell["overlays"]:
+                c_norm = ca.astype(np.float32) / 255.0
+                feat_h = np.concatenate([
+                    c_norm.mean(axis=(0, 1)),
+                    c_norm.std(axis=(0, 1)),
+                    [flicker_diff],
+                ]).tolist()
+                lbl_h = (cell["hazards"] + cell["overlays"])[0]
+                patch_candidates.append({
+                    "cell_idx": idx,
+                    "target_group": "HAZARD",
+                    "pred_label": lbl_h,
+                    "confidence": 0.65,
+                    "feature": [round(float(x), 4) for x in feat_h],
+                })
+                u_cell = max(u_cell, 0.48)
+
+            if disagreed:
+                disagreement_indices.append(idx)
+            ann["cells"][idx] = cell
+            cell_uncertainties.append(u_cell)
+
+        max_u = float(max(cell_uncertainties)) if cell_uncertainties else 0.0
+        mean_u = float(np.mean(cell_uncertainties)) if cell_uncertainties else 0.0
+        board_u = round(0.7 * max_u + 0.3 * mean_u, 4)
+
+        if len(disagreement_indices) >= 2 or is_mono_board or any(c["overlays"] for c in ann["cells"]):
+            tier = "RED"
+            board_u = max(board_u, 0.70)
+        elif disagreement_indices or patch_candidates or prior.get("has_rare_kw"):
+            tier = "AMBER"
+            board_u = max(board_u, 0.42)
+        elif max_u <= 0.24:
+            tier = "GREEN"
+        else:
+            tier = "AMBER"
+
+        return ann, tier, board_u, disagreement_indices, patch_candidates
+
+    def prelabel_upper_strip(self, strip_img: Image.Image) -> tuple[dict[str, Any], str, float]:
+        """
+        Runs EnemyIconNetV2 (`enemy_icon_v1.onnx`) with relaxed proposal threshold (`0.38`) so
+        even uncalibrated icon classes surface pre-drawn candidate boxes in Mode 3!
+        """
+        boxes: list[dict[str, Any]] = []
+        max_uncert = 0.15
+
+        if self.ei_sess is not None:
+            s160 = np.asarray(strip_img.resize((256, 160), Image.Resampling.BOX), dtype=np.float32) / 255.0
+            inp = np.transpose(s160, (2, 0, 1))[None, ...]
+            outs = self.ei_sess.run(None, {self.ei_sess.get_inputs()[0].name: inp})
+            probs = outs[0][0]  # [36]
+            peaks = outs[1][0] if len(outs) >= 2 else np.full((len(probs), 2), 0.5, dtype=np.float32)
+
+            arr_full = np.asarray(strip_img.resize((512, 288), Image.Resampling.BOX), dtype=np.uint8)
+            for ci, p_val in enumerate(probs):
+                p = float(p_val)
+                if p < 0.38 or ci >= len(V2_ICON_CLASSES):
+                    continue
+                v2_cls = V2_ICON_CLASSES[ci]
+                gx, gy = float(peaks[ci][0]), float(peaks[ci][1])
+                cx = max(0.0, min(1.0, (gx + 0.5) / 32.0))
+                cy = max(0.0, min(1.0, (gy + 0.5) / 20.0))
+                # Skip lower monster portrait zone (`cy > 0.76` in upper_strip == `yRatio > 0.34` full screen)
+                if cy > 0.76 or (cx > 0.89 and cy > 0.56):
+                    continue
+
+                v3_cls = "ICON_CLEAR_ALL_ELEMENT" if v2_cls == "ICON_FULL_CLEAR" else v2_cls
+                if v3_cls not in ENEMY_ICON_V3_CLASSES:
+                    v3_cls = "ICON_MIN_COMBO"
+
+                bw, bh = 0.075, 0.135
+                x1, y1 = max(0.0, cx - bw / 2), max(0.0, cy - bh / 2)
+                x2, y2 = min(1.0, cx + bw / 2), min(1.0, cy + bh / 2)
+
+                # Estimate dominant element HSV inside box if applicable
+                px0, py0 = int(x1 * 512), int(y1 * 288)
+                px1, py1 = max(px0 + 4, int(x2 * 512)), max(py0 + 4, int(y2 * 288))
+                patch = arr_full[py0:py1, px0:px1]
+                elem_mask = [0, 0, 0, 0, 0, 0]
+                if patch.size > 0 and v3_cls in (
+                    "ICON_PUZZLE", "ICON_ANTI_FIRST_WAVE", "ICON_FORBID_ALL",
+                    "ICON_CLEAR_ALL_ELEMENT", "ICON_CROSS_SHIELD", "ICON_EQUAL_COMBO",
+                ):
+                    hh, ss, vv = rgb_to_hsv_np(patch)
+                    vivid = (ss >= 0.45) & (vv >= 0.42)
+                    if vivid.mean() >= 0.12:
+                        med_h = float(np.median(hh[vivid]))
+                        e_idx = (
+                            1 if (med_h < 22 or med_h >= 342) else
+                            3 if med_h < 72 else
+                            2 if med_h < 162 else
+                            0 if med_h < 248 else
+                            4 if med_h < 312 else 5
+                        )
+                        elem_mask[e_idx] = 1
+                        if v2_cls == "ICON_FULL_CLEAR" and vivid.mean() >= 0.42 and float(np.std(hh[vivid])) >= 55.0:
+                            v3_cls = "ICON_FULL_BOARD_CLEAR"
+                            elem_mask = [0, 0, 0, 0, 0, 0]
+
+                has_digit = v3_cls in (
+                    "ICON_MIN_COMBO", "ICON_EXACT_COMBO", "ICON_MAX_COMBO",
+                    "ICON_DIGITAL_COUNT", "ICON_STEP_LIMIT",
+                )
+                default_op = ">=" if v3_cls == "ICON_MIN_COMBO" else ("<=" if v3_cls in ("ICON_MAX_COMBO", "ICON_STEP_LIMIT") else ("=" if v3_cls == "ICON_EXACT_COMBO" else "NONE"))
+                default_unit = "COM" if "COMBO" in v3_cls else ("NUM" if v3_cls == "ICON_DIGITAL_COUNT" else ("STEP" if v3_cls == "ICON_STEP_LIMIT" else "NONE"))
+
+                boxes.append({
+                    "class_id": v3_cls,
+                    "is_hard_negative": False,
+                    "bbox_norm": [round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)],
+                    "elem_mask": elem_mask,
+                    "is_strict": False,
+                    "is_enchanted": False,
+                    "has_digit": has_digit,
+                    "digit_op": default_op,
+                    "digit_value": None,
+                    "digit_unit": default_unit,
+                    "pre_score": round(p, 3),
+                })
+                th = self.ei_thresholds.get(v2_cls, 0.85)
+                if p < th or th > 1.0 or has_digit:
+                    max_uncert = max(max_uncert, 0.82)
+                else:
+                    max_uncert = max(max_uncert, 0.55)
+
+        boxes.sort(key=lambda b: b.get("pre_score", 0.0), reverse=True)
+        boxes = boxes[:8]
+        ann = {
+            "schema_version": 3,
+            "is_clean_negative": len(boxes) == 0,
+            "boxes": boxes,
+        }
+        if boxes:
+            tier = "RED" if max_uncert >= 0.65 else "AMBER"
+        else:
+            tier = "GREEN"
+            max_uncert = 0.08
+        return ann, tier, round(max_uncert, 4)
+
+    def prelabel_popup(self, popup_img: Image.Image) -> tuple[dict[str, Any], str, float]:
+        """
+        Computes tight dark-card bounding box via horizontal luminance projection and extracts
+        candidate text line bands (+ greyed-out bypassed detection `p92 < 178`).
+        """
+        arr = np.asarray(popup_img.convert("RGB"), dtype=np.uint8)
+        h, w, _ = arr.shape
+        _, ss, vv = rgb_to_hsv_np(arr)
+
+        # Auto-detect tight dark modal card box `[rx0, ry0, rx1, ry1]`
+        row_dark = (vv[:, int(w * 0.08):int(w * 0.92)] < 0.25).mean(axis=1)
+        dark_ys = np.where(row_dark >= 0.55)[0]
+        if len(dark_ys) >= 20:
+            ry0 = max(0, int(dark_ys[0]) - 8)
+            ry1 = min(h, int(dark_ys[-1]) + 8)
+        else:
+            ry0, ry1 = int(h * 0.36), int(h * 0.82)
+        rx0, rx1 = int(w * 0.05), int(w * 0.95)
+
+        # Find horizontal text line bands inside `[rx0..rx1, ry0..ry1]` and run `rec_sess` per line!
+        roi = arr[ry0:ry1, rx0:rx1]
+        rh, rw, _ = roi.shape
+        lines_out: list[dict[str, Any]] = []
+        if rh >= 24 and rw >= 64:
+            luma = roi.max(axis=2)
+            text_mask = (luma >= 82).mean(axis=1) >= 0.025
+            in_band = False
+            b0 = 0
+            bands: list[tuple[int, int]] = []
+            for y_i, active in enumerate(text_mask):
+                if active and not in_band:
+                    b0 = y_i
+                    in_band = True
+                elif not active and in_band:
+                    if y_i - b0 >= 10:
+                        bands.append((max(0, b0 - 3), min(rh, y_i + 3)))
+                    in_band = False
+            if in_band and rh - b0 >= 10:
+                bands.append((max(0, b0 - 3), rh))
+
+            for ly0, ly1 in bands[:24]:
+                band_rgb = roi[ly0:ly1, :]
+                p92 = float(np.percentile(band_rgb.max(axis=2), 92))
+                vivid = float(((ss[ry0 + ly0:ry0 + ly1, rx0:rx1] >= 0.35) & (vv[ry0 + ly0:ry0 + ly1, rx0:rx1] >= 0.45)).mean())
+                is_grey = bool(p92 < 172.0 and vivid < 0.05)
+                text_str = self._run_svtr_line(band_rgb)
+                if len(text_str.strip()) >= 2:
+                    lines_out.append({
+                        "bbox_norm": [
+                            round(rx0 / w, 4),
+                            round((ry0 + ly0) / h, 4),
+                            round(rx1 / w, 4),
+                            round((ry0 + ly1) / h, 4),
+                        ],
+                        "text": text_str.strip(),
+                        "is_greyed": is_grey,
+                    })
+
+        ann = {
+            "schema_version": 3,
+            "tight_box_norm": [round(rx0 / w, 4), round(ry0 / h, 4), round(rx1 / w, 4), round(ry1 / h, 4)],
+            "lines": lines_out,
+        }
+        tier = "AMBER" if lines_out else "RED"
+        return ann, tier, (0.45 if lines_out else 0.85)
+
+    def _run_svtr_line(self, band_rgb: np.ndarray) -> str:
+        if self.rec_sess is None or band_rgb.shape[0] < 6 or band_rgb.shape[1] < 12:
+            return ""
+        bh, bw, _ = band_rgb.shape
+        target_h = 48
+        target_w = max(32, min(640, int(round(bw * (target_h / bh)))))
+        pil_line = Image.fromarray(band_rgb).resize((target_w, target_h), Image.Resampling.BILINEAR)
+        # RapidAI PP-OCRv5 expects BGR normalized `(x / 255 - 0.5) / 0.5`
+        x = np.asarray(pil_line, dtype=np.float32)[:, :, ::-1]
+        x = (np.transpose(x / 255.0, (2, 0, 1)) - 0.5) / 0.5
+        probs = self.rec_sess.run(None, {self.rec_sess.get_inputs()[0].name: x[None, ...]})[0][0]  # [T, V]
+        indices = probs.argmax(axis=-1)
+        chars: list[str] = []
+        prev = 0
+        for idx in indices:
+            ii = int(idx)
+            if ii != 0 and ii != prev and ii < len(self.ocr_vocab):
+                chars.append(self.ocr_vocab[ii])
+            prev = ii
+        return "".join(chars)
+
+
+def cluster_and_store_patches(db: AnnotatorDB, raw_patches: list[dict[str, Any]]) -> int:
+    if not raw_patches:
+        db.replace_patch_items([])
+        return 0
+
+    from sklearn.cluster import MiniBatchKMeans
+
+    out_items: list[dict[str, Any]] = []
+    for group_name in ("RACE", "HAZARD"):
+        sub = [p for p in raw_patches if p["target_group"] == group_name]
+        if not sub:
+            continue
+        feats = np.asarray([p["feature"] for p in sub], dtype=np.float32)
+        n_clusters = max(1, min(16, int(math.sqrt(len(sub) / 2)) + 1))
+        if len(sub) >= n_clusters * 2 and n_clusters > 1:
+            km = MiniBatchKMeans(n_clusters=n_clusters, random_state=42, batch_size=256, n_init=3)
+            labels = km.fit_predict(feats)
+        else:
+            labels = np.zeros(len(sub), dtype=np.int32)
+        for p, cid in zip(sub, labels):
+            p_copy = dict(p)
+            p_copy["cluster_id"] = int(cid)
+            out_items.append(p_copy)
+
+    db.replace_patch_items(out_items)
+    return len(out_items)
+
+
+def ingest_corpus_into_db(
+    db: AnnotatorDB,
+    prelabeler: FourTeacherPrelabeler,
+    corpus_roots: list[tuple[str, Path, float]],
+) -> dict[str, int]:
+    """
+    Scans each `(source_name, root_path, sample_weight)` folder (matching `youtube_broad_corpus_v1`
+    and `xiaomi15_real_videos_v1` layout), pre-labels all `6x5`/`6x8` board pairs, `upper_strips`,
+    and `enemy_popups`, and builds Mode 2 feature clusters!
+    """
+    counts = {"boards": 0, "strips": 0, "popups": 0, "patches": 0}
+    all_patches: list[dict[str, Any]] = []
+
+    for source_name, root_dir, base_weight in corpus_roots:
+        if not root_dir.is_dir():
+            continue
+        meta_files = sorted(root_dir.rglob("metadata.json"))
+        for mf in meta_files:
+            v_dir = mf.parent
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+            vid_id = str(meta.get("video_id") or v_dir.name)
+            dim = str(meta.get("dimension") or v_dir.parent.name)
+            src_info = meta.get("source", {})
+            title = str(meta.get("title") or src_info.get("title") or v_dir.name)
+            prior = infer_prior_from_metadata(dim, title, meta.get("verified_race_hint"))
+
+            # 1) 6x5 Board Pairs
+            b_dir = v_dir / "boards"
+            native_dir = v_dir / "boards_native"
+            if b_dir.is_dir():
+                for pa in sorted(b_dir.glob("*_a.webp")):
+                    stem = pa.name[:-7]
+                    pb = b_dir / f"{stem}_b.webp"
+                    if not pb.is_file():
+                        continue
+                    p_nat = native_dir / f"{stem}_native.webp"
+                    sid = f"{source_name}__{vid_id}__{stem}"
+                    ima, imb = Image.open(pa).convert("RGB"), Image.open(pb).convert("RGB")
+                    ann, tier, u_score, dis_idx, cands = prelabeler.prelabel_board_pair(ima, imb, 6, 5, prior)
+                    tags = list(db._extract_tags_from_annotation("BOARD_PAIR", ann))
+                    db.upsert_prelabeled_sample(
+                        sample_id=sid,
+                        kind="BOARD_PAIR",
+                        video_id=vid_id,
+                        source_dataset=source_name,
+                        dimension=dim,
+                        title=title,
+                        cols=6,
+                        rows=5,
+                        media_a_path=str(pa.resolve()),
+                        media_b_path=str(pb.resolve()),
+                        extra_media_path=str(p_nat.resolve()) if p_nat.is_file() else "",
+                        triage_tier=tier,
+                        uncertainty_score=u_score,
+                        mechanic_tags=tags,
+                        annotation=ann,
+                        disagreement_indices=dis_idx,
+                        sample_weight=base_weight,
+                    )
+                    for c in cands:
+                        all_patches.append({
+                            **c,
+                            "patch_id": f"{sid}__c{c['cell_idx']:02d}_{c['target_group']}",
+                            "sample_id": sid,
+                        })
+                    counts["boards"] += 1
+
+            # 2) 6x8 Expanded Weijian Board Pairs
+            b68_dir = v_dir / "boards_6x8"
+            if b68_dir.is_dir():
+                for pa in sorted(b68_dir.glob("*_6x8_a.webp")):
+                    stem68 = pa.name[:-7]
+                    pb = b68_dir / f"{stem68}_b.webp"
+                    if not pb.is_file():
+                        continue
+                    sid = f"{source_name}__{vid_id}__{stem68}"
+                    ima, imb = Image.open(pa).convert("RGB"), Image.open(pb).convert("RGB")
+                    ann, tier, u_score, dis_idx, _ = prelabeler.prelabel_board_pair(ima, imb, 6, 8, prior)
+                    tags = list(db._extract_tags_from_annotation("BOARD_PAIR", ann))
+                    db.upsert_prelabeled_sample(
+                        sample_id=sid,
+                        kind="BOARD_PAIR",
+                        video_id=vid_id,
+                        source_dataset=source_name,
+                        dimension=dim,
+                        title=title,
+                        cols=6,
+                        rows=8,
+                        media_a_path=str(pa.resolve()),
+                        media_b_path=str(pb.resolve()),
+                        triage_tier=tier,
+                        uncertainty_score=u_score,
+                        mechanic_tags=tags,
+                        annotation=ann,
+                        disagreement_indices=dis_idx,
+                        sample_weight=base_weight * 1.25,
+                    )
+                    counts["boards"] += 1
+
+            # 3) Upper Enemy Icon Strips
+            s_dir = v_dir / "upper_strips"
+            if s_dir.is_dir():
+                for ps in sorted(s_dir.glob("*_strip.webp")):
+                    stem_s = ps.name[:-11]
+                    p_snat = s_dir / f"{stem_s}_strip_native.webp"
+                    sid = f"{source_name}__{vid_id}__strip_{stem_s}"
+                    ims = Image.open(ps).convert("RGB")
+                    ann_s, tier_s, u_s = prelabeler.prelabel_upper_strip(ims)
+                    tags_s = list(db._extract_tags_from_annotation("UPPER_STRIP", ann_s))
+                    db.upsert_prelabeled_sample(
+                        sample_id=sid,
+                        kind="UPPER_STRIP",
+                        video_id=vid_id,
+                        source_dataset=source_name,
+                        dimension=dim,
+                        title=title,
+                        cols=1,
+                        rows=1,
+                        media_a_path=str(ps.resolve()),
+                        extra_media_path=str(p_snat.resolve()) if p_snat.is_file() else "",
+                        triage_tier=tier_s,
+                        uncertainty_score=u_s,
+                        mechanic_tags=tags_s,
+                        annotation=ann_s,
+                        sample_weight=base_weight,
+                    )
+                    counts["strips"] += 1
+
+            # 4) Dark Enemy Popups
+            p_dir = v_dir / "enemy_popups"
+            if p_dir.is_dir():
+                for pp in sorted(p_dir.glob("*.webp")):
+                    sid = f"{source_name}__{vid_id}__popup_{pp.stem}"
+                    imp = Image.open(pp).convert("RGB")
+                    ann_p, tier_p, u_p = prelabeler.prelabel_popup(imp)
+                    tags_p = list(db._extract_tags_from_annotation("ENEMY_POPUP", ann_p))
+                    db.upsert_prelabeled_sample(
+                        sample_id=sid,
+                        kind="ENEMY_POPUP",
+                        video_id=vid_id,
+                        source_dataset=source_name,
+                        dimension=dim,
+                        title=title,
+                        cols=1,
+                        rows=1,
+                        media_a_path=str(pp.resolve()),
+                        triage_tier=tier_p,
+                        uncertainty_score=u_p,
+                        mechanic_tags=tags_p,
+                        annotation=ann_p,
+                        sample_weight=base_weight * 1.5,
+                    )
+                    counts["popups"] += 1
+
+            db.commit()
+
+    counts["patches"] = cluster_and_store_patches(db, all_patches)
+    return counts

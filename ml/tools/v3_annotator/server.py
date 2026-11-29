@@ -1,0 +1,236 @@
+"""
+Multithreaded zero-dependency HTTP/JSON REST server for `ml.tools.v3_annotator`.
+
+Serves the 4-View HTML5 Canvas Workbench (`static/index.html`) and exposes fast JSON endpoints
+for browsing Green/Amber/Red active-learning queues, saving/linting annotations, Undo/Redo,
+same-video race propagation, Mode 2 thumbnail-wall batch assignment, and V3 golden export.
+"""
+
+from __future__ import annotations
+
+import functools
+import io
+import json
+import mimetypes
+import urllib.parse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+from ml.tools.v3_annotator.db import AnnotatorDB
+from ml.tools.v3_annotator.exporter import crop_cell_patch_64, export_v3_golden_dataset
+from ml.tools.v3_annotator.schema_v3 import get_ui_schema_bundle, preview_parse_popup_lines
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+@functools.lru_cache(maxsize=2048)
+def _render_cached_cell_png(media_path: str, cols: int, rows: int, cell_idx: int, mode: str) -> bytes:
+    img = Image.open(media_path).convert("RGB")
+    patch = crop_cell_patch_64(img, cols, rows, cell_idx, mode=mode)
+    buf = io.BytesIO()
+    patch.save(buf, format="WEBP", quality=90)
+    return buf.getvalue()
+
+
+class AnnotatorRequestHandler(BaseHTTPRequestHandler):
+    db: AnnotatorDB
+    export_dir: Path
+    allowed_media_roots: tuple[Path, ...]
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return  # Keep console clean during high-frequency patch thumbnail fetches
+
+    def _send_json(self, payload: Any, status: int = 200) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_bytes(self, data: bytes, content_type: str, cache_sec: int = 3600) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", f"public, max-age={cache_sec}")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode("utf-8"))
+
+    def _is_safe_media_path(self, p: Path) -> bool:
+        try:
+            rp = p.resolve()
+        except Exception:
+            return False
+        return any(rp == root or root in rp.parents for root in self.allowed_media_roots)
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        route = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        try:
+            if route in ("/", "/index.html"):
+                data = (STATIC_DIR / "index.html").read_bytes()
+                return self._send_bytes(data, "text/html; charset=utf-8", cache_sec=0)
+
+            if route.startswith("/static/"):
+                rel = route[len("/static/"):]
+                fp = (STATIC_DIR / rel).resolve()
+                if STATIC_DIR.resolve() not in fp.parents or not fp.is_file():
+                    return self._send_json({"error": "Not found"}, 404)
+                ctype = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
+                return self._send_bytes(fp.read_bytes(), f"{ctype}; charset=utf-8", cache_sec=0)
+
+            if route == "/api/schema":
+                return self._send_json(get_ui_schema_bundle())
+
+            if route == "/api/stats":
+                return self._send_json(self.db.get_dashboard_stats())
+
+            if route == "/api/samples":
+                res = self.db.list_samples(
+                    kind=qs.get("kind", ["BOARD_PAIR"])[0],
+                    triage_tier=qs.get("triage", ["ALL"])[0],
+                    status=qs.get("status", ["ALL"])[0],
+                    mechanic=qs.get("mechanic", [""])[0],
+                    video_id=qs.get("video_id", [""])[0],
+                    search=qs.get("q", [""])[0],
+                    limit=int(qs.get("limit", ["120"])[0]),
+                    offset=int(qs.get("offset", ["0"])[0]),
+                )
+                return self._send_json(res)
+
+            if route.startswith("/api/sample/"):
+                sid = urllib.parse.unquote(route[len("/api/sample/"):])
+                s = self.db.get_sample(sid)
+                if s is None:
+                    return self._send_json({"error": "Sample not found"}, 404)
+                return self._send_json(s)
+
+            if route == "/api/clusters":
+                cid_raw = qs.get("cluster_id", [""])[0]
+                cid = int(cid_raw) if cid_raw not in ("", "ALL") else None
+                res = self.db.list_patch_clusters(
+                    target_group=qs.get("group", ["RACE"])[0],
+                    cluster_id=cid,
+                    unassigned_only=(qs.get("unassigned", ["0"])[0] == "1"),
+                    limit=int(qs.get("limit", ["80"])[0]),
+                    offset=int(qs.get("offset", ["0"])[0]),
+                )
+                return self._send_json(res)
+
+            if route == "/api/patch_crop":
+                mpath = Path(qs.get("path", [""])[0])
+                if not mpath.is_file() or not self._is_safe_media_path(mpath):
+                    return self._send_json({"error": "Invalid media path"}, 403)
+                cols = int(qs.get("cols", ["6"])[0])
+                rows = int(qs.get("rows", ["5"])[0])
+                cidx = int(qs.get("cell", ["0"])[0])
+                mode = qs.get("mode", ["FULL"])[0]
+                webp_bytes = _render_cached_cell_png(str(mpath.resolve()), cols, rows, cidx, mode)
+                return self._send_bytes(webp_bytes, "image/webp", cache_sec=3600)
+
+            if route == "/api/media":
+                mpath = Path(qs.get("path", [""])[0])
+                if not mpath.is_file() or not self._is_safe_media_path(mpath):
+                    return self._send_json({"error": "Forbidden or missing file"}, 403)
+                ctype = mimetypes.guess_type(str(mpath))[0] or "image/webp"
+                return self._send_bytes(mpath.read_bytes(), ctype, cache_sec=3600)
+
+            return self._send_json({"error": f"Unknown GET endpoint: {route}"}, 404)
+        except Exception as exc:
+            return self._send_json({"ok": False, "error": str(exc)}, 500)
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        route = parsed.path
+        try:
+            body = self._read_json_body()
+
+            if route.startswith("/api/sample/") and route.endswith("/save"):
+                sid = urllib.parse.unquote(route[len("/api/sample/"):-len("/save")])
+                res = self.db.save_sample_annotation(
+                    sample_id=sid,
+                    annotation=body.get("annotation", {}),
+                    status=body.get("status", "REVIEWED"),
+                )
+                return self._send_json(res, status=200 if res["ok"] else 400)
+
+            if route.startswith("/api/sample/") and route.endswith("/undo"):
+                sid = urllib.parse.unquote(route[len("/api/sample/"):-len("/undo")])
+                return self._send_json(self.db.undo_or_redo(sid, "UNDO"))
+
+            if route.startswith("/api/sample/") and route.endswith("/redo"):
+                sid = urllib.parse.unquote(route[len("/api/sample/"):-len("/redo")])
+                return self._send_json(self.db.undo_or_redo(sid, "REDO"))
+
+            if route.startswith("/api/sample/") and route.endswith("/propagate_race"):
+                sid = urllib.parse.unquote(route[len("/api/sample/"):-len("/propagate_race")])
+                race = str(body.get("race", "NONE"))
+                return self._send_json(self.db.propagate_video_race(sid, race))
+
+            if route == "/api/popup/preview_chips":
+                chips = preview_parse_popup_lines(body.get("lines", []))
+                return self._send_json({"ok": True, "chips": chips})
+
+            if route == "/api/clusters/assign":
+                res = self.db.batch_assign_patches(
+                    patch_ids=body.get("patch_ids", []),
+                    field_kind=body.get("field_kind", "RACE"),
+                    label_value=body.get("label_value", "NONE"),
+                )
+                return self._send_json(res)
+
+            if route == "/api/export":
+                summary = export_v3_golden_dataset(
+                    db=self.db,
+                    out_dir=self.export_dir,
+                    include_auto_green=bool(body.get("include_auto_green", True)),
+                    reviewed_only=bool(body.get("reviewed_only", False)),
+                )
+                return self._send_json({"ok": True, "export_dir": str(self.export_dir), "summary": summary})
+
+            return self._send_json({"error": f"Unknown POST endpoint: {route}"}, 404)
+        except Exception as exc:
+            return self._send_json({"ok": False, "error": str(exc)}, 500)
+
+
+def create_workbench_server(
+    db: AnnotatorDB,
+    host: str = "127.0.0.1",
+    port: int = 7870,
+    export_dir: Path | None = None,
+    extra_media_roots: list[Path] | None = None,
+) -> ThreadingHTTPServer:
+    exp_dir = export_dir or (REPO_ROOT / "ml" / "datasets" / "phase4_v3")
+    roots = [
+        (REPO_ROOT / "backups").resolve(),
+        (REPO_ROOT / "ml" / "datasets").resolve(),
+        exp_dir.resolve(),
+    ]
+    for er in extra_media_roots or []:
+        roots.append(Path(er).resolve())
+
+    handler_cls = type(
+        "BoundAnnotatorHandler",
+        (AnnotatorRequestHandler,),
+        {
+            "db": db,
+            "export_dir": exp_dir,
+            "allowed_media_roots": tuple(roots),
+        },
+    )
+    return ThreadingHTTPServer((host, port), handler_cls)
