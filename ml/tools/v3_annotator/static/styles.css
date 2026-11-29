@@ -386,6 +386,30 @@ canvas {
   object-fit: cover;
 }
 
+/* Unobstructed Raw Crop Preview Cards */
+.raw-peek-card {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(15, 23, 42, 0.72);
+}
+.raw-peek-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.raw-peek-row canvas {
+  border-radius: 6px;
+  border: 1.5px solid #475569;
+  background: #0b0e14;
+  box-shadow: none;
+  cursor: default;
+  flex-shrink: 0;
+}
+.raw-peek-note {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
+
 /* Floating High-Def Dual-Image Reference Magnifier */
 .ref-hover-card {
   position: fixed;

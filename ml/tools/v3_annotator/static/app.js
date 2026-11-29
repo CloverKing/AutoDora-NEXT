@@ -36,6 +36,9 @@
   let imgB = null;
   let showingFrameB = false;
   let showDiffHeatmap = false;
+  let overlayMode = "COMPACT"; // COMPACT | MINIMAL | RAW
+  let peekingRaw = false;      // Hold V to instantaneously hide 100% of overlays
+  let hoverBoardCellIdx = 0;
   let zoom = 1.5;
 
   // Active Board Brush State
@@ -46,7 +49,7 @@
 
   // Mode 3 Strip Box State
   let selectedBoxIdx = -1;
-  let stripDrag = null; // { mode: 'NEW'|'MOVE', x0, y0, x1, y1, origBox }
+  let stripDrag = null; // { mode: 'NEW'|'MOVE'|'RESIZE', corner?, x0, y0, x1, y1, origBbox }
 
   // Mode 2 Cluster Wall State
   let clusterItems = [];
@@ -419,13 +422,112 @@
 
     if (currentMode === "BOARD") {
       syncBoardGlobals();
+      hoverBoardCellIdx = 0;
       renderMainCanvas();
+      updateBoardRawCellPreview(0);
     } else if (currentMode === "STRIP") {
       syncStripInspector();
       renderMainCanvas();
     } else if (currentMode === "POPUP") {
       renderPopupStudio();
     }
+  }
+
+  function cycleOverlayMode() {
+    const order = ["COMPACT", "MINIMAL", "RAW"];
+    overlayMode = order[(order.indexOf(overlayMode) + 1) % order.length];
+    updateOverlayBtnLabel();
+    renderMainCanvas();
+    if (currentMode === "POPUP") renderPopupStudio();
+  }
+
+  function updateOverlayBtnLabel() {
+    const btn = document.getElementById("btnOverlayMode");
+    if (!btn) return;
+    if (peekingRaw) {
+      btn.textContent = "👁 透视原图中 (松开V恢复)";
+      btn.classList.add("active");
+      return;
+    }
+    const map = {
+      COMPACT: "👁 标记: 精简不挡图 (按住V原图)",
+      MINIMAL: "👁 标记: 仅极简细框 (按住V原图)",
+      RAW: "👁 标记: 纯原图无框 (按T恢复)",
+    };
+    btn.textContent = map[overlayMode] || map.COMPACT;
+    btn.classList.toggle("active", overlayMode !== "COMPACT");
+  }
+
+  function updateBoardRawCellPreview(cellIdx) {
+    if (!currentSample || currentMode !== "BOARD" || !imgA) return;
+    const cols = currentSample.annotation.cols || 6;
+    const rows = currentSample.annotation.rows || 5;
+    const cells = currentSample.annotation.cells || [];
+    if (cellIdx < 0 || cellIdx >= cells.length) return;
+    const r = Math.floor(cellIdx / cols);
+    const c = cellIdx % cols;
+    const sw = imgA.width / cols;
+    const sh = imgA.height / rows;
+
+    const cA = document.getElementById("boardRawCellA");
+    const cB = document.getElementById("boardRawCellB");
+    if (cA) {
+      const gA = cA.getContext("2d");
+      gA.clearRect(0, 0, cA.width, cA.height);
+      gA.drawImage(imgA, c * sw, r * sh, sw, sh, 0, 0, cA.width, cA.height);
+    }
+    if (cB) {
+      const gB = cB.getContext("2d");
+      gB.clearRect(0, 0, cB.width, cB.height);
+      const srcB = imgB || imgA;
+      gB.drawImage(srcB, c * (srcB.width / cols), r * (srcB.height / rows), srcB.width / cols, srcB.height / rows, 0, 0, cB.width, cB.height);
+    }
+    const coordEl = document.getElementById("hoverCellCoord");
+    if (coordEl) coordEl.textContent = `R${r + 1}, C${c + 1}`;
+    const cell = cells[cellIdx];
+    const sumEl = document.getElementById("hoverCellSummary");
+    if (sumEl && cell) {
+      if (cell.ignore_cell) {
+        sumEl.innerHTML = `<b style="color:#fcd34d;">⊘ 整格跳过(免算)</b><br/>按住 <span class="kbd">V</span> 看全盘无遮挡原图`;
+      } else {
+        const hzTxt = cell.hazards_uncertain ? "态免算" : ((cell.hazards || []).map((h) => HAZ_SHORT[h] || h).join("+") || "无状态");
+        const ovTxt = cell.overlays_uncertain ? "地免算" : ((cell.overlays || []).join("+") || "无地形");
+        sumEl.innerHTML = `底色: <b>${ELEM_SHORT[cell.element] || cell.element}</b> · 变体: <b>${cell.variant}</b> · 种族: <b>${RACE_SHORT[cell.race] || "无"}</b><br/>状态: <b>${hzTxt}</b> · 地形: <b>${ovTxt}</b> (按住<span class="kbd">V</span>看原图)`;
+      }
+    }
+  }
+
+  function updateStripRawCropPreview() {
+    const cv = document.getElementById("stripRawCropCanvas");
+    if (!cv || !currentSample || currentMode !== "STRIP" || !imgA) return;
+    const g = cv.getContext("2d");
+    g.fillStyle = "#0b0e14";
+    g.fillRect(0, 0, cv.width, cv.height);
+    const boxes = currentSample.annotation.boxes || [];
+    if (selectedBoxIdx < 0 || selectedBoxIdx >= boxes.length) return;
+    const [x1, y1, x2, y2] = boxes[selectedBoxIdx].bbox_norm;
+    const bw = Math.max(0.02, x2 - x1);
+    const bh = Math.max(0.02, y2 - y1);
+    const px0 = Math.max(0, (x1 - bw * 0.35) * imgA.width);
+    const py0 = Math.max(0, (y1 - bh * 0.35) * imgA.height);
+    const px1 = Math.min(imgA.width, (x2 + bw * 0.65) * imgA.width);
+    const py1 = Math.min(imgA.height, (y2 + bh * 0.35) * imgA.height);
+    const sw = Math.max(4, px1 - px0);
+    const sh = Math.max(4, py1 - py0);
+    const scale = Math.min(cv.width / sw, cv.height / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    g.drawImage(imgA, px0, py0, sw, sh, (cv.width - dw) * 0.5, (cv.height - dh) * 0.5, dw, dh);
+  }
+
+  function rectsOverlap(a, b) {
+    return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+  }
+
+  function iconZhShort(classId) {
+    if (!schema || !schema.enemy_icons_v3) return classId.replace("ICON_", "");
+    const found = schema.enemy_icons_v3.find((x) => x.id === classId);
+    return found ? found.zh.split(" ")[0] : classId.replace("ICON_", "");
   }
 
   function syncBoardGlobals() {
@@ -468,6 +570,9 @@
         ctx.drawImage(offA, 0, 0, mainCanvas.width, mainCanvas.height);
       }
 
+      const effectiveMode = peekingRaw ? "RAW" : overlayMode;
+      if (effectiveMode === "RAW") return;
+
       const cw = mainCanvas.width / cols;
       const ch = mainCanvas.height / rows;
       const disSet = new Set(currentSample.disagreement_indices || []);
@@ -480,113 +585,98 @@
         const y = r * ch;
         const cell = cells[idx];
 
-        // Grid line
-        ctx.strokeStyle = "rgba(255,255,255,0.22)";
+        // Subtle thin grid line
+        ctx.strokeStyle = "rgba(255,255,255,0.16)";
         ctx.lineWidth = 1;
         ctx.strokeRect(x, y, cw, ch);
 
-        // Whole-cell IGNORE_CELL hatched mask
+        // Whole-cell IGNORE_CELL translucent border + diagonal (keeps underlying orb visible!)
         if (cell.ignore_cell) {
-          ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+          ctx.fillStyle = "rgba(15, 23, 42, 0.34)";
           ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2);
-          ctx.strokeStyle = "rgba(245, 158, 11, 0.85)";
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.82)";
+          ctx.lineWidth = 1.8;
           ctx.strokeRect(x + 2, y + 2, cw - 4, ch - 4);
           ctx.beginPath();
-          ctx.moveTo(x + 4, y + 4);
-          ctx.lineTo(x + cw - 4, y + ch - 4);
+          ctx.moveTo(x + 4, y + ch - 4);
+          ctx.lineTo(x + cw - 4, y + 4);
           ctx.stroke();
-          ctx.fillStyle = "#fcd34d";
-          ctx.font = "bold 11px Microsoft YaHei UI, sans-serif";
-          ctx.fillText("⊘免算", x + cw * 0.5 - 17, y + ch * 0.5 + 4);
+          if (effectiveMode === "COMPACT") {
+            ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+            ctx.fillRect(x + 2, y + 2, 28, 13);
+            ctx.fillStyle = "#fcd34d";
+            ctx.font = "bold 9.5px Microsoft YaHei UI, sans-serif";
+            ctx.fillText("免算", x + 5, y + 12);
+          }
           continue;
         }
 
         // Disagreement red dashed highlight
         if (disSet.has(idx)) {
           ctx.save();
-          ctx.strokeStyle = "#f43f5e";
-          ctx.lineWidth = 2.5;
-          ctx.setLineDash([6, 4]);
-          ctx.strokeRect(x + 2, y + 2, cw - 4, ch - 4);
+          ctx.strokeStyle = "rgba(244, 63, 94, 0.9)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.strokeRect(x + 1.5, y + 1.5, cw - 3, ch - 3);
           ctx.restore();
         }
 
         // Cross-cell Overlay Borders (PUZZLE / BURNING / SHATTERED / STORM / TRAFFIC)
         const ovs = cell.overlays || [];
         if (cell.overlays_uncertain) {
-          ctx.strokeStyle = "rgba(245, 158, 11, 0.75)";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(x + 4, y + 4, cw - 8, ch - 8);
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.72)";
+          ctx.lineWidth = 1.8;
+          ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
         } else {
           if (ovs.includes("PUZZLE")) {
             ctx.strokeStyle = cell.puzzle_submode === "STRICT" ? "#38bdf8" : "#facc15";
-            ctx.lineWidth = 3.5;
-            ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
+            ctx.lineWidth = 2.8;
+            ctx.strokeRect(x + 2.5, y + 2.5, cw - 5, ch - 5);
           }
           if (ovs.includes("BURNING_TILE") || ovs.includes("SCORCHING_TILE")) {
             ctx.strokeStyle = "#fb7185";
-            ctx.lineWidth = 3;
-            ctx.strokeRect(x + 5, y + 5, cw - 10, ch - 10);
+            ctx.lineWidth = 2.4;
+            ctx.strokeRect(x + 4.5, y + 4.5, cw - 9, ch - 9);
           }
-          if (ovs.includes("TRAFFIC_LIGHT_MARKER")) {
-            ctx.fillStyle = cell.traffic_submode === "END_STOP" ? "#ef4444" : "#22c55e";
-            ctx.fillRect(x + 3, y + ch - 14, 24, 12);
+          if (ovs.includes("TRAFFIC_LIGHT_MARKER") && effectiveMode === "COMPACT") {
+            ctx.fillStyle = cell.traffic_submode === "END_STOP" ? "rgba(239,68,68,0.72)" : "rgba(34,197,94,0.72)";
+            ctx.fillRect(x + cw - 24, y + ch - 13, 22, 11);
             ctx.fillStyle = "#000";
-            ctx.font = "bold 9px sans-serif";
-            ctx.fillText(cell.traffic_submode === "END_STOP" ? "STOP" : "GO", x + 5, y + ch - 5);
+            ctx.font = "bold 8.5px sans-serif";
+            ctx.fillText(cell.traffic_submode === "END_STOP" ? "STP" : "GO", x + cw - 22, y + ch - 4.5);
           }
         }
 
-        // Top-left Element + Variant pill (decoupled from Race!)
+        if (effectiveMode === "MINIMAL") continue;
+
+        // Top-left ultra-slim translucent micro-pill (`水+·神`) — leaves TOP-RIGHT medallion 100% UNCOVERED!
         const el = cell.element || "UNKNOWN";
-        const vSym = cell.variant === "ENCHANTED" ? "+" : (cell.variant === "WEAKENED" ? "-" : (cell.variant === "UNCERTAIN" ? "·?" : ""));
-        ctx.fillStyle = "rgba(10, 14, 22, 0.82)";
-        ctx.fillRect(x + 3, y + 3, 34, 16);
+        const vSym = cell.variant === "ENCHANTED" ? "+" : (cell.variant === "WEAKENED" ? "-" : (cell.variant === "UNCERTAIN" ? "?" : ""));
+        const rSym = (cell.race && cell.race !== "NONE") ? `·${RACE_SHORT[cell.race] || "族"}` : "";
+        const topTxt = `${ELEM_SHORT[el] || "底?"}${vSym}${rSym}`;
+        const topW = Math.min(cw * 0.52, topTxt.length * 8.2 + 5);
+        ctx.fillStyle = "rgba(10, 14, 22, 0.56)";
+        ctx.fillRect(x + 2, y + 2, topW, 13);
         ctx.fillStyle = (el === "UNKNOWN" || el === "UNCERTAIN") ? "#fcd34d" : (ELEM_COLORS[el] || "#fff");
-        ctx.font = "bold 11px Microsoft YaHei UI, sans-serif";
-        ctx.fillText(`${ELEM_SHORT[el] || "底?"}${vSym}`, x + 5, y + 15);
+        ctx.font = "bold 9.5px Microsoft YaHei UI, sans-serif";
+        ctx.fillText(topTxt, x + 3.5, y + 11.8);
 
-        // Top-right Race circular medallion badge
-        if (cell.race && cell.race !== "NONE") {
-          const isUncRace = cell.race === "UNCERTAIN";
-          ctx.beginPath();
-          ctx.arc(x + cw - 12, y + 12, 9.5, 0, Math.PI * 2);
-          ctx.fillStyle = isUncRace ? "#475569" : "#fef08a";
-          ctx.fill();
-          ctx.strokeStyle = isUncRace ? "#fcd34d" : "#854d0e";
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          ctx.fillStyle = isUncRace ? "#fcd34d" : "#1e1b4b";
-          ctx.font = "bold 10px Microsoft YaHei UI, sans-serif";
-          ctx.fillText(RACE_SHORT[cell.race] || "族", x + cw - (isUncRace ? 19.5 : 17.5), y + 15.5);
-        }
-
-        // Bottom Hazard tags
+        // Bottom-left ultra-slim translucent hazard/mark micro-pill
         const hzs = cell.hazards || [];
-        if (cell.hazards_uncertain) {
-          ctx.fillStyle = "rgba(245, 158, 11, 0.85)";
-          ctx.fillRect(x + 3, y + ch - 17, 30, 14);
-          ctx.fillStyle = "#000";
-          ctx.font = "bold 10px Microsoft YaHei UI, sans-serif";
-          ctx.fillText("态?", x + 6, y + ch - 6);
-        } else if (hzs.length > 0) {
-          const txt = hzs.map((h) => HAZ_SHORT[h] || h.slice(0, 2)).join("·");
-          ctx.fillStyle = "rgba(244, 63, 94, 0.86)";
-          ctx.fillRect(x + 3, y + ch - 17, Math.min(cw - 6, txt.length * 12 + 8), 14);
+        const mkTxt = (cell.corner_mark && cell.corner_mark !== "NONE")
+          ? (cell.corner_mark === "UNCERTAIN" ? "印?" : "印")
+          : "";
+        let botTxt = "";
+        if (cell.hazards_uncertain) botTxt = "态?";
+        else if (hzs.length > 0) botTxt = hzs.map((h) => HAZ_SHORT[h] || h.slice(0, 1)).join("·");
+        if (mkTxt) botTxt = botTxt ? `${botTxt}·${mkTxt}` : mkTxt;
+        if (botTxt) {
+          const botW = Math.min(cw - 4, botTxt.length * 9.5 + 6);
+          ctx.fillStyle = cell.hazards_uncertain ? "rgba(245, 158, 11, 0.62)" : "rgba(244, 63, 94, 0.60)";
+          ctx.fillRect(x + 2, y + ch - 13, botW, 11.5);
           ctx.fillStyle = "#fff";
-          ctx.font = "bold 10px Microsoft YaHei UI, sans-serif";
-          ctx.fillText(txt, x + 6, y + ch - 6);
-        }
-
-        // Corner mark tag
-        if (cell.corner_mark && cell.corner_mark !== "NONE") {
-          const isUncMk = cell.corner_mark === "UNCERTAIN";
-          ctx.fillStyle = isUncMk ? "#d97706" : "#a855f7";
-          ctx.fillRect(x + cw - 25, y + ch - 16, 22, 13);
-          ctx.fillStyle = "#fff";
-          ctx.font = "9px sans-serif";
-          ctx.fillText(isUncMk ? "印?" : "印", x + cw - 21, y + ch - 6);
+          ctx.font = "bold 9px Microsoft YaHei UI, sans-serif";
+          ctx.fillText(botTxt, x + 4, y + ch - 4);
         }
       }
 
@@ -607,30 +697,101 @@
       mainCanvas.height = Math.round(baseH * zoom);
       ctx.drawImage(imgA, 0, 0, mainCanvas.width, mainCanvas.height);
 
+      const effectiveMode = peekingRaw ? "RAW" : overlayMode;
+      if (effectiveMode === "RAW") return;
+
       const boxes = currentSample.annotation.boxes || [];
+      const boxRects = boxes.map((b) => ({
+        x1: b.bbox_norm[0] * mainCanvas.width,
+        y1: b.bbox_norm[1] * mainCanvas.height,
+        x2: b.bbox_norm[2] * mainCanvas.width,
+        y2: b.bbox_norm[3] * mainCanvas.height,
+      }));
+      const placedPills = [];
+
+      // 1) Draw thin crisp box outlines + tiny outer-corner index badge + selected resize handles
       boxes.forEach((b, i) => {
-        const [x1, y1, x2, y2] = b.bbox_norm;
-        const rx = x1 * mainCanvas.width;
-        const ry = y1 * mainCanvas.height;
-        const rw = (x2 - x1) * mainCanvas.width;
-        const rh = (y2 - y1) * mainCanvas.height;
+        const br = boxRects[i];
+        const rx = br.x1, ry = br.y1, rw = br.x2 - br.x1, rh = br.y2 - br.y1;
         const isSel = i === selectedBoxIdx;
+        const col = b.is_ignore_region ? "#f59e0b" : (b.is_hard_negative ? "#f43f5e" : (isSel ? "#38bdf8" : "#22c55e"));
+
         ctx.save();
-        if (b.is_ignore_region) ctx.setLineDash([6, 4]);
-        ctx.strokeStyle = b.is_ignore_region ? "#f59e0b" : (b.is_hard_negative ? "#f43f5e" : (isSel ? "#38bdf8" : "#22c55e"));
-        ctx.lineWidth = isSel ? 3 : 2;
+        if (b.is_ignore_region) ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = isSel ? 2.2 : 1.5;
         ctx.strokeRect(rx, ry, rw, rh);
         ctx.restore();
 
-        const dTxt = b.has_digit ? (b.digit_uncertain ? " [数?]" : ` [${b.digit_op !== "NONE" ? b.digit_op : ""}${b.digit_value ?? "?"}${b.digit_unit !== "NONE" ? b.digit_unit : ""}]`) : "";
-        const mTxt = `${b.is_strict ? "·严" : ""}${b.is_enchanted ? "·强" : ""}`;
-        const tag = b.is_ignore_region ? `#${i + 1} ⊘模糊免算` : `#${i + 1} ${b.class_id.replace("ICON_", "")}${mTxt}${dTxt}`;
-        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-        ctx.fillRect(rx, Math.max(0, ry - 18), Math.min(280, tag.length * 7.2 + 10), 18);
-        ctx.fillStyle = isSel ? "#7dd3fc" : "#86efac";
-        ctx.font = "bold 11px Consolas, Microsoft YaHei UI, sans-serif";
-        ctx.fillText(tag, rx + 4, Math.max(13, ry - 5));
+        // Tiny `#1` index tag placed OUTSIDE-LEFT (`rx - 17`) so stacked icons NEVER cover each other!
+        const idxX = rx >= 18 ? (rx - 17) : (br.x2 + 2);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+        ctx.fillRect(idxX, ry, 16, 13);
+        ctx.fillStyle = col;
+        ctx.font = "bold 9.5px Consolas, sans-serif";
+        ctx.fillText(`#${i + 1}`, idxX + 1.5, ry + 10);
+
+        // 4 corner resize handles on selected box
+        if (isSel) {
+          ctx.fillStyle = "#38bdf8";
+          [[br.x1, br.y1], [br.x2, br.y1], [br.x1, br.y2], [br.x2, br.y2]].forEach(([hx, hy]) => {
+            ctx.fillRect(hx - 3.5, hy - 3.5, 7, 7);
+          });
+        }
       });
+
+      // 2) External non-overlapping callout pills with thin leader lines (only in COMPACT mode)
+      if (effectiveMode === "COMPACT") {
+        ctx.font = "bold 11px Consolas, Microsoft YaHei UI, sans-serif";
+        boxes.forEach((b, i) => {
+          const br = boxRects[i];
+          const isSel = i === selectedBoxIdx;
+          const dTxt = b.has_digit ? (b.digit_uncertain ? " [数?]" : ` [${b.digit_op !== "NONE" ? b.digit_op : ""}${b.digit_value ?? "?"}${b.digit_unit !== "NONE" ? b.digit_unit : ""}]`) : "";
+          const mTxt = `${b.is_strict ? "·严" : ""}${b.is_enchanted ? "·强" : ""}`;
+          const tag = b.is_ignore_region
+            ? `#${i + 1} 模糊免算`
+            : (b.is_hard_negative ? `#${i + 1} 硬负样本` : `#${i + 1} ${iconZhShort(b.class_id)}${mTxt}${dTxt}`);
+          const pw = Math.min(240, ctx.measureText(tag).width + 12);
+          const ph = 18;
+
+          // Place to the right of nearby overlapping column boxes (or left if near right canvas edge)
+          const colPeers = boxRects.filter((o) => !(o.x2 < br.x1 - 24 || o.x1 > br.x2 + 24));
+          const stackRight = Math.max(...colPeers.map((o) => o.x2));
+          const stackLeft = Math.min(...colPeers.map((o) => o.x1));
+          const placeRight = (stackRight + 16 + pw <= mainCanvas.width - 4) || (stackLeft < pw + 16);
+          const px = placeRight
+            ? Math.min(mainCanvas.width - pw - 4, stackRight + 16)
+            : Math.max(4, stackLeft - pw - 16);
+
+          let py = Math.max(4, Math.min(mainCanvas.height - ph - 4, (br.y1 + br.y2) * 0.5 - ph * 0.5));
+          for (let step = 0; step < 14; step++) {
+            const cand = { x1: px - 2, y1: py - 1, x2: px + pw + 2, y2: py + ph + 1 };
+            const hitBox = boxRects.some((r) => rectsOverlap(cand, r));
+            const hitPill = placedPills.some((r) => rectsOverlap(cand, r));
+            if (!hitBox && !hitPill) break;
+            py = Math.min(mainCanvas.height - ph - 4, py + ph + 3);
+          }
+          placedPills.push({ x1: px, y1: py, x2: px + pw, y2: py + ph });
+
+          // Subtle leader line from box edge to external callout pill
+          ctx.save();
+          ctx.strokeStyle = isSel ? "rgba(56, 189, 248, 0.72)" : "rgba(134, 239, 172, 0.52)";
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(placeRight ? br.x2 : br.x1, (br.y1 + br.y2) * 0.5);
+          ctx.lineTo(placeRight ? px : (px + pw), py + ph * 0.5);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.fillStyle = isSel ? "rgba(15, 23, 42, 0.84)" : "rgba(15, 23, 42, 0.68)";
+          ctx.fillRect(px, py, pw, ph);
+          ctx.strokeStyle = isSel ? "rgba(56, 189, 248, 0.75)" : "rgba(71, 85, 105, 0.6)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px, py, pw, ph);
+          ctx.fillStyle = isSel ? "#7dd3fc" : "#86efac";
+          ctx.fillText(tag, px + 5, py + 13);
+        });
+      }
 
       if (stripDrag && stripDrag.mode === "NEW") {
         const rx = Math.min(stripDrag.x0, stripDrag.x1) * mainCanvas.width;
@@ -727,11 +888,43 @@
       const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
       const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
       const boxes = currentSample.annotation.boxes || [];
-      const hitIdx = boxes.findIndex((b) => nx >= b.bbox_norm[0] && nx <= b.bbox_norm[2] && ny >= b.bbox_norm[1] && ny <= b.bbox_norm[3]);
+
+      // Check 4-corner resize handles on currently selected box first (`9px` tolerance)
+      if (ev.button === 0 && !ev.shiftKey && selectedBoxIdx >= 0 && selectedBoxIdx < boxes.length) {
+        const sb = boxes[selectedBoxIdx].bbox_norm;
+        const tolX = 9 / Math.max(1, rect.width);
+        const tolY = 9 / Math.max(1, rect.height);
+        const corners = [
+          ["nw", sb[0], sb[1]],
+          ["ne", sb[2], sb[1]],
+          ["sw", sb[0], sb[3]],
+          ["se", sb[2], sb[3]],
+        ];
+        const hitCorner = corners.find(([, cx, cy]) => Math.abs(nx - cx) <= tolX && Math.abs(ny - cy) <= tolY);
+        if (hitCorner) {
+          stripDrag = { mode: "RESIZE", corner: hitCorner[0], orig: [...sb] };
+          return;
+        }
+      }
+
+      // If multiple boxes overlap, prefer smallest-area box containing cursor
+      let hitIdx = -1;
+      let bestArea = 1e9;
+      boxes.forEach((b, idx) => {
+        const [bx1, by1, bx2, by2] = b.bbox_norm;
+        if (nx >= bx1 && nx <= bx2 && ny >= by1 && ny <= by2) {
+          const area = (bx2 - bx1) * (by2 - by1);
+          if (area < bestArea) {
+            bestArea = area;
+            hitIdx = idx;
+          }
+        }
+      });
+
       if (ev.button === 2) {
         if (hitIdx >= 0) {
           boxes.splice(hitIdx, 1);
-          selectedBoxIdx = boxes.length ? 0 : -1;
+          selectedBoxIdx = boxes.length ? Math.min(selectedBoxIdx, boxes.length - 1) : -1;
           syncStripInspector();
           renderMainCanvas();
         }
@@ -739,6 +932,7 @@
       }
       if (hitIdx >= 0 && !ev.shiftKey) {
         selectedBoxIdx = hitIdx;
+        stripDrag = { mode: "MOVE", x0: nx, y0: ny, orig: [...boxes[hitIdx].bbox_norm] };
         syncStripInspector();
         renderMainCanvas();
       } else {
@@ -748,14 +942,45 @@
   });
 
   window.addEventListener("mousemove", (ev) => {
-    if (currentMode === "BOARD" && isDraggingBoard && currentSample) {
+    if (currentMode === "BOARD" && currentSample) {
       const pos = getBoardCellFromEvent(ev);
-      if (pos) { dragCurrCell = pos; renderMainCanvas(); }
-    } else if (currentMode === "STRIP" && stripDrag && stripDrag.mode === "NEW") {
+      if (pos && pos.idx !== hoverBoardCellIdx) {
+        hoverBoardCellIdx = pos.idx;
+        updateBoardRawCellPreview(pos.idx);
+      }
+      if (isDraggingBoard && pos) {
+        dragCurrCell = pos;
+        renderMainCanvas();
+      }
+    } else if (currentMode === "STRIP" && stripDrag && currentSample) {
       const rect = mainCanvas.getBoundingClientRect();
-      stripDrag.x1 = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-      stripDrag.y1 = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
-      renderMainCanvas();
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      if (stripDrag.mode === "NEW") {
+        stripDrag.x1 = nx;
+        stripDrag.y1 = ny;
+        renderMainCanvas();
+      } else if (stripDrag.mode === "MOVE" && selectedBoxIdx >= 0) {
+        const dx = nx - stripDrag.x0;
+        const dy = ny - stripDrag.y0;
+        const [ox1, oy1, ox2, oy2] = stripDrag.orig;
+        const bw = ox2 - ox1;
+        const bh = oy2 - oy1;
+        const nx1 = Math.max(0, Math.min(1 - bw, ox1 + dx));
+        const ny1 = Math.max(0, Math.min(1 - bh, oy1 + dy));
+        currentSample.annotation.boxes[selectedBoxIdx].bbox_norm = [nx1, ny1, nx1 + bw, ny1 + bh];
+        updateStripRawCropPreview();
+        renderMainCanvas();
+      } else if (stripDrag.mode === "RESIZE" && selectedBoxIdx >= 0) {
+        let [x1, y1, x2, y2] = stripDrag.orig;
+        if (stripDrag.corner.includes("w")) x1 = Math.min(x2 - 0.015, nx);
+        if (stripDrag.corner.includes("e")) x2 = Math.max(x1 + 0.015, nx);
+        if (stripDrag.corner.includes("n")) y1 = Math.min(y2 - 0.02, ny);
+        if (stripDrag.corner.includes("s")) y2 = Math.max(y1 + 0.02, ny);
+        currentSample.annotation.boxes[selectedBoxIdx].bbox_norm = [x1, y1, x2, y2];
+        updateStripRawCropPreview();
+        renderMainCanvas();
+      }
     }
   });
 
@@ -774,29 +999,35 @@
       isDraggingBoard = false;
       dragStartCell = null;
       dragCurrCell = null;
+      updateBoardRawCellPreview(hoverBoardCellIdx);
       renderMainCanvas();
-    } else if (currentMode === "STRIP" && stripDrag && stripDrag.mode === "NEW" && currentSample) {
-      const x1 = Math.min(stripDrag.x0, stripDrag.x1);
-      const y1 = Math.min(stripDrag.y0, stripDrag.y1);
-      const x2 = Math.max(stripDrag.x0, stripDrag.x1);
-      const y2 = Math.max(stripDrag.y0, stripDrag.y1);
-      stripDrag = null;
-      if (x2 - x1 >= 0.015 && y2 - y1 >= 0.02) {
-        currentSample.annotation.is_clean_negative = false;
-        currentSample.annotation.boxes = currentSample.annotation.boxes || [];
-        currentSample.annotation.boxes.push({
-          class_id: "ICON_MIN_COMBO",
-          is_hard_negative: false,
-          bbox_norm: [x1, y1, x2, y2],
-          elem_mask: [0, 0, 0, 0, 0, 0],
-          is_strict: false,
-          is_enchanted: false,
-          has_digit: true,
-          digit_op: ">=",
-          digit_value: 5,
-          digit_unit: "COM",
-        });
-        selectedBoxIdx = currentSample.annotation.boxes.length - 1;
+    } else if (currentMode === "STRIP" && stripDrag && currentSample) {
+      if (stripDrag.mode === "NEW") {
+        const x1 = Math.min(stripDrag.x0, stripDrag.x1);
+        const y1 = Math.min(stripDrag.y0, stripDrag.y1);
+        const x2 = Math.max(stripDrag.x0, stripDrag.x1);
+        const y2 = Math.max(stripDrag.y0, stripDrag.y1);
+        stripDrag = null;
+        if (x2 - x1 >= 0.015 && y2 - y1 >= 0.02) {
+          currentSample.annotation.is_clean_negative = false;
+          currentSample.annotation.boxes = currentSample.annotation.boxes || [];
+          currentSample.annotation.boxes.push({
+            class_id: "ICON_MIN_COMBO",
+            is_hard_negative: false,
+            bbox_norm: [x1, y1, x2, y2],
+            elem_mask: [0, 0, 0, 0, 0, 0],
+            is_strict: false,
+            is_enchanted: false,
+            has_digit: true,
+            digit_op: ">=",
+            digit_value: 5,
+            digit_unit: "COM",
+          });
+          selectedBoxIdx = currentSample.annotation.boxes.length - 1;
+          syncStripInspector();
+        }
+      } else {
+        stripDrag = null;
         syncStripInspector();
       }
       renderMainCanvas();
@@ -814,7 +1045,32 @@
     if (!currentSample || currentMode !== "STRIP") return;
     const boxes = currentSample.annotation.boxes || [];
     const bx = selectedBoxIdx >= 0 && selectedBoxIdx < boxes.length ? boxes[selectedBoxIdx] : null;
-    document.getElementById("selBoxLabel").textContent = bx ? `框 #${selectedBoxIdx + 1}: ${bx.class_id}` : "未选中框";
+    document.getElementById("selBoxLabel").textContent = bx ? `框 #${selectedBoxIdx + 1}: ${iconZhShort(bx.class_id)}` : "未选中框";
+
+    // Render 1-click box switcher & delete pills
+    const pillsWrap = document.getElementById("stripBoxPills");
+    if (pillsWrap) {
+      pillsWrap.innerHTML = "";
+      boxes.forEach((item, idx) => {
+        const p = document.createElement("button");
+        p.className = "brush-btn" + (idx === selectedBoxIdx ? " active" : "");
+        p.style.fontSize = "11px";
+        p.style.padding = "2px 6px";
+        p.innerHTML = `#${idx + 1} ${iconZhShort(item.class_id)} <span data-del="${idx}" style="color:#fda4af;margin-left:3px;">×</span>`;
+        p.onclick = (ev) => {
+          if (ev.target && ev.target.dataset && ev.target.dataset.del !== undefined) {
+            boxes.splice(idx, 1);
+            selectedBoxIdx = boxes.length ? Math.min(selectedBoxIdx, boxes.length - 1) : -1;
+          } else {
+            selectedBoxIdx = idx;
+          }
+          syncStripInspector();
+          renderMainCanvas();
+        };
+        pillsWrap.appendChild(p);
+      });
+    }
+    updateStripRawCropPreview();
     renderIconClassList(document.getElementById("inpIconFilter").value);
 
     document.querySelectorAll("#stripElemButtons .brush-btn").forEach((btn, idx) => {
@@ -999,13 +1255,15 @@
     popupCanvas.height = Math.round(imgA.height * sc);
     pctx.drawImage(imgA, 0, 0, popupCanvas.width, popupCanvas.height);
 
-    const tb = currentSample.annotation.tight_box_norm || [0.05, 0.36, 0.95, 0.82];
-    pctx.strokeStyle = "#22c55e";
-    pctx.lineWidth = 2.5;
-    pctx.strokeRect(
-      tb[0] * popupCanvas.width, tb[1] * popupCanvas.height,
-      (tb[2] - tb[0]) * popupCanvas.width, (tb[3] - tb[1]) * popupCanvas.height
-    );
+    if (!peekingRaw && overlayMode !== "RAW") {
+      const tb = currentSample.annotation.tight_box_norm || [0.05, 0.36, 0.95, 0.82];
+      pctx.strokeStyle = "#22c55e";
+      pctx.lineWidth = 2;
+      pctx.strokeRect(
+        tb[0] * popupCanvas.width, tb[1] * popupCanvas.height,
+        (tb[2] - tb[0]) * popupCanvas.width, (tb[3] - tb[1]) * popupCanvas.height
+      );
+    }
 
     const listWrap = document.getElementById("ocrLinesList");
     listWrap.innerHTML = "";
@@ -1086,6 +1344,8 @@
       e.currentTarget.classList.toggle("active", showDiffHeatmap);
       renderMainCanvas();
     };
+    document.getElementById("btnOverlayMode").onclick = () => cycleOverlayMode();
+    updateOverlayBtnLabel();
     document.getElementById("btnZoomIn").onclick = () => { zoom = Math.min(5.0, zoom + 0.25); document.getElementById("zoomLabel").textContent = `${zoom.toFixed(1)}×`; renderMainCanvas(); };
     document.getElementById("btnZoomOut").onclick = () => { zoom = Math.max(0.8, zoom - 0.25); document.getElementById("zoomLabel").textContent = `${zoom.toFixed(1)}×`; renderMainCanvas(); };
 
@@ -1205,6 +1465,16 @@
       if (ev.key === "Enter") { ev.preventDefault(); await saveCurrentSample(true, "REVIEWED"); return; }
       if (ev.key === "ArrowRight") { ev.preventDefault(); await openSampleAt(currentIndex + 1); return; }
       if (ev.key === "ArrowLeft") { ev.preventDefault(); await openSampleAt(currentIndex - 1); return; }
+      if (k === "v" && !ev.ctrlKey && !ev.altKey) {
+        if (!peekingRaw) {
+          peekingRaw = true;
+          updateOverlayBtnLabel();
+          renderMainCanvas();
+          if (currentMode === "POPUP") renderPopupStudio();
+        }
+        return;
+      }
+      if (k === "t" && !ev.ctrlKey) { cycleOverlayMode(); return; }
       if (k === "x") { await saveCurrentSample(true, "REJECTED"); return; }
       if (k === "d" && currentMode === "BOARD") { document.getElementById("btnDiffHeat").click(); return; }
 
@@ -1219,11 +1489,34 @@
         if (raceMap[k]) return selectBrush("RACE", raceMap[k], RACE_SHORT[raceMap[k]]);
         if (k === "p") return selectBrush("OVERLAY", "PUZZLE", "拼图框");
       } else if (currentMode === "STRIP" && selectedBoxIdx >= 0) {
+        if (ev.key === "Delete" || ev.key === "Backspace") {
+          currentSample.annotation.boxes.splice(selectedBoxIdx, 1);
+          selectedBoxIdx = currentSample.annotation.boxes.length ? Math.min(selectedBoxIdx, currentSample.annotation.boxes.length - 1) : -1;
+          syncStripInspector();
+          renderMainCanvas();
+          return;
+        }
         if (k >= "1" && k <= "6") return toggleSelectedBoxElem(parseInt(k, 10) - 1);
         if (k === "s") return document.getElementById("btnToggleStrict").click();
         if (k === "e") return document.getElementById("btnToggleEnch").click();
         if (k === "u") return document.getElementById("btnToggleIgnoreBox").click();
         if (k === "n") return document.getElementById("btnToggleHardNeg").click();
+      }
+    });
+
+    window.addEventListener("keyup", (ev) => {
+      if (ev.key && ev.key.toLowerCase() === "v" && peekingRaw) {
+        peekingRaw = false;
+        updateOverlayBtnLabel();
+        renderMainCanvas();
+        if (currentMode === "POPUP") renderPopupStudio();
+      }
+    });
+    window.addEventListener("blur", () => {
+      if (peekingRaw) {
+        peekingRaw = false;
+        updateOverlayBtnLabel();
+        renderMainCanvas();
       }
     });
   }
@@ -1252,6 +1545,7 @@
     document.getElementById("modalBody").innerHTML = `
       <p><b>一、盘面双帧精修画布 (模式 ①)</b></p>
       <ul style="padding-left:18px;margin-bottom:8px;">
+        <li><span class="kbd">V</span> <b>按住瞬时透视纯净原图</b>（松开立即恢复标记）；<span class="kbd">T</span> 循环切换「精简不挡图 / 仅极简细框 / 纯原图」；右上角种族圆章区域永久留空不遮挡！</li>
         <li><span class="kbd">Space</span> 原位瞬时闪烁切换 <b>帧 A ↔ 帧 B</b>（瞬间辨识弱电击弧、冻结晶格反光、流光与漩涡）</li>
         <li><span class="kbd">D</span> 开启/关闭 <code>2×|FrameA - FrameB|</code> 跨帧闪烁热力图；<b>鼠标滚轮</b> 无级缩放 (0.8×~5.0×)</li>
         <li><b>鼠标左键点涂 / 按住拖拽拉框</b>：一次框涂整块 2×2 拼图盾或整行燃烧地形；<b>右键单击</b> 快速清除该格叠加异常</li>
@@ -1264,9 +1558,10 @@
       <ul style="padding-left:18px;margin-bottom:8px;">
         <li>在空白处 <b>按住左键拉出虚线框</b> 一次框选几十枚同类切片（按住 <span class="kbd">Ctrl</span> 点选剔除异类），点击顶部赋标按钮一键写回所有原盘面！</li>
       </ul>
-      <p><b>三、敌技顶栏 3× 实框与角标台 (模式 ③)</b></p>
+      <p><b>三、敌技顶栏 3× 实框与角标台 (模式 ③ · 外部引线零遮挡)</b></p>
       <ul style="padding-left:18px;margin-bottom:8px;">
-        <li><b>左键拖拽</b> 新建紧致图标框，<b>右键</b> 删除误报框；按 <span class="kbd">1~6</span> 多选元素掩码，<span class="kbd">S</span> 严格，<span class="kbd">E</span> 强化，<span class="kbd">N</span> 标为怪物躯干硬负样本框。</li>
+        <li><b>拖动框内平移</b>、<b>拖四角蓝点微调大小</b>、空白处（或按住 <span class="kbd">Shift</span>）<b>拖拽新建框</b>，<b>右键 / Delete</b> 删除误报框；右侧顶部实时显示选中框无遮挡原图特写！</li>
+        <li>按 <span class="kbd">1~6</span> 多选元素掩码，<span class="kbd">S</span> 严格，<span class="kbd">E</span> 强化，<span class="kbd">N</span> 标为怪物躯干硬负样本框。</li>
       </ul>
       <p><b>通用快捷键</b>：<span class="kbd">Enter</span> 防呆校验保存并跳下一张 · <span class="kbd">← / →</span> 翻页 · <span class="kbd">X</span> 剔除废帧 · <span class="kbd">Ctrl+Z / Ctrl+Y</span> 多步撤销/重做。</p>
     `;

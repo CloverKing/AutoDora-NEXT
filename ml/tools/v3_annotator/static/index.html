@@ -79,6 +79,7 @@
           <button class="btn active" id="btnFrameA">帧 A</button>
           <button class="btn" id="btnFrameB">帧 B (Space 闪烁)</button>
           <button class="btn" id="btnDiffHeat">D: 闪烁热力图</button>
+          <button class="btn" id="btnOverlayMode" title="按 T 切换『精简不挡图 / 仅细框 / 纯原图』；按住 V 键瞬时透视无遮挡原图！">👁 标记: 精简 (按住V看原图)</button>
           <button class="btn" id="btnZoomOut">-</button>
           <span class="stat-pill" id="zoomLabel">1.5×</span>
           <button class="btn" id="btnZoomIn">+</button>
@@ -140,6 +141,17 @@
     <aside class="panel panel-right" id="rightInspector">
       <!-- Mode 1 Board Brushes -->
       <div id="boardPalettePane" style="display:flex;flex-direction:column;gap:9px;">
+        <div class="card raw-peek-card">
+          <div class="card-title">
+            <span>🔍 光标格无遮挡原图 (帧A / 帧B)</span>
+            <span id="hoverCellCoord" class="badge badge-GREEN">移至棋盘预览</span>
+          </div>
+          <div class="raw-peek-row">
+            <canvas id="boardRawCellA" width="76" height="76"></canvas>
+            <canvas id="boardRawCellB" width="76" height="76"></canvas>
+            <div class="raw-peek-note" id="hoverCellSummary">按住键盘 <span class="kbd">V</span> 瞬时隐藏全屏标记看原图；按 <span class="kbd">T</span> 切换极简细框模式。右上角种族章区域已永久留空不遮挡！</div>
+          </div>
+        </div>
         <div class="card">
           <div class="card-title">全局盘面环境属性</div>
           <label class="toggle-row"><span>有效战斗盘面 (取消则为硬负样本)</span><input type="checkbox" id="chkValidBoard" checked /></label>
@@ -225,18 +237,25 @@
 
       <!-- Mode 3 Strip Box Inspector -->
       <div id="stripInspectorPane" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
-        <div class="card">
-          <div class="card-title">顶栏全局操作</div>
-          <button class="btn" id="btnMarkCleanNeg">✓ 标为「无敌技图标纯净负样本」并下一张</button>
-          <div style="font-size:11px;color:var(--text-muted);line-height:1.4;">
-            操作说明：在左侧 3× 顶栏画布上 <b>左键拖拽</b> 新建紧致图标框，<b>单击</b> 选中框，<b>右键</b> 删除误报框，按 <span class="kbd">N</span> 转为怪物躯干硬负样本框。
+        <div class="card raw-peek-card">
+          <div class="card-title">
+            <span>🔍 选中框无遮挡原图特写 & 框列表</span>
+            <span id="selBoxLabel" class="badge badge-AMBER">未选中</span>
           </div>
+          <div class="raw-peek-row">
+            <canvas id="stripRawCropCanvas" width="136" height="86"></canvas>
+            <div style="flex:1;display:flex;flex-direction:column;gap:5px;">
+              <div class="chip-grid" id="stripBoxPills"></div>
+              <div class="raw-peek-note">支持<b>拖动框体平移</b>、<b>拖四角微调大小</b>；按住 <span class="kbd">V</span> 隐藏全部框线看原图；<b>Shift+拖拽</b> 在重叠处新建框。</div>
+            </div>
+          </div>
+          <button class="btn" id="btnMarkCleanNeg">✓ 标为「无敌技图标纯净负样本」并下一张</button>
         </div>
 
         <div class="card">
-          <div class="card-title"><span>当前选中框复合语义 (标准游戏图标 + 名称)</span><span id="selBoxLabel" class="badge badge-AMBER">未选中</span></div>
+          <div class="card-title"><span>切换图标类别 (42 类官方图标 + 名称)</span></div>
           <input type="text" id="inpIconFilter" placeholder="输入拼音/关键字秒搜 42 类图标 (如 pt / qx / lj)" />
-          <div class="visual-grid cols-2" id="iconClassList" style="max-height:265px;overflow-y:auto;padding-right:2px;"></div>
+          <div class="visual-grid cols-2" id="iconClassList" style="max-height:250px;overflow-y:auto;padding-right:2px;"></div>
         </div>
 
         <div class="card">
