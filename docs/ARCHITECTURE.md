@@ -67,12 +67,13 @@ flowchart LR
    - **拼图盾框自动抠图**：同时兼容经典金色亮边与现代金属雕花边框；
    - **起结有序 V4 自动识别**：在四角极角探针外叠加 24 角度外环绿芒扫描（突破右上角种族圆章遮挡与 ±8% 纵向漂移），结合火珠邻格红溢惩罚与非火非心红环救援，按官方机制严格择优锁定单一绿色 `GO` 起点漩涡与单一红色停手漩涡（并防止白色 `GO` 字母误触发问号或强化判定）；所有自动检出状态与地形均在 `PathOverlayView` 路径预览与编排网格同步呈现高辨识角标。
 3. **非战斗与转场防误显保护**：后台 ~3Hz 监听强制在盘面上方校验血条隔离带（非违建状态下独立于悬浮绘制区，从根本上杜绝自身半透明问号记忆圆圈在活动列表页触发自激反馈循环）并配合双区暗箱弹窗校验（需同时满足上框 `41%..53%` 与盖盘区 `58%..78%` 暗化），自动拦截活动列表页、关卡切换动画、`VICTORY` 结算画面（同时放行全版 `?` 与全版 30/30 锁定/化血盘面）与敌技长按弹窗。
-4. **端侧双架构 AI 识盘 + 非瀑布多得分先验融合 + 全时协同敌技图标 ONNX（`BoardMasterOnnxClassifier` + `LiteRtOrbClassifier` + `EnemyIconOnnxClassifier` + `HybridFusionPolicy`，`v0.5.0 – v0.9.0`）**：
+4. **端侧纯 ONNX `XNNPACK 4T FP32` 混合识盘 + 非瀑布多得分先验融合 + 全时协同敌技图标（`OrtSessionHelper` + `BoardMasterOnnxClassifier` + `EnemyIconOnnxClassifier` + `HybridFusionPolicy`，`v0.5.0 – Phase 4 V3`）**：
+   - **统一 `XNNPACK 4T FP32` 零堆内存 `mmap` 底座（`OrtSessionHelper`）**：彻底退役旧 `.tflite` / `LiteRT` 依赖，所有 ONNX 模型统一经 `assets.openFd` + `FileChannel.map(READ_ONLY)` 直接零拷贝内存映射加载（`0` Java 堆内存占用），启用 4 线程 `XNNPACKExecutionProvider` 原生 `FP32` 融合指令流并关闭空闲自旋耗电。
    - **非瀑布多得分 CV + `SkillPriorVisionFilter`（`v0.9.0`）**：`CvBoardRecognizer` 废除硬编码 `if/else-if` 瀑布截断，对冰封、冻结、炼狱之火、电击、炸弹、邪能独立计算连续置信分并结合当前波次 18 维 `BoardVisualHints` 执行先验加减权；同时当存在电击/隐藏先验或上一帧检出闪烁态时，自动将采样帧数动态提升至 `4` 帧（`70ms` 间隔）。
-   - **Stage 2A 主力网格 ONNX（`BoardMasterGridNetV2` · `board_master_v2.onnx`, `2,125.2 KB`, `536,719` 参数）+ `MonochromeOrbMatcher` 100% 复色融合**：单模型动态支持 `6×5` 与 `6×8` 违建双帧 Flicker 编码 → `[1, Rows×Cols, 47]`（`clean_6color_element = 97.17%`，零误报激活 `10/17` 类核心异常含 `BLACK_WHITE = 0.94`）；与内置 24×24 官方图鉴轮廓高通匹配器 `MonochromeOrbMatcher` 执行 `50/50` 概率融合（实机黑白拼图盲测纯 CV 与混合模式均达 `30/30 = 100%`），并通过 `ActiveStrategyStore.mergeBoardDerivedSignals` 实现 **`S2 → S1` 盘面反哺策略闭环**。
-   - **LiteRT 回退通道（`AutoDoraOrbNetV1` · `orb_multihead_v1.tflite`, `340.4 KB`, `84,191` 参数）**：保留为自定义 `.tflite` 热覆盖与回退引擎。
-   - **Stage 2B 全时协同 36 类 CenterNet 敌技图标 ONNX + 盒式抗混叠自遮罩 + 关键点数值/颜色直读（`EnemyIconNetV2` · `enemy_icon_v1.onnx`, `1,780.4 KB`, `449,388` 参数）**：升级为 `[1, 3, 160, 256]` 盒式面积抗混叠下采样（对齐训练端 `Image.Resampling.BOX`）+ 悬浮工具栏 `excludeRect` 自遮罩与 `/8` (`20×32`) Anchor-Free CenterNet 高斯热力图架构（引入锐利怪物躯干硬负样本重训后验证集宏 F1 `0.6175`、`neg_fp = 0/450`、激活 `25/36` 类），仅在 `BoardCaptureQualityGate` 连续 `≥2` 帧静止有效盘面（排除连击爆炸、过场横幅与系统录屏白色 Toast 遮挡）时触发；检出带参或单色图标时，自动调用 `EnemyBadgeDigitExtractor` + `PP-OCRv5` 数字白名单 CTC 与局部 HSV 判色提取精确连击/粒数/属性，并支持同波多怪掩码合并与局部拼图盾无损升级（如 `拼图 → 严格拼图·水`）。
-5. **纯离线 PP-OCRv5 ONNX + 四级敌技协同匹配引擎 + 策略抽屉自动回显（`PaddleOcrOnnxEngine` + `TosEnemySkillParserV2` + `EnemySkillKnowledgeMatcher` + `BoardAutoPolicySummary`，`v0.6.0 – v0.9.2`）**：
+   - **主力双帧网格 ONNX（`BoardMasterOnnxClassifier`）+ `MonochromeOrbMatcher` 100% 复色融合**：单模型动态支持 `6×5` 与 `6×8` 违建双帧 Flicker 编码 → `[1, Rows×Cols, 47]`（`clean_6color_element = 97.17%`，零误报激活 `10/17` 类核心异常含 `BLACK_WHITE = 0.94`）；与内置 24×24 官方图鉴轮廓高通匹配器 `MonochromeOrbMatcher` 执行 `50/50` 概率融合（实机黑白拼图盲测纯 CV 与混合模式均达 `30/30 = 100%`），并通过 `ActiveStrategyStore.mergeBoardDerivedSignals` 实现 **`S2 → S1` 盘面反哺策略闭环**。
+   - **Stage 2B 全时协同 36 类 CenterNet 敌技图标 ONNX + 盒式抗混叠自遮罩 + 关键点数值/颜色直读（`EnemyIconNetV2` · `enemy_icon_v1.onnx`, `1,780.4 KB`, `449,388` 参数）**：升级为 `[1, 3, 160, 256]` 盒式面积抗混叠下采样（对齐训练端 `Image.Resampling.BOX`）+ 悬浮工具栏 `excludeRect` 自遮罩（含顶部非遮挡 `hudBannerPill` 状态胶囊，彻底取消遮挡第 4–5 行棋盘的系统底部 `Toast`）与 `/8` (`20×32`) Anchor-Free CenterNet 高斯热力图架构（引入锐利怪物躯干硬负样本重训后验证集宏 F1 `0.6175`、`neg_fp = 0/450`、激活 `25/36` 类），仅在 `BoardCaptureQualityGate` 连续 `≥2` 帧静止有效盘面时触发；检出带参或单色图标时，自动调用 `EnemyBadgeDigitExtractor` + 数字白名单 CTC 与局部 HSV 判色提取精确连击/粒数/属性。
+5. **纯离线满血 `PP-OCRv5_server`（`FP32`）+ 暗箱紧致预裁剪 + 60s 空闲自动卸载 + 四级敌技协同引擎（`PaddleOcrOnnxEngine` + `TosEnemySkillParserV2` + `EnemySkillKnowledgeMatcher` + `BoardAutoPolicySummary`）**：
+   - 接入服务器级 **`ch_PP-OCRv5_det_server.onnx` (`84.04 MB` `FP32`) + `ch_PP-OCRv5_rec_server.onnx` (`80.66 MB` `FP32`)**；送入 `Det` 前先经 `PaddleOcrPostprocess.findTightDarkCardBounds`（`~0.3 ms`）自动定位暗色弹窗卡片紧致区域（裁除 `50%~65%` 弹窗外无效像素），并在 `Rec` 前合并同行同色态分段框、按 `16px` 对齐宽度，且在无弹窗空闲满 `60s` 后自动释放 Session（`maybeReleaseIfIdle`），兼顾服务器级繁体/灰字识别精度与战斗零常驻内存负担。
    - 设置拆分为独立的 **「实时采集战前关卡资讯」**（`autoCapturePreBattleStageInfo`）与 **「实时采集战中敌人技能」**（`autoCaptureInBattleEnemyInfo`）双开关；`FlashRevealMemoryTracker.classifyDarkModalForCapture` 联立校验队伍头像/血条带 `[0.33..0.41]` 色彩可见度并在暗箱出现时切入 `130ms` 高速轮询，确保暗夜/深渊背景关卡中的长按敌技弹窗 100% 归入战中即时装配链路。
    - 新增 [`EnemySkillKnowledgeMatcher`](../android/core-vision/src/main/kotlin/com/autodora/next/vision/EnemySkillKnowledgeMatcher.kt) 四级解析体系：**Tier 0** 用户手动编修词条（`MANUAL_EDIT`）最高优先覆写 → **Tier 1** `TosEnemySkillParserV2`（`tos_enemy_skill_rules_v2.json v2026.11-v2.2`，补齐 `forbid_cross`、`max_combo`、`square_3x3`、`keep_element_at_least_one`、`max_element_orbs`、无数字 `【指定連擊法印】` 及复合属性拼图/形状盾）实时提取 → **Tier 2/3** 内置 `499` 条权威敌技库与本地历史库骨架模糊兜底（标记 `✦库`）；AI 挂载波次盾后自动联动双端策略页展开对应分组卡片、切换当前激活的「属性消除限制」子标签并渲染 `✦` 青色 AI 高亮。
    - `BoardAutoPolicySummary` 独立拆分 `FROZEN`（`解冻结`）与 `ICE_SEALED`（`解冰封`），且结果卡片所有 `🛡` 策略胶囊均支持点 `×` 本波临时豁免。
@@ -190,8 +191,8 @@ flowchart TD
         GridDetect["AutoGridDetector (血条锚定 6×5↔6×8 + 非战斗/弹窗门控)"]
         CvRecog["CvBoardRecognizer (CV-Rule-v2.7 多帧融合 + 拼图/漩涡/暴风/血浴/结界)"]
         FlashMem["FlashRevealMemoryTracker (全屏问号先露后藏记忆快照 + 弹窗分类)"]
-        Hybrid["HybridBoardRecognizer (LiteRT AutoDoraOrbNetV1 + HybridFusionPolicy)"]
-        OcrEngine["PaddleOcrOnnxEngine (ONNX PP-OCRv5 Mobile) + TosEnemySkillParserV2 (98敌技+灰字过滤)"]
+        Hybrid["HybridBoardRecognizer (ONNX XNNPACK 4T FP32 + HybridFusionPolicy)"]
+        OcrEngine["PaddleOcrOnnxEngine (PP-OCRv5_server FP32 + 紧致裁剪/60s卸载) + TosEnemySkillParserV2"]
     end
 
     subgraph Solver["纯 C++20 求解引擎 (solver-core + solver-jni)"]

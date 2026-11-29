@@ -138,7 +138,7 @@ class HybridBoardRecognizerTest {
         }
 
         val fused = HybridFusionPolicy.fuse(cvResult, preds, totalElapsedMs = 11.5)
-        assertEquals("Hybrid-LiteRT+CV-v1", fused.engineName)
+        assertEquals("Hybrid-BoardMaster+CV", fused.engineName)
         assertEquals(11.5, fused.elapsedMs, 1e-4)
 
         // Preserved CV board geometry flags
@@ -179,7 +179,7 @@ class HybridBoardRecognizerTest {
     }
 
     @Test
-    fun `OrbBatchPreprocessor supports 6x5 and 6x8 dynamic batching with yOffset and dimmed brightness gain`() {
+    fun `DualBoardPreprocessor supports 6x5 and 6x8 dynamic NCHW resampling with yOffset and dimmed brightness gain`() {
         // 6x8 Weijian board band frame starting at yOffset = 600
         val cols = 6
         val rows = 8
@@ -202,29 +202,24 @@ class HybridBoardRecognizerTest {
             }
         }
 
-        val initial = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
-        val out = OrbBatchPreprocessor.fillInputBuffer(frame, geom, brightnessGain = 2.0f, target = initial)
+        val out = DualBoardPreprocessor.fillDualBoardNchw(frame, frame, geom, brightnessGain = 2.0f)
 
-        val expectedFloats = 48 * 64 * 64 * 3
-        assertEquals(expectedFloats * 4, out.remaining())
+        val outW = cols * 64
+        val outH = rows * 64
+        val planeSize = outW * outH
+        assertEquals(6 * planeSize, out.size)
 
-        // Cell (0,0) center pixel should be normalized and gained x2.0 -> (200/255, 100/255, 40/255)
-        val centerOffsetFloats = ((32 * 64) + 32) * 3
-        val r0 = out.getFloat(centerOffsetFloats * 4)
-        val g0 = out.getFloat((centerOffsetFloats + 1) * 4)
-        val b0 = out.getFloat((centerOffsetFloats + 2) * 4)
-        assertEquals(200f / 255f, r0, 0.02f)
-        assertEquals(100f / 255f, g0, 0.02f)
-        assertEquals(40f / 255f, b0, 0.02f)
+        // Cell (0,0) center pixel (py=32, px=32) should be normalized and gained x2.0 -> (200/255, 100/255, 40/255)
+        val p00 = 32 * outW + 32
+        assertEquals(200f / 255f, out[p00], 0.02f)
+        assertEquals(100f / 255f, out[planeSize + p00], 0.02f)
+        assertEquals(40f / 255f, out[2 * planeSize + p00], 0.02f)
 
-        // Cell (7,5) center pixel -> (40/255, 160/255, 240/255)
-        val cell47Offset = (47 * 64 * 64 + 32 * 64 + 32) * 3
-        val r47 = out.getFloat(cell47Offset * 4)
-        val g47 = out.getFloat((cell47Offset + 1) * 4)
-        val b47 = out.getFloat((cell47Offset + 2) * 4)
-        assertEquals(40f / 255f, r47, 0.02f)
-        assertEquals(160f / 255f, g47, 0.02f)
-        assertEquals(240f / 255f, b47, 0.02f)
+        // Cell (7,5) center pixel (py = 7*64 + 32 = 480, px = 5*64 + 32 = 352) -> (40/255, 160/255, 240/255)
+        val p47 = (7 * 64 + 32) * outW + (5 * 64 + 32)
+        assertEquals(40f / 255f, out[3 * planeSize + p47], 0.02f)
+        assertEquals(160f / 255f, out[4 * planeSize + p47], 0.02f)
+        assertEquals(240f / 255f, out[5 * planeSize + p47], 0.02f)
     }
 
     @Test

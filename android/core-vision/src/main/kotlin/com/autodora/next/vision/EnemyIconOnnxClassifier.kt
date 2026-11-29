@@ -2,7 +2,6 @@ package com.autodora.next.vision
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import com.autodora.next.model.BoardVisualHints
@@ -401,7 +400,7 @@ class EnemyIconOnnxClassifier(
     private var env: OrtEnvironment? = null
 
     @Volatile
-    private var session: OrtSession? = null
+    private var mappedSession: MappedOrtSession? = null
 
     @Volatile
     private var inputName: String = "upper_strip"
@@ -431,18 +430,19 @@ class EnemyIconOnnxClassifier(
 
     @Synchronized
     private fun ensureLoaded(): Boolean {
-        if (session != null) return true
+        if (mappedSession != null) return true
         if (!hasModel()) return false
         return runCatching {
             val ortEnv = env ?: OrtEnvironment.getEnvironment().also { env = it }
-            val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            }
-            val bytes = context.assets.open(assetModelPath).use { it.readBytes() }
-            val s = ortEnv.createSession(bytes, opts)
-            inputName = s.inputNames.firstOrNull() ?: "upper_strip"
-            session = s
+            val opened = OrtSessionHelper.openAssetSessionZeroCopy(
+                context = context,
+                ortEnv = ortEnv,
+                assetPath = assetModelPath,
+                numThreads = 4,
+                dynamicShapes = false
+            )
+            inputName = opened.session.inputNames.firstOrNull() ?: "upper_strip"
+            mappedSession = opened
             true
         }.getOrElse { false }
     }
@@ -454,7 +454,7 @@ class EnemyIconOnnxClassifier(
 
     fun classifyVisionFrame(frame: VisionFrame, excludeRect: IntArray? = null): EnemyIconInferenceResult? {
         if (!ensureLoaded()) return null
-        val sess = session ?: return null
+        val sess = mappedSession?.session ?: return null
         val ortEnv = env ?: return null
         val t0 = System.nanoTime()
 
@@ -484,8 +484,8 @@ class EnemyIconOnnxClassifier(
 
     @Synchronized
     fun close() {
-        runCatching { session?.close() }
-        session = null
+        mappedSession?.close()
+        mappedSession = null
     }
 
     companion object {

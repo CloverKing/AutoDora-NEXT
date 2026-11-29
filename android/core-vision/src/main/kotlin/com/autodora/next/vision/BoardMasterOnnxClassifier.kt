@@ -2,7 +2,6 @@ package com.autodora.next.vision
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import com.autodora.next.model.BoardGeometry
@@ -10,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import java.nio.FloatBuffer
 import java.util.Collections
 import kotlin.math.floor
@@ -153,7 +153,10 @@ class BoardMasterOnnxClassifier(
     private var env: OrtEnvironment? = null
 
     @Volatile
-    private var session: OrtSession? = null
+    private var mappedSession: MappedOrtSession? = null
+
+    @Volatile
+    private var loadedSourceKey: String? = null
 
     @Volatile
     private var inputName: String = "dual_board"
@@ -171,7 +174,10 @@ class BoardMasterOnnxClassifier(
         }.getOrElse { HybridFusionConfig() }
     }
 
-    fun hasModel(): Boolean {
+    fun hasModel(customModelFile: File? = null): Boolean {
+        if (customModelFile != null && customModelFile.exists() && customModelFile.length() > 0L) {
+            return true
+        }
         if (!checkedAvailability) {
             checkedAvailability = true
             assetAvailable = runCatching {
@@ -182,19 +188,22 @@ class BoardMasterOnnxClassifier(
     }
 
     @Synchronized
-    private fun ensureLoaded(): Boolean {
-        if (session != null) return true
-        if (!hasModel()) return false
+    private fun ensureLoaded(customModelFile: File? = null): Boolean {
+        val validCustom = customModelFile?.takeIf { it.exists() && it.length() > 0L }
+        val targetKey = validCustom?.absolutePath ?: "asset:$assetModelPath"
+        if (mappedSession != null && loadedSourceKey == targetKey) return true
+        if (!hasModel(validCustom)) return false
+        close()
         return runCatching {
             val ortEnv = env ?: OrtEnvironment.getEnvironment().also { env = it }
-            val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            val opened = if (validCustom != null) {
+                OrtSessionHelper.openFileSession(ortEnv, validCustom, numThreads = 4, dynamicShapes = true)
+            } else {
+                OrtSessionHelper.openAssetSessionZeroCopy(context, ortEnv, assetModelPath, numThreads = 4, dynamicShapes = true)
             }
-            val bytes = context.assets.open(assetModelPath).use { it.readBytes() }
-            val s = ortEnv.createSession(bytes, opts)
-            inputName = s.inputNames.firstOrNull() ?: "dual_board"
-            session = s
+            inputName = opened.session.inputNames.firstOrNull() ?: "dual_board"
+            mappedSession = opened
+            loadedSourceKey = targetKey
             true
         }.getOrElse { false }
     }
@@ -202,24 +211,26 @@ class BoardMasterOnnxClassifier(
     fun classifyFrames(
         frames: List<Bitmap>,
         geometry: BoardGeometry,
-        brightnessGain: Float = 1.0f
+        brightnessGain: Float = 1.0f,
+        customModelFile: File? = null
     ): List<CellModelPrediction>? {
         if (frames.isEmpty()) return null
         val bmpA = frames.first()
         val bmpB = frames.last()
         val vfA = DirectBitmapVisionFrame(bmpA)
         val vfB = if (bmpB === bmpA) vfA else DirectBitmapVisionFrame(bmpB)
-        return classifyVisionFrames(vfA, vfB, geometry, brightnessGain)
+        return classifyVisionFrames(vfA, vfB, geometry, brightnessGain, customModelFile)
     }
 
     fun classifyVisionFrames(
         frameA: VisionFrame,
         frameB: VisionFrame,
         geometry: BoardGeometry,
-        brightnessGain: Float = 1.0f
+        brightnessGain: Float = 1.0f,
+        customModelFile: File? = null
     ): List<CellModelPrediction>? {
-        if (!ensureLoaded()) return null
-        val sess = session ?: return null
+        if (!ensureLoaded(customModelFile)) return null
+        val sess = mappedSession?.session ?: return null
         val ortEnv = env ?: return null
         val cols = geometry.cols.coerceIn(3, 8)
         val rows = geometry.rows.coerceIn(3, 8)
@@ -244,8 +255,9 @@ class BoardMasterOnnxClassifier(
 
     @Synchronized
     fun close() {
-        runCatching { session?.close() }
-        session = null
+        mappedSession?.close()
+        mappedSession = null
+        loadedSourceKey = null
     }
 
     companion object {

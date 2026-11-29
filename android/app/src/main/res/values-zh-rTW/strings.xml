@@ -335,8 +335,8 @@
     <string name="mode_weijian_sub">向上探查第 6～8 行並受血條隔離保護防誤判</string>
     <string name="mode_badges_title">路徑預覽顯示識盤珠色角標</string>
     <string name="mode_badges_sub">畫線預覽時在每格顯示辨識出的珠色，方便核對首消連擊</string>
-    <string name="mode_ai_vision_title">端側 AI 混合識盤（BoardMasterV2 ONNX）</string>
-    <string name="mode_ai_vision_sub">優先運行 Stage 2A 雙幀動態 ONNX（支援 6×5/6×8 違建與 7 大種族），異常自動回退 LiteRT / 純規則 CV</string>
+    <string name="mode_ai_vision_title">端側 AI 混合識盤（ONNX XNNPACK FP32）</string>
+    <string name="mode_ai_vision_sub">運行 4 執行緒 XNNPACK 原生 FP32 雙幀動態 ONNX（支援 6×5/6×8 違建與 7 大種族），異常自動回退純規則 CV</string>
     <string name="mode_question_mem_title">全版問號珠記憶</string>
     <string name="mode_question_mem_sub">背景靜默記住翻面前盤面；若進場直接全版問號，點擊計算圖示將自動按住微移顯形重算。</string>
     <string name="mode_human_title">擬人化微抖動滑動</string>

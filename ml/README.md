@@ -1,6 +1,6 @@
 # AutoDora-NEXT 端侧多头轻量 CNN 与双 ONNX 训练管线（`ml/` · `v0.9.2` Stage 2A + 2B 全量重训与抗混叠升级）
 
-本目录实现了 Phase 4 端侧多代 AI 模型训练与导出流水线：① `v0.5.0` LiteRT 兜底/自定义基线 **`AutoDoraOrbNetV1`**（`orb_multihead_v1.tflite`, `340.4 KB`）；② `v0.9.1–v0.9.2` 主力 Stage 2A 双帧全盘面动态 ONNX **`BoardMasterGridNetV2`**（`board_master_v2.onnx`, `2,125.2 KB`, `BoardMasterOnnxClassifier`）与 Stage 2B 战中 36 类 Anchor-Free CenterNet 敌技图标 ONNX **`EnemyIconNetV2`**（`enemy_icon_v1.onnx`, `1,780.4 KB`, 双输出 `icon_probs + icon_peaks`，联动 `EnemyBadgeDigitExtractor` 关键点数值徽标 OCR），均已未压缩打包正式集成进 `android/core-vision` 与 `android/app`。
+本目录实现了 Phase 4 端侧纯 ONNX `XNNPACK 4T FP32` 视觉模型训练、半自动标定与导出流水线（`Phase 4 V3 Step 3` 已在 Android 端彻底退役 `.tflite / LiteRT` 依赖，统一由 `OrtSessionHelper` 零堆内存 `MappedByteBuffer mmap` 驱动）：① 主力双帧全盘面动态 ONNX **`BoardMasterGridNet`**（`board_master_v2.onnx`, `BoardMasterOnnxClassifier`）；② 战中 Anchor-Free CenterNet 敌技图标 ONNX **`EnemyIconNet`**（`enemy_icon_v1.onnx`, `EnemyIconOnnxClassifier`）；③ 纯离线满血弹窗服务器级 OCR **`ch_PP-OCRv5_{det,rec}_server.onnx`**（原生 `FP32`，配暗箱紧致预裁剪与 60s 空闲自动卸载），均已 `noCompress` 未压缩打包集成进 `android/core-vision` 与 `android/app`。
 
 ## 1. 训练与导出流水线
 
@@ -57,7 +57,7 @@ ml\.venv\Scripts\python.exe -m ml.export_litert
 ## 3. 端侧无上限双轨采集飞轮、PP-OCRv5 ONNX 离线识字与合规规范（`v0.5.1–v0.6.0`）
 
 - **App 端侧双轨采集导出格式**：`v0.5.1` 已上线 `TrainingDataRepository` + `Room AutoDoraDatabase v2`，在日常游玩时无上限收集两类高价值样本并一键打包导出 `AutoDora_TrainingData_<ts>.zip`（含根目录 `manifest.json`、`enemy_skills_master.json`、`boards/*_{a,b}.webp`、`viewports/*_upper.webp`、`enemy_popups/*_full.webp` 与 `meta/*.json` 含 P0 人工编排纠错 diff）；导出的 ZIP 可直接解压归档至 `backups/phase4_v2_inbox/device_exports/` 对接下一代 `BoardMasterGridNet` 与 `EnemyPopupParser` 训练。
-- **纯离线 PP-OCRv5 Mobile ONNX 推理资产（`v0.6.0`）**：`android/app/src/main/assets/ocr/` 集成 RapidAI `ch_PP-OCRv5_det_mobile.onnx` (`4,819,576 B`)、`ch_PP-OCRv5_rec_mobile.onnx` (`16,631,306 B`) 与 `ppocrv5_dict.txt` (`18,383` 字表)，由 `ONNX Runtime Mobile 1.32.0` 驱动 `PaddleOcrOnnxEngine` + `TosEnemySkillParserV2`；识别出的全部技能（含灰字无视技能）均按 `skillHash` 实时累积写入 Room `captured_enemy_skills` 知识库（随训练集 ZIP 导出至 `enemy_skills_master.json`）。
+- **纯离线满血 `PP-OCRv5_server`（`FP32`）推理资产（`Phase 4 V3 Step 3`）**：`android/app/src/main/assets/ocr/` 升级集成服务器级 `ch_PP-OCRv5_det_server.onnx` (`88,118,768 B`)、`ch_PP-OCRv5_rec_server.onnx` (`84,577,022 B`) 与 `ppocrv5_dict.txt` (`18,383` 字表)，由 `ONNX Runtime 1.32.0` (`XNNPACK 4T FP32` + `mmap` 零堆拷贝) 驱动 `PaddleOcrOnnxEngine`（内置 `~0.3 ms` 暗箱紧致预裁剪、同行识别前合并与 60 秒空闲自动卸载 Session）+ `TosEnemySkillParserV2`；识别出的全部技能（含灰字无视技能）均按 `skillHash` 实时累积写入 Room `captured_enemy_skills` 知识库（随训练集 ZIP 导出至 `enemy_skills_master.json`）。
 - **PC 端权威敌技整合、关卡百科编译与 Stage 2A / 2B 训练管线（`v0.7.0–v0.8.0`）**：
   - `ml/tools/build_unified_enemy_skill_master.py`：只读融合 A1 实爬 `authoritative_enemy_skills_dedup.json`（最高权威）与 `docs/enemy_skill_encyclopedia_spec.json`（仅补充未覆盖条目），执行跨行 `【标题】` 修复、排版换行智能连接、场景尾巴剥离、严格近重复合并与 `rules_v2` 前后覆盖率审计，输出唯一权威库到 gitignored `ml/datasets/enemy_skill_master_clean/unified_enemy_skill_master.json`（当前 **`499` 条**：`A1 = 429 + 百科兜底 = 70`）；
   - `ml/tools/compile_stage_wiki_bundle.py`：只读编译 A1 `tos_current_version_stage_wiki.json`，传播每波 `scene_skill`、将多阶段 Boss (`phases`) 拆分为独立连续波次并生成 App 可直接导入的 `tos_stage_wiki_import_bundle.json`（当前 **`140` 关 / `498` 波 / `101` 阶段 / `1,255` 技能**；随 A1 爬虫增量随时重跑秒级刷新）；

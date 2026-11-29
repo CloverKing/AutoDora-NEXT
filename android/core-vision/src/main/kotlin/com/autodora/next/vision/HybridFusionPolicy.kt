@@ -204,10 +204,10 @@ data class HybridFusionConfig(
 )
 
 /**
- * Confidence-gated fusion between CvBoardRecognizer and LiteRT Multi-Head CNN:
+ * Confidence-gated fusion between CvBoardRecognizer and ONNX Multi-Head Grid Transformer:
  *  - Preserves CV board-level geometric detectors (Starting Buoy, Jordan-curve Puzzle polygons,
  *    Traffic Light Start/End, and Storm full-column tornado tips).
- *  - Uses CNN to recover elements under Monochrome/Weakened/darkened states, identify all 7 Races,
+ *  - Uses ONNX AI to recover elements under Monochrome/Weakened/darkened states, identify all 7 Races,
  *    detect C-class mechanics (Coagulated, Blood-Thorn, Magic Orb, Foam, Luminous, Weathered, Scorching,
  *    Black Hole), and boost A-class hazard accuracy across all 6 element hues.
  */
@@ -434,7 +434,7 @@ object HybridFusionPolicy {
             board = fusedBoard,
             averageConfidence = if (total > 0) confSum / total else 0f,
             lowConfidenceIndices = lowConf,
-            engineName = "Hybrid-LiteRT+CV-v1",
+            engineName = "Hybrid-BoardMaster+CV",
             elapsedMs = totalElapsedMs,
             questionOrbsDetected = questionCount,
             raceBadgesDetected = raceCount,

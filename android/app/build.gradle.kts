@@ -47,7 +47,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("tflite", "onnx")
+        noCompress += listOf("onnx")
     }
 
     compileOptions {

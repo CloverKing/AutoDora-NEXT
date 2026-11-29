@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.9.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-55%20C%2B%2B%20%2B%20128%20JVM%20%2B%2012%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-55%20C%2B%2B%20%2B%20130%20JVM%20%2B%2012%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -48,11 +48,11 @@
   - **高速录屏采集模式（可选 / Android 10 回退 · GPU 零拷贝内置录屏存相册）**：基于 `MediaProjection` + OpenGL ES 2.0 `SurfaceTexture` 单一 `VirtualDisplay` 零拷贝双路分发（Android 14–16 合规零冲突），在切换回无障碍截屏或停止悬浮助手时**自动先收尾存片再释放录屏通道**立即归还系统录屏；同时在该模式下于**主悬浮栏提供内置录屏按钮**（可在设置中自由开关是否显示），零 CPU 缩放直连硬件 H.264 编码器（真机硬编 60fps / 8Mbps，完整录制游戏画面与悬浮栏/识别标注/计算路径），免存储权限直存系统相册（`Movies/AutoDora-NEXT/`）。
   - **起动浮标（Wiki No.5893 / No.7403）与消除起动浮标角色符石盾（No.5894）全链路自动支持**：实时检测暗化盘面并执行线性亮度增益还原（30/30 精准识盘、彻底消除暗化误判 `?`/`石`），同步自动识别 6 格队伍头像上的发光菱形「起动浮标」位置及其左上角属性徽标（5 属实图 100% 校准），自动拦截后台转场误清并零配置垂直下拉角色符石进场（校准头像中心 `topPx - 0.77*ch`，稳固按住 `≥45ms` + 严格垂直穿越血条 `72–140ms`，首步不计步且覆盖第 1 行障碍）、自动将其纳入首批消除破盾；双端策略页补充 **`自动起动浮标`** 开关、手动 1–6 号位 **`自动属性 / 5 色`** 选择器与 **`起动浮标盾`** 波次盾，盘面编排同步新增 **`起动浮标`** 画笔（支持直点头像或对应直行标记，与盘面绿灯互斥）。
   - 配备全态血条锚定防误判（无缝覆盖 **`0%–100%`** 全部血量状态：绿/珊瑚红/粉紫/青蓝血条、**`1%–30%` 极低/低血亮红数字危急血条以及 `1/584001` 空血暗槽 + 左侧红心徽章识别**，并兼容密集路径与左上角珠色徽章遮角，彻底杜绝低血队计算后路径闪消、空血队误判队伍头像为假 `6×6` 违建或「自动校准」误吸 Boss 血条），并严格拦截敌技详情弹窗（含金色标题栏）与暖米色/全高活动横幅防非战斗误判。
-- **真实游戏标定多帧融合识盘 + 端侧 LiteRT 多头 AI 混合引擎（`v0.5.0` 上线）**：
+- **真实游戏标定多帧融合识盘 + 端侧纯 ONNX `XNNPACK FP32` 多头 AI 混合引擎（`v0.5.0 – Phase 4 V3` 持续进化）**：
   - **`CV-Rule-v2.7` 规则基线**：6 属性精准 HSV 分类（自动排除右上角种族徽章与印记象限防偏色）；**7 大种族圆章几何特征识别**；强化星芒、`?` 问号珠（含 `±3px` 深青边缘容差）与白边护盾珠；新增 **6 色元素着色邪能外焰** 与 **全版 30/30 血浴地形放行（含深红暗池防误计暗化）**，结合 18 项异常/地形零误报检出。
-  - **端侧多头轻量 CNN（`AutoDoraOrbNetV1` · `orb_multihead_v1.tflite`）**：基于 `6,486` 格真机实图多头训练集（GPU 训练导出 BN 折叠 FP32 `.tflite`，`340.4 KB`，APK 内 `noCompress` 零压缩打包；`batch=30` 桌面 CPU 耗时 `2.07ms`），通过 **`HybridFusionPolicy`** 以近零误报门槛融合纠偏黑白珠反色、7 大种族识别与炸弹/刺血/魔力/燃烧/灼热检测，其余低样本类别自动 `0.98` 安全兜底并可在「设置」实时切换 AI 混合模式开关（加载异常自动回退规则 CV）。
-  - **端侧无上限双轨训练数据自动采集与一键导出（`v0.5.1`）**：后台与交互采集链路同步落盘至 `filesDir/training_inbox` + Room `AutoDoraDatabase v2`，同时记录 **① 盘面静止双帧 WebP + 1:1 盘面编排 P0 人工纠错真值** 与 **② 战中长按敌技弹窗 / 关卡资讯 WebP**；采用 dHash 短时去重、**不设容量与张数上限**，支持在「设置 → 端侧训练素材自动采集」随时一键导出完整 ZIP（保存至 `Download/AutoDora-NEXT/` 并调起系统分享）。
-  - **纯离线 PP-OCRv5 ONNX 敌技识别与四级解版仲裁闭环（`v0.6.0`）**：零 Google 服务依赖集成 `ONNX Runtime Mobile 1.32.0` + RapidAI **`ch_PP-OCRv5_{det,rec}_mobile.onnx`**（合计 `20.46 MB` 未压缩打包于 `assets/ocr/`，自带 `18,383` 字符集），在战中长按敌人或打开关卡资讯弹窗时后台静默触发 **`PaddleOcrOnnxEngine` + `TosEnemySkillParserV2`**（`tos_enemy_skill_rules_v2.json` 覆盖全部 63 项盘面相关官方敌技 + 起动浮标 + 元素暴劫计）：
+  - **端侧纯 ONNX `XNNPACK 4T FP32` 视觉底座（退役闲置 `.tflite` / `LiteRT`）**：统一由 [`OrtSessionHelper`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/OrtSessionHelper.kt) 驱动 4 线程 `XNNPACKExecutionProvider` 原生 `FP32` 推理与 `MappedByteBuffer` 零堆内存 `mmap` 映射（APK `noCompress` 零拷贝直读闪存），通过 **`HybridFusionPolicy`** 以零误报门槛融合双帧动态网格 Transformer、黑白珠反色与 7 大种族识别（可在「设置」实时切换 AI 混合开关，异常无缝回退规则 CV）。
+  - **端侧无上限双轨训练数据自动采集与一键导出（`v0.5.1`）**：后台与交互采集链路同步落盘至 `filesDir/training_inbox` + Room `AutoDoraDatabase v2`，同时记录 **① 盘面静止双帧 WebP + 1:1 盘面编排 P0 人工纠错真值** 与 **② 战中长按敌技弹窗 / 关卡资讯 WebP**；采用 dHash 短时去重、**不设容量与张数上限**，支持在「设置 → 端侧训练素材自动采集」随时一键导出完整 ZIP（保存至 `Download/AutoDora-NEXT/` 并调起系统分享）；同时悬浮窗内提示统一改为**顶部非遮挡 `hudBannerPill` 状态胶囊**，彻底杜绝系统底部 `Toast` 横幅遮挡第 4–5 行符石与污染训练抓帧。
+  - **纯离线满血 `PP-OCRv5_server`（`FP32`）敌技识别与四级解版仲裁闭环（`v0.6.0 – Phase 4 V3 Step 3`）**：零 Google 服务依赖集成 `ONNX Runtime 1.32.0` + 服务器级 **`ch_PP-OCRv5_{det,rec}_server.onnx`**（原生 `FP32` 合计 `164.7 MB` 未压缩 `mmap` 映射，自带 `18,383` 字符集），配合 **`~0.3 ms` 暗箱紧致预裁剪（`findTightDarkCardBounds`）**、同行分段识别前合并与 **空闲 60 秒自动释放 Session**（日常战斗零常驻内存开销），在战中长按敌人或打开关卡资讯弹窗时高精度驱动 **`PaddleOcrOnnxEngine` + `TosEnemySkillParserV2`**：
     - **采集归档与战斗策略严格分离**：所有识别出的敌技（含**灰字已被队长/队伍无视的技能**）均按键值去重**100% 原文归档**至本地 Room `captured_enemy_skills` 知识库并计入 ZIP 导出；而在战斗解版装配时，通过实机校准的亮度/饱和度门控（`p50 < 95 && p95 ∈ [85..162] && vivid < 5%`）动态忽略灰字无效技能，并在波次盾栏以可点按复原的 **`⊘ 灰字已无视×N`** 灰色胶囊展示。
     - **四级优先级仲裁 + 双保险过关自动清零**：严格遵守 `用户手动 > 弹窗 OCR (✦AI) > 敌技图标 > 盘面自动特征`，同一波次内用户点击 `×` 删除某项 `✦AI` 盾牌后绝不重复弹出；进入下一波转场时经由**暗化转场与上方敌区 dHash 突变双重判别**（`WaveTransitionDetector`）自动清除或推进临时策略（严格保留常驻手动策略）；结果卡片同步展示 **`BoardAutoPolicySummary` 自动避让/清除策略徽标**（`🛡 避燃×N / 避炸×N / 解石化×N` 等）。
   - **关前全波次剧本、视觉联动与知识库闭环（`v0.7.0`）**：
@@ -113,7 +113,7 @@
 | [docs/enemy_skill_audit.md](./docs/enemy_skill_audit.md) | **《神魔百科 · 敵人技能》98 项全量结构化审计报告**：逐项核验官方正/误示例与引擎落地详情 |
 | [docs/runestone_status_audit.md](./docs/runestone_status_audit.md) | **全量 22 项「符石狀態」物理核验报告**（官方百科 20 项 + 百科外经典锁定/荆棘 2 项）：逐项核验物理细节、CV 标定与编绘画笔映射 |
 | [docs/LEGACY_AUTODORA_ANALYSIS.md](./docs/LEGACY_AUTODORA_ANALYSIS.md) | 旧版 `AutoDora-V3.4.3.apk` 深度拆解与继承升级对照表 |
-| [ml/README.md](./ml/README.md) | Phase 4 端侧 AI 管线说明（LiteRT `AutoDoraOrbNetV1` + Stage 2A `BoardMasterGridNetV2` 7 种族高召回增量重训 & Stage 2B `EnemyIconNetV2` 36 类 CenterNet + 关键点徽标 OCR） |
+| [ml/README.md](./ml/README.md) | Phase 4 端侧纯 ONNX `XNNPACK FP32` 管线说明（半自动标定工作台、零泄漏 `phase4_v3` 全栈语料库、`BoardMasterGridNet`、`EnemyIconNet` 与 `PP-OCRv5_server`） |
 | [docs/youtube_low_recall_acquisition_plan.md](./docs/youtube_low_recall_acquisition_plan.md) | 低识别率版面与战中敌技图标 YouTube 补充采集清单与一键抽帧工具说明 |
 | [docs/youtube_broad_corpus_plan.md](./docs/youtube_broad_corpus_plan.md) | 面向下一代大参数模型（V3）储备的 10 大维度 72 词簇广谱 YouTube 双帧实战语料方案 |
 | [docs/phase4_v3_scaling_plan.md](./docs/phase4_v3_scaling_plan.md) | **Phase 4 V3-XL 纯 FP32 全栈扩参方案（6 专精模块 `~86.9M` 参数、半自动标定工作台设计、端侧 `XNNPACK` 算力实测与语料评估）** |
@@ -134,11 +134,11 @@ AutoDora-NEXT/
 │   ├── app/                      # 4-Tab 紧凑启动台（概览/策略/内嵌敌技中枢/设置）、悬浮栏、3-Tab 同步单抽屉面板、6 抽屉 1:1 盘面编排、全抽屉 (?) 帮助
 │   ├── core-model/               # 跨层不可变模型（含三级关卡入口分类 StageHierarchyHelper）、RuleComposer、ShieldVerdictEvaluator
 │   ├── core-capture/             # 双模采集（无障碍截屏 + MediaProjection + 内置 H.264 录屏存相册）、血条锚定 6×5↔6×8 自动规格探测
-│   ├── core-vision/              # 非瀑布多得分 CvBoardRecognizer + 18 维先验滤波、BoardMasterV2/LiteRT 混合识盘、全时协同 EnemyIconOnnxClassifier、PaddleOcrOnnxEngine + TosEnemySkillParserV2 + EnemySkillKnowledgeMatcher(499库兜底)
+│   ├── core-vision/              # 非瀑布多得分 CvBoardRecognizer + 18 维先验滤波、XNNPACK 4T FP32 零拷贝 mmap ONNX 混合识盘、全时协同 EnemyIconOnnxClassifier、PP-OCRv5_server 紧致裁剪/60s卸载 PaddleOcrOnnxEngine + TosEnemySkillParserV2
 │   ├── core-touch/               # 免 Root AccessibilityService 分段手势、角色珠下拉、按住重算续滑、6 档速度与镜像反转
 │   ├── core-data/                # DataStore 设置（含战前/战中拆分采集与跨回合自定义锁）、Room v4（含三级关卡波次剧本与敌技库）、ActiveStrategyStore 双向同步、内置 140 关 & 499 敌技导入
 │   └── solver-jni/               # NDK/JNI 桥接（arm64-v8a / armeabi-v7a / x86_64，-O3 优化）
-├── ml/                           # AutoDoraOrbNetV1 多头轻量 CNN 训练、近零误报校准与 LiteRT 导出管线
+├── ml/                           # Phase 4 V3 半自动标定台、零泄漏多源语料构建与全栈纯 ONNX FP32 训练导出管线
 └── docs/                         # 系统架构、机制全景手册、百科审计规范与应用干净截图（docs/images/）
 ```
 
@@ -192,7 +192,7 @@ AutoDora-NEXT/
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（128/128）与 APK 构建
+### 3. Android 全模块 JVM 单测（130/130）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK

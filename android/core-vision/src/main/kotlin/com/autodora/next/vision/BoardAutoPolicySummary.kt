@@ -6,7 +6,7 @@ import com.autodora.next.model.TileFlagBits
 
 /**
  * Transparent summary of board-resident hazards and terrains detected by computer vision /
- * LiteRT CNN and automatically handled by the C++20 solver (no manual shield chip needed).
+ * ONNX Runtime BoardMasterGridNet and automatically handled by the C++20 solver (no manual shield chip needed).
  */
 data class BoardAutoPolicyItem(
     val code: String,

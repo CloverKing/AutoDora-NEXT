@@ -149,6 +149,10 @@ class OverlayControllerService : Service() {
     private lateinit var closeIconBtn: ImageView
     private var currentRecordingState: ScreenRecordingState = ScreenRecordingState.Idle
 
+    // Top Non-Occluding Floating HUD Status Capsule (replaces bottom system Toast that covered board rows 4–5!)
+    private lateinit var hudBannerPill: TextView
+    private var hudBannerHideJob: Job? = null
+
     // Active wave shields strip
     private lateinit var activeShieldScroll: HorizontalScrollView
     private lateinit var activeShieldRow: LinearLayout
@@ -479,12 +483,15 @@ class OverlayControllerService : Service() {
     override fun onDestroy() {
         snapAnimator?.cancel()
         snapAnimator = null
+        hudBannerHideJob?.cancel()
+        hudBannerHideJob = null
         backgroundWatchJob?.cancel()
         triggerEmergencyStop()
         clearLastBoardSnapshot()
         resetIdleBoardStabilityCache()
         runCatching { (boardRecognizer as? com.autodora.next.vision.HybridBoardRecognizer)?.close() }
         runCatching { enemyIconOnnxClassifier.close() }
+        runCatching { paddleOcrOnnxEngine.release() }
         dismissOverlayHelpPopup()
         serviceScope.cancel()
         removeOverlayViews()
@@ -825,6 +832,26 @@ class OverlayControllerService : Service() {
         barRow.addView(toolbarContainer)
         controlRoot.addView(barRow)
         controlRoot.addView(panelsColumn)
+
+        // Top Non-Occluding Floating HUD Status Capsule (never covers rows 4–5 of the runestone board!)
+        hudBannerPill = TextView(this).apply {
+            textSize = 10f
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            typeface = Typeface.DEFAULT_BOLD
+            elevation = dp(3).toFloat()
+            visibility = View.GONE
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            maxWidth = (screenW * 0.80f).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+                marginStart = dp(4)
+            }
+        }
+        panelsColumn.addView(hudBannerPill)
 
         // Active Wave Shield Pills Strip (auto-visible when >=1 shield is active)
         activeShieldScroll = HorizontalScrollView(this).apply {
@@ -1287,6 +1314,8 @@ class OverlayControllerService : Service() {
             // VirtualDisplay (e.g., HyperOS screen recorder takeover or wave transition) can NEVER silently
             // return a previous wave's board and swipe the wrong solution on the live screen!
             val hadVisibleOverlay = pathOverlayView.visibility == View.VISIBLE && pathOverlayView.hasVisibleDrawing()
+            hudBannerHideJob?.cancel()
+            if (::hudBannerPill.isInitialized) hudBannerPill.visibility = View.GONE
             capturer.clearCachedFrame()
             setPhase(OverlayPhase.CALCULATING)
             pathOverlayView.updateState(null, null, emptyList(), null, false, false, false)
@@ -1732,6 +1761,8 @@ class OverlayControllerService : Service() {
         activeJob = serviceScope.launch {
             // ALWAYS flush stale cached frame BEFORE capturing preBmp so Hold-and-Replan never acts on an old wave!
             val hadVisibleOverlay = pathOverlayView.visibility == View.VISIBLE && pathOverlayView.hasVisibleDrawing()
+            hudBannerHideJob?.cancel()
+            if (::hudBannerPill.isInitialized) hudBannerPill.visibility = View.GONE
             capturer.clearCachedFrame()
             setPhase(OverlayPhase.MOVING)
             flashMemoryTracker.clearLock()
@@ -2675,6 +2706,9 @@ class OverlayControllerService : Service() {
                             consecutiveEnemyModalTicks = 0
                             lastWatchModalHash = 0L
                             consecutiveStableModalTicks = 0
+                            if (!isEnemyOcrRunning) {
+                                withContext(Dispatchers.Default) { paddleOcrOnnxEngine.maybeReleaseIfIdle() }
+                            }
                             consecutiveNonBattleTicks++
                             // On a dimmed VICTORY / wave transition frame, immediately hide any memorized '?' overlay
                             // on tick 1 so the translucent orb badges never linger over VICTORY or stage transitions!
@@ -2719,6 +2753,9 @@ class OverlayControllerService : Service() {
                             lastWatchModalHash = 0L
                             consecutiveStableModalTicks = 0
                             waveAutoClearedForTransition = false
+                            if (!isEnemyOcrRunning) {
+                                withContext(Dispatchers.Default) { paddleOcrOnnxEngine.maybeReleaseIfIdle() }
+                            }
                             if (geom != null && rec != null) {
                                 if (enemyPopupCoveringBoard) {
                                     enemyPopupCoveringBoard = false
@@ -3116,6 +3153,26 @@ class OverlayControllerService : Service() {
             panelsColumn.layoutParams = lp
         }
         panelsColumn.gravity = if (dockRight) Gravity.END else Gravity.START
+
+        if (::hudBannerPill.isInitialized) {
+            hudBannerPill.maxWidth = if (vertical) {
+                (screenW - dp(62)).coerceAtLeast(dp(180))
+            } else {
+                (screenW * 0.80f).toInt()
+            }
+            (hudBannerPill.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.topMargin = if (vertical) dp(2) else dp(3)
+                lp.marginStart = if (!vertical && !dockRight) dp(4) else 0
+                lp.marginEnd = if (horizRight) dp(4) else 0
+                hudBannerPill.layoutParams = lp
+            }
+            if (::palette.isInitialized) {
+                val p = palette
+                val bg = Color.argb(242, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
+                hudBannerPill.setTextColor(p.onSurface)
+                hudBannerPill.background = roundedBg(bg, dp(8).toFloat(), p.primary)
+            }
+        }
 
         (activeShieldScroll.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             lp.topMargin = if (vertical) 0 else dp(2)
@@ -4174,7 +4231,35 @@ class OverlayControllerService : Service() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun toast(msg: String) {
-        Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+        if (msg.isBlank()) return
+        val showInHud: () -> Unit = {
+            if (::hudBannerPill.isInitialized && ::controlRoot.isInitialized && controlRoot.isAttachedToWindow) {
+                hudBannerHideJob?.cancel()
+                if (::palette.isInitialized) {
+                    val p = palette
+                    val bg = Color.argb(242, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
+                    hudBannerPill.setTextColor(p.onSurface)
+                    hudBannerPill.background = roundedBg(bg, dp(8).toFloat(), p.primary)
+                }
+                hudBannerPill.text = msg
+                hudBannerPill.visibility = View.VISIBLE
+                clampControlWindowToScreen(currentRightAnchorIfPinned())
+                hudBannerHideJob = serviceScope.launch {
+                    delay(2300L)
+                    if (::hudBannerPill.isInitialized) {
+                        hudBannerPill.visibility = View.GONE
+                        clampControlWindowToScreen(currentRightAnchorIfPinned())
+                    }
+                }
+            } else {
+                Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            showInHud()
+        } else {
+            serviceScope.launch(Dispatchers.Main) { showInHud() }
+        }
     }
 
     private fun createNotificationChannel() {

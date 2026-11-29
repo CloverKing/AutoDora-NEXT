@@ -52,6 +52,210 @@ data class OcrFrameResult(
 object PaddleOcrPostprocess {
 
     /**
+     * Sub-millisecond (`~0.3 ms`) luminance/chroma projection pre-cropper for `#5 PP-OCRv5_server_det`:
+     * Locates the tight dark modal card (`RGB ~ 16..38`) and active/grey/red text span inside
+     * `[searchLeft..searchRight, searchTop..searchBottom]`, trimming 50%–65% of surrounding non-card
+     * pixels while preserving white (`240+`), yellow, red (`maxCh >= 110`), and grey bypassed (`lum >= 82`)
+     * lines with generous padding. Falls back safely to the full search box whenever ambiguous.
+     */
+    fun findTightDarkCardBounds(
+        frame: VisionFrame,
+        searchLeft: Int,
+        searchTop: Int,
+        searchRight: Int,
+        searchBottom: Int
+    ): IntArray {
+        val x0 = searchLeft.coerceIn(0, (frame.width - 1).coerceAtLeast(0))
+        val y0 = searchTop.coerceIn(0, (frame.height - 1).coerceAtLeast(0))
+        val x1 = searchRight.coerceIn((x0 + 1).coerceAtMost(frame.width), frame.width)
+        val y1 = searchBottom.coerceIn((y0 + 1).coerceAtMost(frame.height), frame.height)
+        val sw = x1 - x0
+        val sh = y1 - y0
+        if (sw < 96 || sh < 96) {
+            return intArrayOf(x0, y0, x1, y1)
+        }
+
+        val stepY = max(2, sh / 140)
+        val stepX = max(2, sw / 100)
+        val nRows = (sh + stepY - 1) / stepY
+        val nCols = (sw + stepX - 1) / stepX
+        if (nRows < 12 || nCols < 12) {
+            return intArrayOf(x0, y0, x1, y1)
+        }
+
+        val rowIsDarkCard = BooleanArray(nRows)
+        val rowHasText = BooleanArray(nRows)
+        val colDarkHits = IntArray(nCols)
+        var darkCardRowCount = 0
+
+        for (ri in 0 until nRows) {
+            val py = (y0 + ri * stepY).coerceAtMost(y1 - 1)
+            var darkCnt = 0
+            var fgStrokeCnt = 0
+            for (ci in 0 until nCols) {
+                val px = (x0 + ci * stepX).coerceAtMost(x1 - 1)
+                val argb = frame.getArgb(px, py)
+                val r = (argb ushr 16) and 0xFF
+                val g = (argb ushr 8) and 0xFF
+                val b = argb and 0xFF
+                val maxCh = max(r, max(g, b))
+                val minCh = min(r, min(g, b))
+                val chroma = maxCh - minCh
+                val lum = (r * 30 + g * 59 + b * 11) / 100
+                if (lum <= 64 && chroma <= 44) {
+                    darkCnt++
+                } else if (lum >= 82 || maxCh >= 110) {
+                    fgStrokeCnt++
+                }
+            }
+            // A genuine dark popup row has >= 48% dark matte interior (even on dense text rows, inter-character background dominates)
+            if (darkCnt >= (nCols * 48) / 100) {
+                rowIsDarkCard[ri] = true
+                darkCardRowCount++
+                if (fgStrokeCnt >= max(2, nCols / 30)) {
+                    rowHasText[ri] = true
+                }
+                for (ci in 0 until nCols) {
+                    val px = (x0 + ci * stepX).coerceAtMost(x1 - 1)
+                    val argb = frame.getArgb(px, py)
+                    val r = (argb ushr 16) and 0xFF
+                    val g = (argb ushr 8) and 0xFF
+                    val b = argb and 0xFF
+                    val lum = (r * 30 + g * 59 + b * 11) / 100
+                    val chroma = max(r, max(g, b)) - min(r, min(g, b))
+                    if (lum <= 64 && chroma <= 44) {
+                        colDarkHits[ci]++
+                    }
+                }
+            }
+        }
+
+        if (darkCardRowCount < 6) {
+            return intArrayOf(x0, y0, x1, y1)
+        }
+
+        // Find the longest contiguous vertical run of dark-card rows (allowing up to 2-row bridge across thin dividers)
+        var bestStart = -1
+        var bestEnd = -1
+        var bestLen = 0
+        var r = 0
+        while (r < nRows) {
+            if (!rowIsDarkCard[r]) {
+                r++
+                continue
+            }
+            val start = r
+            var end = r
+            var gap = 0
+            var k = r + 1
+            while (k < nRows) {
+                if (rowIsDarkCard[k]) {
+                    end = k
+                    gap = 0
+                } else {
+                    gap++
+                    if (gap > 2) break
+                }
+                k++
+            }
+            val len = end - start + 1
+            if (len > bestLen) {
+                bestLen = len
+                bestStart = start
+                bestEnd = end
+            }
+            r = end + 1
+        }
+
+        if (bestStart < 0 || bestLen * stepY < 72) {
+            return intArrayOf(x0, y0, x1, y1)
+        }
+
+        var firstTxt = -1
+        var lastTxt = -1
+        for (ri in bestStart..bestEnd) {
+            if (rowHasText[ri]) {
+                if (firstTxt < 0) firstTxt = ri
+                lastTxt = ri
+            }
+        }
+        if (firstTxt < 0 || lastTxt < firstTxt) {
+            return intArrayOf(x0, y0, x1, y1)
+        }
+
+        val padY = max(24, (sh * 45) / 1000)
+        val padX = max(16, (sw * 25) / 1000)
+        val cardTopPx = (y0 + bestStart * stepY).coerceAtLeast(y0)
+        val cardBotPx = (y0 + (bestEnd + 1) * stepY).coerceAtMost(y1)
+        val tightTop = max(cardTopPx, y0 + firstTxt * stepY - padY).coerceIn(y0, y1 - 64)
+        val tightBot = min(cardBotPx, y0 + (lastTxt + 1) * stepY + padY).coerceIn(tightTop + 64, y1)
+
+        val minColHits = max(3, (darkCardRowCount * 35) / 100)
+        var firstCol = 0
+        while (firstCol < nCols && colDarkHits[firstCol] < minColHits) firstCol++
+        var lastCol = nCols - 1
+        while (lastCol > firstCol && colDarkHits[lastCol] < minColHits) lastCol--
+
+        val tightLeft = if (lastCol - firstCol >= nCols / 2) {
+            (x0 + firstCol * stepX - padX).coerceIn(x0, x1 - 96)
+        } else x0
+        val tightRight = if (lastCol - firstCol >= nCols / 2) {
+            (x0 + (lastCol + 1) * stepX + padX).coerceIn(tightLeft + 96, x1)
+        } else x1
+
+        if (tightRight - tightLeft < 96 || tightBot - tightTop < 72) {
+            return intArrayOf(x0, y0, x1, y1)
+        }
+        return intArrayOf(tightLeft, tightTop, tightRight, tightBot)
+    }
+
+    /**
+     * Merges horizontally adjacent DBNet boxes on the same visual line BEFORE SVTR recognition
+     * when they share identical `isGreyBypassed` foreground status and fit within `recMaxW` at `recImgH`.
+     * Reduces `#6 PP-OCRv5_server_rec` forward passes while giving SVTR full phrase context.
+     */
+    fun mergeHorizontalBoxesBeforeRec(
+        boxes: List<OcrBox>,
+        frame: VisionFrame,
+        recImgH: Int = 48,
+        recMaxW: Int = 640
+    ): List<OcrBox> {
+        if (boxes.size <= 1) return boxes
+        val sorted = sortReadingOrder(boxes)
+        val out = ArrayList<OcrBox>(sorted.size)
+        var prevGrey: Boolean? = null
+
+        for (cur in sorted) {
+            val prev = out.lastOrNull()
+            val curStats = sampleForegroundColorStats(frame, cur.left, cur.top, cur.right, cur.bottom)
+            if (prev != null && prevGrey == curStats.isGreyBypassed) {
+                val refH = min(prev.height.coerceAtLeast(8), cur.height.coerceAtLeast(8))
+                val horizGap = cur.left - prev.right
+                val mergedW = max(prev.right, cur.right) - min(prev.left, cur.left)
+                val mergedH = (max(prev.bottom, cur.bottom) - min(prev.top, cur.top)).coerceAtLeast(8)
+                val estRecW = (mergedW * (recImgH.toFloat() / mergedH)).roundToInt()
+                if (kotlin.math.abs(cur.midY - prev.midY) <= refH * 0.50f &&
+                    horizGap >= -refH * 0.35f &&
+                    horizGap <= refH * 1.05f &&
+                    estRecW <= recMaxW
+                ) {
+                    out[out.lastIndex] = OcrBox(
+                        left = min(prev.left, cur.left),
+                        top = min(prev.top, cur.top),
+                        right = max(prev.right, cur.right),
+                        bottom = max(prev.bottom, cur.bottom),
+                        score = (prev.score + cur.score) * 0.5f
+                    )
+                    continue
+                }
+            }
+            out.add(cur)
+            prevGrey = curStats.isGreyBypassed
+        }
+        return out
+    }
+
+    /**
      * Extracts text bounding boxes from DBNet single-channel probability map [prob] ([mapH] x [mapW])
      * and rescales them into the source ROI coordinate space ([origW] x [origH]), sorted in visual reading order.
      */
