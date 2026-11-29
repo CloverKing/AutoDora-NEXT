@@ -5,7 +5,12 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.media.projection.MediaProjectionConfig
+import android.util.Log
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -36,13 +41,18 @@ import com.autodora.next.ui.AutoDoraTheme
 import com.autodora.next.ui.DashboardScreen
 import com.autodora.next.ui.LocaleHelper
 import com.autodora.next.ui.PermissionHealthState
+import com.autodora.next.vision.BadgeMicroOnnxVerifier
 import com.autodora.next.vision.BoardRecognizer
+import com.autodora.next.vision.CellModelPrediction
+import com.autodora.next.vision.DarkModalKind
+import com.autodora.next.vision.DirectBitmapVisionFrame
 import com.autodora.next.vision.EnemyIconOnnxClassifier
 import com.autodora.next.vision.EnemySkillKnowledgeMatcher
 import com.autodora.next.vision.EnemySkillParseStatus
 import com.autodora.next.vision.HotReloadEnemySkillParser
 import com.autodora.next.vision.HybridBoardRecognizer
 import com.autodora.next.vision.LocalCapturedSkillRecord
+import com.autodora.next.vision.PaddleOcrOnnxEngine
 import com.autodora.next.vision.StageWaveScriptParser
 import com.autodora.next.vision.TosEnemySkillParserV2
 import dagger.hilt.android.AndroidEntryPoint
@@ -67,6 +77,7 @@ class MainActivity : ComponentActivity() {
 
     private val overlayGrantedState = MutableStateFlow(false)
     private val notificationsGrantedState = MutableStateFlow(true)
+    private val accessibilityEnabledInSettingsState = MutableStateFlow(false)
     private val benchmarkReportState = MutableStateFlow<String?>(null)
     private val isBenchmarkingState = MutableStateFlow(false)
     private val isExportingTrainingState = MutableStateFlow(false)
@@ -147,6 +158,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         refreshPermissions()
         syncCustomRulesStatus()
+        handleSelfTestIntent(intent)
 
         setContent {
             val settings by settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
@@ -162,6 +174,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val overlayGranted by overlayGrantedState.collectAsState()
                     val notifGranted by notificationsGrantedState.collectAsState()
+                    val a11yListedInSettings by accessibilityEnabledInSettingsState.collectAsState()
                     val a11yConnected by AccessibilityServiceBridge.isConnected.collectAsState()
                     val capturer by ScreenCaptureSession.capturer.collectAsState()
                     val mediaReady by (capturer?.isReady ?: remember { MutableStateFlow(false) }).collectAsState()
@@ -237,6 +250,7 @@ class MainActivity : ComponentActivity() {
                         health = PermissionHealthState(
                             overlayGranted = overlayGranted,
                             accessibilityConnected = a11yConnected,
+                            accessibilityFaulted = a11yListedInSettings && !a11yConnected,
                             mediaProjectionReady = captureReady,
                             notificationsGranted = notifGranted,
                             overlayRunning = overlayRunning
@@ -370,6 +384,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSelfTestIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         refreshPermissions()
@@ -378,6 +398,10 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshPermissions() {
         overlayGrantedState.value = Settings.canDrawOverlays(this)
+        accessibilityEnabledInSettingsState.value = runCatching {
+            val raw = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            raw.contains("$packageName/") && raw.contains("AutoDoraAccessibilityService")
+        }.getOrDefault(false)
         notificationsGrantedState.value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
@@ -468,6 +492,28 @@ class MainActivity : ComponentActivity() {
 
                 val s65 = out65.solutions.firstOrNull()
                 val s68 = out68.solutions.firstOrNull()
+
+                // Also verify live ARM64 ONNX Runtime 4T FP32 board + enemy-icon inference end-to-end
+                val (onnxBoardMs, onnxIconMs) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val bmp = Bitmap.createBitmap(540, 1200, Bitmap.Config.ARGB_8888)
+                    try {
+                        val geom = BoardGeometry(leftPx = 12f, topPx = 640f, rightPx = 528f, bottomPx = 1070f, cols = 6, rows = 5)
+                        // Warmup + timed board ONNX pass
+                        boardRecognizer.recognize(listOf(bmp), geom)
+                        val t0 = System.nanoTime()
+                        boardRecognizer.recognize(listOf(bmp), geom)
+                        val bMs = ((System.nanoTime() - t0) / 1_000_000L).toInt()
+
+                        enemyIconOnnxClassifier.classifyBitmap(bmp)
+                        val t1 = System.nanoTime()
+                        enemyIconOnnxClassifier.classifyBitmap(bmp)
+                        val iMs = ((System.nanoTime() - t1) / 1_000_000L).toInt()
+                        bMs to iMs
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+
                 val ctx = lctx()
                 benchmarkReportState.value = buildString {
                     appendLine(
@@ -478,7 +524,7 @@ class MainActivity : ComponentActivity() {
                             out65.elapsedMs.toInt()
                         )
                     )
-                    append(
+                    appendLine(
                         ctx.getString(
                             R.string.bench_line_68,
                             s68?.totalCombo ?: 0,
@@ -486,11 +532,96 @@ class MainActivity : ComponentActivity() {
                             out68.elapsedMs.toInt()
                         )
                     )
+                    append("ONNX FP32 4T -> Board: ${onnxBoardMs}ms | EnemyIcon: ${onnxIconMs}ms")
                 }
             } catch (e: Exception) {
                 benchmarkReportState.value = lctx().getString(R.string.bench_error_fmt, e.message ?: "")
             } finally {
                 isBenchmarkingState.value = false
+            }
+        }
+    }
+
+    private fun handleSelfTestIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("run_self_test", false) != true) return
+        intent.removeExtra("run_self_test")
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            Log.i("AutoDoraSelfTest", "Starting 6-model ONNX Runtime 4T FP32 hardware self-test...")
+            val bmp = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(bmp)
+                canvas.drawColor(Color.rgb(18, 20, 26))
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = 44f
+                }
+                canvas.drawText("【首消 5 Combo 盾】", 120f, 1180f, paint)
+                canvas.drawText("首批消除 5 連擊或以上才會對敵人造成攻擊傷害", 120f, 1260f, paint)
+
+                val g65 = BoardGeometry(leftPx = 24f, topPx = 1280f, rightPx = 1056f, bottomPx = 2140f, cols = 6, rows = 5)
+                val g68 = BoardGeometry(leftPx = 24f, topPx = 1080f, rightPx = 1056f, bottomPx = 2140f, cols = 6, rows = 8)
+
+                // Warmup + timed #1 BoardMasterGridNetV3-XL (6x5 & 6x8)
+                val cvRes65 = boardRecognizer.recognize(listOf(bmp), g65)
+                val tBm0 = System.nanoTime()
+                boardRecognizer.recognize(listOf(bmp), g65)
+                val bm65Ms = (System.nanoTime() - tBm0) / 1_000_000.0
+                val tBm8 = System.nanoTime()
+                boardRecognizer.recognize(listOf(bmp), g68)
+                val bm68Ms = (System.nanoTime() - tBm8) / 1_000_000.0
+
+                // #2 BadgeMicroNet-XL (explicit 4-cell uncertain batch)
+                val microVerifier = BadgeMicroOnnxVerifier(applicationContext)
+                val fakeUncertain = List(30) { idx ->
+                    val rProbs = FloatArray(8) { if (it == 0) 0.55f else 0f }.also { if (idx < 4) it[1] = 0.45f else it[0] = 1f }
+                    CellModelPrediction(
+                        isRune = 0.99f,
+                        elementProbs = floatArrayOf(0.8f, 0.05f, 0.05f, 0.05f, 0.03f, 0.02f, 0f, 0f, 0f),
+                        variantProbs = floatArrayOf(1f, 0f, 0f, 0f),
+                        raceProbs = rProbs,
+                        hazardProbs = FloatArray(19),
+                        tileOverlayProbs = FloatArray(6)
+                    )
+                }
+                val vf = DirectBitmapVisionFrame(bmp)
+                microVerifier.maybeVerifyAndRefine(vf, g65, cvRes65, fakeUncertain, BoardVisualHints())
+                val tMic = System.nanoTime()
+                microVerifier.maybeVerifyAndRefine(vf, g65, cvRes65, fakeUncertain, BoardVisualHints())
+                val microMs = (System.nanoTime() - tMic) / 1_000_000.0
+                microVerifier.close()
+
+                // #3 EnemyIconNetV3-XL + #4 IconDigitRoIHead-XL
+                enemyIconOnnxClassifier.classifyBitmap(bmp)
+                val tIc = System.nanoTime()
+                enemyIconOnnxClassifier.classifyBitmap(bmp)
+                val iconMs = (System.nanoTime() - tIc) / 1_000_000.0
+
+                val boxes = listOf(floatArrayOf(0.20f, 0.20f, 0.32f, 0.38f), floatArrayOf(0.50f, 0.22f, 0.62f, 0.40f))
+                enemyIconOnnxClassifier.iconDigitRecognizer.recognizeStripBoxes(vf, boxes, listOf("ICON_MIN_COMBO", "ICON_DIGITAL_COUNT"))
+                val tDig = System.nanoTime()
+                val digPreds = enemyIconOnnxClassifier.iconDigitRecognizer.recognizeStripBoxes(vf, boxes, listOf("ICON_MIN_COMBO", "ICON_DIGITAL_COUNT"))
+                val digMs = (System.nanoTime() - tDig) / 1_000_000.0
+
+                // #5 ch_PP-OCRv5_det_server + #6 ch_PP-OCRv5_rec_server
+                val ocrEngine = PaddleOcrOnnxEngine(applicationContext)
+                val tOcr = System.nanoTime()
+                val ocrOut = ocrEngine.recognize(bmp, DarkModalKind.ENEMY_LONG_PRESS_POPUP)
+                val ocrMs = (System.nanoTime() - tOcr) / 1_000_000.0
+                val ocrTxt = ocrOut.lines.joinToString(" | ") { it.text }
+                ocrEngine.release()
+
+                Log.i(
+                    "AutoDoraSelfTest",
+                    String.format(
+                        java.util.Locale.US,
+                        "ALL_6_ONNX_MODELS_OK bm65=%.1fms bm68=%.1fms micro4=%.1fms icon=%.1fms digit2=%.1fms(n=%d) ocr=%.1fms lines=%d txt=[%s]",
+                        bm65Ms, bm68Ms, microMs, iconMs, digMs, digPreds.size, ocrMs, ocrOut.lines.size, ocrTxt
+                    )
+                )
+            } catch (t: Throwable) {
+                Log.e("AutoDoraSelfTest", "SELF_TEST_FAILED", t)
+            } finally {
+                bmp.recycle()
             }
         }
     }

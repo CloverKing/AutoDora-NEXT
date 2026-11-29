@@ -140,7 +140,7 @@ object DualBoardPreprocessor {
 }
 
 /**
- * On-device ONNX Runtime (`XNNPACKExecutionProvider` 4T FP32) inference engine for `#1 BoardMasterGridNetV3-XL`
+ * On-device ONNX Runtime (ARM64 NEON MLAS 4T FP32) inference engine for `#1 BoardMasterGridNetV3-XL`
  * (`board_master_v3.onnx`, `25.00M` params), dynamically supporting both `6x5` (30 cells) and `6x8` Weijian
  * (48 cells) boards with 9-channel dual-frame flicker encoding, 3-stream decoupled spatial features, and
  * 6-layer `d=512` global Grid Transformer context.
@@ -150,6 +150,8 @@ class BoardMasterOnnxClassifier(
     private val assetModelPath: String = DEFAULT_MODEL_ASSET_PATH,
     private val assetMetaPath: String = DEFAULT_META_ASSET_PATH
 ) {
+    private val sessionLock = Any()
+
     @Volatile
     private var env: OrtEnvironment? = null
 
@@ -197,8 +199,7 @@ class BoardMasterOnnxClassifier(
         return assetAvailable
     }
 
-    @Synchronized
-    private fun ensureLoaded(customModelFile: File? = null): Boolean {
+    private fun ensureLoaded(customModelFile: File? = null): Boolean = synchronized(sessionLock) {
         val validCustom = customModelFile?.takeIf { it.exists() && it.length() > 0L }
         val activeAsset = resolvedAssetPath ?: assetModelPath
         val targetKey = validCustom?.absolutePath ?: "asset:$activeAsset"
@@ -242,8 +243,6 @@ class BoardMasterOnnxClassifier(
         customModelFile: File? = null
     ): List<CellModelPrediction>? {
         if (!ensureLoaded(customModelFile)) return null
-        val sess = mappedSession?.session ?: return null
-        val ortEnv = env ?: return null
         val cols = geometry.cols.coerceIn(3, 8)
         val rows = geometry.rows.coerceIn(3, 8)
         val outH = rows * OrbNetSchema.INPUT_SIZE
@@ -253,20 +252,23 @@ class BoardMasterOnnxClassifier(
         return runCatching {
             val nchw = DualBoardPreprocessor.fillDualBoardNchw(frameA, frameB, geometry, brightnessGain)
             val shape = longArrayOf(1L, 6L, outH.toLong(), outW.toLong())
-            OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
-                sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
-                    @Suppress("UNCHECKED_CAST")
-                    val rawOut = result[0].value as Array<Array<FloatArray>>
-                    val gridRows = rawOut.firstOrNull() ?: return null
-                    if (gridRows.size != totalCells) return null
-                    List(totalCells) { idx -> CellModelPrediction.fromOutputRow(gridRows[idx]) }
+            synchronized(sessionLock) {
+                val sess = mappedSession?.session ?: return null
+                val ortEnv = env ?: return null
+                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
+                    sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
+                        @Suppress("UNCHECKED_CAST")
+                        val rawOut = result[0].value as Array<Array<FloatArray>>
+                        val gridRows = rawOut.firstOrNull() ?: return null
+                        if (gridRows.size != totalCells) return null
+                        List(totalCells) { idx -> CellModelPrediction.fromOutputRow(gridRows[idx]) }
+                    }
                 }
             }
         }.getOrNull()
     }
 
-    @Synchronized
-    fun close() {
+    fun close() = synchronized(sessionLock) {
         mappedSession?.close()
         mappedSession = null
         loadedSourceKey = null

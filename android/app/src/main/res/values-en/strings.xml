@@ -25,6 +25,7 @@
     <string name="perm_overlay_sub">Show floating capsule, path preview &amp; in-game drawer</string>
     <string name="perm_a11y_title">2. Accessibility Auto-Swipe</string>
     <string name="perm_a11y_sub">Continuous diagonals, Character Orb pull-down &amp; Hold-and-Replan</string>
+    <string name="perm_a11y_fault_sub">Service unbound/faulted: tap Re-enable, toggle OFF then ON once</string>
     <string name="perm_capture_title">3. Screen Capture</string>
     <string name="perm_capture_sub">Select \"Entire Screen\" in the system dialog</string>
     <string name="perm_notif_title">4. Foreground Notification</string>
@@ -32,6 +33,7 @@
     <string name="perm_ready">Ready</string>
     <string name="perm_grant">Grant</string>
     <string name="perm_enable">Enable</string>
+    <string name="perm_reenable">Re-enable</string>
     <string name="guide_title">Floating Capsule Guide</string>
     <string name="guide_line_1">• Floating Icon Bar: one-tap Solve, Go, Stop, Path preview, Result card, Grid calibration, and tuning drawer; drag the orb to snap to either screen edge.</string>
     <string name="guide_line_2">• With Preview ON, tap Solve to preview the path first, then tap Go to swipe. With Preview OFF, tapping Go solves and swipes immediately.</string>
@@ -335,8 +337,8 @@
     <string name="mode_weijian_sub">Detects rows 6–8 with HP-bar isolation protection</string>
     <string name="mode_badges_title">Show Recognized Orb Badges on Path</string>
     <string name="mode_badges_sub">Displays recognized colors on preview to verify 1st-wave combos</string>
-    <string name="mode_ai_vision_title">On-Device AI Hybrid Vision (ONNX XNNPACK FP32)</string>
-    <string name="mode_ai_vision_sub">Runs 4-thread XNNPACK native FP32 dual-frame dynamic ONNX (6×5/6×8 Weijian &amp; 7 races), falling back seamlessly to Pure CV</string>
+    <string name="mode_ai_vision_title">On-Device AI Hybrid Vision (ORT 4T FP32)</string>
+    <string name="mode_ai_vision_sub">Runs 4-thread ARM64 NEON native FP32 dual-frame dynamic ONNX (6×5/6×8 Weijian &amp; 7 races), falling back seamlessly to Pure CV</string>
     <string name="mode_question_mem_title">Full-Board Question Memory</string>
     <string name="mode_question_mem_sub">Silently remembers clear boards before flip; tapping Solve icon auto-triggers Hold-Nudge-Reveal on direct Question-Turn stages.</string>
     <string name="mode_human_title">Humanized Micro-Jitter</string>

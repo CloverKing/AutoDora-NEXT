@@ -66,7 +66,7 @@ data class AppSettings(
     val stepDurationMs: Long = 68L,
     val humanMode: Boolean = false,
     val multiFrameCount: Int = 2,
-    val useAiRecognizer: Boolean = true,        // Pure ONNX XNNPACK 4T FP32 BoardMaster + CV fallback
+    val useAiRecognizer: Boolean = true,        // Pure ONNX ORT 4T FP32 BoardMaster + CV fallback
     val autoCapturePreBattleStageInfo: Boolean = true, // Real-time OCR capture of pre-battle Stage Info modal into Stage Scripts
     val autoCaptureInBattleEnemyInfo: Boolean = true,  // Real-time OCR capture of in-battle long-press Enemy Skill popup
     val autoEnemyIconDetectEnabled: Boolean = true, // Stage 2B EnemyIconNetV1 collaborative battle icon verifier

@@ -10,13 +10,16 @@ import java.nio.channels.FileChannel
 
 /**
  * Shared ONNX Runtime (`1.32.0`) pure-FP32 session builder for Phase 4 V3-XL:
- *  - Activates ARM64 NEON / Oryon 4-thread `XNNPACKExecutionProvider` (`vfmaq_f32` fused kernels)
- *    with seamless fallback to 4-thread CPU EP if XNNPACK is unavailable on a host/emulator.
+ *  - Uses ONNX Runtime's native 4-thread ARM64 NEON / ASIMD `CPUExecutionProvider` (`MLAS` + `NCHWc`
+ *    graph optimizations). NOTE: Do NOT attach `addXnnpack(...)` on `onnxruntime-android:1.32.0` —
+ *    its XNNPACK EP passes `channels = (size_t)-1` (`stride = -4`) into `xnn_f32_rmax_ukernel` on
+ *    symbolic/dynamic-axis `Softmax` nodes (`BoardMasterGridNetV3-XL` & `PP-OCRv5` SVTR), causing an
+ *    immediate `SIGSEGV (SEGV_ACCERR)` at Scudo secondary-allocator guard pages on ARM64 Android 15/16!
  *  - Disables spin-waiting (`session.intra_op.allow_spinning = "0"`) to prevent thermal throttling
  *    between battle frames, and disables `memoryPatternOptimization` on dynamic-shape sessions.
  *  - Maps uncompressed `.onnx` APK assets (`noCompress += listOf("onnx")`) via OS `mmap`
  *    ([MappedByteBuffer]) with **0 bytes of Java `byte[]` heap allocation**, avoiding Android
- *    heap OOMs even on 80MB+ server-grade models.
+ *    heap OOMs even on 95MB+ server-grade models.
  */
 internal data class MappedOrtSession(
     val session: OrtSession,
@@ -29,10 +32,10 @@ internal data class MappedOrtSession(
 
 internal object OrtSessionHelper {
 
-    const val DEFAULT_XNNPACK_THREADS = 4
+    const val DEFAULT_ORT_THREADS = 4
 
-    fun createXnnpackFp32Options(
-        numThreads: Int = DEFAULT_XNNPACK_THREADS,
+    fun createFp32SessionOptions(
+        numThreads: Int = DEFAULT_ORT_THREADS,
         dynamicShapes: Boolean = true
     ): OrtSession.SessionOptions {
         val threads = numThreads.coerceIn(1, 8)
@@ -44,9 +47,6 @@ internal object OrtSessionHelper {
                 setMemoryPatternOptimization(false)
             }
             runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
-            runCatching {
-                addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
-            }
         }
     }
 
@@ -54,10 +54,10 @@ internal object OrtSessionHelper {
         context: Context,
         ortEnv: OrtEnvironment,
         assetPath: String,
-        numThreads: Int = DEFAULT_XNNPACK_THREADS,
+        numThreads: Int = DEFAULT_ORT_THREADS,
         dynamicShapes: Boolean = true
     ): MappedOrtSession {
-        createXnnpackFp32Options(numThreads = numThreads, dynamicShapes = dynamicShapes).use { opts ->
+        createFp32SessionOptions(numThreads = numThreads, dynamicShapes = dynamicShapes).use { opts ->
             val mapped = runCatching {
                 context.assets.openFd(assetPath).use { afd ->
                     FileInputStream(afd.fileDescriptor).use { fis ->
@@ -87,10 +87,10 @@ internal object OrtSessionHelper {
     fun openFileSession(
         ortEnv: OrtEnvironment,
         modelFile: File,
-        numThreads: Int = DEFAULT_XNNPACK_THREADS,
+        numThreads: Int = DEFAULT_ORT_THREADS,
         dynamicShapes: Boolean = true
     ): MappedOrtSession {
-        createXnnpackFp32Options(numThreads = numThreads, dynamicShapes = dynamicShapes).use { opts ->
+        createFp32SessionOptions(numThreads = numThreads, dynamicShapes = dynamicShapes).use { opts ->
             val sess = ortEnv.createSession(modelFile.absolutePath, opts)
             return MappedOrtSession(session = sess, mappedBufferRef = null)
         }
