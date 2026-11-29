@@ -73,7 +73,12 @@ RACE_LABELS_ZH = {
     "UNCERTAIN": "⊘种族看不清(免算)",
 }
 
+EXTRA_UI_HAZARD_IDS = ["BLESSED_SHIELD", "MUSIC_ORB"]
+ALL_UI_HAZARD_NAMES = [*HAZARD_NAMES, *EXTRA_UI_HAZARD_IDS]
+VALID_UI_HAZARDS = set(ALL_UI_HAZARD_NAMES)
+
 HAZARD_LABELS_ZH = {
+    "BLESSED_SHIELD": "加护盾珠",
     "WEATHERED": "风化",
     "ELECTRIFIED": "电击",
     "FROZEN": "冻结",
@@ -91,6 +96,7 @@ HAZARD_LABELS_ZH = {
     "LUMINOUS": "流光",
     "MAGIC_ORB": "魔力",
     "BLOOD_THORN": "刺血",
+    "MUSIC_ORB": "音乐音符",
 }
 
 OVERLAY_LABELS_ZH = {
@@ -106,13 +112,14 @@ OVERLAY_LABELS_ZH = {
 
 PUZZLE_SUBMODES = ["NONE", "NORMAL", "STRICT", "DUAL_1", "DUAL_2"]
 TRAFFIC_SUBMODES = ["NONE", "START_GO", "END_STOP", "BOTH"]
-CORNER_MARK_NAMES = ["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "UNCERTAIN"]
+CORNER_MARK_NAMES = ["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK", "UNCERTAIN"]
 CORNER_MARK_LABELS_ZH = {
     "NONE": "无印记",
-    "CHASE": "追击印记",
-    "GAZE": "凝视印记",
-    "SCORCH_MARK": "灼热印记",
-    "WEATHER_OMEN": "风化先兆",
+    "CHASE": "淡化/追击印",
+    "GAZE": "净化/凝视印",
+    "SCORCH_MARK": "消炎/灼热印",
+    "WEATHER_OMEN": "除雷/风化印",
+    "VOID_MARK": "虚之印记",
     "UNCERTAIN": "⊘印记看不清(免算)",
 }
 
@@ -410,7 +417,7 @@ def lint_and_normalize_board(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
             c["variant"] = "NORMAL"
             variant = "NORMAL"
 
-        hazards = list(dict.fromkeys(h for h in c.get("hazards", []) if h in HAZARD_TO_IDX))
+        hazards = list(dict.fromkeys(h for h in c.get("hazards", []) if h in VALID_UI_HAZARDS))
         overlays = list(dict.fromkeys(o for o in c.get("overlays", []) if o in TILE_OVERLAY_TO_IDX))
         c["hazards"] = hazards
         c["overlays"] = overlays
@@ -593,11 +600,13 @@ def get_ui_schema_bundle() -> dict[str, Any]:
     race_keys = {"GOD": "G", "DEMON": "M", "HUMAN": "H", "BEAST": "B", "DRAGON": "L", "ELF": "F", "MACHINA": "J"}
     ovl_keys = {"PUZZLE": "P"}
     race_order = [*RACE_NAMES, "UNCERTAIN"]
+    haz_order = ["BLESSED_SHIELD", *HAZARD_NAMES, "MUSIC_ORB"]
+    haz_keys = {"BLESSED_SHIELD": "K"}
     return {
         "elements": [{"id": k, "zh": ELEMENT_LABELS_ZH[k], "key": elem_keys.get(k, "")} for k in elem_order],
         "variants": [{**opt, "key": var_keys.get(opt["id"], "")} for opt in UI_VARIANT_OPTIONS],
         "races": [{"id": k, "zh": RACE_LABELS_ZH[k], "key": race_keys.get(k, "")} for k in race_order],
-        "hazards": [{"id": k, "zh": HAZARD_LABELS_ZH[k], "key": ""} for k in HAZARD_NAMES],
+        "hazards": [{"id": k, "zh": HAZARD_LABELS_ZH[k], "key": haz_keys.get(k, "")} for k in haz_order],
         "overlays": [{"id": k, "zh": OVERLAY_LABELS_ZH[k], "key": ovl_keys.get(k, "")} for k in TILE_OVERLAY_NAMES],
         "puzzle_submodes": PUZZLE_SUBMODES,
         "traffic_submodes": TRAFFIC_SUBMODES,

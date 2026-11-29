@@ -132,7 +132,7 @@ def compile_phase4_v3_dataset(
     b65: dict[str, dict[str, list[Any]]] = {sp: {"a": [], "b": [], "y": [], "m": [], "w": [], "vid": []} for sp in ("train", "val")}
     b68: dict[str, dict[str, list[Any]]] = {sp: {"a": [], "b": [], "y": [], "m": [], "w": [], "vid": []} for sp in ("train", "val")}
     micro_splits: dict[str, dict[str, list[Any]]] = {
-        sp: {"img": [], "race": [], "mark": [], "traf": [], "mono": [], "q": []} for sp in ("train", "val")
+        sp: {"img": [], "race": [], "mark": [], "traf": [], "mono": [], "q": [], "blessed": [], "music": []} for sp in ("train", "val")
     }
     digit_splits: dict[str, dict[str, list[Any]]] = {
         sp: {"img": [], "val": [], "op": [], "unit": []} for sp in ("train", "val")
@@ -144,7 +144,7 @@ def compile_phase4_v3_dataset(
     val_vids: set[str] = set()
     source_breakdown = Counter()
 
-    mark_to_idx = {k: i for i, k in enumerate(["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN"])}
+    mark_to_idx = {k: i for i, k in enumerate(["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK"])}
     traf_to_idx = {k: i for i, k in enumerate(TRAFFIC_SUBMODES)}
     op_to_idx = {k: i for i, k in enumerate(DIGIT_OPS)}
     unit_to_idx = {k: i for i, k in enumerate(DIGIT_UNITS)}
@@ -202,9 +202,12 @@ def compile_phase4_v3_dataset(
                         (race in RACE_TO_IDX and race != "NONE")
                         or (mark in mark_to_idx and mark != "NONE")
                         or "TRAFFIC_LIGHT_MARKER" in ovls
+                        or "BLESSED_SHIELD" in hazs
+                        or "MUSIC_ORB" in hazs
                         or ("BLACK_WHITE" in hazs and c.get("element") in ELEMENT_TO_IDX and ELEMENT_TO_IDX[c["element"]] < 6)
                     ):
-                        cmode = "TOP_RIGHT" if (race not in ("NONE", "UNCERTAIN") or mark not in ("NONE", "UNCERTAIN")) else "FULL"
+                        has_full = ("BLESSED_SHIELD" in hazs) or ("MUSIC_ORB" in hazs) or ("TRAFFIC_LIGHT_MARKER" in ovls) or ("BLACK_WHITE" in hazs) or ("QUESTION" in hazs)
+                        cmode = "FULL" if has_full else "TOP_RIGHT"
                         p64 = np.asarray(crop_cell_patch_64(native_im, cols, rows_n, c_idx, mode=cmode), dtype=np.uint8)
                         micro_splits[sp]["img"].append(p64)
                         micro_splits[sp]["race"].append(RACE_TO_IDX.get(race, 0))
@@ -213,6 +216,8 @@ def compile_phase4_v3_dataset(
                         mono_e = ELEMENT_TO_IDX[c["element"]] if ("BLACK_WHITE" in hazs and c.get("element") in ELEMENT_TO_IDX and ELEMENT_TO_IDX[c["element"]] < 6) else -1
                         micro_splits[sp]["mono"].append(mono_e)
                         micro_splits[sp]["q"].append(1.0 if "QUESTION" in hazs else 0.0)
+                        micro_splits[sp]["blessed"].append(1.0 if "BLESSED_SHIELD" in hazs else 0.0)
+                        micro_splits[sp]["music"].append(1.0 if "MUSIC_ORB" in hazs else 0.0)
 
         elif kind == "UPPER_STRIP":
             ps = Path(r["media_a_path"])
@@ -382,6 +387,8 @@ def compile_phase4_v3_dataset(
                 tr_m = d["traffic_idx"]
                 mo_m = d["mono_elem_idx"]
                 q_m = d["is_question"]
+                bl_m = d["is_blessed"] if "is_blessed" in d.files else np.zeros(len(imgs_m), dtype=np.float32)
+                mu_m = d["is_music"] if "is_music" in d.files else np.zeros(len(imgs_m), dtype=np.float32)
                 for i in range(len(imgs_m)):
                     micro_splits[sp]["img"].append(imgs_m[i])
                     micro_splits[sp]["race"].append(int(r_m[i]))
@@ -389,6 +396,8 @@ def compile_phase4_v3_dataset(
                     micro_splits[sp]["traf"].append(int(tr_m[i]))
                     micro_splits[sp]["mono"].append(int(mo_m[i]))
                     micro_splits[sp]["q"].append(float(q_m[i]))
+                    micro_splits[sp]["blessed"].append(float(bl_m[i]))
+                    micro_splits[sp]["music"].append(float(mu_m[i]))
 
         pd = synth_path / f"synth_icon_digits_{sp}.npz"
         if pd.is_file():
@@ -449,6 +458,8 @@ def compile_phase4_v3_dataset(
                 traffic_idx=np.asarray(ms["traf"], dtype=np.int64),
                 mono_elem_idx=np.asarray(ms["mono"], dtype=np.int64),
                 is_question=np.asarray(ms["q"], dtype=np.float32),
+                is_blessed=np.asarray(ms["blessed"], dtype=np.float32),
+                is_music=np.asarray(ms["music"], dtype=np.float32),
             )
         ds = digit_splits[sp]
         if ds["img"]:

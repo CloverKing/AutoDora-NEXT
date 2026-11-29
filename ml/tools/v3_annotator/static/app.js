@@ -14,6 +14,7 @@
     BEAST: "兽", DRAGON: "龙", ELF: "妖", MACHINA: "机", UNCERTAIN: "族?",
   };
   const HAZ_SHORT = {
+    BLESSED_SHIELD: "护", MUSIC_ORB: "音",
     WEATHERED: "风", ELECTRIFIED: "电", FROZEN: "冻", ICE_SEALED: "冰",
     BLOOD_DRAIN_LOCKED: "锁", PETRIFIED: "石", BOMB: "炸", QUESTION: "?",
     BLACK_WHITE: "黑白", PURGATORY_FIRE: "狱", EVIL_ENERGY: "邪", THORN: "棘",
@@ -94,12 +95,17 @@
       `盘面 <b>${b.total}</b> (🔴${b.RED} · ✓${b.REVIEWED}) | 顶栏 <b>${s.total}</b> (🔴${s.RED}) | 弹窗 <b>${p.total}</b> | 切片簇 <b>${st.total_clustered_patches}</b>`;
   }
 
-  // Items in VARIANT / HAZARD / OVERLAY that also have a 1-to-1 official enemy skill icon (`group=SKILL_SUB`)
+  const REF_VER = "8";
+
+  // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
+    "GOD", "DEMON", "HUMAN", "BEAST", "DRAGON", "ELF", "MACHINA",
+    "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK",
     "ENCHANTED", "WEAKENED",
+    "BLESSED_SHIELD", "MUSIC_ORB",
     "WEATHERED", "ELECTRIFIED", "FROZEN", "ICE_SEALED", "BLOOD_DRAIN_LOCKED",
     "PETRIFIED", "BOMB", "QUESTION", "BLACK_WHITE", "PURGATORY_FIRE",
-    "EVIL_ENERGY", "THORN", "COAGULATED", "LUMINOUS",
+    "EVIL_ENERGY", "THORN", "COAGULATED", "FOAM", "LUMINOUS", "MAGIC_ORB", "BLOOD_THORN",
     "PUZZLE", "STORM", "SHATTERED", "BURNING_TILE", "SCORCHING_TILE",
     "END_FORBIDDEN_BLOODBATH", "BLACK_HOLE", "TRAFFIC_LIGHT_MARKER",
   ]);
@@ -108,6 +114,7 @@
   const ICON_TO_BOARD_PREVIEW = {
     ICON_PUZZLE: ["OVERLAY", "PUZZLE"],
     ICON_ENCHANTED_BREAKTHROUGH: ["VARIANT", "ENCHANTED"],
+    ICON_ORB_PROTECTION: ["HAZARD", "BLESSED_SHIELD"],
     ICON_RACE_SHIELD: ["RACE", "GOD"],
     ICON_TRAFFIC_LIGHT: ["OVERLAY", "TRAFFIC_LIGHT_MARKER"],
     ICON_MONOCHROME_DISGUISE: ["HAZARD", "BLACK_WHITE"],
@@ -143,22 +150,24 @@
     const titleEl = document.getElementById("refHoverTitle");
     const tipEl = document.getElementById("refHoverTip");
 
-    mainImg.src = `/api/ref_icon?group=${encodeURIComponent(grp)}&id=${encodeURIComponent(id)}`;
+    mainImg.src = `/api/ref_icon?group=${encodeURIComponent(grp)}&id=${encodeURIComponent(id)}&v=${REF_VER}`;
     if (grp === "ICON") {
       mainCap.textContent = "敌技状态栏图标";
       const bp = ICON_TO_BOARD_PREVIEW[id];
       if (bp) {
-        subImg.src = `/api/ref_icon?group=${encodeURIComponent(bp[0])}&id=${encodeURIComponent(bp[1])}`;
+        subImg.src = `/api/ref_icon?group=${encodeURIComponent(bp[0])}&id=${encodeURIComponent(bp[1])}&v=${REF_VER}`;
         subCap.textContent = "版面符石/地形实貌";
         subWrap.classList.remove("hidden");
       } else {
         subWrap.classList.add("hidden");
       }
     } else {
-      mainCap.textContent = (grp === "OVERLAY") ? "版面地形+符石实貌" : "版面清晰符石实貌";
-      if ((grp === "HAZARD" || grp === "OVERLAY" || grp === "VARIANT") && HAS_PAIRED_SKILL_SUB.has(id)) {
-        subImg.src = `/api/ref_icon?group=SKILL_SUB&id=${encodeURIComponent(id)}`;
-        subCap.textContent = "对应敌技图标";
+      mainCap.textContent = (grp === "OVERLAY") ? "版面地形+符石实貌" : "版面完整符石实貌";
+      if ((grp === "RACE" || grp === "MARK" || grp === "HAZARD" || grp === "OVERLAY" || grp === "VARIANT") && HAS_PAIRED_SKILL_SUB.has(id)) {
+        subImg.src = `/api/ref_icon?group=SKILL_SUB&id=${encodeURIComponent(id)}&v=${REF_VER}`;
+        subCap.textContent = (grp === "RACE")
+          ? "右上种族圆章放大图"
+          : (grp === "MARK" ? "右上角标印记放大图" : "对应敌技图标");
         subWrap.classList.remove("hidden");
       } else {
         subWrap.classList.add("hidden");
@@ -202,17 +211,12 @@
         b.dataset.refId = item.id;
         b.dataset.refZh = item.key ? `${item.zh} (快捷键 ${item.key})` : item.zh;
 
-        const imgUrl = `/api/ref_icon?group=${encodeURIComponent(brushKind)}&id=${encodeURIComponent(item.id)}`;
-        const showMiniSkill = (brushKind === "HAZARD" || brushKind === "OVERLAY") && HAS_PAIRED_SKILL_SUB.has(item.id);
-        const miniHtml = showMiniSkill
-          ? `<img class="vc-mini-skill" src="/api/ref_icon?group=SKILL_SUB&id=${encodeURIComponent(item.id)}" alt="" loading="lazy" />`
-          : "";
+        const imgUrl = `/api/ref_icon?group=${encodeURIComponent(brushKind)}&id=${encodeURIComponent(item.id)}&v=${REF_VER}`;
         const kbdHtml = item.key ? `<span class="vc-kbd">${item.key}</span>` : "";
 
         b.innerHTML = `
           <div class="vc-thumb-wrap">
             <img class="vc-main-img" src="${imgUrl}" alt="" loading="lazy" />
-            ${miniHtml}
             ${kbdHtml}
           </div>
           <span class="vc-label">${shortCardLabel(item.zh)}</span>
@@ -251,7 +255,7 @@
       b.dataset.refZh = `${lbl}属性掩码 (键 ${i + 1})`;
       b.innerHTML = `
         <div class="vc-thumb-wrap">
-          <img class="vc-main-img" src="/api/ref_icon?group=ELEMENT&id=${eid}" alt="" loading="lazy" />
+          <img class="vc-main-img" src="/api/ref_icon?group=ELEMENT&id=${eid}&v=${REF_VER}" alt="" loading="lazy" />
           <span class="vc-kbd">${i + 1}</span>
         </div>
         <span class="vc-label">${lbl}</span>
@@ -281,7 +285,7 @@
       b.dataset.refId = ic.id;
       b.dataset.refZh = `${ic.zh} (${ic.id})`;
       b.innerHTML = `
-        <img src="/api/ref_icon?group=ICON&id=${encodeURIComponent(ic.id)}" alt="" loading="lazy" />
+        <img src="/api/ref_icon?group=ICON&id=${encodeURIComponent(ic.id)}&v=${REF_VER}" alt="" loading="lazy" />
         <span class="vc-row-txt">${ic.zh}</span>
       `;
       b.onclick = () => {
@@ -1164,7 +1168,7 @@
       b.dataset.refGroup = refGrp;
       b.dataset.refId = t.id;
       b.dataset.refZh = `批量赋标: ${t.zh}`;
-      b.innerHTML = `<img src="/api/ref_icon?group=${refGrp}&id=${encodeURIComponent(t.id)}" alt="" loading="lazy" /><span>${shortCardLabel(t.zh)}</span>`;
+      b.innerHTML = `<img src="/api/ref_icon?group=${refGrp}&id=${encodeURIComponent(t.id)}&v=${REF_VER}" alt="" loading="lazy" /><span>${shortCardLabel(t.zh)}</span>`;
       b.onclick = async () => {
         if (selectedPatchIds.size === 0) return setStatus("请先拉框或点击选择至少一枚缩略图");
         const r = await apiPost("/api/clusters/assign", {
@@ -1487,6 +1491,7 @@
         if (k === "w") return selectBrush("VARIANT", "WEAKENED", "弱化(-)");
         const raceMap = { g: "GOD", m: "DEMON", h: "HUMAN", b: "BEAST", l: "DRAGON", f: "ELF", j: "MACHINA" };
         if (raceMap[k]) return selectBrush("RACE", raceMap[k], RACE_SHORT[raceMap[k]]);
+        if (k === "k") return selectBrush("HAZARD", "BLESSED_SHIELD", "加护盾珠");
         if (k === "p") return selectBrush("OVERLAY", "PUZZLE", "拼图框");
       } else if (currentMode === "STRIP" && selectedBoxIdx >= 0) {
         if (ev.key === "Delete" || ev.key === "Backspace") {
@@ -1551,7 +1556,7 @@
         <li><b>鼠标左键点涂 / 按住拖拽拉框</b>：一次框涂整块 2×2 拼图盾或整行燃烧地形；<b>右键单击</b> 快速清除该格叠加异常</li>
         <li><span class="kbd">I</span> <b>⊘整格看不清·跳过此珠</b>：一帧内某几颗珠子看不出时直接点/框涂跳过，保留其余好珠子 100% 参与训练！</li>
         <li><b>全分类独立免算掩码</b>：珠色、变体(<span class="kbd">U</span>)、种族、状态、地形、印记各自内置 <b>⊘看不清(免算)</b>，看得清哪项标哪项，看不清的单项跳过不计误差！</li>
-        <li><span class="kbd">1~6</span> 切换 水/火/木/光/暗/心 · <span class="kbd">E / W</span> 强化/弱化 · <span class="kbd">G/M/H/B/L/F/J</span> 直切 神/魔/人/兽/龙/妖/机 (与强化/弱化完全独立共存!)</li>
+        <li><span class="kbd">1~6</span> 切换 水/火/木/光/暗/心 · <span class="kbd">E / W</span> 强化/弱化 · <span class="kbd">G/M/H/B/L/F/J</span> 直切 神/魔/人/兽/龙/妖/机 · <span class="kbd">K</span> 叠加/取消「加护盾珠」(可与种族章/强化同时共存!)</li>
         <li><span class="kbd">Ctrl+Shift+R</span> 将当前确认的队伍种族一键传播至同一视频其余全部波次的候选种族格</li>
       </ul>
       <p><b>二、相似缩略图墙批标 (模式 ② · 10× 提速)</b></p>

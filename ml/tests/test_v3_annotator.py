@@ -40,22 +40,26 @@ class TestV3AnnotatorSuite(unittest.TestCase):
 
         ann = make_default_board_annotation(6, 5)
         ann["cells"][0]["element"] = "LIGHT"
-        ann["cells"][0]["race"] = "GOD"
-        ann["cells"][0]["variant"] = "ENCHANTED"  # Decoupled: Enchanted + God Race coexist!
+        ann["cells"][0]["race"] = "MACHINA"
+        ann["cells"][0]["variant"] = "ENCHANTED"  # Decoupled: Enchanted + Machina + Blessed Shield coexist!
+        ann["cells"][0]["hazards"] = ["BLESSED_SHIELD"]
+        ann["cells"][0]["corner_mark"] = "VOID_MARK"
         ann["cells"][1]["element"] = "FIRE"
         ann["cells"][1]["overlays"] = ["PUZZLE"]  # Single-cell puzzle -> warning
 
         norm, errors, warnings = lint_and_normalize_board(ann)
         self.assertEqual(errors, [])
         self.assertEqual(norm["cells"][0]["variant"], "ENCHANTED")
-        self.assertEqual(norm["cells"][0]["race"], "GOD")
+        self.assertEqual(norm["cells"][0]["race"], "MACHINA")
+        self.assertEqual(norm["cells"][0]["hazards"], ["BLESSED_SHIELD"])
+        self.assertEqual(norm["cells"][0]["corner_mark"], "VOID_MARK")
         self.assertTrue(any("1 格拼图框" in w for w in warnings))
 
         v47 = cell_dict_to_47_vec(norm["cells"][0])
         self.assertEqual(len(v47), 47)
         rt = vec_47_to_cell_dict(v47)
         self.assertEqual(rt["element"], "LIGHT")
-        self.assertEqual(rt["race"], "GOD")
+        self.assertEqual(rt["race"], "MACHINA")
         self.assertEqual(rt["variant"], "ENCHANTED")
 
         # Verify partial-label `UNCERTAIN` mask & whole-cell `ignore_cell` mask
@@ -240,8 +244,13 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     for grp, iid in (
                         ("ELEMENT", "WATER"),
                         ("RACE", "GOD"),
+                        ("RACE", "MACHINA"),
+                        ("SKILL_SUB", "MACHINA"),
+                        ("HAZARD", "BLESSED_SHIELD"),
+                        ("HAZARD", "MUSIC_ORB"),
                         ("HAZARD", "PETRIFIED"),
                         ("HAZARD", "BLOOD_THORN"),
+                        ("MARK", "VOID_MARK"),
                         ("OVERLAY", "PUZZLE"),
                         ("SKILL_SUB", "PUZZLE"),
                         ("ICON", "ICON_PUZZLE"),

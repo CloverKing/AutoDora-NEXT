@@ -63,7 +63,7 @@ from ml.schema import (  # noqa: E402
 )
 from ml.tools.build_v3_icon_bank import OUT_BANK_DIR, build_v3_icon_bank  # noqa: E402
 from ml.tools.v3_annotator.exporter import assign_video_split  # noqa: E402
-from ml.tools.v3_annotator.ref_atlas import ReferenceIconAtlas  # noqa: E402
+from ml.tools.v3_annotator.ref_atlas import RACE_MEDALLION_ICON_MAP, ReferenceIconAtlas  # noqa: E402
 from ml.tools.v3_annotator.schema_v3 import (  # noqa: E402
     CORNER_MARK_NAMES,
     DIGIT_OPS,
@@ -229,7 +229,7 @@ def _extract_lossless_cell_library(atlas_cache: Path) -> dict[str, Any]:
             lib["mono_6"][el] = np.asarray(Image.fromarray(cp).resize((64, 64), Image.Resampling.LANCZOS), dtype=np.uint8)
 
     # Extract 64x64 exemplars via ReferenceIconAtlas (stripping the 4px slate border `[4:108, 4:108]` -> `64x64`)
-    for hname in HAZARD_NAMES:
+    for hname in [*HAZARD_NAMES, "BLESSED_SHIELD", "MUSIC_ORB"]:
         im = Image.open(io.BytesIO(atlas.get_icon_webp("HAZARD", hname))).convert("RGB")
         lib["hazards"][hname] = np.asarray(im.crop((4, 4, 108, 108)).resize((64, 64), Image.Resampling.LANCZOS), dtype=np.uint8)
 
@@ -241,25 +241,41 @@ def _extract_lossless_cell_library(atlas_cache: Path) -> dict[str, Any]:
         im = Image.open(io.BytesIO(atlas.get_icon_webp("VARIANT", vname))).convert("RGB")
         lib["variants"][vname] = np.asarray(im.crop((4, 4, 108, 108)).resize((64, 64), Image.Resampling.LANCZOS), dtype=np.uint8)
 
-    # Extract circular top-right RGBA medallions (`26x26`) from verified race tiles (`_v2_clean_races`)
-    atlas._ensure_datasets_loaded()
+    # Extract official lossless circular top-right RGBA Race Medallions (`26x26` from `ICON410..416`)
     yy, xx = np.mgrid[0:26, 0:26]
-    circ_alpha = np.clip((11.8 - np.sqrt((xx - 12.5) ** 2 + (yy - 12.5) ** 2)) * 95.0, 0.0, 255.0).astype(np.uint8)
+    circ_alpha = np.clip((12.2 - np.sqrt((xx - 12.5) ** 2 + (yy - 12.5) ** 2)) * 95.0, 0.0, 255.0).astype(np.uint8)
     for rname in RACE_NAMES[1:]:
-        if rname in atlas._v2_clean_races:
-            tile64 = atlas._v2_clean_races[rname]
-            med = tile64[1:27, 37:63].copy()
+        icon_id = RACE_MEDALLION_ICON_MAP.get(rname, ("", ""))[0]
+        sp_rgba = atlas._load_single_enemy_source(icon_id) if icon_id else None
+        if sp_rgba is not None:
+            lib["races_medallion_rgba"][rname] = np.asarray(
+                sp_rgba.convert("RGBA").resize((26, 26), Image.Resampling.LANCZOS),
+                dtype=np.uint8,
+            )
         else:
             med = np.full((26, 26, 3), 210, dtype=np.uint8)
-        rgba = np.dstack([med, circ_alpha])
-        lib["races_medallion_rgba"][rname] = rgba
+            lib["races_medallion_rgba"][rname] = np.dstack([med, circ_alpha])
 
-    # Extract circular top-right RGBA marks (`26x26`) for CHASE, GAZE, SCORCH_MARK, WEATHER_OMEN
-    for mname in ("CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN"):
-        im = Image.open(io.BytesIO(atlas.get_icon_webp("MARK", mname))).convert("RGB")
-        # Recall `_composite_with_corner_zoom` placed the 2.3x magnified mark at `(44..108, 4..68)`!
-        mark26 = np.asarray(im.crop((46, 6, 106, 66)).resize((26, 26), Image.Resampling.LANCZOS), dtype=np.uint8)
-        lib["marks_rgba"][mname] = np.dstack([mark26, circ_alpha])
+    # Extract official circular top-right RGBA Marks (`26x26`) for all 5 Corner Marks
+    mark_specs = {
+        "CHASE": "MARK_CROP:status_14",
+        "GAZE": "MARK_CROP:status_15",
+        "SCORCH_MARK": "ICON1554",
+        "WEATHER_OMEN": "ICON1552",
+    }
+    for mname, mspec in mark_specs.items():
+        sp_m = atlas._load_single_enemy_source(mspec)
+        if sp_m is not None:
+            m_arr = np.asarray(sp_m.convert("RGBA").resize((26, 26), Image.Resampling.LANCZOS), dtype=np.uint8).copy()
+            if mspec.startswith("MARK_CROP:"):
+                m_arr[..., 3] = circ_alpha
+            lib["marks_rgba"][mname] = m_arr
+        else:
+            lib["marks_rgba"][mname] = np.dstack([np.full((26, 26, 3), 200, dtype=np.uint8), circ_alpha])
+    lib["marks_rgba"]["VOID_MARK"] = np.asarray(
+        atlas._build_void_mark_rgba().resize((26, 26), Image.Resampling.LANCZOS),
+        dtype=np.uint8,
+    )
 
     return lib
 
@@ -479,50 +495,51 @@ def synthesize_boards_and_micro(
             )
             board_summary[f"{prefix}_{sp}"] = len(fa_list)
 
-    # Sub-Bank B: `#2 BadgeMicroNet-XL` `64x64` high-res patches
+    # Sub-Bank B: `#2 BadgeMicroNet-XL` `64x64` high-res patches (including Blessed Shield + Race coexistence!)
     for sp, n_per_cat in (("train", max(6, int(round(220 * scale_factor)))), ("val", max(4, int(round(70 * scale_factor))))):
         rng = random.Random(7100 + (1 if sp == "val" else 0))
-        imgs, race_y, mark_y, traf_y, mono_y, q_y = [], [], [], [], [], []
+        imgs, race_y, mark_y, traf_y, mono_y, q_y, blessed_y, music_y = [], [], [], [], [], [], [], []
 
-        # 1) All 8 Races (`NONE` + 7 Official Races across all 6 orb colors including LIGHT & HEART!)
+        def _append_micro(im64: np.ndarray, r_i: int = 0, m_i: int = 0, t_i: int = 0, mo_i: int = -1, q_v: float = 0.0, bl_v: float = 0.0, mu_v: float = 0.0) -> None:
+            imgs.append(im64)
+            race_y.append(r_i)
+            mark_y.append(m_i)
+            traf_y.append(t_i)
+            mono_y.append(mo_i)
+            q_y.append(q_v)
+            blessed_y.append(bl_v)
+            music_y.append(mu_v)
+
+        # 1) All 8 Races (`NONE` + 7 Official Races across all 6 orb colors + 25% Blessed Shield coexistence!)
         for r_idx, rname in enumerate(RACE_NAMES):
             for k in range(n_per_cat):
                 el = six_elems[k % 6]
-                patch = lib["elements"].get(el, np.full((64, 64, 3), 80, dtype=np.uint8)).copy()
+                use_blessed = (k % 4 == 3) and ("BLESSED_SHIELD" in lib["hazards"])
+                if use_blessed:
+                    base_e = lib["elements"].get(el, np.full((64, 64, 3), 80, dtype=np.uint8)).astype(np.float32)
+                    sh_e = lib["hazards"]["BLESSED_SHIELD"].astype(np.float32)
+                    patch = np.clip(base_e * 0.35 + sh_e * 0.65, 0.0, 255.0).astype(np.uint8)
+                else:
+                    patch = lib["elements"].get(el, np.full((64, 64, 3), 80, dtype=np.uint8)).copy()
                 if r_idx > 0:
                     _paste_rgba(patch, 35 + rng.randint(-2, 2), 2 + rng.randint(-1, 2), lib["races_medallion_rgba"][rname])
                 patch = _apply_yuv420_and_sensor_jitter(patch, rng)
-                imgs.append(patch)
-                race_y.append(r_idx)
-                mark_y.append(0)
-                traf_y.append(0)
-                mono_y.append(-1)
-                q_y.append(0.0)
+                _append_micro(patch, r_i=r_idx, bl_v=(1.0 if use_blessed else 0.0))
 
-        # 2) 4 Active Corner Marks (`CHASE`, `GAZE`, `SCORCH_MARK`, `WEATHER_OMEN`)
-        for m_idx, mname in enumerate(("CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN"), start=1):
+        # 2) 5 Active Corner Marks (`CHASE`, `GAZE`, `SCORCH_MARK`, `WEATHER_OMEN`, `VOID_MARK`)
+        for m_idx, mname in enumerate(("CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK"), start=1):
             for k in range(n_per_cat):
                 el = six_elems[k % 6]
                 patch = lib["elements"].get(el, np.full((64, 64, 3), 80, dtype=np.uint8)).copy()
                 _paste_rgba(patch, 35 + rng.randint(-2, 2), 2 + rng.randint(-1, 2), lib["marks_rgba"][mname])
                 patch = _apply_yuv420_and_sensor_jitter(patch, rng)
-                imgs.append(patch)
-                race_y.append(0)
-                mark_y.append(m_idx)
-                traf_y.append(0)
-                mono_y.append(-1)
-                q_y.append(0.0)
+                _append_micro(patch, m_i=m_idx)
 
-        # 3) 6-Color Monochrome patches + Traffic Vortices + Question Orbs
+        # 3) 6-Color Monochrome patches + Traffic Vortices + Question + Music Orbs
         for e_i, el in enumerate(six_elems):
             for _ in range(n_per_cat):
                 patch = _apply_yuv420_and_sensor_jitter(lib["mono_6"][el].copy(), rng)
-                imgs.append(patch)
-                race_y.append(0)
-                mark_y.append(0)
-                traf_y.append(0)
-                mono_y.append(e_i)
-                q_y.append(0.0)
+                _append_micro(patch, mo_i=e_i)
 
         for t_idx in (1, 2):  # START_GO, END_STOP
             for k in range(n_per_cat):
@@ -532,12 +549,15 @@ def synthesize_boards_and_micro(
                 col_v = (34, 197, 94) if t_idx == 1 else (239, 68, 68)
                 ImageDraw.Draw(pil_t).ellipse((4, 4, 59, 59), outline=col_v, width=4)
                 patch = _apply_yuv420_and_sensor_jitter(np.asarray(pil_t, dtype=np.uint8), rng)
-                imgs.append(patch)
-                race_y.append(0)
-                mark_y.append(0)
-                traf_y.append(t_idx)
-                mono_y.append(-1)
-                q_y.append(0.0)
+                _append_micro(patch, t_i=t_idx)
+
+        for _ in range(n_per_cat):
+            patch = _apply_yuv420_and_sensor_jitter(lib["hazards"]["QUESTION"].copy(), rng)
+            _append_micro(patch, q_v=1.0)
+
+        for _ in range(n_per_cat):
+            patch = _apply_yuv420_and_sensor_jitter(lib["hazards"]["MUSIC_ORB"].copy(), rng)
+            _append_micro(patch, mu_v=1.0)
 
         np.savez_compressed(
             out_dir / f"synth_badge_micro_{sp}.npz",
@@ -547,6 +567,8 @@ def synthesize_boards_and_micro(
             traffic_idx=np.asarray(traf_y, dtype=np.int64),
             mono_elem_idx=np.asarray(mono_y, dtype=np.int64),
             is_question=np.asarray(q_y, dtype=np.float32),
+            is_blessed=np.asarray(blessed_y, dtype=np.float32),
+            is_music=np.asarray(music_y, dtype=np.float32),
         )
         board_summary[f"synth_badge_micro_{sp}"] = len(imgs)
 

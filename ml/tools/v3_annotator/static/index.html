@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AutoDora V3 半自动标定与主动学习工作台</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body>
   <!-- Top Bar -->
@@ -171,20 +171,20 @@
           </div>
           <div class="visual-grid cols-3" id="paletteUncertainTools">
             <button class="brush-btn visual-card" id="btnBrushIgnoreCell" data-ref-group="SPECIAL" data-ref-id="IGNORE_CELL" data-ref-zh="⊘ 整格看不清·跳过此珠 (键 I)">
-              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=IGNORE_CELL" alt="" loading="lazy" /><span class="vc-kbd">I</span></div>
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=IGNORE_CELL&v=8" alt="" loading="lazy" /><span class="vc-kbd">I</span></div>
               <span class="vc-label">整格跳过</span>
             </button>
             <button class="brush-btn visual-card" id="btnBrushHazUncertain" data-ref-group="SPECIAL" data-ref-id="HAZ_UNCERTAIN" data-ref-zh="⊘ 状态看不清(免算)">
-              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=HAZ_UNCERTAIN" alt="" loading="lazy" /></div>
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=HAZ_UNCERTAIN&v=8" alt="" loading="lazy" /></div>
               <span class="vc-label">状态免算</span>
             </button>
             <button class="brush-btn visual-card" id="btnBrushOvlUncertain" data-ref-group="SPECIAL" data-ref-id="OVL_UNCERTAIN" data-ref-zh="⊘ 地形看不清(免算)">
-              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=OVL_UNCERTAIN" alt="" loading="lazy" /></div>
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=OVL_UNCERTAIN&v=8" alt="" loading="lazy" /></div>
               <span class="vc-label">地形免算</span>
             </button>
           </div>
           <div style="font-size:11px;color:var(--text-muted);line-height:1.35;">
-            鼠标悬停任一图卡可弹出 <b>高清版面符石实貌 + 敌技图标双图对照放大镜</b>；看不清的属性点对应「免算」即可！
+            鼠标悬停任一图卡可弹出 <b>完整版面符石实貌 + 官方圆章/敌技图标双图放大镜</b>；看不清的属性点对应「免算」即可！
           </div>
         </div>
 
@@ -199,20 +199,20 @@
         </div>
 
         <div class="card">
-          <div class="card-title">③ 7大官方种族圆章 (右上角圆章已放大 · 键 G/M/H/B/L/F/J)</div>
+          <div class="card-title">③ 7大官方种族圆章 (版面完整实珠 · 键 G/M/H/B/L/F/J)</div>
           <div class="visual-grid cols-5" id="paletteRaces"></div>
         </div>
 
         <div class="card">
           <div class="card-title">
-            <span>④ 17类特殊符石状态 (版面实珠 + 敌技角标 · 右键擦除)</span>
+            <span>④ 19类特殊符石状态 (含加护盾珠[键K] · 可与种族叠加 · 右键擦除)</span>
             <button class="btn" id="btnClearCellStates" data-ref-group="SPECIAL" data-ref-id="ERASE_STATES" data-ref-zh="橡皮擦模式" style="padding:2px 7px;font-size:11px;">✦ 橡皮擦</button>
           </div>
           <div class="visual-grid cols-4" id="paletteHazards"></div>
         </div>
 
         <div class="card">
-          <div class="card-title">⑤ 8类跨格地形与拼图框 (版面实貌 + 敌技角标 · 可拉框!)</div>
+          <div class="card-title">⑤ 8类跨格地形与拼图框 (版面实貌 · 支持拖拽拉框!)</div>
           <div class="visual-grid cols-4" id="paletteOverlays"></div>
           <div class="filter-row" style="margin-top:4px;">
             <select id="selPuzzleSub">
@@ -230,7 +230,7 @@
         </div>
 
         <div class="card">
-          <div class="card-title">⑥ 4类敌技角标印记 (右上角印记已放大)</div>
+          <div class="card-title">⑥ 5类敌技角标印记 (淡化/净化/消炎/除雷/虚之印记)</div>
           <div class="visual-grid cols-3" id="paletteMarks"></div>
         </div>
       </div>
@@ -329,6 +329,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

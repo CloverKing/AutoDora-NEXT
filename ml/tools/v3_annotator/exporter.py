@@ -158,11 +158,20 @@ def export_v3_golden_dataset(
                         race not in ("NONE", "UNCERTAIN")
                         or mark not in ("NONE", "UNCERTAIN")
                         or "TRAFFIC_LIGHT_MARKER" in ovls
+                        or "BLESSED_SHIELD" in hazs
+                        or "MUSIC_ORB" in hazs
                         or ("BLACK_WHITE" in hazs and c.get("element") not in ("UNKNOWN", "UNCERTAIN"))
                         or "QUESTION" in hazs
                     )
                     if needs_micro and len(micro_records) < 25000:
-                        mode = "TOP_RIGHT" if (race != "NONE" or mark != "NONE") else "FULL"
+                        has_full_status = (
+                            "BLESSED_SHIELD" in hazs
+                            or "MUSIC_ORB" in hazs
+                            or "TRAFFIC_LIGHT_MARKER" in ovls
+                            or "BLACK_WHITE" in hazs
+                            or "QUESTION" in hazs
+                        )
+                        mode = "FULL" if has_full_status else "TOP_RIGHT"
                         patch_pil = crop_cell_patch_64(native_img, cols, rows_n, c_idx, mode=mode)
                         rel_p = f"badge_micro_patches/{sid}_c{c_idx:02d}.webp"
                         patch_pil.save(out_dir / rel_p, format="WEBP", quality=94)
@@ -177,6 +186,8 @@ def export_v3_golden_dataset(
                             "race": race,
                             "corner_mark": mark,
                             "traffic_submode": c.get("traffic_submode", "NONE"),
+                            "is_blessed": "BLESSED_SHIELD" in hazs,
+                            "is_music": "MUSIC_ORB" in hazs,
                             "is_monochrome": "BLACK_WHITE" in hazs,
                             "is_question": "QUESTION" in hazs,
                             "weight": round(weight, 3),
