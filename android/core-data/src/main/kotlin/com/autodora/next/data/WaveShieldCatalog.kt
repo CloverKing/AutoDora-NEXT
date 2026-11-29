@@ -286,8 +286,13 @@ object ActiveStrategyStore {
             if (sameIdx >= 0) {
                 val prev = current[sameIdx]
                 val merged = if (prev.autoDetected) mergeSameWaveAutoChip(prev, chip, preferIncoming = true) else prev
+                val ruleChanged = merged.id != prev.id ||
+                    merged.paramInt != prev.paramInt ||
+                    merged.paramElementMask != prev.paramElementMask
                 if (merged != prev) {
                     current[sameIdx] = merged
+                }
+                if (ruleChanged) {
                     appliedCount++
                 }
             } else {

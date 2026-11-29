@@ -55,6 +55,7 @@ data class AppSettings(
     val floatingBarDockRight: Boolean = false,
     val floatingBarPosXRatio: Float = -1f,       // <0 = auto edge snap; 0..1 = remembered left (or right if dockRight) ratio
     val floatingBarPosYRatio: Float = -1f,       // <0 = default top margin; 0..1 = remembered top Y ratio
+    val floatingPanelHeightDp: Int = 0,          // 0 = auto fit above team avatars; >0 = user manually dragged height in dp
     val calibration: BoardCalibration = BoardCalibration(),
     val maxSteps: Int = 28,
     val beamWidth: Int = 180,
@@ -112,6 +113,7 @@ class SettingsRepository(private val context: Context) {
         val FLOATING_BAR_DOCK_RIGHT = booleanPreferencesKey("ux_floating_bar_dock_right")
         val FLOATING_BAR_POS_X_RATIO = floatPreferencesKey("ux_floating_bar_pos_x_ratio")
         val FLOATING_BAR_POS_Y_RATIO = floatPreferencesKey("ux_floating_bar_pos_y_ratio")
+        val FLOATING_PANEL_HEIGHT_DP = intPreferencesKey("ux_floating_panel_height_dp")
         val LEFT_RATIO = floatPreferencesKey("calib_left_ratio")
         val RIGHT_RATIO = floatPreferencesKey("calib_right_ratio")
         val BOTTOM_RATIO = floatPreferencesKey("calib_bottom_ratio_v2")
@@ -156,6 +158,7 @@ class SettingsRepository(private val context: Context) {
         floatingBarDockRight = p[Keys.FLOATING_BAR_DOCK_RIGHT] ?: false,
         floatingBarPosXRatio = p[Keys.FLOATING_BAR_POS_X_RATIO] ?: -1f,
         floatingBarPosYRatio = p[Keys.FLOATING_BAR_POS_Y_RATIO] ?: -1f,
+        floatingPanelHeightDp = (p[Keys.FLOATING_PANEL_HEIGHT_DP] ?: 0).let { if (it <= 0) 0 else it.coerceIn(140, 760) },
         calibration = BoardCalibration(
             leftRatio = p[Keys.LEFT_RATIO] ?: 0.0f,
             rightRatio = p[Keys.RIGHT_RATIO] ?: 1.0f,
@@ -203,6 +206,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.FLOATING_BAR_DOCK_RIGHT] = next.floatingBarDockRight
             p[Keys.FLOATING_BAR_POS_X_RATIO] = if (next.floatingBarPosXRatio < 0f) -1f else next.floatingBarPosXRatio.coerceIn(0f, 1f)
             p[Keys.FLOATING_BAR_POS_Y_RATIO] = if (next.floatingBarPosYRatio < 0f) -1f else next.floatingBarPosYRatio.coerceIn(0f, 0.96f)
+            p[Keys.FLOATING_PANEL_HEIGHT_DP] = if (next.floatingPanelHeightDp <= 0) 0 else next.floatingPanelHeightDp.coerceIn(140, 760)
             p[Keys.LEFT_RATIO] = next.calibration.leftRatio.coerceIn(0f, 0.35f)
             p[Keys.RIGHT_RATIO] = next.calibration.rightRatio.coerceIn(0.65f, 1f)
             p[Keys.BOTTOM_RATIO] = if (next.calibration.bottomRatio < 0f) {

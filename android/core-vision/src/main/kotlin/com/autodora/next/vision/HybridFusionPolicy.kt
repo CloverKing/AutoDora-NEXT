@@ -196,11 +196,12 @@ data class HybridFusionConfig(
     val overrideNormalElementProb: Float = 0.88f,
     val recoverMonochromeElementProb: Float = 0.56f,
     val acceptHiddenQuestionProb: Float = 0.82f,
-    val acceptRaceProb: Float = 0.78f,
-    val acceptWeakenedProb: Float = 0.70f,
-    val acceptEnchantedProb: Float = 0.78f,
-    val hazardThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_HAZARDS) { 0.72f },
-    val overlayThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_TILE_OVERLAYS) { 0.74f }
+    val acceptRaceProb: Float = 0.82f,
+    val acceptWeakenedProb: Float = 0.75f,
+    val acceptEnchantedProb: Float = 0.80f,
+    val requireCvRaceGateOnCleanBrightOrbs: Boolean = false,
+    val hazardThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_HAZARDS) { 0.78f },
+    val overlayThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_TILE_OVERLAYS) { 0.80f }
 )
 
 /**
@@ -241,13 +242,30 @@ object HybridFusionPolicy {
 
             // Skip CNN fusion when CV already locked Storm/Shattered or CNN says non-board pixel
             if (isStormCv || isShatteredCv || pred.isRune < config.minIsRuneProb) {
-                outCells.add(cvCell)
-                confSum += cvCell.confidence
-                if (!isStormCv && !isShatteredCv && (cvCell.element == Element.HIDDEN || (cvCell.hazards and HazardBits.QUESTION) != 0)) {
+                val safeCell = when {
+                    isStormCv -> CellState(
+                        element = Element.UNKNOWN,
+                        variant = Variant.NORMAL,
+                        hazards = HazardBits.NONE,
+                        confidence = max(cvCell.confidence, 0.88f),
+                        race = RaceType.NONE
+                    )
+                    isShatteredCv -> CellState(
+                        element = Element.EMPTY,
+                        variant = Variant.NORMAL,
+                        hazards = HazardBits.NONE,
+                        confidence = max(cvCell.confidence, 0.86f),
+                        race = RaceType.NONE
+                    )
+                    else -> cvCell
+                }
+                outCells.add(safeCell)
+                confSum += safeCell.confidence
+                if (!isStormCv && !isShatteredCv && (safeCell.element == Element.HIDDEN || (safeCell.hazards and HazardBits.QUESTION) != 0)) {
                     questionCount++
                 }
-                if (cvCell.variant == Variant.RACE || cvCell.race != RaceType.NONE) raceCount++
-                if (!isStormCv && !isShatteredCv && cvCell.confidence < CvBoardRecognizer.LOW_CONFIDENCE_THRESHOLD) {
+                if (safeCell.variant == Variant.RACE || safeCell.race != RaceType.NONE) raceCount++
+                if (!isStormCv && !isShatteredCv && safeCell.confidence < CvBoardRecognizer.LOW_CONFIDENCE_THRESHOLD) {
                     lowConf.add(idx)
                 }
                 continue
@@ -259,31 +277,32 @@ object HybridFusionPolicy {
             for (oi in 0 until OrbNetSchema.NUM_TILE_OVERLAYS) {
                 val bit = OrbNetSchema.TILE_OVERLAY_BITS_MAP[oi]
                 if (bit == TileFlagBits.NONE) continue
-                val baseTh = config.overlayThresholds[oi].coerceIn(0.40f, 1.05f)
+                val baseTh = config.overlayThresholds[oi].coerceIn(0.74f, 1.05f)
                 val priorDelta = when (oi) {
-                    OrbNetSchema.IDX_OV_BURNING -> if (visualHints.hasBurning) -0.10f else 0f
-                    OrbNetSchema.IDX_OV_SCORCHING -> if (visualHints.hasScorching) -0.10f else 0f
-                    OrbNetSchema.IDX_OV_BLOODBATH -> if (visualHints.hasBloodbath) -0.10f else 0f
-                    OrbNetSchema.IDX_OV_BLACK_HOLE -> if (visualHints.hasBlackHole) -0.10f else 0f
-                    OrbNetSchema.IDX_OV_SHATTERED -> if (visualHints.hasShattered) -0.10f else 0f
+                    OrbNetSchema.IDX_OV_BURNING -> if (visualHints.hasBurning) -0.08f else 0f
+                    OrbNetSchema.IDX_OV_SCORCHING -> if (visualHints.hasScorching) -0.08f else 0f
+                    OrbNetSchema.IDX_OV_BLOODBATH -> if (visualHints.hasBloodbath) -0.08f else 0f
+                    OrbNetSchema.IDX_OV_BLACK_HOLE -> if (visualHints.hasBlackHole) -0.08f else 0f
+                    OrbNetSchema.IDX_OV_SHATTERED -> if (visualHints.hasShattered) -0.08f else 0f
                     else -> 0f
                 }
-                val th = if (baseTh > 1.0f) baseTh else (baseTh + priorDelta).coerceIn(0.42f, 0.99f)
+                val th = if (baseTh > 1.0f) baseTh else (baseTh + priorDelta).coerceIn(0.70f, 0.99f)
                 if (pred.tileOverlayProbs[oi] >= th) {
                     fusedFlags = fusedFlags or bit
                 }
             }
-            if (visualHints.hasBarrier && (fusedFlags and TileFlagBits.SHATTERED) == 0 && (fusedFlags and TileFlagBits.STORM) == 0) {
-                // Preserve CV barrier detections if any
-            }
+            val nowStorm = (fusedFlags and TileFlagBits.STORM) != 0
             val nowShattered = (fusedFlags and TileFlagBits.SHATTERED) != 0
-            if (nowShattered) {
-                outFlags[idx] = (fusedFlags and TileFlagBits.STORM.inv())
+            if (nowShattered || nowStorm) {
+                outFlags[idx] = if (nowShattered) (fusedFlags and TileFlagBits.STORM.inv()) else fusedFlags
                 val sCell = CellState(
-                    element = Element.EMPTY,
+                    element = if (nowShattered) Element.EMPTY else Element.UNKNOWN,
                     variant = Variant.NORMAL,
                     hazards = HazardBits.NONE,
-                    confidence = max(cvCell.confidence, pred.tileOverlayProbs[OrbNetSchema.IDX_OV_SHATTERED]),
+                    confidence = max(
+                        cvCell.confidence,
+                        pred.tileOverlayProbs[if (nowShattered) OrbNetSchema.IDX_OV_SHATTERED else OrbNetSchema.IDX_OV_STORM]
+                    ),
                     race = RaceType.NONE
                 )
                 outCells.add(sCell)
@@ -297,17 +316,17 @@ object HybridFusionPolicy {
             for (hi in 0 until OrbNetSchema.NUM_HAZARDS) {
                 val bit = OrbNetSchema.HAZARD_BITS_MAP[hi]
                 if (bit == HazardBits.NONE) continue
-                val baseTh = config.hazardThresholds[hi].coerceIn(0.40f, 1.05f)
+                val baseTh = config.hazardThresholds[hi].coerceIn(0.74f, 1.05f)
                 val priorDelta = when (bit) {
-                    HazardBits.ELECTRIFIED -> if (visualHints.hasElectrified) -0.12f else 0f
-                    HazardBits.PURGATORY_FIRE -> if (visualHints.hasPurgatoryFire) -0.12f else 0f
+                    HazardBits.ELECTRIFIED -> if (visualHints.hasElectrified) -0.10f else 0f
+                    HazardBits.PURGATORY_FIRE -> if (visualHints.hasPurgatoryFire) -0.10f else 0f
                     HazardBits.FROZEN, HazardBits.ICE_SEALED, HazardBits.PETRIFIED ->
-                        if (visualHints.hasFrozenOrPetrified) -0.10f else 0f
+                        if (visualHints.hasFrozenOrPetrified) -0.08f else 0f
                     HazardBits.WEATHERED, HazardBits.BOMB ->
-                        if (visualHints.hasWeatheredOrBomb) -0.10f else 0f
+                        if (visualHints.hasWeatheredOrBomb) -0.08f else 0f
                     else -> 0f
                 }
-                val th = if (baseTh > 1.0f) baseTh else (baseTh + priorDelta).coerceIn(0.45f, 0.99f)
+                val th = if (baseTh > 1.0f) baseTh else (baseTh + priorDelta).coerceIn(0.68f, 0.99f)
                 if (pred.hazardProbs[hi] >= th) {
                     fusedHazards = fusedHazards or bit
                 }
@@ -384,6 +403,24 @@ object HybridFusionPolicy {
                 }
             }
 
+            // Ensure matchable hazard orbs (Electrified, Purgatory Fire, Blood-Drain, Bomb, Frozen, etc.)
+            // ALWAYS resolve to a concrete 0..5 matchable element even if a bright flash momentarily washed out CV!
+            val unmatchableBlockerMask = HazardBits.PETRIFIED or HazardBits.ICE_SEALED or
+                HazardBits.FOAM or HazardBits.COAGULATED or HazardBits.QUESTION
+            val matchableHazardMask = HazardBits.ELECTRIFIED or HazardBits.PURGATORY_FIRE or
+                HazardBits.BLOOD_DRAIN or HazardBits.BOMB or HazardBits.FROZEN or
+                HazardBits.LOCKED_HURT or HazardBits.BURNING_ORB or HazardBits.LUMINOUS or
+                HazardBits.THORN or HazardBits.WEATHERED
+            if (!fusedElement.isMatchable &&
+                (fusedHazards and matchableHazardMask) != 0 &&
+                (fusedHazards and (HazardBits.PETRIFIED or HazardBits.ICE_SEALED or HazardBits.FOAM or HazardBits.COAGULATED)) == 0 &&
+                cnnMatchProb >= 0.24f
+            ) {
+                fusedElement = cnnMatchEl
+                fusedHazards = fusedHazards and HazardBits.QUESTION.inv()
+                fusedConf = max(fusedConf, cnnMatchProb)
+            }
+
             // If cell was confirmed dark Bloodbath/Question cleanly, sync confidence
             val isDarkTerrain = (fusedFlags and (TileFlagBits.END_FORBIDDEN or TileFlagBits.BLACK_HOLE)) != 0
             if (isDarkTerrain && fusedElement == Element.HIDDEN) {
@@ -393,7 +430,22 @@ object HybridFusionPolicy {
 
             // 4) Fuse exact 7-class Race & Variant (Weakened / Enchanted / Race)
             val (cnnRace, cnnRaceProb) = pred.bestRace()
-            val fusedRace = if (cnnRace != RaceType.NONE && cnnRaceProb >= config.acceptRaceProb) {
+            val pVarRace = pred.variantProbs[Variant.RACE.code]
+            val flashHazardMask = HazardBits.ELECTRIFIED or HazardBits.PURGATORY_FIRE or
+                HazardBits.FROZEN or HazardBits.ICE_SEALED or HazardBits.PETRIFIED
+            val cleanBrightOrb = !cvResult.isDimmedBoard &&
+                !isMono &&
+                (fusedHazards and (flashHazardMask or unmatchableBlockerMask or HazardBits.EVIL_ENERGY)) == 0
+            val effectiveRaceTh = when {
+                cvCell.variant == Variant.RACE -> minOf(config.acceptRaceProb, 0.62f)
+                config.requireCvRaceGateOnCleanBrightOrbs && cleanBrightOrb -> 0.95f
+                else -> config.acceptRaceProb
+            }
+            val raceVariantGateOk = !config.requireCvRaceGateOnCleanBrightOrbs ||
+                !cleanBrightOrb ||
+                cvCell.variant == Variant.RACE ||
+                pVarRace >= 0.90f
+            val fusedRace = if (cnnRace != RaceType.NONE && cnnRaceProb >= effectiveRaceTh && raceVariantGateOk) {
                 cnnRace
             } else {
                 cvCell.race
@@ -401,8 +453,6 @@ object HybridFusionPolicy {
 
             val pWeakened = pred.variantProbs[Variant.WEAKENED.code]
             val pEnchanted = pred.variantProbs[Variant.ENCHANTED.code]
-            val flashHazardMask = HazardBits.ELECTRIFIED or HazardBits.PURGATORY_FIRE or
-                HazardBits.FROZEN or HazardBits.ICE_SEALED or HazardBits.PETRIFIED
             val fusedVariant = when {
                 cvCell.variant == Variant.WEAKENED || pWeakened >= config.acceptWeakenedProb -> Variant.WEAKENED
                 cvCell.variant == Variant.ENCHANTED -> Variant.ENCHANTED

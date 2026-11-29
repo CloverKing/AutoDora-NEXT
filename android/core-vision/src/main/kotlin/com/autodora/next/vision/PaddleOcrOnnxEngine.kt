@@ -117,25 +117,26 @@ class PaddleOcrOnnxEngine(private val context: Context) {
     }
 
     /**
-     * Automatically releases `#5/#6 PP-OCRv5_server` sessions when no popup/badge OCR has run
-     * for [idleTimeoutMs] (default `60_000L` = 60 seconds) and no inference is currently in flight.
+     * Pre-warms `#5 PP-OCRv5_server_det` + `#6 PP-OCRv5_server_rec` zero-copy `MappedByteBuffer`
+     * sessions on a background thread so the first in-battle enemy popup starts recognizing immediately!
      */
-    fun maybeReleaseIfIdle(idleTimeoutMs: Long = DEFAULT_IDLE_UNLOAD_MS): Boolean = synchronized(sessionLock) {
-        if (detMapped == null && recMapped == null) return false
-        if (activeInferences.get() > 0) return false
-        val last = lastUsedElapsedMs
-        if (last <= 0L) return false
-        val idleMs = SystemClock.elapsedRealtime() - last
-        if (idleMs < idleTimeoutMs) return false
-        release()
-        return true
-    }
+    fun warmup(): Boolean = ensureFullPopupInitialized()
+
+    /**
+     * Retained for API compatibility: OCR sessions are now kept resident while the overlay service
+     * runs (zero-copy `mmap`) so periodic idle unloading can NEVER cause wakeup stalls in battle!
+     */
+    fun maybeReleaseIfIdle(@Suppress("UNUSED_PARAMETER") idleTimeoutMs: Long = DEFAULT_IDLE_UNLOAD_MS): Boolean = false
 
     /**
      * Runs `#5 PP-OCRv5_server_det` (on tight-cropped dark card ROI) + `#6 PP-OCRv5_server_rec`
      * on [screenBitmap] and returns reading-order [OcrTextLine]s with greyed-out metadata.
      */
-    fun recognize(screenBitmap: Bitmap, modalKind: DarkModalKind): OcrFrameResult {
+    fun recognize(
+        screenBitmap: Bitmap,
+        modalKind: DarkModalKind,
+        onStageRecognizing: (() -> Unit)? = null
+    ): OcrFrameResult {
         val t0 = SystemClock.elapsedRealtime()
         if (screenBitmap.isRecycled || screenBitmap.width < 64 || screenBitmap.height < 64) {
             return OcrFrameResult(emptyList(), 0L, modalKind)
@@ -146,6 +147,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
                 return OcrFrameResult(emptyList(), SystemClock.elapsedRealtime() - t0, modalKind)
             }
             lastUsedElapsedMs = SystemClock.elapsedRealtime()
+            onStageRecognizing?.invoke()
 
             val w = screenBitmap.width
             val h = screenBitmap.height

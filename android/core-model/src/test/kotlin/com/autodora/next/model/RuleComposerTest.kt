@@ -543,4 +543,21 @@ class RuleComposerTest {
         assertEquals(ShieldVerdictStatus.PASSED, verdicts.getValue("board_custom_reserve").status)
         assertEquals("1", verdicts.getValue("board_custom_reserve").detailTag)
     }
+
+    @Test
+    fun `compose preserves mustClearBurning alongside all hazard auto-clear switches`() {
+        val base = TeamBasePreset(
+            id = "burn_clear",
+            name = "Burn Clear",
+            baseConfig = RuleConfig(
+                mustClearElectrified = true,
+                mustClearBloodDrain = true,
+                mustClearBurning = true
+            )
+        )
+        val composed = RuleComposer.compose(base, emptyList())
+        assertTrue(composed.mustClearElectrified)
+        assertTrue(composed.mustClearBloodDrain)
+        assertTrue(composed.mustClearBurning)
+    }
 }

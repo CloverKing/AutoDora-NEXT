@@ -103,7 +103,7 @@ def _extract_board_cell_micro_samples(
 
                 interesting = (r_cls > 0) or (mono_el >= 0) or (is_q > 0.5) or (is_tr > 0)
                 if not interesting:
-                    if none_kept >= max_none_cells or rng.random() > 0.08:
+                    if none_kept >= max_none_cells or rng.random() > 0.16:
                         continue
                     none_kept += 1
 
@@ -213,21 +213,23 @@ def train_and_export_badge_micro(
     tr_base = dict(np.load(data_dir / "badge_micro_train.npz", allow_pickle=False))
     va_base = dict(np.load(data_dir / "badge_micro_val.npz", allow_pickle=False))
 
-    tr_b65 = _extract_board_cell_micro_samples(data_dir / "boards_6x5_train.npz", rows=5, max_none_cells=2200, seed=11)
-    tr_b68 = _extract_board_cell_micro_samples(data_dir / "boards_6x8_train.npz", rows=8, max_none_cells=400, seed=12)
-    va_b65 = _extract_board_cell_micro_samples(data_dir / "boards_6x5_val.npz", rows=5, max_none_cells=900, seed=21)
-    va_b68 = _extract_board_cell_micro_samples(data_dir / "boards_6x8_val.npz", rows=8, max_none_cells=200, seed=22)
+    tr_b65 = _extract_board_cell_micro_samples(data_dir / "boards_6x5_train.npz", rows=5, max_none_cells=4500, seed=11)
+    tr_b68 = _extract_board_cell_micro_samples(data_dir / "boards_6x8_train.npz", rows=8, max_none_cells=800, seed=12)
+    va_b65 = _extract_board_cell_micro_samples(data_dir / "boards_6x5_val.npz", rows=5, max_none_cells=1800, seed=21)
+    va_b68 = _extract_board_cell_micro_samples(data_dir / "boards_6x8_val.npz", rows=8, max_none_cells=350, seed=22)
 
     tr_all = _merge_micro_dicts(_merge_micro_dicts(tr_base, tr_b65), tr_b68)
     va_all = _merge_micro_dicts(_merge_micro_dicts(va_base, va_b65), va_b68)
 
-    # Inverse-frequency class weights for 8 Races & 7 Corner Marks
+    # Gentle inverse-frequency class weights for 8 Races & 7 Corner Marks (`NONE` kept >= 0.75 for zero normal-orb FP!)
     race_counts = np.bincount(tr_all["race_idx"], minlength=NUM_MICRO_RACES).astype(np.float32)
-    race_w = np.clip((race_counts.sum() / (NUM_MICRO_RACES * np.maximum(1.0, race_counts))) ** 0.55, 0.35, 6.0)
+    race_w = np.clip((race_counts.sum() / (NUM_MICRO_RACES * np.maximum(1.0, race_counts))) ** 0.42, 0.65, 3.6)
+    race_w[0] = max(float(race_w[0]), 0.78)
     race_w_t = torch.tensor(race_w, dtype=torch.float32, device=device)
 
     mark_counts = np.bincount(tr_all["mark_idx"], minlength=NUM_MICRO_MARKS).astype(np.float32)
-    mark_w = np.clip((mark_counts.sum() / (NUM_MICRO_MARKS * np.maximum(1.0, mark_counts))) ** 0.55, 0.35, 6.0)
+    mark_w = np.clip((mark_counts.sum() / (NUM_MICRO_MARKS * np.maximum(1.0, mark_counts))) ** 0.42, 0.65, 3.6)
+    mark_w[0] = max(float(mark_w[0]), 0.78)
     mark_w_t = torch.tensor(mark_w, dtype=torch.float32, device=device)
 
     tr_ds = BadgeMicroDataset(tr_all, augment=True)

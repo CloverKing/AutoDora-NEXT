@@ -334,21 +334,37 @@ class CvBoardRecognizer : BoardRecognizer {
             }
         }
 
-        // Normalize Storm cells and compute summary metrics after full-column Storm & terrain refinement:
+        // Normalize Storm / Shattered cells and compute summary metrics after full-column Storm & terrain refinement:
         for (idx in 0 until total) {
             val isStorm = (tileFlags[idx] and TileFlagBits.STORM) != 0
-            val isKnownDarkTerrain = (tileFlags[idx] and (TileFlagBits.SHATTERED or TileFlagBits.END_FORBIDDEN)) != 0
-            val cell = if (isStorm) {
-                val orig = cells[idx]
-                val sanitized = orig.copy(
-                    element = if (orig.element == Element.HIDDEN) Element.UNKNOWN else orig.element,
-                    hazards = orig.hazards and HazardBits.QUESTION.inv(),
-                    confidence = max(orig.confidence, 0.88f)
-                )
-                cells[idx] = sanitized
-                sanitized
-            } else {
-                cells[idx]
+            val isShattered = (tileFlags[idx] and TileFlagBits.SHATTERED) != 0
+            val isKnownDarkTerrain = isShattered || (tileFlags[idx] and TileFlagBits.END_FORBIDDEN) != 0
+            val cell = when {
+                isStorm -> {
+                    val orig = cells[idx]
+                    val sanitized = CellState(
+                        element = Element.UNKNOWN,
+                        variant = Variant.NORMAL,
+                        hazards = HazardBits.NONE,
+                        confidence = max(orig.confidence, 0.88f),
+                        race = RaceType.NONE
+                    )
+                    cells[idx] = sanitized
+                    sanitized
+                }
+                isShattered -> {
+                    val orig = cells[idx]
+                    val sanitized = CellState(
+                        element = Element.EMPTY,
+                        variant = Variant.NORMAL,
+                        hazards = HazardBits.NONE,
+                        confidence = max(orig.confidence, 0.86f),
+                        race = RaceType.NONE
+                    )
+                    cells[idx] = sanitized
+                    sanitized
+                }
+                else -> cells[idx]
             }
             confSum += cell.confidence
             if (!isStorm && !isKnownDarkTerrain && (cell.element == Element.HIDDEN || (cell.hazards and HazardBits.QUESTION) != 0)) {

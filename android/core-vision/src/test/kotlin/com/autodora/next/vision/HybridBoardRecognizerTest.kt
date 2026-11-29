@@ -322,4 +322,53 @@ class HybridBoardRecognizerTest {
         assertEquals(0x60 / 255f, patch[64 * 64], 0.01f)
         assertEquals(0x90 / 255f, patch[2 * 64 * 64], 0.01f)
     }
+
+    @Test
+    fun `HybridFusionPolicy sanitizes Storm cells, gates false races on clean bright orbs, and recovers hazard matchable element`() {
+        val total = 30
+        val cvCells = List(total) { i ->
+            when (i) {
+                // Storm cell previously leaked false BLOOD_DRAIN + THORN from swirling mist
+                0 -> CellState(Element.UNKNOWN, Variant.RACE, HazardBits.BLOOD_DRAIN or HazardBits.THORN, confidence = 0.85f, race = RaceType.HUMAN)
+                // Clean bright normal Water orb WITHOUT CV medallion -> moderate CNN HUMAN (0.86) must be blocked in live mode!
+                1 -> CellState(Element.WATER, Variant.NORMAL, HazardBits.NONE, confidence = 0.94f, race = RaceType.NONE)
+                // Electrified orb whose CV base element fell back to UNKNOWN -> CNN Fire (0.82) must recover matchable element!
+                2 -> CellState(Element.UNKNOWN, Variant.NORMAL, HazardBits.ELECTRIFIED, confidence = 0.80f)
+                else -> CellState(Element.MATCHABLE[i % 6], Variant.NORMAL, HazardBits.NONE, confidence = 0.94f)
+            }
+        }
+        val cvFlags = List(total) { i -> if (i == 0) TileFlagBits.STORM else TileFlagBits.NONE }
+        val cvRes = RecognitionResult(
+            board = BoardState(cols = 6, rows = 5, cells = cvCells, tileFlags = cvFlags),
+            averageConfidence = 0.92f,
+            lowConfidenceIndices = emptyList(),
+            puzzleCellsDetected = 0,
+            engineName = "CV-Rule-v2.7",
+            elapsedMs = 2.0,
+            stormCellsDetected = 1
+        )
+        val preds = List(total) { i ->
+            when (i) {
+                0 -> buildPredictionRow(isRune = 0.95f, element = Element.DARK, elProb = 0.90f, race = RaceType.HUMAN, raceProb = 0.91f)
+                1 -> buildPredictionRow(element = Element.WATER, elProb = 0.96f, variant = Variant.NORMAL, varProb = 0.92f, race = RaceType.HUMAN, raceProb = 0.86f)
+                2 -> buildPredictionRow(element = Element.FIRE, elProb = 0.82f)
+                else -> buildPredictionRow(element = Element.MATCHABLE[i % 6], elProb = 0.96f)
+            }
+        }
+
+        val fused = HybridFusionPolicy.fuse(
+            cvRes,
+            preds,
+            config = HybridFusionConfig(requireCvRaceGateOnCleanBrightOrbs = true)
+        )
+        // 1. Storm cell completely stripped of hazards/races/variants
+        assertEquals(HazardBits.NONE, fused.board.cells[0].hazards)
+        assertEquals(RaceType.NONE, fused.board.cells[0].race)
+        assertEquals(Variant.NORMAL, fused.board.cells[0].variant)
+        // 2. Clean bright orb without CV medallion rejects 0.86 CNN race hallucination
+        assertEquals(RaceType.NONE, fused.board.cells[1].race)
+        // 3. Electrified orb recovers underlying matchable Fire element so mustClearElectrified can match it
+        assertEquals(Element.FIRE, fused.board.cells[2].element)
+        assertTrue((fused.board.cells[2].hazards and HazardBits.ELECTRIFIED) != 0)
+    }
 }

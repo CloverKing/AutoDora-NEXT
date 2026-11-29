@@ -296,6 +296,7 @@ Java_com_autodora_next_jni_NativeSolver_nativeSolve(
     rules.shapeShield.sq2x2ElementsMask   = static_cast<uint8_t>(riAt(103, 0));
     rules.shapeShield.sq3x3ElementsMask   = static_cast<uint8_t>(riAt(104, 0));
     rules.crossShield.forbidCross         = riAt(105, 0) != 0;
+    rules.mustClearBurning                = riAt(106, 0) != 0;
 
     rules.stepPenaltyWeight     = rdAt(0, 0.08);
     rules.diagonalPenaltyWeight = rdAt(1, 0.05);

@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -43,15 +44,19 @@ class OverlayTuningDrawerController(
     private val onRestoreBypassedSkill: (BypassedEnemySkill) -> Unit = {},
     private val onShowDrawerHelp: ((String, String) -> Unit)? = null,
     private val onPanelHeightChanged: (() -> Unit)? = null,
+    private val onManualHeightDrag: ((totalHeightPx: Int, finished: Boolean) -> Unit)? = null,
     private val onClose: () -> Unit
 ) {
     val rootView: LinearLayout
     private val tabRow: LinearLayout
     private val scrollView: ScrollView
     private val contentHost: LinearLayout
+    private val resizeHandleView: TextView
     private val tabButtons = ArrayList<TextView>()
 
     private var maxScrollH: Int
+    private var manualHeightPinned: Boolean = false
+    private var isDraggingResize: Boolean = false
     private var activeTab = 1 // Default directly to unified 策略 tab
     private var lctx: Context = context
     private var palette: OverlayPalette? = null
@@ -163,7 +168,8 @@ class OverlayTuningDrawerController(
 
         scrollView = object : ScrollView(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val boundedH = MeasureSpec.makeMeasureSpec(maxScrollH, MeasureSpec.AT_MOST)
+                val specMode = if (isDraggingResize) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST
+                val boundedH = MeasureSpec.makeMeasureSpec(maxScrollH, specMode)
                 super.onMeasure(widthMeasureSpec, boundedH)
             }
         }.apply {
@@ -182,6 +188,70 @@ class OverlayTuningDrawerController(
         }
         scrollView.addView(contentHost)
         rootView.addView(scrollView)
+
+        var dragStartRawY = 0f
+        var dragStartTotalH = 0
+        var lastDraggedTotalH = 0
+        var lastTapUpMs = 0L
+        var didMoveDrag = false
+        resizeHandleView = TextView(context).apply {
+            text = lctx.getString(R.string.ov_drag_resize_hint)
+            textSize = 8.8f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setSingleLine(true)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(19)
+            ).apply {
+                topMargin = dp(3)
+            }
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        dragStartRawY = ev.rawY
+                        dragStartTotalH = rootView.height.takeIf { it > 0 } ?: (maxScrollH + dp(56))
+                        lastDraggedTotalH = dragStartTotalH
+                        didMoveDrag = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = (ev.rawY - dragStartRawY).roundToInt()
+                        if (kotlin.math.abs(dy) > dp(2)) {
+                            didMoveDrag = true
+                            isDraggingResize = true
+                        }
+                        val screenMax = (context.resources.displayMetrics.heightPixels * 0.78f).toInt().coerceAtLeast(dp(220))
+                        val targetTotalH = (dragStartTotalH + dy).coerceIn(dp(145), screenMax)
+                        lastDraggedTotalH = targetTotalH
+                        setMaxPanelHeight(targetTotalH, manualPinned = true)
+                        onManualHeightDrag?.invoke(targetTotalH, false)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val wasDragging = isDraggingResize
+                        isDraggingResize = false
+                        if (wasDragging) scrollView.requestLayout()
+                        val now = System.currentTimeMillis()
+                        if (!didMoveDrag && (now - lastTapUpMs) < 350L) {
+                            lastTapUpMs = 0L
+                            manualHeightPinned = false
+                            onManualHeightDrag?.invoke(0, true)
+                        } else {
+                            if (!didMoveDrag) lastTapUpMs = now
+                            if (didMoveDrag) {
+                                onManualHeightDrag?.invoke(lastDraggedTotalH, true)
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        rootView.addView(resizeHandleView)
     }
 
     private fun s(resId: Int): String = lctx.getString(resId)
@@ -202,14 +272,17 @@ class OverlayTuningDrawerController(
         }
     }
 
-    fun setMaxPanelHeight(maxTotalHeightPx: Int) {
+    fun setMaxPanelHeight(maxTotalHeightPx: Int, manualPinned: Boolean = this.manualHeightPinned) {
         val lpTop = (rootView.layoutParams as? LinearLayout.LayoutParams)?.topMargin ?: dp(3)
         val tabH = tabRow.height.takeIf { it > 0 } ?: dp(28)
         val tabBottom = (tabRow.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin ?: dp(4)
-        val chromePx = lpTop + rootView.paddingTop + rootView.paddingBottom + tabH + tabBottom
+        val handleLp = resizeHandleView.layoutParams as? LinearLayout.LayoutParams
+        val handleH = (resizeHandleView.height.takeIf { it > 0 } ?: dp(19)) + (handleLp?.topMargin ?: dp(3))
+        val chromePx = lpTop + rootView.paddingTop + rootView.paddingBottom + tabH + tabBottom + handleH
         val nextScrollH = (maxTotalHeightPx - chromePx).coerceAtLeast(dp(76))
-        if (nextScrollH != maxScrollH) {
+        if (nextScrollH != maxScrollH || manualPinned != this.manualHeightPinned) {
             maxScrollH = nextScrollH
+            this.manualHeightPinned = manualPinned
             scrollView.requestLayout()
             rootView.requestLayout()
         }
@@ -346,6 +419,9 @@ class OverlayTuningDrawerController(
         }
         val closeView = tabRow.getChildAt(tabRow.childCount - 1) as? TextView
         closeView?.let { styleChip(it, p.chipOffBg, p.onSurfaceVariant, p.chipOffStroke) }
+        resizeHandleView.text = s(R.string.ov_drag_resize_hint)
+        resizeHandleView.setTextColor(p.onSurfaceVariant)
+        resizeHandleView.background = roundedBg(p.chipOffBg, dp(6).toFloat(), p.chipOffStroke)
     }
 
     private fun rebuildContent(preserveScroll: Boolean = true) {
@@ -1816,22 +1892,25 @@ class OverlayTuningDrawerController(
         })
         body.addView(hzRow1)
         val hzRow2 = hRow(bottomMarginDp = 4)
-        hzRow2.addView(makeToggle(s(R.string.switch_must_clear_bomb), cfg.mustClearBomb, p, weight = 1f) {
-            onUpdateActivePresetConfig { it.copy(mustClearBomb = !it.mustClearBomb) }
+        hzRow2.addView(makeToggle(s(R.string.switch_must_clear_burning), cfg.mustClearBurning, p, weight = 1f) {
+            onUpdateActivePresetConfig { it.copy(mustClearBurning = !it.mustClearBurning) }
         })
-        hzRow2.addView(makeToggle(s(R.string.switch_must_clear_foam), cfg.mustClearFoam, p, weight = 1f, marginEndDp = 0) {
-            onUpdateActivePresetConfig { it.copy(mustClearFoam = !it.mustClearFoam) }
+        hzRow2.addView(makeToggle(s(R.string.switch_must_clear_bomb), cfg.mustClearBomb, p, weight = 1f, marginEndDp = 0) {
+            onUpdateActivePresetConfig { it.copy(mustClearBomb = !it.mustClearBomb) }
         })
         body.addView(hzRow2)
         val hzRow3 = hRow(bottomMarginDp = 4)
-        hzRow3.addView(makeToggle(s(R.string.switch_prio_frozen), cfg.prioritizeFrozen, p, weight = 1f) {
-            onUpdateActivePresetConfig { it.copy(prioritizeFrozen = !it.prioritizeFrozen) }
+        hzRow3.addView(makeToggle(s(R.string.switch_must_clear_foam), cfg.mustClearFoam, p, weight = 1f) {
+            onUpdateActivePresetConfig { it.copy(mustClearFoam = !it.mustClearFoam) }
         })
-        hzRow3.addView(makeToggle(s(R.string.switch_prio_petrified), cfg.prioritizePetrifiedClear, p, weight = 1f, marginEndDp = 0) {
-            onUpdateActivePresetConfig { it.copy(prioritizePetrifiedClear = !it.prioritizePetrifiedClear) }
+        hzRow3.addView(makeToggle(s(R.string.switch_prio_frozen), cfg.prioritizeFrozen, p, weight = 1f, marginEndDp = 0) {
+            onUpdateActivePresetConfig { it.copy(prioritizeFrozen = !it.prioritizeFrozen) }
         })
         body.addView(hzRow3)
         val hzRow4 = hRow(bottomMarginDp = 0)
+        hzRow4.addView(makeToggle(s(R.string.switch_prio_petrified), cfg.prioritizePetrifiedClear, p, weight = 1f) {
+            onUpdateActivePresetConfig { it.copy(prioritizePetrifiedClear = !it.prioritizePetrifiedClear) }
+        })
         hzRow4.addView(makeToggle(s(R.string.switch_hit_weathered), cfg.allowHitWeatheredToClear, p, weight = 1f, marginEndDp = 0) {
             onUpdateActivePresetConfig { it.copy(allowHitWeatheredToClear = !it.allowHitWeatheredToClear) }
         })
@@ -2363,7 +2442,7 @@ class OverlayTuningDrawerController(
 
         val rows = SwipeSpeedPreset.entries.chunked(3)
         rows.forEachIndexed { rIdx, rowPresets ->
-            val spdRow = hRow(bottomMarginDp = if (rIdx == rows.lastIndex) 4 else 4)
+            val spdRow = hRow(bottomMarginDp = if (rIdx == rows.lastIndex) 3 else 3)
             rowPresets.forEachIndexed { idx, preset ->
                 val sel = activeSpeed == preset
                 val st = p.speedStyle(preset)
@@ -2371,12 +2450,15 @@ class OverlayTuningDrawerController(
                     text = "${LocaleHelper.speedLabel(lctx, preset)}\n${preset.stepDurationMs} $msUnit"
                     textSize = 9.5f
                     maxLines = 2
+                    minHeight = 0
+                    minimumHeight = 0
+                    includeFontPadding = false
                     gravity = Gravity.CENTER
                     typeface = if (sel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                    setLineSpacing(0f, 1.05f)
-                    setPadding(dp(3), dp(4), dp(3), dp(4))
+                    setLineSpacing(0f, 0.96f)
+                    setPadding(dp(3), dp(2), dp(3), dp(2))
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = if (idx == rowPresets.lastIndex) 0 else dp(4)
+                        marginEnd = if (idx == rowPresets.lastIndex) 0 else dp(3)
                     }
                     setOnClickListener {
                         onUpdateSettings { it.copy(stepDurationMs = preset.stepDurationMs) }

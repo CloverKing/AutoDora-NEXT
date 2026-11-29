@@ -69,6 +69,39 @@ object DualBoardPreprocessor {
         val rOff = planeOffset
         val gOff = planeOffset + planeSize
         val bOff = planeOffset + 2 * planeSize
+        val stepX = totalBoardW / outW
+        val stepY = totalBoardH / outH
+
+        if (stepX > 1.35f && stepY > 1.35f) {
+            // 2x2 sub-cell box-area anti-aliased downsampling for 1080p/1200p/1440p screens (~3x decimation),
+            // eliminating specular Moire aliasing that otherwise mimics corner medallions on normal orbs!
+            val qx = stepX * 0.25f
+            val qy = stepY * 0.25f
+            val inv4 = 0.25f * inv255 * gain
+            for (py in 0 until outH) {
+                val cy = geometry.topPx + (py + 0.5f) * stepY - 0.5f
+                val ya = (cy - qy).toInt().coerceIn(0, maxY)
+                val yb = (cy + qy).toInt().coerceIn(0, maxY)
+                val rowBase = py * outW
+                for (px in 0 until outW) {
+                    val cx = geometry.leftPx + (px + 0.5f) * stepX - 0.5f
+                    val xa = (cx - qx).toInt().coerceIn(0, maxX)
+                    val xb = (cx + qx).toInt().coerceIn(0, maxX)
+                    val p00 = frame.getArgb(xa, ya)
+                    val p10 = frame.getArgb(xb, ya)
+                    val p01 = frame.getArgb(xa, yb)
+                    val p11 = frame.getArgb(xb, yb)
+                    val rr = ((p00 ushr 16) and 0xFF) + ((p10 ushr 16) and 0xFF) + ((p01 ushr 16) and 0xFF) + ((p11 ushr 16) and 0xFF)
+                    val gg = ((p00 ushr 8) and 0xFF) + ((p10 ushr 8) and 0xFF) + ((p01 ushr 8) and 0xFF) + ((p11 ushr 8) and 0xFF)
+                    val bb = (p00 and 0xFF) + (p10 and 0xFF) + (p01 and 0xFF) + (p11 and 0xFF)
+                    val pixIdx = rowBase + px
+                    dst[rOff + pixIdx] = (rr * inv4).coerceIn(0f, 1f)
+                    dst[gOff + pixIdx] = (gg * inv4).coerceIn(0f, 1f)
+                    dst[bOff + pixIdx] = (bb * inv4).coerceIn(0f, 1f)
+                }
+            }
+            return
+        }
 
         for (py in 0 until outH) {
             val sy = (geometry.topPx + ((py + 0.5f) / outH) * totalBoardH - 0.5f).coerceIn(0f, maxY.toFloat())

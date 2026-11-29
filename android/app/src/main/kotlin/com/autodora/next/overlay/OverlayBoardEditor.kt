@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -13,6 +14,7 @@ import android.widget.TextView
 import com.autodora.next.R
 import com.autodora.next.model.*
 import com.autodora.next.ui.OverlayPalette
+import kotlin.math.roundToInt
 
 sealed class BoardBrush(val id: String, val fallbackLabel: String, val labelRes: Int = 0) {
     data class PaintElement(val element: Element) : BoardBrush("el_${element.code}", PathOverlayView.elementShortZh(element))
@@ -88,7 +90,8 @@ class OverlayBoardEditorController(
     private val onRescanLiveBoard: () -> Unit,
     private val onCloseEditor: () -> Unit,
     private val onShowDrawerHelp: ((String, String) -> Unit)? = null,
-    private val onPanelHeightChanged: (() -> Unit)? = null
+    private val onPanelHeightChanged: (() -> Unit)? = null,
+    private val onManualHeightDrag: ((totalHeightPx: Int, finished: Boolean) -> Unit)? = null
 ) {
     val rootView: LinearLayout
     var activeBrush: BoardBrush = BoardBrush.PaintElement(Element.WATER)
@@ -101,6 +104,7 @@ class OverlayBoardEditorController(
     private var expandedGroupIdx: Int? = 0
     private var lctx: Context = context
     private var currentPalette: OverlayPalette? = null
+    private var isDraggingResize: Boolean = false
 
     private val brushGroups: List<BrushGroupSpec> = listOf(
         BrushGroupSpec(
@@ -281,7 +285,9 @@ class OverlayBoardEditorController(
     private val headerRowView: LinearLayout
     private val toolBarView: LinearLayout
     private val scrollView: ScrollView
+    private val resizeHandleView: TextView
     private var maxScrollH: Int
+    private var manualHeightPinned: Boolean = false
     private var lockCustomOpsBtn: TextView? = null
     private var clearCustomOpsBtn: TextView? = null
 
@@ -389,7 +395,8 @@ class OverlayBoardEditorController(
 
         val scroll = object : ScrollView(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val boundedH = MeasureSpec.makeMeasureSpec(maxScrollH, MeasureSpec.AT_MOST)
+                val specMode = if (isDraggingResize) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST
+                val boundedH = MeasureSpec.makeMeasureSpec(maxScrollH, specMode)
                 super.onMeasure(widthMeasureSpec, boundedH)
             }
         }.apply {
@@ -577,6 +584,70 @@ class OverlayBoardEditorController(
 
         scroll.addView(groupsHost)
         rootView.addView(scroll)
+
+        var dragStartRawY = 0f
+        var dragStartTotalH = 0
+        var lastDraggedTotalH = 0
+        var lastTapUpMs = 0L
+        var didMoveDrag = false
+        resizeHandleView = TextView(context).apply {
+            text = context.getString(R.string.ov_drag_resize_hint)
+            textSize = 8.8f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setSingleLine(true)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(19)
+            ).apply {
+                topMargin = dp(3)
+            }
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        dragStartRawY = ev.rawY
+                        dragStartTotalH = rootView.height.takeIf { it > 0 } ?: (maxScrollH + dp(68))
+                        lastDraggedTotalH = dragStartTotalH
+                        didMoveDrag = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = (ev.rawY - dragStartRawY).roundToInt()
+                        if (kotlin.math.abs(dy) > dp(2)) {
+                            didMoveDrag = true
+                            isDraggingResize = true
+                        }
+                        val screenMax = (context.resources.displayMetrics.heightPixels * 0.78f).toInt().coerceAtLeast(dp(220))
+                        val targetTotalH = (dragStartTotalH + dy).coerceIn(dp(145), screenMax)
+                        lastDraggedTotalH = targetTotalH
+                        setMaxPanelHeight(targetTotalH, manualPinned = true)
+                        onManualHeightDrag?.invoke(targetTotalH, false)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val wasDragging = isDraggingResize
+                        isDraggingResize = false
+                        if (wasDragging) scrollView.requestLayout()
+                        val now = System.currentTimeMillis()
+                        if (!didMoveDrag && (now - lastTapUpMs) < 350L) {
+                            lastTapUpMs = 0L
+                            manualHeightPinned = false
+                            onManualHeightDrag?.invoke(0, true)
+                        } else {
+                            if (!didMoveDrag) lastTapUpMs = now
+                            if (didMoveDrag) {
+                                onManualHeightDrag?.invoke(lastDraggedTotalH, true)
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        rootView.addView(resizeHandleView)
     }
 
     fun setMaxPanelWidth(
@@ -596,15 +667,18 @@ class OverlayBoardEditorController(
         }
     }
 
-    fun setMaxPanelHeight(maxTotalHeightPx: Int) {
+    fun setMaxPanelHeight(maxTotalHeightPx: Int, manualPinned: Boolean = this.manualHeightPinned) {
         val lpTop = (rootView.layoutParams as? LinearLayout.LayoutParams)?.topMargin ?: dp(3)
         val hdrH = headerRowView.height.takeIf { it > 0 } ?: dp(24)
         val tbLp = toolBarView.layoutParams as? LinearLayout.LayoutParams
         val tbH = (toolBarView.height.takeIf { it > 0 } ?: dp(24)) + (tbLp?.topMargin ?: dp(3)) + (tbLp?.bottomMargin ?: dp(4))
-        val chromePx = lpTop + rootView.paddingTop + rootView.paddingBottom + hdrH + tbH
+        val handleLp = resizeHandleView.layoutParams as? LinearLayout.LayoutParams
+        val handleH = (resizeHandleView.height.takeIf { it > 0 } ?: dp(19)) + (handleLp?.topMargin ?: dp(3))
+        val chromePx = lpTop + rootView.paddingTop + rootView.paddingBottom + hdrH + tbH + handleH
         val nextScrollH = (maxTotalHeightPx - chromePx).coerceAtLeast(dp(76))
-        if (nextScrollH != maxScrollH) {
+        if (nextScrollH != maxScrollH || manualPinned != this.manualHeightPinned) {
             maxScrollH = nextScrollH
+            this.manualHeightPinned = manualPinned
             scrollView.requestLayout()
             rootView.requestLayout()
         }
@@ -635,6 +709,9 @@ class OverlayBoardEditorController(
         clearAllBtn.text = lctx.getString(R.string.editor_btn_clear)
         styleBtn(clearAllBtn, palette.errorContainer, palette.onErrorContainer, null)
         styleBtn(exitBtn, palette.chipOffBg, palette.onSurfaceVariant, palette.chipOffStroke)
+        resizeHandleView.text = lctx.getString(R.string.ov_drag_resize_hint)
+        resizeHandleView.setTextColor(palette.onSurfaceVariant)
+        resizeHandleView.background = rounded(palette.chipOffBg, dp(6).toFloat(), palette.chipOffStroke)
 
         refreshSaveStateChrome()
         refreshBrushStyles()

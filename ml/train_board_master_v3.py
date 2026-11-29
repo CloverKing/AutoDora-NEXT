@@ -333,19 +333,23 @@ def calibrate_v3_board_thresholds(
         best_fp = 0
         found = False
         if pos_cnt >= 10:
-            best_f1 = -1.0
-            for th in np.linspace(0.50, 0.985, 55):
+            cand_rows: list[tuple[float, float, int, int]] = []
+            for th in np.linspace(0.75, 0.985, 48):
                 pred = yp >= th
                 tp = int(np.sum(pred & yt))
                 fp = int(np.sum(pred & ~yt))
                 prec = tp / max(1, tp + fp)
                 rec = tp / max(1, pos_cnt)
                 fp_rate = fp / float(neg_cnt)
-                if fp_rate <= 0.0018 and prec >= 0.88 and tp >= 10:
+                if fp_rate <= 0.0006 and prec >= 0.94 and tp >= 10:
                     f1 = (2.0 * prec * rec) / max(1e-6, prec + rec)
-                    if f1 > best_f1:
-                        best_f1 = f1
-                        best_th, best_tp, best_fp, found = float(round(th, 2)), tp, fp, True
+                    cand_rows.append((f1, float(round(th, 2)), tp, fp))
+            if cand_rows:
+                peak_f1 = max(r[0] for r in cand_rows)
+                # Prefer the highest conservative threshold within 0.012 F1 of peak to prevent live FPs!
+                near_peak = [r for r in cand_rows if r[0] >= peak_f1 - 0.012]
+                _, best_th, best_tp, best_fp = max(near_peak, key=lambda r: r[1])
+                found = True
 
         ths[name] = best_th
         metrics[name] = {
@@ -414,8 +418,8 @@ def train_and_export_board_master_v3(
     r_val = all_tr_m[:, SLICE_RACE[0]] > 0.5
     r_cls = all_tr_y[r_val, SLICE_RACE[0] : SLICE_RACE[1]].argmax(axis=-1)
     r_cnts = np.bincount(r_cls, minlength=NUM_RACES).astype(np.float32)
-    race_w = np.clip((r_cnts.sum() / (NUM_RACES * np.maximum(1.0, r_cnts))) ** 0.55, 0.22, 7.5)
-    race_w[0] = min(race_w[0], 0.25)
+    race_w = np.clip((r_cnts.sum() / (NUM_RACES * np.maximum(1.0, r_cnts))) ** 0.42, 0.55, 3.8)
+    race_w[0] = max(float(race_w[0]), 0.72)
     race_w_t = torch.tensor(race_w, dtype=torch.float32, device=device)
 
     haz_pw = []

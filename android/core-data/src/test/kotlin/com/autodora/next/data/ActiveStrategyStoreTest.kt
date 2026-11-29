@@ -206,4 +206,12 @@ class ActiveStrategyStoreTest {
         val merged = ActiveStrategyStore.activeChips.value.single { it.id == "clear_all_element" }
         assertEquals(Element.FIRE.bitMask or Element.WOOD.bitMask, merged.paramElementMask)
     }
+
+    @Test
+    fun `re-applying identical autoDetectedChips returns zero semantic changes to prevent duplicate prompts`() {
+        val woodAnti = WaveShieldChip("anti_first_wave", "反首消:木", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = Element.WOOD.bitMask)
+        assertEquals(1, ActiveStrategyStore.applyAutoDetectedChips(listOf(woodAnti)))
+        // Re-applying the exact same chip (e.g. during Calculate or repeated OCR/icon pass) must report 0 changes!
+        assertEquals(0, ActiveStrategyStore.applyAutoDetectedChips(listOf(woodAnti)))
+    }
 }

@@ -67,6 +67,7 @@ struct SimulationResult {
     uint64_t allWavesClearedMask = 0;
     uint8_t electrifiedRemaining = 0;
     uint8_t bloodDrainRemainingFirstWave = 0;
+    uint8_t burningRemaining = 0;
     uint8_t bombRemainingFirstWave = 0;
     uint8_t frozenRemaining = 0;
     uint8_t foamRemaining = 0;

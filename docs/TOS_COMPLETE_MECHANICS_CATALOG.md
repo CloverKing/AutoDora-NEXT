@@ -1,7 +1,7 @@
 # 《神魔之塔》13 年全机制、敌技、特殊符石与盘面规则全景调研手册（2013–2026）
 
 > **调研与核验渠道**：游戏内官方 **《神魔百科》全量 98 项敵人技能 + 22 项符石狀態（官方百科 20 项 + 百科外经典锁定/荆棘 2 项）**（详表见 [enemy_skill_audit.md](./enemy_skill_audit.md) 与 [runestone_status_audit.md](./runestone_status_audit.md)）、Tower of Saviors Fandom 繁中维基（`tos.fandom.com/zh`）、官方版本更新公告与实战录像标定。  
-> **同步基线**：状态栏已按 **`AutoDora-NEXT v0.10.0`**（`55` 项 C++20 引擎单测 + `134` 项 Android JVM 单测 + `17` 项 Python ML 单测共 `206` 项全通过，覆盖 `Phase 4 V3-XL` 全栈 6 模型纯 `FP32` `87.16M` 架构：`#1 BoardMasterGridNetV3-XL` `25/25` 全异常/地形零误报 + `#2 BadgeMicroNet-XL` 原生 `1080p` 微复核 + `#3 EnemyIconNetV3-XL` `42/42` 全类零误报 + `#4 IconDigitRoIHead-XL` 专职读数 + `#5/#6 PP-OCRv5_server` 离线弹窗识字、非瀑布多得分 CV + `MonochromeOrbMatcher`、499 权威敌技闭环、6×5 双向同步单属性矩阵与跨分辨率防遮挡悬浮编排）的真实落地情况全面刷新。
+> **同步基线**：状态栏已按 **`AutoDora-NEXT v0.10.1+`**（`56` 项 C++20 引擎单测 + `137` 项 Android JVM 单测 + `17` 项 Python ML 单测共 `210` 项全通过，覆盖 `Phase 4 V3-XL` 全栈 6 模型纯 `FP32` `87.16M` 净化架构：`#1 BoardMasterGridNetV3-XL` `25/25` 全异常/地形零误报 + `#2 BadgeMicroNet-XL` 原生 `1080p` 全格微复核 + `#3 EnemyIconNetV3-XL` `42/42` 全类零误报 + `#4 IconDigitRoIHead-XL` 专职读数 + `#5/#6 PP-OCRv5_server` 常驻离线弹窗识字、非瀑布多得分 CV + `MonochromeOrbMatcher`、499 权威敌技闭环、燃烧/电击/化血必消波束聚焦、6×5 双向同步单属性矩阵与独立零抖动可拖拽悬浮编排）的真实落地情况全面刷新。
 
 ---
 
@@ -46,7 +46,7 @@
 | **魔力符石（#17）** | **每消除 1 粒额外 `+3 Combo`**、2 倍攻/满血 | `simulator.cpp` 精确按 `magicOrbsCleared * 3` 累加至 `totalCombo`（联动全部 Combo 盾）+ 编排画笔 | **已实装** |
 | **加护（#6）、音乐（#10）、四类印记（#14/#15/#18/#19）** | 消除消除敌方阳/阴/炎/雷之气或配合技限制 | `HazardBits::Priority`（印记必消画笔）；右上角印记已由 CV 象限避让不干扰珠色 | **已实装（引擎 + 编排）** |
 | **虚之印记（#16）** | 每消叠层，满 10 层回合末即死 | `HazardBits::Reserve`（保留不消画笔） | **已实装** |
-| **炼狱之火（敌技 #59）** | 触碰即死（无视一切减伤与意志） | 全 6 色白核+洋红火环 CV 自动识别（豁免红绿灯）+ `HazardBits::PurgatoryFire` 绝对禁入硬墙 + 编排画笔 | **已实装（CV + 引擎 + 编排）** |
+| **炼狱之火（敌技 #59）& 燃烧符石必消** | 触碰即死/扣血（轨迹绝对禁入或按护盾容忍避碰），但可通过拨动周围同色符石配对消除 | 全 6 色白核+洋红火环 CV 自动识别并补全底层可消色 + `HazardBits::PurgatoryFire` / `BurningOrb` 移动硬避障 + **双端策略新增「燃烧/炼狱符石必消（`mustClearBurning`）」** + 编排画笔 | **已实装（CV + 引擎 + 策略 + 编排）** |
 | **锁定（A 未消罚 / B 消减攻）、腐蚀、枯藤、睡眠** | 扣血/扩散/缩时/惊醒等经典特殊符石 | `HazardBits` 全位建模（`LockedHurt` / `LockedAtkDown` / `Corroded` / `WitheredVine` / `Sleep`） | **已实装** |
 
 ---

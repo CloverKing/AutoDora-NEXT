@@ -278,6 +278,7 @@ data class RuleConfig(
     val maxMiasmaHits: Int = 0,
     val mustClearElectrified: Boolean = true,
     val mustClearBloodDrain: Boolean = true,
+    val mustClearBurning: Boolean = false,
     val mustClearBomb: Boolean = true,
     val mustClearFoam: Boolean = true,
     val mustClearLockedHurt: Boolean = true,

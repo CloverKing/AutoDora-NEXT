@@ -95,7 +95,7 @@ class HybridBoardRecognizer(
                 cvResult = cvResult,
                 predictions = refinedPreds,
                 totalElapsedMs = totalMs,
-                config = boardMasterClassifier.fusionConfig,
+                config = boardMasterClassifier.fusionConfig.copy(requireCvRaceGateOnCleanBrightOrbs = true),
                 visualHints = hints
             ).copy(engineName = name)
         }

@@ -819,10 +819,16 @@
     <string name="hazard_policy_section">Hazard Auto-Clear Switches</string>
     <string name="switch_must_clear_elec">Must Clear Electrified</string>
     <string name="switch_must_clear_blood">Must Clear Blood-Drain</string>
+    <string name="switch_must_clear_burning">Must Clear Burning/Purgatory</string>
     <string name="switch_must_clear_bomb">Must Clear Bomb</string>
     <string name="switch_must_clear_foam">Must Clear Foam</string>
     <string name="switch_prio_frozen">Prioritize Frozen/Ice</string>
     <string name="switch_prio_petrified">Prioritize Petrified</string>
+    <string name="ov_ocr_stage_starting">🔍 Starting Enemy OCR…</string>
+    <string name="ov_ocr_stage_running">⏳ Recognizing Enemy Skills…</string>
+    <string name="ov_ocr_stage_done_fmt">✓ OCR Complete: %1$s</string>
+    <string name="ov_ocr_stage_unchanged">✓ OCR Complete (Strategy Ready)</string>
+    <string name="ov_drag_resize_hint">══ Drag to Resize ══</string>
     <string name="diag_move_strategy_label">8-Dir Diagonal Override</string>
     <string name="diag_follow_system">Follow System</string>
     <string name="diag_force_on">Force 8-Dir ON</string>
