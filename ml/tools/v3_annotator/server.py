@@ -60,7 +60,11 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", f"public, max-age={cache_sec}")
+        if cache_sec <= 0:
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+        else:
+            self.send_header("Cache-Control", f"public, max-age={cache_sec}")
         self.end_headers()
         self.wfile.write(data)
 

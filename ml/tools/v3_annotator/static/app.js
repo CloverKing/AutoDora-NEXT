@@ -95,7 +95,7 @@
       `盘面 <b>${b.total}</b> (🔴${b.RED} · ✓${b.REVIEWED}) | 顶栏 <b>${s.total}</b> (🔴${s.RED}) | 弹窗 <b>${p.total}</b> | 切片簇 <b>${st.total_clustered_patches}</b>`;
   }
 
-  const REF_VER = "8";
+  const REF_VER = "9";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -227,6 +227,26 @@
     };
     makeBtns("paletteElements", schema.elements, "ELEMENT");
     makeBtns("paletteVariants", schema.variants, "VARIANT");
+    // Also surface `BLESSED_SHIELD` (`加护白盾`, key K) right inside `② 珠型变体` above the fold so users never have to scroll to find it!
+    {
+      const vWrap = document.getElementById("paletteVariants");
+      const sb = document.createElement("button");
+      sb.className = "brush-btn visual-card";
+      sb.dataset.kind = "HAZARD";
+      sb.dataset.val = "BLESSED_SHIELD";
+      sb.dataset.refGroup = "HAZARD";
+      sb.dataset.refId = "BLESSED_SHIELD";
+      sb.dataset.refZh = "加护白盾珠 / 带盾牌符石 (快捷键 K · 可与强化/种族章同时叠加)";
+      sb.innerHTML = `
+        <div class="vc-thumb-wrap">
+          <img class="vc-main-img" src="/api/ref_icon?group=HAZARD&id=BLESSED_SHIELD&v=${REF_VER}" alt="" loading="lazy" />
+          <span class="vc-kbd">K</span>
+        </div>
+        <span class="vc-label" style="color:#7dd3fc;">加护白盾</span>
+      `;
+      sb.onclick = () => selectBrush("HAZARD", "BLESSED_SHIELD", "加护白盾珠");
+      vWrap.appendChild(sb);
+    }
     makeBtns("paletteRaces", schema.races, "RACE");
     makeBtns("paletteHazards", schema.hazards, "HAZARD");
     makeBtns("paletteOverlays", schema.overlays, "OVERLAY");
@@ -1333,7 +1353,11 @@
     document.querySelectorAll(".mode-tab").forEach((t) => {
       t.onclick = () => { hideRefHoverCard(); switchMode(t.dataset.mode); };
     });
-    document.getElementById("btnRefreshList").onclick = () => loadSampleQueue();
+    document.getElementById("btnRefreshList").onclick = async () => {
+      schema = await apiGet("/api/schema");
+      buildPalettes();
+      await loadSampleQueue();
+    };
     document.getElementById("selTriage").onchange = () => loadSampleQueue();
     document.getElementById("selStatus").onchange = () => loadSampleQueue();
     document.getElementById("selClusterGroup").onchange = () => { activeClusterId = "ALL"; loadClusterMode(); };
