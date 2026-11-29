@@ -586,4 +586,37 @@ class AutoGridDetectorTest {
             )
         }
     }
+
+    @Test
+    fun `computeTeamAvatarTopPx adapts across 16x9 20x9 QHD and 6x8 Weijian strictly above portrait emblems`() {
+        val calib = BoardCalibration()
+        val resolutions = listOf(
+            1080 to 1920,  // 16:9 classic FHD
+            1080 to 2340,  // 19.5:9 modern FHD+
+            1080 to 2400,  // 20:9 emulator / Pixel
+            1200 to 2670,  // 20:9 Xiaomi 15 1.5K
+            1440 to 3200   // 20:9 QHD+
+        )
+        for ((w, h) in resolutions) {
+            val base = calib.toBase6x5Geometry(w, h)
+            val avatarTop = calib.computeTeamAvatarTopPx(w, h)
+            // Portrait attribute emblem top sits at topPx - 1.24 * cellH; ceiling must be strictly above it!
+            val emblemTop = base.topPx - 1.24f * base.cellHeight
+            assertTrue("($w x $h) avatarTop=$avatarTop must sit strictly above emblemTop=$emblemTop", avatarTop < emblemTop)
+            assertTrue("($w x $h) avatarTop=$avatarTop must leave generous upper-screen room (>35% H)", avatarTop > h * 0.35f)
+        }
+
+        // 6x8 Weijian expanded board on 1200x2670 shifts row 0 upward by 3 cells (600px -> topPx=810)
+        val base1200 = calib.toBase6x5Geometry(1200, 2670)
+        val weijian6x8 = base1200.copy(
+            topPx = base1200.topPx - 3f * base1200.cellHeight,
+            rows = 8,
+            isWeijianExpanded = true
+        )
+        val avatarTopWeijian = calib.computeTeamAvatarTopPx(1200, 2670, weijian6x8)
+        assertTrue(
+            "6x8 Weijian avatarTop=$avatarTopWeijian must sit strictly above expanded portrait emblem",
+            avatarTopWeijian < weijian6x8.topPx - 1.24f * weijian6x8.cellHeight
+        )
+    }
 }

@@ -1,0 +1,680 @@
+"""
+Transactional SQLite WAL state store for `ml.tools.v3_annotator`.
+
+Supports:
+  - Millisecond persistence of `BOARD_PAIR`, `UPPER_STRIP`, and `ENEMY_POPUP` annotations
+  - Multi-step `Undo / Redo` history stack per sample AND global batch operations
+  - Mode 2 `patch_items` cosine/HSV cluster queries & 1-click batch label writeback to parent boards
+  - Same-video team race propagation (`propagate_video_race`)
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from ml.tools.v3_annotator.schema_v3 import (
+    lint_and_normalize_board,
+    lint_and_normalize_strip,
+    preview_parse_popup_lines,
+)
+
+
+class AnnotatorDB:
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA synchronous=NORMAL;")
+            self._init_tables()
+
+    def _init_tables(self) -> None:
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS samples (
+                sample_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                video_id TEXT NOT NULL,
+                source_dataset TEXT NOT NULL,
+                dimension TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                cols INTEGER NOT NULL DEFAULT 6,
+                rows INTEGER NOT NULL DEFAULT 5,
+                media_a_path TEXT NOT NULL,
+                media_b_path TEXT NOT NULL DEFAULT '',
+                extra_media_path TEXT NOT NULL DEFAULT '',
+                triage_tier TEXT NOT NULL DEFAULT 'RED',
+                uncertainty_score REAL NOT NULL DEFAULT 1.0,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                mechanic_tags TEXT NOT NULL DEFAULT '',
+                annotation_json TEXT NOT NULL,
+                prelabel_json TEXT NOT NULL,
+                disagreement_json TEXT NOT NULL DEFAULT '[]',
+                lint_warnings_json TEXT NOT NULL DEFAULT '[]',
+                sample_weight REAL NOT NULL DEFAULT 1.0,
+                updated_at REAL NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_samples_kind_triage
+                ON samples(kind, triage_tier, status, uncertainty_score DESC);
+            CREATE INDEX IF NOT EXISTS idx_samples_video
+                ON samples(video_id);
+
+            CREATE TABLE IF NOT EXISTS patch_items (
+                patch_id TEXT PRIMARY KEY,
+                sample_id TEXT NOT NULL,
+                cell_idx INTEGER NOT NULL,
+                cluster_id INTEGER NOT NULL DEFAULT 0,
+                target_group TEXT NOT NULL,
+                pred_label TEXT NOT NULL,
+                assigned_label TEXT NOT NULL DEFAULT '',
+                confidence REAL NOT NULL DEFAULT 0.5,
+                feature_json TEXT NOT NULL DEFAULT '[]',
+                updated_at REAL NOT NULL,
+                FOREIGN KEY(sample_id) REFERENCES samples(sample_id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_patches_group_cluster
+                ON patch_items(target_group, cluster_id, assigned_label);
+
+            CREATE TABLE IF NOT EXISTS history_stack (
+                hist_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scope_key TEXT NOT NULL,
+                stack_type TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_history_scope
+                ON history_stack(scope_key, stack_type, hist_id DESC);
+            """
+        )
+        self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def upsert_prelabeled_sample(
+        self,
+        *,
+        sample_id: str,
+        kind: str,
+        video_id: str,
+        source_dataset: str,
+        dimension: str,
+        title: str,
+        cols: int,
+        rows: int,
+        media_a_path: str,
+        media_b_path: str = "",
+        extra_media_path: str = "",
+        triage_tier: str = "RED",
+        uncertainty_score: float = 0.5,
+        mechanic_tags: list[str] | None = None,
+        annotation: dict[str, Any],
+        disagreement_indices: list[int] | None = None,
+        sample_weight: float = 1.0,
+        overwrite_reviewed: bool = False,
+        insert_only: bool = False,
+    ) -> None:
+        now = time.time()
+        tags_str = ",".join(sorted(set(mechanic_tags or [])))
+        ann_str = json.dumps(annotation, ensure_ascii=False)
+        dis_str = json.dumps(disagreement_indices or [])
+        default_status = "AUTO_GREEN" if triage_tier == "GREEN" else "PENDING"
+
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT status FROM samples WHERE sample_id = ?", (sample_id,)
+            ).fetchone()
+            if row is not None:
+                if insert_only:
+                    return
+                if row["status"] in ("REVIEWED", "REJECTED") and not overwrite_reviewed:
+                    return
+            self._conn.execute(
+                """
+                INSERT INTO samples (
+                    sample_id, kind, video_id, source_dataset, dimension, title,
+                    cols, rows, media_a_path, media_b_path, extra_media_path,
+                    triage_tier, uncertainty_score, status, mechanic_tags,
+                    annotation_json, prelabel_json, disagreement_json,
+                    lint_warnings_json, sample_weight, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
+                ON CONFLICT(sample_id) DO UPDATE SET
+                    triage_tier=excluded.triage_tier,
+                    uncertainty_score=excluded.uncertainty_score,
+                    status=excluded.status,
+                    mechanic_tags=excluded.mechanic_tags,
+                    annotation_json=excluded.annotation_json,
+                    prelabel_json=excluded.prelabel_json,
+                    disagreement_json=excluded.disagreement_json,
+                    sample_weight=excluded.sample_weight,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    sample_id,
+                    kind,
+                    video_id,
+                    source_dataset,
+                    dimension,
+                    title,
+                    cols,
+                    rows,
+                    media_a_path,
+                    media_b_path,
+                    extra_media_path,
+                    triage_tier,
+                    float(uncertainty_score),
+                    default_status,
+                    tags_str,
+                    ann_str,
+                    ann_str,
+                    dis_str,
+                    float(sample_weight),
+                    now,
+                ),
+            )
+
+    def commit(self) -> None:
+        with self._lock:
+            self._conn.commit()
+
+    def replace_patch_items(self, items: list[dict[str, Any]]) -> None:
+        now = time.time()
+        with self._lock:
+            self._conn.execute("DELETE FROM patch_items")
+            self._conn.executemany(
+                """
+                INSERT INTO patch_items (
+                    patch_id, sample_id, cell_idx, cluster_id, target_group,
+                    pred_label, assigned_label, confidence, feature_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        it["patch_id"],
+                        it["sample_id"],
+                        int(it["cell_idx"]),
+                        int(it.get("cluster_id", 0)),
+                        it["target_group"],
+                        it["pred_label"],
+                        it.get("assigned_label", ""),
+                        float(it.get("confidence", 0.5)),
+                        json.dumps(it.get("feature", [])),
+                        now,
+                    )
+                    for it in items
+                ],
+            )
+            self._conn.commit()
+
+    def get_sample(self, sample_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM samples WHERE sample_id = ?", (sample_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            return self._row_to_dict(row)
+
+    def _row_to_dict(self, row: sqlite3.Row, include_ann: bool = True) -> dict[str, Any]:
+        d = {
+            "sample_id": row["sample_id"],
+            "kind": row["kind"],
+            "video_id": row["video_id"],
+            "source_dataset": row["source_dataset"],
+            "dimension": row["dimension"],
+            "title": row["title"],
+            "cols": row["cols"],
+            "rows": row["rows"],
+            "media_a_path": row["media_a_path"],
+            "media_b_path": row["media_b_path"],
+            "extra_media_path": row["extra_media_path"],
+            "triage_tier": row["triage_tier"],
+            "uncertainty_score": round(float(row["uncertainty_score"]), 4),
+            "status": row["status"],
+            "mechanic_tags": [t for t in str(row["mechanic_tags"]).split(",") if t],
+            "disagreement_indices": json.loads(row["disagreement_json"] or "[]"),
+            "lint_warnings": json.loads(row["lint_warnings_json"] or "[]"),
+            "sample_weight": float(row["sample_weight"]),
+            "updated_at": float(row["updated_at"]),
+        }
+        if include_ann:
+            ann = json.loads(row["annotation_json"])
+            d["annotation"] = ann
+            d["prelabel"] = json.loads(row["prelabel_json"])
+            if row["kind"] == "ENEMY_POPUP":
+                d["live_parsed_chips"] = preview_parse_popup_lines(ann.get("lines", []))
+        return d
+
+    def list_samples(
+        self,
+        *,
+        kind: str = "BOARD_PAIR",
+        triage_tier: str = "ALL",
+        status: str = "ALL",
+        mechanic: str = "",
+        video_id: str = "",
+        search: str = "",
+        limit: int = 120,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        clauses = ["kind = ?"]
+        params: list[Any] = [kind]
+        if triage_tier and triage_tier != "ALL":
+            clauses.append("triage_tier = ?")
+            params.append(triage_tier)
+        if status and status != "ALL":
+            clauses.append("status = ?")
+            params.append(status)
+        if mechanic:
+            clauses.append("mechanic_tags LIKE ?")
+            params.append(f"%{mechanic}%")
+        if video_id:
+            clauses.append("video_id = ?")
+            params.append(video_id)
+        if search:
+            clauses.append("(sample_id LIKE ? OR title LIKE ? OR dimension LIKE ?)")
+            params.extend([f"%{search}%", f"%{search}%", f"%{search}%"])
+
+        where_sql = " AND ".join(clauses)
+        order_sql = (
+            "CASE triage_tier WHEN 'RED' THEN 0 WHEN 'AMBER' THEN 1 ELSE 2 END ASC, "
+            "CASE status WHEN 'PENDING' THEN 0 WHEN 'AUTO_GREEN' THEN 1 WHEN 'REVIEWED' THEN 2 ELSE 3 END ASC, "
+            "uncertainty_score DESC, sample_id ASC"
+        )
+        with self._lock:
+            total = self._conn.execute(
+                f"SELECT COUNT(*) FROM samples WHERE {where_sql}", params
+            ).fetchone()[0]
+            rows = self._conn.execute(
+                f"SELECT * FROM samples WHERE {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?",
+                [*params, int(limit), int(offset)],
+            ).fetchall()
+        return {
+            "total": int(total),
+            "items": [self._row_to_dict(r, include_ann=False) for r in rows],
+        }
+
+    def save_sample_annotation(
+        self,
+        sample_id: str,
+        annotation: dict[str, Any],
+        status: str = "REVIEWED",
+        push_undo: bool = True,
+    ) -> dict[str, Any]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM samples WHERE sample_id = ?", (sample_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Sample not found: {sample_id}")
+
+            kind = row["kind"]
+            errors: list[str] = []
+            warnings: list[str] = []
+            norm_ann = copy.deepcopy(annotation)
+
+            if status != "REJECTED":
+                if kind == "BOARD_PAIR":
+                    norm_ann, errors, warnings = lint_and_normalize_board(norm_ann)
+                elif kind == "UPPER_STRIP":
+                    norm_ann, errors, warnings = lint_and_normalize_strip(norm_ann)
+
+            if errors:
+                return {"ok": False, "errors": errors, "warnings": warnings}
+
+            if push_undo:
+                prev_snap = {
+                    "sample_id": sample_id,
+                    "status": row["status"],
+                    "annotation": json.loads(row["annotation_json"]),
+                    "lint_warnings": json.loads(row["lint_warnings_json"] or "[]"),
+                }
+                self._conn.execute(
+                    "INSERT INTO history_stack (scope_key, stack_type, snapshot_json, created_at) VALUES (?, 'UNDO', ?, ?)",
+                    (sample_id, json.dumps(prev_snap, ensure_ascii=False), time.time()),
+                )
+                self._conn.execute(
+                    "DELETE FROM history_stack WHERE scope_key = ? AND stack_type = 'REDO'",
+                    (sample_id,),
+                )
+
+            tags = self._extract_tags_from_annotation(kind, norm_ann)
+            self._conn.execute(
+                """
+                UPDATE samples
+                SET annotation_json = ?, status = ?, lint_warnings_json = ?, mechanic_tags = ?, updated_at = ?
+                WHERE sample_id = ?
+                """,
+                (
+                    json.dumps(norm_ann, ensure_ascii=False),
+                    status,
+                    json.dumps(warnings, ensure_ascii=False),
+                    ",".join(sorted(tags)),
+                    time.time(),
+                    sample_id,
+                ),
+            )
+            self._conn.commit()
+            updated = self.get_sample(sample_id)
+            return {"ok": True, "errors": [], "warnings": warnings, "sample": updated}
+
+    def _extract_tags_from_annotation(self, kind: str, ann: dict[str, Any]) -> set[str]:
+        tags: set[str] = set()
+        if kind == "BOARD_PAIR":
+            if not ann.get("is_valid_board", True):
+                tags.add("NON_BATTLE")
+                return tags
+            if int(ann.get("rows", 5)) > 5:
+                tags.add("6x8")
+            if ann.get("is_monochrome_space"):
+                tags.add("BLACK_WHITE")
+            if int(ann.get("starting_buoy_col", 0)) > 0:
+                tags.add("STARTING_BUOY")
+            for c in ann.get("cells", []):
+                if c.get("race", "NONE") != "NONE":
+                    tags.add(f"RACE_{c['race']}")
+                for h in c.get("hazards", []):
+                    tags.add(h)
+                for o in c.get("overlays", []):
+                    tags.add(o)
+                if c.get("corner_mark", "NONE") != "NONE":
+                    tags.add(f"MARK_{c['corner_mark']}")
+        elif kind == "UPPER_STRIP":
+            if ann.get("is_clean_negative"):
+                tags.add("CLEAN_NEG")
+            for b in ann.get("boxes", []):
+                tags.add(b.get("class_id", ""))
+                if b.get("has_digit"):
+                    tags.add("HAS_DIGIT")
+        elif kind == "ENEMY_POPUP":
+            tags.add("POPUP")
+            if any(ln.get("is_greyed") for ln in ann.get("lines", [])):
+                tags.add("HAS_GREY_TEXT")
+        tags.discard("")
+        return tags
+
+    def undo_or_redo(self, sample_id: str, action: str = "UNDO") -> dict[str, Any]:
+        src_type = "UNDO" if action.upper() == "UNDO" else "REDO"
+        dst_type = "REDO" if src_type == "UNDO" else "UNDO"
+        with self._lock:
+            cur_row = self._conn.execute(
+                "SELECT * FROM samples WHERE sample_id = ?", (sample_id,)
+            ).fetchone()
+            if cur_row is None:
+                return {"ok": False, "message": "样本不存在"}
+            hist = self._conn.execute(
+                "SELECT * FROM history_stack WHERE scope_key = ? AND stack_type = ? ORDER BY hist_id DESC LIMIT 1",
+                (sample_id, src_type),
+            ).fetchone()
+            if hist is None:
+                return {"ok": False, "message": f"没有可{('撤销' if src_type == 'UNDO' else '重做')}的历史记录"}
+
+            cur_snap = {
+                "sample_id": sample_id,
+                "status": cur_row["status"],
+                "annotation": json.loads(cur_row["annotation_json"]),
+                "lint_warnings": json.loads(cur_row["lint_warnings_json"] or "[]"),
+            }
+            self._conn.execute(
+                "INSERT INTO history_stack (scope_key, stack_type, snapshot_json, created_at) VALUES (?, ?, ?, ?)",
+                (sample_id, dst_type, json.dumps(cur_snap, ensure_ascii=False), time.time()),
+            )
+            self._conn.execute("DELETE FROM history_stack WHERE hist_id = ?", (hist["hist_id"],))
+
+            snap = json.loads(hist["snapshot_json"])
+            tags = self._extract_tags_from_annotation(cur_row["kind"], snap["annotation"])
+            self._conn.execute(
+                """
+                UPDATE samples
+                SET annotation_json = ?, status = ?, lint_warnings_json = ?, mechanic_tags = ?, updated_at = ?
+                WHERE sample_id = ?
+                """,
+                (
+                    json.dumps(snap["annotation"], ensure_ascii=False),
+                    snap["status"],
+                    json.dumps(snap.get("lint_warnings", []), ensure_ascii=False),
+                    ",".join(sorted(tags)),
+                    time.time(),
+                    sample_id,
+                ),
+            )
+            self._conn.commit()
+            return {"ok": True, "sample": self.get_sample(sample_id)}
+
+    def propagate_video_race(self, source_sample_id: str, race_name: str) -> dict[str, Any]:
+        """
+        Propagates a verified team `race_name` (e.g. `BEAST`, `MACHINA`, `GOD`) across all
+        candidate medallion cells (`RACE` variant or patch_items candidate) in the SAME `video_id`!
+        """
+        with self._lock:
+            src = self._conn.execute(
+                "SELECT video_id FROM samples WHERE sample_id = ?", (source_sample_id,)
+            ).fetchone()
+            if src is None or not src["video_id"]:
+                return {"ok": False, "updated_boards": 0, "updated_cells": 0}
+            vid = src["video_id"]
+            rows = self._conn.execute(
+                "SELECT * FROM samples WHERE kind = 'BOARD_PAIR' AND video_id = ? AND sample_id != ?",
+                (vid, source_sample_id),
+            ).fetchall()
+            cand_rows = self._conn.execute(
+                """
+                SELECT sample_id, cell_idx FROM patch_items
+                WHERE target_group = 'RACE' AND sample_id IN (
+                    SELECT sample_id FROM samples WHERE kind = 'BOARD_PAIR' AND video_id = ?
+                )
+                """,
+                (vid,),
+            ).fetchall()
+            cand_map: dict[str, set[int]] = {}
+            for cr in cand_rows:
+                cand_map.setdefault(cr["sample_id"], set()).add(int(cr["cell_idx"]))
+
+            updated_boards = 0
+            updated_cells = 0
+            for r in rows:
+                if r["status"] == "REJECTED":
+                    continue
+                ann = json.loads(r["annotation_json"])
+                cells = ann.get("cells", [])
+                cands = cand_map.get(r["sample_id"], set())
+                changed = False
+                for idx, c in enumerate(cells):
+                    if c.get("ignore_cell"):
+                        continue
+                    if c.get("variant") == "RACE" or c.get("race", "NONE") not in ("NONE", "UNCERTAIN") or idx in cands:
+                        if c.get("race") != race_name:
+                            c["race"] = race_name
+                            updated_cells += 1
+                            changed = True
+                if changed:
+                    self.save_sample_annotation(
+                        r["sample_id"], ann, status=r["status"], push_undo=True
+                    )
+                    updated_boards += 1
+            return {
+                "ok": True,
+                "video_id": vid,
+                "race": race_name,
+                "updated_boards": updated_boards,
+                "updated_cells": updated_cells,
+            }
+
+    def list_patch_clusters(
+        self,
+        *,
+        target_group: str = "RACE",
+        cluster_id: int | None = None,
+        unassigned_only: bool = False,
+        limit: int = 80,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        clauses = ["p.target_group = ?"]
+        params: list[Any] = [target_group]
+        if cluster_id is not None and cluster_id >= 0:
+            clauses.append("p.cluster_id = ?")
+            params.append(int(cluster_id))
+        if unassigned_only:
+            clauses.append("p.assigned_label = ''")
+        where_sql = " AND ".join(clauses)
+
+        with self._lock:
+            clusters = self._conn.execute(
+                """
+                SELECT cluster_id, pred_label, COUNT(*) AS cnt,
+                       SUM(CASE WHEN assigned_label != '' THEN 1 ELSE 0 END) AS done_cnt
+                FROM patch_items
+                WHERE target_group = ?
+                GROUP BY cluster_id
+                ORDER BY cnt DESC, cluster_id ASC
+                """,
+                (target_group,),
+            ).fetchall()
+            total = self._conn.execute(
+                f"SELECT COUNT(*) FROM patch_items p WHERE {where_sql}", params
+            ).fetchone()[0]
+            rows = self._conn.execute(
+                f"""
+                SELECT p.*, s.media_a_path, s.cols, s.rows, s.video_id
+                FROM patch_items p
+                JOIN samples s ON p.sample_id = s.sample_id
+                WHERE {where_sql}
+                ORDER BY p.cluster_id ASC, p.confidence DESC, p.patch_id ASC
+                LIMIT ? OFFSET ?
+                """,
+                [*params, int(limit), int(offset)],
+            ).fetchall()
+
+        return {
+            "total": int(total),
+            "clusters": [
+                {
+                    "cluster_id": int(c["cluster_id"]),
+                    "pred_label": c["pred_label"],
+                    "count": int(c["cnt"]),
+                    "done_count": int(c["done_cnt"]),
+                }
+                for c in clusters
+            ],
+            "items": [
+                {
+                    "patch_id": r["patch_id"],
+                    "sample_id": r["sample_id"],
+                    "cell_idx": int(r["cell_idx"]),
+                    "cluster_id": int(r["cluster_id"]),
+                    "target_group": r["target_group"],
+                    "pred_label": r["pred_label"],
+                    "assigned_label": r["assigned_label"],
+                    "confidence": round(float(r["confidence"]), 3),
+                    "media_a_path": r["media_a_path"],
+                    "cols": int(r["cols"]),
+                    "rows": int(r["rows"]),
+                    "video_id": r["video_id"],
+                }
+                for r in rows
+            ],
+        }
+
+    def batch_assign_patches(
+        self, patch_ids: list[str], field_kind: str, label_value: str
+    ) -> dict[str, Any]:
+        """
+        1-Click Thumbnail Wall batch writeback: assigns `label_value` to `patch_ids` AND
+        immediately writes the label back into each parent board's cell annotation!
+        """
+        if not patch_ids:
+            return {"ok": True, "updated_patches": 0, "updated_boards": 0}
+        placeholders = ",".join("?" for _ in patch_ids)
+        now = time.time()
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT patch_id, sample_id, cell_idx FROM patch_items WHERE patch_id IN ({placeholders})",
+                patch_ids,
+            ).fetchall()
+            by_sample: dict[str, list[int]] = {}
+            for r in rows:
+                by_sample.setdefault(r["sample_id"], []).append(int(r["cell_idx"]))
+
+            updated_boards = 0
+            for sid, c_indices in by_sample.items():
+                srow = self._conn.execute(
+                    "SELECT annotation_json, status FROM samples WHERE sample_id = ?", (sid,)
+                ).fetchone()
+                if srow is None:
+                    continue
+                ann = json.loads(srow["annotation_json"])
+                cells = ann.get("cells", [])
+                for c_idx in c_indices:
+                    if 0 <= c_idx < len(cells):
+                        cell = cells[c_idx]
+                        if field_kind == "RACE":
+                            cell["race"] = label_value
+                        elif field_kind == "IGNORE_CELL":
+                            cell["ignore_cell"] = (label_value == "1")
+                        elif field_kind == "HAZARD_ADD":
+                            if label_value != "NONE" and label_value not in cell["hazards"]:
+                                cell["hazards"].append(label_value)
+                        elif field_kind == "HAZARD_CLEAR":
+                            cell["hazards"] = [h for h in cell["hazards"] if h != label_value]
+                        elif field_kind == "CORNER_MARK":
+                            cell["corner_mark"] = label_value
+                new_status = "REVIEWED" if srow["status"] == "PENDING" else srow["status"]
+                self.save_sample_annotation(sid, ann, status=new_status, push_undo=True)
+                updated_boards += 1
+
+            self._conn.execute(
+                f"UPDATE patch_items SET assigned_label = ?, updated_at = ? WHERE patch_id IN ({placeholders})",
+                [label_value, now, *patch_ids],
+            )
+            self._conn.commit()
+            return {
+                "ok": True,
+                "updated_patches": len(rows),
+                "updated_boards": updated_boards,
+            }
+
+    def get_dashboard_stats(self) -> dict[str, Any]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT kind, triage_tier, status, COUNT(*) AS cnt
+                FROM samples
+                GROUP BY kind, triage_tier, status
+                """
+            ).fetchall()
+            patch_cnt = self._conn.execute("SELECT COUNT(*) FROM patch_items").fetchone()[0]
+            vid_cnt = self._conn.execute("SELECT COUNT(DISTINCT video_id) FROM samples").fetchone()[0]
+
+        by_kind: dict[str, dict[str, int]] = {}
+        total_samples = 0
+        for r in rows:
+            k = r["kind"]
+            cnt = int(r["cnt"])
+            total_samples += cnt
+            d = by_kind.setdefault(
+                k,
+                {"total": 0, "RED": 0, "AMBER": 0, "GREEN": 0, "REVIEWED": 0, "AUTO_GREEN": 0, "PENDING": 0, "REJECTED": 0},
+            )
+            d["total"] += cnt
+            d[r["triage_tier"]] = d.get(r["triage_tier"], 0) + cnt
+            d[r["status"]] = d.get(r["status"], 0) + cnt
+
+        return {
+            "total_samples": total_samples,
+            "distinct_videos_and_sessions": int(vid_cnt),
+            "total_clustered_patches": int(patch_cnt),
+            "by_kind": by_kind,
+        }

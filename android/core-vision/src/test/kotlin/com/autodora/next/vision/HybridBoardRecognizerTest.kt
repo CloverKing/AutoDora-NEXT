@@ -138,7 +138,7 @@ class HybridBoardRecognizerTest {
         }
 
         val fused = HybridFusionPolicy.fuse(cvResult, preds, totalElapsedMs = 11.5)
-        assertEquals("Hybrid-LiteRT+CV-v1", fused.engineName)
+        assertEquals("Hybrid-BoardMaster+CV", fused.engineName)
         assertEquals(11.5, fused.elapsedMs, 1e-4)
 
         // Preserved CV board geometry flags
@@ -179,7 +179,7 @@ class HybridBoardRecognizerTest {
     }
 
     @Test
-    fun `OrbBatchPreprocessor supports 6x5 and 6x8 dynamic batching with yOffset and dimmed brightness gain`() {
+    fun `DualBoardPreprocessor supports 6x5 and 6x8 dynamic NCHW resampling with yOffset and dimmed brightness gain`() {
         // 6x8 Weijian board band frame starting at yOffset = 600
         val cols = 6
         val rows = 8
@@ -202,29 +202,24 @@ class HybridBoardRecognizerTest {
             }
         }
 
-        val initial = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
-        val out = OrbBatchPreprocessor.fillInputBuffer(frame, geom, brightnessGain = 2.0f, target = initial)
+        val out = DualBoardPreprocessor.fillDualBoardNchw(frame, frame, geom, brightnessGain = 2.0f)
 
-        val expectedFloats = 48 * 64 * 64 * 3
-        assertEquals(expectedFloats * 4, out.remaining())
+        val outW = cols * 64
+        val outH = rows * 64
+        val planeSize = outW * outH
+        assertEquals(6 * planeSize, out.size)
 
-        // Cell (0,0) center pixel should be normalized and gained x2.0 -> (200/255, 100/255, 40/255)
-        val centerOffsetFloats = ((32 * 64) + 32) * 3
-        val r0 = out.getFloat(centerOffsetFloats * 4)
-        val g0 = out.getFloat((centerOffsetFloats + 1) * 4)
-        val b0 = out.getFloat((centerOffsetFloats + 2) * 4)
-        assertEquals(200f / 255f, r0, 0.02f)
-        assertEquals(100f / 255f, g0, 0.02f)
-        assertEquals(40f / 255f, b0, 0.02f)
+        // Cell (0,0) center pixel (py=32, px=32) should be normalized and gained x2.0 -> (200/255, 100/255, 40/255)
+        val p00 = 32 * outW + 32
+        assertEquals(200f / 255f, out[p00], 0.02f)
+        assertEquals(100f / 255f, out[planeSize + p00], 0.02f)
+        assertEquals(40f / 255f, out[2 * planeSize + p00], 0.02f)
 
-        // Cell (7,5) center pixel -> (40/255, 160/255, 240/255)
-        val cell47Offset = (47 * 64 * 64 + 32 * 64 + 32) * 3
-        val r47 = out.getFloat(cell47Offset * 4)
-        val g47 = out.getFloat((cell47Offset + 1) * 4)
-        val b47 = out.getFloat((cell47Offset + 2) * 4)
-        assertEquals(40f / 255f, r47, 0.02f)
-        assertEquals(160f / 255f, g47, 0.02f)
-        assertEquals(240f / 255f, b47, 0.02f)
+        // Cell (7,5) center pixel (py = 7*64 + 32 = 480, px = 5*64 + 32 = 352) -> (40/255, 160/255, 240/255)
+        val p47 = (7 * 64 + 32) * outW + (5 * 64 + 32)
+        assertEquals(40f / 255f, out[3 * planeSize + p47], 0.02f)
+        assertEquals(160f / 255f, out[4 * planeSize + p47], 0.02f)
+        assertEquals(240f / 255f, out[5 * planeSize + p47], 0.02f)
     }
 
     @Test
@@ -259,5 +254,72 @@ class HybridBoardRecognizerTest {
 
         val withMonoHint = HybridFusionPolicy.fuse(cvResult, preds, visualHints = BoardVisualHints(hasMonochrome = true))
         assertEquals("With hasMonochrome visual hint, AI must recover LIGHT at 0.62", Element.LIGHT, withMonoHint.board.cells[0].element)
+    }
+
+    @Test
+    fun `BadgeMicroOnnxVerifier selects uncertain Race and Monochrome candidates, anti-aliases 1080p crops, and refines predictions`() {
+        val total = 30
+        val cvCells = List(total) { i ->
+            when (i) {
+                2 -> CellState(Element.WATER, Variant.RACE, HazardBits.NONE, confidence = 0.88f, race = RaceType.NONE)
+                5 -> CellState(Element.HIDDEN, Variant.NORMAL, HazardBits.BLACK_WHITE, confidence = 0.30f)
+                else -> CellState(Element.MATCHABLE[i % 6], Variant.NORMAL, HazardBits.NONE, confidence = 0.94f)
+            }
+        }
+        val cvRes = RecognitionResult(
+            board = BoardState(cols = 6, rows = 5, cells = cvCells, tileFlags = List(total) { TileFlagBits.NONE }),
+            averageConfidence = 0.90f,
+            lowConfidenceIndices = listOf(5),
+            puzzleCellsDetected = 0,
+            engineName = "CV-Rule-v2.7",
+            elapsedMs = 2.5
+        )
+        val basePreds = List(total) { i ->
+            when (i) {
+                // Cell 2: uncertain GOD race (0.55 < acceptRaceProb 0.78)
+                2 -> buildPredictionRow(element = Element.WATER, elProb = 0.95f, race = RaceType.GOD, raceProb = 0.55f)
+                // Cell 5: uncertain monochrome element (FIRE 0.52 vs DARK 0.44)
+                5 -> buildPredictionRow(element = Element.FIRE, elProb = 0.52f, hazards = mapOf(OrbNetSchema.IDX_HAZ_BLACK_WHITE to 0.92f))
+                else -> buildPredictionRow(element = Element.MATCHABLE[i % 6], elProb = 0.96f, race = RaceType.NONE, raceProb = 0.98f)
+            }
+        }
+
+        val cands = BadgeMicroOnnxVerifier.selectCandidateCellIndices(cvRes, basePreds, BoardVisualHints())
+        assertTrue("Expected cells 2 and 5 in candidate list, got $cands", 2 in cands && 5 in cands)
+        assertEquals("Clean high-confidence cells must not trigger micro-verification", 2, cands.size)
+
+        val microFor2 = BadgeMicroCellOutput(
+            raceProbs = floatArrayOf(0.01f, 0.96f, 0.01f, 0f, 0.01f, 0.01f, 0f, 0f), // High-conf GOD on native 1080p!
+            markProbs = FloatArray(7).apply { this[0] = 1f },
+            trafficProbs = FloatArray(4).apply { this[0] = 1f },
+            monoElemProbs = FloatArray(6),
+            auxProbs = FloatArray(3)
+        )
+        val microFor5 = BadgeMicroCellOutput(
+            raceProbs = FloatArray(8).apply { this[0] = 1f },
+            markProbs = FloatArray(7).apply { this[0] = 1f },
+            trafficProbs = FloatArray(4).apply { this[0] = 1f },
+            monoElemProbs = floatArrayOf(0.01f, 0.02f, 0.01f, 0.01f, 0.94f, 0.01f), // High-conf DARK relief!
+            auxProbs = FloatArray(3)
+        )
+        val outputsInOrder = cands.map { idx -> if (idx == 2) microFor2 else microFor5 }
+        val refined = BadgeMicroOnnxVerifier.refinePredictions(basePreds, cands, outputsInOrder, cvRes, BoardVisualHints(hasMonochrome = true))
+
+        val fused = HybridFusionPolicy.fuse(cvRes, refined, visualHints = BoardVisualHints(hasMonochrome = true))
+        assertEquals("BadgeMicro must boost uncertain GOD race above fusion threshold", RaceType.GOD, fused.board.cells[2].race)
+        assertEquals("BadgeMicro must correct monochrome orb from FIRE to DARK", Element.DARK, fused.board.cells[5].element)
+
+        // Verify native 1080p box-area crop (`cw = 180 > 64 * 1.2`)
+        val geom1080 = BoardGeometry(0f, 900f, 1080f, 1800f, 6, 5)
+        val hiResFrame = object : VisionFrame {
+            override val width: Int = 1080
+            override val height: Int = 2400
+            override fun getArgb(x: Int, y: Int): Int = 0xFF306090.toInt()
+        }
+        val patch = BadgeMicroOnnxVerifier.cropCellPatch64Nchw(hiResFrame, geom1080, cellIndex = 2)
+        assertEquals(3 * 64 * 64, patch.size)
+        assertEquals(0x30 / 255f, patch[0], 0.01f)
+        assertEquals(0x60 / 255f, patch[64 * 64], 0.01f)
+        assertEquals(0x90 / 255f, patch[2 * 64 * 64], 0.01f)
     }
 }

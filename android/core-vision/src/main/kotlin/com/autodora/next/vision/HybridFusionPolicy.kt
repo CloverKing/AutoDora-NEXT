@@ -204,10 +204,10 @@ data class HybridFusionConfig(
 )
 
 /**
- * Confidence-gated fusion between CvBoardRecognizer and LiteRT Multi-Head CNN:
+ * Confidence-gated fusion between CvBoardRecognizer and ONNX Multi-Head Grid Transformer:
  *  - Preserves CV board-level geometric detectors (Starting Buoy, Jordan-curve Puzzle polygons,
  *    Traffic Light Start/End, and Storm full-column tornado tips).
- *  - Uses CNN to recover elements under Monochrome/Weakened/darkened states, identify all 7 Races,
+ *  - Uses ONNX AI to recover elements under Monochrome/Weakened/darkened states, identify all 7 Races,
  *    detect C-class mechanics (Coagulated, Blood-Thorn, Magic Orb, Foam, Luminous, Weathered, Scorching,
  *    Black Hole), and boost A-class hazard accuracy across all 6 element hues.
  */
@@ -330,7 +330,11 @@ object HybridFusionPolicy {
             when {
                 isMono && hasCvMonoProbs && cnnMatchProb >= 0.35f -> {
                     val cnnBwProb = pred.hazardProbs.getOrElse(OrbNetSchema.IDX_HAZ_BLACK_WHITE) { 0f }.coerceIn(0f, 1f)
-                    val cnnWeight = 0.12f + 0.38f * cnnBwProb
+                    val cnnWeight = if (cnnMatchProb >= 0.78f) {
+                        0.65f + 0.20f * cnnBwProb
+                    } else {
+                        0.12f + 0.38f * cnnBwProb
+                    }
                     val monoWeight = 1.0f - cnnWeight
                     var bestE = 0
                     var bestJoint = -1f
@@ -434,7 +438,7 @@ object HybridFusionPolicy {
             board = fusedBoard,
             averageConfidence = if (total > 0) confSum / total else 0f,
             lowConfidenceIndices = lowConf,
-            engineName = "Hybrid-LiteRT+CV-v1",
+            engineName = "Hybrid-BoardMaster+CV",
             elapsedMs = totalElapsedMs,
             questionOrbsDetected = questionCount,
             raceBadgesDetected = raceCount,

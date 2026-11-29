@@ -158,4 +158,73 @@ class PaddleOcrPostprocessTest {
         assertEquals(1, summary["black_hole"])
         assertNull(summary["sticky"])
     }
+
+    @Test
+    fun `findTightDarkCardBounds crops short dark popup card tightly while preserving grey bypassed lines`() {
+        val w = 540
+        val h = 1200
+        // Bright/colorful battle background RGB(120, 85, 45) outside popup card
+        val pixels = IntArray(w * h) { 0xFF78552D.toInt() }
+
+        // Dark popup card sits only in x=[40..500], y=[520..740] (220px tall inside coarse [430..990] = 560px search window!)
+        for (y in 520 until 740) {
+            for (x in 40 until 500) {
+                pixels[y * w + x] = 0xFF161A22.toInt()
+            }
+        }
+        // Row 1 inside card (y=[555..580]): bright white active skill text
+        for (y in 555 until 580) {
+            for (x in 70 until 380 step 3) {
+                pixels[y * w + x] = 0xFFF2F5F8.toInt()
+            }
+        }
+        // Row 2 inside card (y=[675..700]): muted RGB(102,102,102) bypassed grey skill text — MUST NOT be clipped!
+        for (y in 675 until 700) {
+            for (x in 70 until 420 step 3) {
+                pixels[y * w + x] = 0xFF666666.toInt()
+            }
+        }
+
+        val frame = ArrayVisionFrame(w, h, pixels)
+        val bounds = PaddleOcrPostprocess.findTightDarkCardBounds(frame, 25, 430, 515, 990)
+
+        // Cropped height should shrink dramatically (< 260px vs 560px coarse search height) while containing [555..700]
+        val croppedH = bounds[3] - bounds[1]
+        assertTrue("Expected tight height < 260px, got $croppedH (${bounds.toList()})", croppedH < 260)
+        assertTrue("Top bound ${bounds[1]} must preserve white line at y=555", bounds[1] <= 550)
+        assertTrue("Bottom bound ${bounds[3]} must preserve grey bypassed line at y=700", bounds[3] >= 705)
+        assertTrue(bounds[0] <= 70 && bounds[2] >= 420)
+    }
+
+    @Test
+    fun `mergeHorizontalBoxesBeforeRec merges same-row matching-state fragments but separates grey vs white`() {
+        val w = 400
+        val h = 100
+        val pixels = IntArray(w * h) { 0xFF141820.toInt() }
+        // Row 0: two white boxes [20..110, 12..36] and [122..290, 12..36] -> should merge into 1 box!
+        for (y in 15 until 33) {
+            for (x in 25 until 105 step 2) pixels[y * w + x] = 0xFFF5F5F5.toInt()
+            for (x in 126 until 285 step 2) pixels[y * w + x] = 0xFFF5F5F5.toInt()
+        }
+        // Row 1: left white box [20..110, 56..80] and right grey box [122..260, 56..80] -> must stay separate!
+        for (y in 59 until 77) {
+            for (x in 25 until 105 step 2) pixels[y * w + x] = 0xFFF5F5F5.toInt()
+            for (x in 126 until 255 step 2) pixels[y * w + x] = 0xFF666666.toInt()
+        }
+
+        val boxes = listOf(
+            OcrBox(20, 12, 110, 36, 0.90f),
+            OcrBox(122, 12, 290, 36, 0.88f),
+            OcrBox(20, 56, 110, 80, 0.91f),
+            OcrBox(122, 56, 260, 80, 0.86f)
+        )
+        val merged = PaddleOcrPostprocess.mergeHorizontalBoxesBeforeRec(boxes, ArrayVisionFrame(w, h, pixels))
+        assertEquals(3, merged.size)
+        assertEquals(20, merged[0].left)
+        assertEquals(290, merged[0].right)
+        assertEquals(20, merged[1].left)
+        assertEquals(110, merged[1].right)
+        assertEquals(122, merged[2].left)
+        assertEquals(260, merged[2].right)
+    }
 }

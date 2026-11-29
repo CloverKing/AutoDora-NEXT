@@ -215,12 +215,13 @@ class MainActivity : ComponentActivity() {
                         autoSeedBuiltInStageScriptsOnce()
                     }
                     val aiModelsStatus = remember(settings.useAiRecognizer) {
-                        val hasBm = runCatching {
-                            assets.list("models")?.contains("board_master_v2.onnx") == true
+                        val hasBm = (boardRecognizer as? HybridBoardRecognizer)?.hasAiModel() ?: runCatching {
+                            assets.list("models")?.contains("board_master_v3.onnx") == true
                         }.getOrDefault(false)
                         val hasIcon = enemyIconOnnxClassifier.hasModel()
                         val hasOcr = runCatching {
-                            assets.list("ocr")?.contains("ch_PP-OCRv5_rec_mobile.onnx") == true
+                            val ocrList = assets.list("ocr")?.toSet() ?: emptySet()
+                            "ch_PP-OCRv5_rec_server.onnx" in ocrList || "ch_PP-OCRv5_rec_mobile.onnx" in ocrList
                         }.getOrDefault(false)
                         val engineLbl = (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
                             ?: boardRecognizer.name

@@ -335,8 +335,8 @@
     <string name="mode_weijian_sub">Detects rows 6–8 with HP-bar isolation protection</string>
     <string name="mode_badges_title">Show Recognized Orb Badges on Path</string>
     <string name="mode_badges_sub">Displays recognized colors on preview to verify 1st-wave combos</string>
-    <string name="mode_ai_vision_title">On-Device AI Hybrid Vision (BoardMasterV2 ONNX)</string>
-    <string name="mode_ai_vision_sub">Prioritizes Stage 2A dual-frame dynamic ONNX (6×5/6×8 Weijian &amp; 7 races), falling back seamlessly to LiteRT / Pure CV</string>
+    <string name="mode_ai_vision_title">On-Device AI Hybrid Vision (ONNX XNNPACK FP32)</string>
+    <string name="mode_ai_vision_sub">Runs 4-thread XNNPACK native FP32 dual-frame dynamic ONNX (6×5/6×8 Weijian &amp; 7 races), falling back seamlessly to Pure CV</string>
     <string name="mode_question_mem_title">Full-Board Question Memory</string>
     <string name="mode_question_mem_sub">Silently remembers clear boards before flip; tapping Solve icon auto-triggers Hold-Nudge-Reveal on direct Question-Turn stages.</string>
     <string name="mode_human_title">Humanized Micro-Jitter</string>
@@ -744,10 +744,10 @@
     <string name="tab_enemy_hub">Enemies</string>
     <string name="section_ai_vision">AI Vision &amp; Enemy Recognition</string>
     <string name="ai_engine_active_fmt">Active Board Engine: %1$s</string>
-    <string name="ai_models_ready_fmt">Stage 2A Board: %1$s · Stage 2B Icons: %2$s · PP-OCRv5: %3$s</string>
+    <string name="ai_models_ready_fmt">V3 Board: %1$s · V3 Icons: %2$s · PP-OCRv5: %3$s</string>
     <string name="ai_model_ready">Ready</string>
     <string name="ai_model_missing">Missing</string>
-    <string name="mode_enemy_icon_title">In-Battle Enemy Icon Detection (EnemyIconV1)</string>
+    <string name="mode_enemy_icon_title">In-Battle Enemy Icon Detection (EnemyIconV3-XL)</string>
     <string name="mode_enemy_icon_sub">When no script or popup is active, runs 2-tick stable icon scanning to add safe shields &amp; Monochrome AI recovery (0 FP on negatives)</string>
     <string name="section_stage_scripts_hub">Stage Wave Scripts</string>
     <string name="section_enemy_kb_hub">Enemy Skill KB &amp; Hot-Reload</string>

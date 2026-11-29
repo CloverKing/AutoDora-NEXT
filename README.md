@@ -2,17 +2,17 @@
 
 > **面向《神魔之塔》（Tower of Saviors）13 年全机制演进与现代 Android 设备（Android 10 ~ Android 16+）的免 Root、动态棋盘自适应、全组合解盾、1:1 盘面编排、C++20 本地高速引擎驱动的新一代智能转珠辅助工程。**
 
-[![Version](https://img.shields.io/badge/version-v0.9.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
+[![Version](https://img.shields.io/badge/version-v0.10.0-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-55%20C%2B%2B%20%2B%20128%20JVM%20%2B%209%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-55%20C%2B%2B%20%2B%20134%20JVM%20%2B%2017%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
 
 ## 应用界面一览
 
-> 以下全部截图均直接采集自 Android 16 模拟器运行 `AutoDora-NEXT v0.9.0` 签名正式包（仅展示应用自身界面与演示编排版面，不含第三方游戏版权素材）。
+> 以下全部截图均直接采集自 Android 16 模拟器运行 `AutoDora-NEXT v0.10.0` 安装包（仅展示应用自身界面与演示编排版面，不含第三方游戏版权素材）。
 
 ### 主控台（4-Tab Material You 启动页 · 彩色分组抽屉 · 全抽屉 `(?)` 帮助）
 
@@ -48,11 +48,11 @@
   - **高速录屏采集模式（可选 / Android 10 回退 · GPU 零拷贝内置录屏存相册）**：基于 `MediaProjection` + OpenGL ES 2.0 `SurfaceTexture` 单一 `VirtualDisplay` 零拷贝双路分发（Android 14–16 合规零冲突），在切换回无障碍截屏或停止悬浮助手时**自动先收尾存片再释放录屏通道**立即归还系统录屏；同时在该模式下于**主悬浮栏提供内置录屏按钮**（可在设置中自由开关是否显示），零 CPU 缩放直连硬件 H.264 编码器（真机硬编 60fps / 8Mbps，完整录制游戏画面与悬浮栏/识别标注/计算路径），免存储权限直存系统相册（`Movies/AutoDora-NEXT/`）。
   - **起动浮标（Wiki No.5893 / No.7403）与消除起动浮标角色符石盾（No.5894）全链路自动支持**：实时检测暗化盘面并执行线性亮度增益还原（30/30 精准识盘、彻底消除暗化误判 `?`/`石`），同步自动识别 6 格队伍头像上的发光菱形「起动浮标」位置及其左上角属性徽标（5 属实图 100% 校准），自动拦截后台转场误清并零配置垂直下拉角色符石进场（校准头像中心 `topPx - 0.77*ch`，稳固按住 `≥45ms` + 严格垂直穿越血条 `72–140ms`，首步不计步且覆盖第 1 行障碍）、自动将其纳入首批消除破盾；双端策略页补充 **`自动起动浮标`** 开关、手动 1–6 号位 **`自动属性 / 5 色`** 选择器与 **`起动浮标盾`** 波次盾，盘面编排同步新增 **`起动浮标`** 画笔（支持直点头像或对应直行标记，与盘面绿灯互斥）。
   - 配备全态血条锚定防误判（无缝覆盖 **`0%–100%`** 全部血量状态：绿/珊瑚红/粉紫/青蓝血条、**`1%–30%` 极低/低血亮红数字危急血条以及 `1/584001` 空血暗槽 + 左侧红心徽章识别**，并兼容密集路径与左上角珠色徽章遮角，彻底杜绝低血队计算后路径闪消、空血队误判队伍头像为假 `6×6` 违建或「自动校准」误吸 Boss 血条），并严格拦截敌技详情弹窗（含金色标题栏）与暖米色/全高活动横幅防非战斗误判。
-- **真实游戏标定多帧融合识盘 + 端侧 LiteRT 多头 AI 混合引擎（`v0.5.0` 上线）**：
+- **真实游戏标定多帧融合识盘 + 端侧纯 ONNX `XNNPACK FP32` 多头 AI 混合引擎（`v0.5.0 – Phase 4 V3` 持续进化）**：
   - **`CV-Rule-v2.7` 规则基线**：6 属性精准 HSV 分类（自动排除右上角种族徽章与印记象限防偏色）；**7 大种族圆章几何特征识别**；强化星芒、`?` 问号珠（含 `±3px` 深青边缘容差）与白边护盾珠；新增 **6 色元素着色邪能外焰** 与 **全版 30/30 血浴地形放行（含深红暗池防误计暗化）**，结合 18 项异常/地形零误报检出。
-  - **端侧多头轻量 CNN（`AutoDoraOrbNetV1` · `orb_multihead_v1.tflite`）**：基于 `6,486` 格真机实图多头训练集（GPU 训练导出 BN 折叠 FP32 `.tflite`，`340.4 KB`，APK 内 `noCompress` 零压缩打包；`batch=30` 桌面 CPU 耗时 `2.07ms`），通过 **`HybridFusionPolicy`** 以近零误报门槛融合纠偏黑白珠反色、7 大种族识别与炸弹/刺血/魔力/燃烧/灼热检测，其余低样本类别自动 `0.98` 安全兜底并可在「设置」实时切换 AI 混合模式开关（加载异常自动回退规则 CV）。
-  - **端侧无上限双轨训练数据自动采集与一键导出（`v0.5.1`）**：后台与交互采集链路同步落盘至 `filesDir/training_inbox` + Room `AutoDoraDatabase v2`，同时记录 **① 盘面静止双帧 WebP + 1:1 盘面编排 P0 人工纠错真值** 与 **② 战中长按敌技弹窗 / 关卡资讯 WebP**；采用 dHash 短时去重、**不设容量与张数上限**，支持在「设置 → 端侧训练素材自动采集」随时一键导出完整 ZIP（保存至 `Download/AutoDora-NEXT/` 并调起系统分享）。
-  - **纯离线 PP-OCRv5 ONNX 敌技识别与四级解版仲裁闭环（`v0.6.0`）**：零 Google 服务依赖集成 `ONNX Runtime Mobile 1.32.0` + RapidAI **`ch_PP-OCRv5_{det,rec}_mobile.onnx`**（合计 `20.46 MB` 未压缩打包于 `assets/ocr/`，自带 `18,383` 字符集），在战中长按敌人或打开关卡资讯弹窗时后台静默触发 **`PaddleOcrOnnxEngine` + `TosEnemySkillParserV2`**（`tos_enemy_skill_rules_v2.json` 覆盖全部 63 项盘面相关官方敌技 + 起动浮标 + 元素暴劫计）：
+  - **端侧纯 ONNX `XNNPACK 4T FP32` 视觉底座（退役闲置 `.tflite` / `LiteRT`）**：统一由 [`OrtSessionHelper`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/OrtSessionHelper.kt) 驱动 4 线程 `XNNPACKExecutionProvider` 原生 `FP32` 推理与 `MappedByteBuffer` 零堆内存 `mmap` 映射（APK `noCompress` 零拷贝直读闪存），通过 **`HybridFusionPolicy`** 以零误报门槛融合双帧动态网格 Transformer、黑白珠反色与 7 大种族识别（可在「设置」实时切换 AI 混合开关，异常无缝回退规则 CV）。
+  - **端侧无上限双轨训练数据自动采集与一键导出（`v0.5.1`）**：后台与交互采集链路同步落盘至 `filesDir/training_inbox` + Room `AutoDoraDatabase v2`，同时记录 **① 盘面静止双帧 WebP + 1:1 盘面编排 P0 人工纠错真值** 与 **② 战中长按敌技弹窗 / 关卡资讯 WebP**；采用 dHash 短时去重、**不设容量与张数上限**，支持在「设置 → 端侧训练素材自动采集」随时一键导出完整 ZIP（保存至 `Download/AutoDora-NEXT/` 并调起系统分享）；同时悬浮窗内提示统一改为**顶部非遮挡 `hudBannerPill` 状态胶囊**，彻底杜绝系统底部 `Toast` 横幅遮挡第 4–5 行符石与污染训练抓帧。
+  - **纯离线满血 `PP-OCRv5_server`（`FP32`）敌技识别与四级解版仲裁闭环（`v0.6.0 – Phase 4 V3 Step 3`）**：零 Google 服务依赖集成 `ONNX Runtime 1.32.0` + 服务器级 **`ch_PP-OCRv5_{det,rec}_server.onnx`**（原生 `FP32` 合计 `164.7 MB` 未压缩 `mmap` 映射，自带 `18,383` 字符集），配合 **`~0.3 ms` 暗箱紧致预裁剪（`findTightDarkCardBounds`）**、同行分段识别前合并与 **空闲 60 秒自动释放 Session**（日常战斗零常驻内存开销），在战中长按敌人或打开关卡资讯弹窗时高精度驱动 **`PaddleOcrOnnxEngine` + `TosEnemySkillParserV2`**：
     - **采集归档与战斗策略严格分离**：所有识别出的敌技（含**灰字已被队长/队伍无视的技能**）均按键值去重**100% 原文归档**至本地 Room `captured_enemy_skills` 知识库并计入 ZIP 导出；而在战斗解版装配时，通过实机校准的亮度/饱和度门控（`p50 < 95 && p95 ∈ [85..162] && vivid < 5%`）动态忽略灰字无效技能，并在波次盾栏以可点按复原的 **`⊘ 灰字已无视×N`** 灰色胶囊展示。
     - **四级优先级仲裁 + 双保险过关自动清零**：严格遵守 `用户手动 > 弹窗 OCR (✦AI) > 敌技图标 > 盘面自动特征`，同一波次内用户点击 `×` 删除某项 `✦AI` 盾牌后绝不重复弹出；进入下一波转场时经由**暗化转场与上方敌区 dHash 突变双重判别**（`WaveTransitionDetector`）自动清除或推进临时策略（严格保留常驻手动策略）；结果卡片同步展示 **`BoardAutoPolicySummary` 自动避让/清除策略徽标**（`🛡 避燃×N / 避炸×N / 解石化×N` 等）。
   - **关前全波次剧本、视觉联动与知识库闭环（`v0.7.0`）**：
@@ -113,9 +113,10 @@
 | [docs/enemy_skill_audit.md](./docs/enemy_skill_audit.md) | **《神魔百科 · 敵人技能》98 项全量结构化审计报告**：逐项核验官方正/误示例与引擎落地详情 |
 | [docs/runestone_status_audit.md](./docs/runestone_status_audit.md) | **全量 22 项「符石狀態」物理核验报告**（官方百科 20 项 + 百科外经典锁定/荆棘 2 项）：逐项核验物理细节、CV 标定与编绘画笔映射 |
 | [docs/LEGACY_AUTODORA_ANALYSIS.md](./docs/LEGACY_AUTODORA_ANALYSIS.md) | 旧版 `AutoDora-V3.4.3.apk` 深度拆解与继承升级对照表 |
-| [ml/README.md](./ml/README.md) | Phase 4 端侧 AI 管线说明（LiteRT `AutoDoraOrbNetV1` + Stage 2A `BoardMasterGridNetV2` 7 种族高召回增量重训 & Stage 2B `EnemyIconNetV2` 36 类 CenterNet + 关键点徽标 OCR） |
+| [ml/README.md](./ml/README.md) | Phase 4 端侧纯 ONNX `XNNPACK FP32` 管线说明（半自动标定工作台、零泄漏 `phase4_v3` 全栈语料库、`BoardMasterGridNet`、`EnemyIconNet` 与 `PP-OCRv5_server`） |
 | [docs/youtube_low_recall_acquisition_plan.md](./docs/youtube_low_recall_acquisition_plan.md) | 低识别率版面与战中敌技图标 YouTube 补充采集清单与一键抽帧工具说明 |
 | [docs/youtube_broad_corpus_plan.md](./docs/youtube_broad_corpus_plan.md) | 面向下一代大参数模型（V3）储备的 10 大维度 72 词簇广谱 YouTube 双帧实战语料方案 |
+| [docs/phase4_v3_scaling_plan.md](./docs/phase4_v3_scaling_plan.md) | **Phase 4 V3-XL 纯 FP32 全栈扩参方案（6 专精模块 `~86.9M` 参数、半自动标定工作台设计、端侧 `XNNPACK` 算力实测与语料评估）** |
 
 > **标定与合规原则**：所有棋盘几何探测、视觉色域与特化识别标定均严格基于真实《神魔之塔》游戏画面实测验证；仓库内绝不包含任何受版权保护的第三方游戏截图、角色立绘或原始游戏素材。
 
@@ -133,11 +134,11 @@ AutoDora-NEXT/
 │   ├── app/                      # 4-Tab 紧凑启动台（概览/策略/内嵌敌技中枢/设置）、悬浮栏、3-Tab 同步单抽屉面板、6 抽屉 1:1 盘面编排、全抽屉 (?) 帮助
 │   ├── core-model/               # 跨层不可变模型（含三级关卡入口分类 StageHierarchyHelper）、RuleComposer、ShieldVerdictEvaluator
 │   ├── core-capture/             # 双模采集（无障碍截屏 + MediaProjection + 内置 H.264 录屏存相册）、血条锚定 6×5↔6×8 自动规格探测
-│   ├── core-vision/              # 非瀑布多得分 CvBoardRecognizer + 18 维先验滤波、BoardMasterV2/LiteRT 混合识盘、全时协同 EnemyIconOnnxClassifier、PaddleOcrOnnxEngine + TosEnemySkillParserV2 + EnemySkillKnowledgeMatcher(499库兜底)
+│   ├── core-vision/              # 非瀑布多得分 CvBoardRecognizer + 18 维先验滤波、XNNPACK 4T FP32 零拷贝 mmap ONNX 混合识盘、全时协同 EnemyIconOnnxClassifier、PP-OCRv5_server 紧致裁剪/60s卸载 PaddleOcrOnnxEngine + TosEnemySkillParserV2
 │   ├── core-touch/               # 免 Root AccessibilityService 分段手势、角色珠下拉、按住重算续滑、6 档速度与镜像反转
 │   ├── core-data/                # DataStore 设置（含战前/战中拆分采集与跨回合自定义锁）、Room v4（含三级关卡波次剧本与敌技库）、ActiveStrategyStore 双向同步、内置 140 关 & 499 敌技导入
 │   └── solver-jni/               # NDK/JNI 桥接（arm64-v8a / armeabi-v7a / x86_64，-O3 优化）
-├── ml/                           # AutoDoraOrbNetV1 多头轻量 CNN 训练、近零误报校准与 LiteRT 导出管线
+├── ml/                           # Phase 4 V3 半自动标定台、零泄漏多源语料构建与全栈纯 ONNX FP32 训练导出管线
 └── docs/                         # 系统架构、机制全景手册、百科审计规范与应用干净截图（docs/images/）
 ```
 
@@ -166,13 +167,18 @@ AutoDora-NEXT/
   - **权威敌技库与关前剧本同步扩容**：唯一权威敌技库扩充至 **`499` 条**（`429` A1 实爬 + `70` 百科兜底），同步补全 `TosEnemySkillParserV2` 形状盾（`【火限制形狀盾】` 等）与 `精靈守護 / 符石淨化 / 能力繼承` 解析；`compile_stage_wiki_bundle.py` 编译刷新至 **`140` 关 / `498` 波 / `101` Boss 阶段 / `1,255` 条敌技**。
 - [x] **Phase 4.4 启动台 4-Tab 重构 + 敌技中枢 + 悬浮抽屉 1:1 同步（`v0.8.1`）**：
   - **启动台 4-Tab 重构（`概览 / 策略 / 敌技 / 设置`）** 与游戏内悬浮抽屉 `✦ 立即扫描敌技/图标`、分页剧本选择及 `⊘` 灰字撤回策略一键恢复。
-- [x] **Phase 4.5 全界面紧凑零截断重构 + 499 敌技闭环 + 双 ONNX 全量清洗重训与协同闭环（`v0.9.0` – `v0.9.2` · 当前正式版）**：
+- [x] **Phase 4.5 全界面紧凑零截断重构 + 499 敌技闭环 + 双 ONNX 全量清洗重训与协同闭环（`v0.9.0` – `v0.9.2`）**：
   - **M1 & M8 全局紧凑排版、零 `...` 截断与全抽屉 `(?)` 帮助体系**：重构启动页 4-Tab、悬浮抽屉 3-Tab 与盘面编排 6 抽屉，全交互按钮/胶囊/矩阵单元格零省略号截断，四语言同步扩充至 **`864` 项词条**并为全部抽屉配备结构化 `(?)` 实战帮助指南。
   - **M2 非瀑布多得分视觉 + 黑白珠双模 100% 复色 + 稳态门控与防自激闭环（`v0.9.1–v0.9.2` 升级）**：`CvBoardRecognizer` 升级为独立多得分仲裁、内置 24×24 官方图鉴轮廓高通匹配器 [`MonochromeOrbMatcher`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/MonochromeOrbMatcher.kt)，并与全量清洗重训的 `BoardMasterGridNetV2`（真实双调黑白精灵增广，`BLACK_WHITE` 检出率 `100%`）执行 `50/50` 概率融合（实机盲测黑白拼图盘纯 CV 与混合模式均达 **`30/30 = 100%`** 复色精度）；`BoardCaptureQualityGate` 新增系统录屏/通知白色横条 Toast 遮挡拦截（`SYSTEM_TOAST_OCCLUSION`）与双帧静态稳定门控，`ActiveStrategyStore.mergeBoardDerivedSignals` 严格仅在连续 `≥2` 帧静止有效盘面反哺真实棋盘结构机制（黑白幽闭空间、起动浮标、起结有序与双帧确认拼图框），彻底切断单帧连击闪光/过场横幅伪拼图幻觉与电击/冰冻先验标签自激闭环。
   - **M3 499 敌技缺口闭环 + 复合敌技全参数升级 + 双端策略标签自动回显**：C++20 与双端策略补齐 `max_combo ≤N`、`square_3x3`（正方 3×3）、`forbid_cross`（十之诅咒）、`keep_element_at_least_one`（符石加护留底≥1）、`max_element_orbs ≤N`、`rowRules` 1–5 横排、四态步数盾（含 `exact_steps =N`）、燃烧/瘴气容错、分项障碍必清开关与单策略斜转覆盖；`TosEnemySkillParserV2` 完整提取 `【X限制形狀盾】`（严格+强化+指定色）、无数字 `【指定連擊法印】`、属性田字/L/T 形盾与同属多组连击盾，支持同波多怪属性掩码自动合并（如 `全消火 + 全消木 → 首消全清:火木`）与局部盾牌无损升级（`拼图 → 严格拼图·水`）；双端「策略」分页在 AI 检出敌技后自动展开对应手风琴卡片、自动切换属性消除限制子模式（`反首消 / 禁消 / 首消全清 / 留底≥1 / 禁咒`）并全域高亮 `✦` AI 回显控件。
   - **M4, M6 & M7 多源敌技协同识别（36 类 CenterNet `EnemyIconNetV2` + 盒式抗混叠与自遮罩 + 关键点数值/颜色直读）+ 内嵌三级剧本/499 敌技库（`v0.9.1–v0.9.2` 升级）**：升级 Stage 2B [`EnemyIconOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/EnemyIconOnnxClassifier.kt) 为 `[1, 3, 160, 256]` 36 类 Anchor-Free CenterNet（双输出 `icon_probs` + `icon_peaks` 亚像素峰值坐标，加入盒式面积抗混叠下采样、悬浮栏 `excludeRect` 自遮罩与锐利怪物躯干硬负样本重训，验证集宏 F1 `0.6175`、`neg_fp = 0/450`、零误报激活 **`25/36`** 类），联动 [`EnemyBadgeDigitExtractor`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/EnemyBadgeDigitExtractor.kt) + `PP-OCRv5` 数字白名单 CTC 与峰值 HSV 元素判色免长按直读战中徽标（如 `≥5 COM → min_combo(5)`、`NUM 17 → digital_orb_count(17)`、单色反首消/全消/相等连击）；同时修复暗色背景关卡弹窗分类（联立队伍头像/血条可见度区分战中长按弹窗与全屏关卡资讯，弹窗检测自动切入 `130ms` 快轮询），配合 [`EnemySkillKnowledgeMatcher`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/EnemySkillKnowledgeMatcher.kt) 四级重水合、Room `v4` 内嵌 `140` 关剧本与 `499` 条权威敌技。
   - **M5 自定义必消/保留硬约束 + 第 6 组蓝色「自定义操作」编排抽屉**：C++20 `Priority`（必消）与 `Reserve`（保留）升级为 `-100,000` 硬约束并附同色排斥护盾；盘面编排新增蓝色「自定义操作」抽屉（含顺序途经 `①~④`、跨回合锁定、仅清自定义操作与点主栏「算/行」自动保存），结果卡片新增 `✓ 编排必消×N` / `✓ 编排保留×N` 核验。
-- [ ] **Phase 4 后续规划（`v0.9.x` – `v1.0.0`）**：持续收集长尾稀疏样本强化小种族与 C 类异态召回、R8 / ABI 瘦身（Phase D）、可选 Shizuku 触控引擎与 `v1.0.0` 正式发布。
+- [x] **Phase 4 V3-XL 纯 `FP32` 全栈 6 模型视觉架构升级与高密度防遮挡交互优化（`v0.10.0` · 当前正式版）**：
+  - **Step 1 & 2（半自动标定工作台 + 电脑端零账号依赖全栈语料闭环）**：上线 [`ml/tools/v3_annotator/`](./ml/tools/v3_annotator/) 四视图主动学习工作台与 [`build_phase4_v3_dataset.py`](./ml/tools/build_phase4_v3_dataset.py) 无锁只读编译器（`zero_video_leakage == True`，全活跃类独立验证集 `pos_val ≥ 50`）。
+  - **Step 3（`XNNPACK 4T FP32` 零堆拷贝 `mmap` 底座 + 服务器级 `PP-OCRv5_server` + 顶部非遮挡胶囊）**：全面退役 `.tflite` / `LiteRT`，通过 [`OrtSessionHelper`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/OrtSessionHelper.kt) 实现未压缩 `.onnx` 零堆内存映射；弹窗离线识字升级为 `ch_PP-OCRv5_{det,rec}_server.onnx`（`84.04 MB + 80.66 MB` 纯 `FP32`，配 `~0.3 ms` 暗箱紧致预裁剪与 60s 空闲自动卸载），并将遮挡第 4–5 行棋盘的底部系统 `Toast` 替换为顶栏内嵌 `hudBannerPill`。
+  - **Step 4（`#3 EnemyIconNetV3-XL` `10.36M` + `#4 IconDigitRoIHead-XL` `3.38M` 协同敌技与专职读数上线）**：[`EnemyIconOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/EnemyIconOnnxClassifier.kt) 升级为 `512×288` 超清输入 + `/4` (`128×72`) BiFPN + `/16` 3 层全局自注意力 + 图内 `3×3 MaxPool` Top-8 多实例与 13 维复合属性头（`enemy_icon_v3.onnx`，`39.62 MB FP32`，ORT parity `2.15e-06`），在 `1,105` 张独立验证顶栏实现 **`42/42` 全类别零误报激活**、宏 F1 **`0.9425`**、**`neg_fp = 0/520`**，复合严格位 `100%` / 强化位 `98.44%` / 数字位 `99.86%` 并原生支持多怪同盾属性掩码并集；新增专职图标读数 [`IconDigitOnnxRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/IconDigitOnnxRecognizer.kt)（`icon_digit_v3.onnx`，`12.91 MB FP32`，标准读数准确率 **`99.91%`**、符号 **`99.88%`**、单位 **`99.94%`**、`CD` 倒计时干扰拦截 **`100%`**），彻底剥离战中汉字 OCR 唤醒开销。
+  - **Step 5（`#1 BoardMasterGridNetV3-XL` `25.00M` + `#2 BadgeMicroNet-XL` `5.39M` 原生 `1080p` 二阶段盘面主干上线）**：升级 [`BoardMasterOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/BoardMasterOnnxClassifier.kt) 为 9 通道时序差分 + 三流空间解耦（`4×4` 象限/右上圆章跳连 + `5×5` 跨缝拼图流 + Sobel/Laplacian 高通黑白浮雕流）+ 6 层 `d=512` 2D Grid Transformer（`board_master_v3.onnx`，`95.46 MB FP32`，ORT parity `7.09e-06`，退役 `board_master_v2.onnx`），在 `819` 张独立验证双帧盘面达成 **`is_rune = 99.92%`**、**`clean6_6x8 = 99.79%` / `clean6_6x5 = 98.98%`**、**`mono_elem = 99.24%`**、**`haz_macro_f1 = 0.9191`** 及 **`25/25` 全异常与地形零误报激活**；联动 [`BadgeMicroOnnxVerifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/BadgeMicroOnnxVerifier.kt)（`badge_micro_v3.onnx`，`20.57 MB FP32`，原生高清验证集 **`race_macro_recall = 89.19%`**、**角标印记宏召回 `100.00%`**、**黑白复色 `99.85%`**、**红绿灯子态 `99.93%`**）按需从原生 `1080p` 帧盒式抗混叠复核融合。
+  - **Step 6（全栈 6 模型纯 `FP32` `87.16M` 压测验收 + 启动台紧凑去留白 + 悬浮展开面板跨分辨率防遮挡）**：完成 [`benchmark_phase4_v3_stack.py`](./ml/tools/benchmark_phase4_v3_stack.py) 全栈 6 模型纯 `FP32` 基准与 13 段小米 15 实机录像盲测回归（总计 **`87.16M` 参数 / `333.26 MB` 未压缩 `mmap` 资产**，单文件均 `< 100 MiB`，战中四常驻模型内存增量仅 `+190.65 MB`，桌面 4T CPU `6×5` 主干 `p50 = 82.10 ms`、二阶段端到端 `p50 = 98.82 ms` [对应骁龙 8 至尊版 `~25–30 ms`]，13 段实录 `33` 盘 / `990` 格有效识别率 `97.78%`、零 C 类幻觉误报且精准检出 `≥5 COM` / `17 NUM` / 黑白三属面具 / 相等连击）；同时优化启动台 4-Tab 紧凑顶底栏与无隐形触控留白布局（保持字号不变），并为悬浮抽屉与盘面编排加入自适应 `16:9 ~ 21:9` 及 `6×8` 扩版的动态高度上限与自动上移回位保护（[`computeTeamAvatarTopPx`](./android/core-capture/src/main/kotlin/com/autodora/next/capture/AutoGridDetector.kt)），**确保任何分辨率下展开任意悬浮标签面板均严格止步于队伍头像栏上沿，绝不遮挡队伍头像、血条与转珠盘面**。
 
 ---
 
@@ -180,7 +186,7 @@ AutoDora-NEXT/
 
 ### 1. 直接安装预编译 APK
 
-前往 [GitHub Releases](https://github.com/CloverKing/AutoDora-NEXT/releases) 下载最新签名安装包（`AutoDora-NEXT-v0.9.2-release.apk`），安装后：
+前往 [GitHub Releases](https://github.com/CloverKing/AutoDora-NEXT/releases) 下载最新签名安装包（`AutoDora-NEXT-v0.10.0-release.apk`），安装后：
 1. 在「概览 → 运行权限检查」依次授予 **悬浮窗**、**无障碍自动转珠** 与 **屏幕采集（选择「整个屏幕」）** 三项权限；
 2. 若在 Android 13+ / HyperOS / One UI / ColorOS 遇到无障碍开关受限，按概览页「无障碍受限设置指引」点击「应用详情 → 右上角 `⋮` → 允许受限设置」后即可开启；
 3. 后续版本可直接在 App 内「设置 → 关于与版本 → 检查更新 → 下载并安装」一键原地升级。
@@ -191,7 +197,7 @@ AutoDora-NEXT/
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（128/128）与 APK 构建
+### 3. Android 全模块 JVM 单测（134/134）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK
@@ -201,8 +207,15 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、关卡剧本编译与 ML 管线单测（9/9）
+### 4. PC 端权威库清洗、半自动标定工作台与 ML 管线单测（17/17）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
+
+# 启动 V3 四视图半自动标定与主动学习工作台 (http://127.0.0.1:7870)
+powershell -ExecutionPolicy Bypass -File ml/start-annotator.ps1 -OpenBrowser
+# 或直接双击运行 ml\start-annotator.bat
+
+# 编译零泄漏 Phase 4 V3 全栈训练集与审计报告 (只读读取 SQLite，与标定台并行不冲突)
+ml\.venv\Scripts\python.exe ml/tools/build_phase4_v3_dataset.py
 ```

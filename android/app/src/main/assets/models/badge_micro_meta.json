@@ -1,0 +1,73 @@
+{
+  "schema_version": 3,
+  "arch": "BadgeMicroNetXL",
+  "precision": "FP32",
+  "patch_size": 64,
+  "races": [
+    "NONE",
+    "GOD",
+    "DEMON",
+    "HUMAN",
+    "BEAST",
+    "DRAGON",
+    "ELF",
+    "MACHINA"
+  ],
+  "marks": [
+    "NONE",
+    "CHASE",
+    "GAZE",
+    "SCORCH_MARK",
+    "WEATHER_OMEN",
+    "VOID_MARK",
+    "POWER_MARK"
+  ],
+  "traffic_submodes": [
+    "NONE",
+    "START_GO",
+    "END_STOP",
+    "BOTH"
+  ],
+  "aux_fields": [
+    "is_question",
+    "is_blessed_shield",
+    "is_music_orb"
+  ],
+  "accept_race_prob": 0.72,
+  "accept_mono_prob": 0.6,
+  "best_epoch": 25,
+  "metrics": {
+    "epoch": 25,
+    "lr": 5.5e-05,
+    "loss_total": 0.8861,
+    "loss_race": 0.2033,
+    "loss_mark": 0.4207,
+    "loss_traf": 0.0542,
+    "loss_mono": 0.112,
+    "loss_aux": 0.0034,
+    "val_race_acc": 0.9515,
+    "val_race_macro_recall": 0.8919,
+    "val_per_race_recall": {
+      "NONE": 0.9859,
+      "GOD": 0.8859,
+      "DEMON": 0.7236,
+      "HUMAN": 0.9501,
+      "BEAST": 0.8807,
+      "DRAGON": 0.9545,
+      "ELF": 0.9144,
+      "MACHINA": 0.8404
+    },
+    "val_mark_acc": 1.0,
+    "val_mark_macro_recall": 1.0,
+    "val_traffic_acc": 0.9993,
+    "val_mono_elem_acc": 0.9985,
+    "val_question_f1": 0.9302,
+    "val_blessed_f1": 0.0,
+    "val_music_f1": 0.0,
+    "ep_sec": 18.4
+  },
+  "cpu_ms_batch4_desktop_4t": 14.59,
+  "onnx_max_abs_diff": 9.5367431640625e-07,
+  "onnx_size_mb": 20.57,
+  "param_count": 5392741
+}

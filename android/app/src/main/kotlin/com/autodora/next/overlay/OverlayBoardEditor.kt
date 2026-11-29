@@ -278,13 +278,17 @@ class OverlayBoardEditorController(
     private val saveBoardBtn: TextView
     private val clearAllBtn: TextView
     private val exitBtn: TextView
+    private val headerRowView: LinearLayout
+    private val toolBarView: LinearLayout
+    private val scrollView: ScrollView
+    private var maxScrollH: Int
     private var lockCustomOpsBtn: TextView? = null
     private var clearCustomOpsBtn: TextView? = null
 
     init {
         val dm = context.resources.displayMetrics
         val panelWidth = minOf(dm.widthPixels - dp(16), dp(364))
-        val maxScrollH = (dm.heightPixels * 0.40f).toInt().coerceIn(dp(236), dp(326))
+        maxScrollH = (dm.heightPixels * 0.28f).toInt().coerceIn(dp(140), dp(280))
 
         rootView = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -295,7 +299,7 @@ class OverlayBoardEditorController(
                 panelWidth,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(4)
+                topMargin = dp(3)
                 marginStart = dp(4)
             }
         }
@@ -337,6 +341,7 @@ class OverlayBoardEditorController(
         header.addView(saveBoardBtn)
         header.addView(clearAllBtn)
         header.addView(exitBtn)
+        headerRowView = header
         rootView.addView(header)
 
         // Row 2 — Standalone Tool Bar: Workflow hint + 重新识盘 + 清除格标
@@ -379,6 +384,7 @@ class OverlayBoardEditorController(
             refreshBrushStyles()
         }
         toolBar.addView(clearCellBrushBtn)
+        toolBarView = toolBar
         rootView.addView(toolBar)
 
         val scroll = object : ScrollView(context) {
@@ -393,6 +399,7 @@ class OverlayBoardEditorController(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
+        scrollView = scroll
 
         val groupsHost = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -574,7 +581,7 @@ class OverlayBoardEditorController(
 
     fun setMaxPanelWidth(
         widthPx: Int,
-        topMarginPx: Int = dp(4),
+        topMarginPx: Int = dp(3),
         marginStartPx: Int = dp(4),
         marginEndPx: Int = 0
     ) {
@@ -586,6 +593,20 @@ class OverlayBoardEditorController(
             lp.marginStart = marginStartPx
             lp.marginEnd = marginEndPx
             rootView.layoutParams = lp
+        }
+    }
+
+    fun setMaxPanelHeight(maxTotalHeightPx: Int) {
+        val lpTop = (rootView.layoutParams as? LinearLayout.LayoutParams)?.topMargin ?: dp(3)
+        val hdrH = headerRowView.height.takeIf { it > 0 } ?: dp(24)
+        val tbLp = toolBarView.layoutParams as? LinearLayout.LayoutParams
+        val tbH = (toolBarView.height.takeIf { it > 0 } ?: dp(24)) + (tbLp?.topMargin ?: dp(3)) + (tbLp?.bottomMargin ?: dp(4))
+        val chromePx = lpTop + rootView.paddingTop + rootView.paddingBottom + hdrH + tbH
+        val nextScrollH = (maxTotalHeightPx - chromePx).coerceAtLeast(dp(76))
+        if (nextScrollH != maxScrollH) {
+            maxScrollH = nextScrollH
+            scrollView.requestLayout()
+            rootView.requestLayout()
         }
     }
 

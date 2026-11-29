@@ -48,7 +48,7 @@ data class RecognitionResult(
 /**
  * Pluggable board recognition interface:
  *  - Phase 2: CvBoardRecognizer (zero-training HSV/Lab + multi-frame enchanted/puzzle border detector)
- *  - Phase 4: LiteRtBoardRecognizer (multi-head lightweight CNN batch = Cols x Rows)
+ *  - Phase 4: HybridBoardRecognizer (ONNX Runtime XNNPACK 4T FP32 BoardMasterGridNet + CV fusion)
  */
 interface BoardRecognizer {
     val name: String

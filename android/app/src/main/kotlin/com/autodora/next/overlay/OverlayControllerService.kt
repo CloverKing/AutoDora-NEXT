@@ -149,6 +149,10 @@ class OverlayControllerService : Service() {
     private lateinit var closeIconBtn: ImageView
     private var currentRecordingState: ScreenRecordingState = ScreenRecordingState.Idle
 
+    // Top Non-Occluding Floating HUD Status Capsule (replaces bottom system Toast that covered board rows 4–5!)
+    private lateinit var hudBannerPill: TextView
+    private var hudBannerHideJob: Job? = null
+
     // Active wave shields strip
     private lateinit var activeShieldScroll: HorizontalScrollView
     private lateinit var activeShieldRow: LinearLayout
@@ -192,6 +196,7 @@ class OverlayControllerService : Service() {
     private var editedBoard: BoardState? = null
     private var savedEditedBoard: BoardState? = null
     private var lockedCustomOpsTemplate: BoardState? = null
+    private var prePanelParkedY: Int? = null
     private var helpOverlayRoot: View? = null
     private var lastSolveOutput: SolveOutput? = null
     private var lastPuzzleMaskMissing = false
@@ -479,12 +484,15 @@ class OverlayControllerService : Service() {
     override fun onDestroy() {
         snapAnimator?.cancel()
         snapAnimator = null
+        hudBannerHideJob?.cancel()
+        hudBannerHideJob = null
         backgroundWatchJob?.cancel()
         triggerEmergencyStop()
         clearLastBoardSnapshot()
         resetIdleBoardStabilityCache()
         runCatching { (boardRecognizer as? com.autodora.next.vision.HybridBoardRecognizer)?.close() }
         runCatching { enemyIconOnnxClassifier.close() }
+        runCatching { paddleOcrOnnxEngine.release() }
         dismissOverlayHelpPopup()
         serviceScope.cancel()
         removeOverlayViews()
@@ -826,6 +834,26 @@ class OverlayControllerService : Service() {
         controlRoot.addView(barRow)
         controlRoot.addView(panelsColumn)
 
+        // Top Non-Occluding Floating HUD Status Capsule (never covers rows 4–5 of the runestone board!)
+        hudBannerPill = TextView(this).apply {
+            textSize = 10f
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            typeface = Typeface.DEFAULT_BOLD
+            elevation = dp(3).toFloat()
+            visibility = View.GONE
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            maxWidth = (screenW * 0.80f).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+                marginStart = dp(4)
+            }
+        }
+        panelsColumn.addView(hudBannerPill)
+
         // Active Wave Shield Pills Strip (auto-visible when >=1 shield is active)
         activeShieldScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1124,6 +1152,7 @@ class OverlayControllerService : Service() {
                 toast(lctx.getString(R.string.ov_toast_bypassed_restored_fmt, restored))
             },
             onShowDrawerHelp = { hTitle, hBody -> showOverlayHelpPopup(hTitle, hBody) },
+            onPanelHeightChanged = { clampControlWindowToScreen(currentRightAnchorIfPinned()) },
             onClose = { setTuningDrawerOpen(false) }
         )
         panelsColumn.addView(tuningDrawer.rootView)
@@ -1162,8 +1191,17 @@ class OverlayControllerService : Service() {
                     val dy = (ev.rawY - touchY).toInt()
                     if (abs(dx) > 8 || abs(dy) > 8) {
                         moved = true
+                        if (hasAnyExpandedSubPanel()) {
+                            prePanelParkedY = null
+                        }
                         val maxX = (screenW - controlRoot.width.coerceAtLeast(dp(40))).coerceAtLeast(0)
-                        val maxY = (screenH - controlRoot.height.coerceAtLeast(dp(48))).coerceAtLeast(0)
+                        val maxY = if (hasAnyExpandedSubPanel()) {
+                            val ceilingY = computeTeamAvatarSafeCeilingPx()
+                            val panelsBottomH = currentPanelsBottomInRoot()
+                            minOf((screenH - controlRoot.height.coerceAtLeast(dp(48))).coerceAtLeast(0), (ceilingY - panelsBottomH).coerceAtLeast(getTopSafeInsetPx()))
+                        } else {
+                            (screenH - controlRoot.height.coerceAtLeast(dp(48))).coerceAtLeast(0)
+                        }
                         controlParams.x = (initX + dx).coerceIn(0, maxX)
                         controlParams.y = (initY + dy).coerceIn(0, maxY)
                         windowManager.updateViewLayout(controlRoot, controlParams)
@@ -1287,6 +1325,8 @@ class OverlayControllerService : Service() {
             // VirtualDisplay (e.g., HyperOS screen recorder takeover or wave transition) can NEVER silently
             // return a previous wave's board and swipe the wrong solution on the live screen!
             val hadVisibleOverlay = pathOverlayView.visibility == View.VISIBLE && pathOverlayView.hasVisibleDrawing()
+            hudBannerHideJob?.cancel()
+            if (::hudBannerPill.isInitialized) hudBannerPill.visibility = View.GONE
             capturer.clearCachedFrame()
             setPhase(OverlayPhase.CALCULATING)
             pathOverlayView.updateState(null, null, emptyList(), null, false, false, false)
@@ -1438,7 +1478,7 @@ class OverlayControllerService : Service() {
                     val uiExclude = computeControlRootScreenRect()
                     val (iconRes, badgeChips) = withContext(Dispatchers.Default) {
                         val ir = enemyIconOnnxClassifier.classifyBitmap(frames.first(), uiExclude)
-                        val bc = if (ir != null) {
+                        val bc = if (ir != null && !ir.usedDedicatedDigitModel) {
                             paddleOcrOnnxEngine.recognizeEnemyNumericBadges(frames, ir)
                         } else emptyList()
                         ir to bc
@@ -1732,6 +1772,8 @@ class OverlayControllerService : Service() {
         activeJob = serviceScope.launch {
             // ALWAYS flush stale cached frame BEFORE capturing preBmp so Hold-and-Replan never acts on an old wave!
             val hadVisibleOverlay = pathOverlayView.visibility == View.VISIBLE && pathOverlayView.hasVisibleDrawing()
+            hudBannerHideJob?.cancel()
+            if (::hudBannerPill.isInitialized) hudBannerPill.visibility = View.GONE
             capturer.clearCachedFrame()
             setPhase(OverlayPhase.MOVING)
             flashMemoryTracker.clearLock()
@@ -2149,6 +2191,8 @@ class OverlayControllerService : Service() {
         }
         updatePathOverlayTouchability()
         refreshMainToggleChips()
+        updateSummaryStrip()
+        refreshActiveShieldStrip()
         syncDrawerData()
         refreshPathCanvas()
         clampControlWindowToScreen(anchorRight)
@@ -2307,6 +2351,8 @@ class OverlayControllerService : Service() {
         tuningDrawerOpen = open
         tuningDrawer.setVisible(tuningDrawerOpen && toolbarExpanded)
         refreshMainToggleChips()
+        updateSummaryStrip()
+        refreshActiveShieldStrip()
         syncDrawerData()
         clampControlWindowToScreen(anchorRight)
     }
@@ -2675,6 +2721,9 @@ class OverlayControllerService : Service() {
                             consecutiveEnemyModalTicks = 0
                             lastWatchModalHash = 0L
                             consecutiveStableModalTicks = 0
+                            if (!isEnemyOcrRunning) {
+                                withContext(Dispatchers.Default) { paddleOcrOnnxEngine.maybeReleaseIfIdle() }
+                            }
                             consecutiveNonBattleTicks++
                             // On a dimmed VICTORY / wave transition frame, immediately hide any memorized '?' overlay
                             // on tick 1 so the translucent orb badges never linger over VICTORY or stage transitions!
@@ -2719,6 +2768,9 @@ class OverlayControllerService : Service() {
                             lastWatchModalHash = 0L
                             consecutiveStableModalTicks = 0
                             waveAutoClearedForTransition = false
+                            if (!isEnemyOcrRunning) {
+                                withContext(Dispatchers.Default) { paddleOcrOnnxEngine.maybeReleaseIfIdle() }
+                            }
                             if (geom != null && rec != null) {
                                 if (enemyPopupCoveringBoard) {
                                     enemyPopupCoveringBoard = false
@@ -2815,7 +2867,7 @@ class OverlayControllerService : Service() {
                                         val uiExclude = computeControlRootScreenRect()
                                         val (iconRes, badgeChips) = withContext(Dispatchers.Default) {
                                             val ir = enemyIconOnnxClassifier.classifyBitmap(bmp, uiExclude)
-                                            val bc = if (ir != null) {
+                                            val bc = if (ir != null && !ir.usedDedicatedDigitModel) {
                                                 paddleOcrOnnxEngine.recognizeEnemyNumericBadges(listOf(bmp), ir)
                                             } else emptyList()
                                             ir to bc
@@ -3117,6 +3169,26 @@ class OverlayControllerService : Service() {
         }
         panelsColumn.gravity = if (dockRight) Gravity.END else Gravity.START
 
+        if (::hudBannerPill.isInitialized) {
+            hudBannerPill.maxWidth = if (vertical) {
+                (screenW - dp(62)).coerceAtLeast(dp(180))
+            } else {
+                (screenW * 0.80f).toInt()
+            }
+            (hudBannerPill.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.topMargin = if (vertical) dp(2) else dp(3)
+                lp.marginStart = if (!vertical && !dockRight) dp(4) else 0
+                lp.marginEnd = if (horizRight) dp(4) else 0
+                hudBannerPill.layoutParams = lp
+            }
+            if (::palette.isInitialized) {
+                val p = palette
+                val bg = Color.argb(242, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
+                hudBannerPill.setTextColor(p.onSurface)
+                hudBannerPill.background = roundedBg(bg, dp(8).toFloat(), p.primary)
+            }
+        }
+
         (activeShieldScroll.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             lp.topMargin = if (vertical) 0 else dp(2)
             lp.marginStart = if (!vertical && !dockRight) dp(34) else 0
@@ -3313,7 +3385,7 @@ class OverlayControllerService : Service() {
         val hasBypassed = bypassedGreySkills.isNotEmpty()
         val hasScript = activeStageScript != null
         val hasVisualBadges = activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise
-        if ((activeWaveChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded) {
+        if ((activeWaveChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
             activeShieldScroll.visibility = View.GONE
             clampControlWindowToScreen(anchorRight)
             return
@@ -3626,7 +3698,7 @@ class OverlayControllerService : Service() {
                 val uiExclude = computeControlRootScreenRect()
                 val (iconRes, badgeChips) = withContext(Dispatchers.Default) {
                     val ir = enemyIconOnnxClassifier.classifyBitmap(bmp, uiExclude)
-                    val bc = if (ir != null) {
+                    val bc = if (ir != null && !ir.usedDedicatedDigitModel) {
                         paddleOcrOnnxEngine.recognizeEnemyNumericBadges(listOf(bmp), ir)
                     } else emptyList()
                     ir to bc
@@ -3656,7 +3728,7 @@ class OverlayControllerService : Service() {
         val out = lastSolveOutput
         val sol = currentSolution()
         val geom = currentGeometry
-        if (out == null || sol == null || geom == null || !showResultCard || !toolbarExpanded) {
+        if (out == null || sol == null || geom == null || !showResultCard || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
             summaryStrip.visibility = View.GONE
             clampControlWindowToScreen(anchorRight)
             return
@@ -3989,20 +4061,114 @@ class OverlayControllerService : Service() {
         }
     }
 
+    private fun getTopSafeInsetPx(): Int {
+        return runCatching {
+            val insets = windowManager.currentWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
+                )
+            insets.top.coerceIn(dp(24), dp(58))
+        }.getOrDefault(dp(30))
+    }
+
+    /**
+     * Resolution-adaptive ceiling strictly ABOVE the 6-slot Team Character Avatar Bar (`队伍头像栏`)
+     * so no expanded floating panel ever occludes the team avatars, HP bar, or runestone board!
+     */
+    private fun computeTeamAvatarSafeCeilingPx(): Int {
+        val topSafe = getTopSafeInsetPx()
+        val liveGeom = currentGeometry ?: lastRawBoardGeom
+        val avatarTop = settings.calibration.computeTeamAvatarTopPx(screenW, screenH, liveGeom)
+        return (avatarTop - dp(4)).toInt().coerceAtLeast(topSafe + dp(132))
+    }
+
+    private fun hasAnyExpandedSubPanel(): Boolean {
+        if (!toolbarExpanded) return false
+        return tuningDrawerOpen ||
+            boardEditorMode ||
+            calibrationMode ||
+            (::summaryStrip.isInitialized && summaryStrip.visibility == View.VISIBLE) ||
+            (::activeShieldScroll.isInitialized && activeShieldScroll.visibility == View.VISIBLE)
+    }
+
+    private fun currentPanelsBottomInRoot(): Int {
+        if (!::controlRoot.isInitialized) return dp(48)
+        if (!settings.floatingBarVertical) return controlRoot.height.coerceAtLeast(dp(48))
+        if (!::panelsColumn.isInitialized) return dp(48)
+        val pcH = panelsColumn.height
+        return if (pcH > 0) panelsColumn.top + pcH else dp(48)
+    }
+
     private fun clampControlWindowToScreen(anchorRightEdgePx: Int? = null) {
+        val topSafe = getTopSafeInsetPx()
+        val ceilingY = computeTeamAvatarSafeCeilingPx()
+        val majorPanelOpen = toolbarExpanded && (tuningDrawerOpen || boardEditorMode)
+        val anySubPanelOpen = hasAnyExpandedSubPanel()
+
+        if (majorPanelOpen) {
+            if (prePanelParkedY == null) {
+                prePanelParkedY = controlParams.y
+            }
+            val barOverhead = if (settings.floatingBarVertical) {
+                0
+            } else {
+                barRow.height.takeIf { it > 0 } ?: dp(36)
+            }
+            val bannerOverhead = if (::hudBannerPill.isInitialized && hudBannerPill.visibility == View.VISIBLE) {
+                (hudBannerPill.height.takeIf { it > 0 } ?: dp(24)) + dp(3)
+            } else {
+                0
+            }
+            val preferredMinPanelH = dp(248).coerceAtMost((ceilingY - topSafe - barOverhead - bannerOverhead - dp(4)).coerceAtLeast(dp(104)))
+            val maxStartTopY = (ceilingY - barOverhead - bannerOverhead - preferredMinPanelH - dp(4)).coerceAtLeast(topSafe)
+            val targetTopY = controlParams.y.coerceIn(topSafe, maxStartTopY)
+            if (controlParams.y != targetTopY) {
+                controlParams.y = targetTopY
+            }
+            val maxPanelTotalH = (ceilingY - targetTopY - barOverhead - bannerOverhead - dp(4)).coerceAtLeast(dp(104))
+            if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(maxPanelTotalH)
+            if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(maxPanelTotalH)
+        } else if (!anySubPanelOpen && prePanelParkedY != null) {
+            val restoredY = prePanelParkedY!!
+            prePanelParkedY = null
+            controlParams.y = restoredY
+        }
+
         controlRoot.post {
             val w = controlRoot.width
             val h = controlRoot.height
             if (w <= 0 || h <= 0) return@post
+            val postCeilingY = computeTeamAvatarSafeCeilingPx()
+            val postSubOpen = hasAnyExpandedSubPanel()
+            val panelsBottomInRoot = currentPanelsBottomInRoot()
+
+            // Closed-loop guarantee: if measured panel bottom still exceeds postCeilingY even at topSafe,
+            // shrink the active drawer/editor height by the exact overshoot!
+            if (toolbarExpanded && (tuningDrawerOpen || boardEditorMode)) {
+                val minPossibleBottom = topSafe + panelsBottomInRoot
+                if (minPossibleBottom > postCeilingY) {
+                    val overshoot = minPossibleBottom - postCeilingY + dp(2)
+                    val curDrawerH = if (tuningDrawerOpen) tuningDrawer.rootView.height else boardEditor.rootView.height
+                    val shrunkH = (curDrawerH - overshoot).coerceAtLeast(dp(96))
+                    if (tuningDrawerOpen) tuningDrawer.setMaxPanelHeight(shrunkH)
+                    if (boardEditorMode) boardEditor.setMaxPanelHeight(shrunkH)
+                }
+            }
+
             val maxX = (screenW - w).coerceAtLeast(0)
-            val maxY = (screenH - h).coerceAtLeast(0)
+            val screenMaxY = (screenH - h).coerceAtLeast(0)
+            val maxY = if (postSubOpen) {
+                minOf(screenMaxY, (postCeilingY - panelsBottomInRoot).coerceAtLeast(topSafe))
+            } else {
+                screenMaxY
+            }
             val desiredX = if (anchorRightEdgePx != null && settings.floatingBarDockRight) {
                 anchorRightEdgePx - w
             } else {
                 controlParams.x
             }
             val clampedX = desiredX.coerceIn(0, maxX)
-            val clampedY = controlParams.y.coerceIn(0, maxY)
+            val clampedY = controlParams.y.coerceIn(if (postSubOpen) topSafe else 0, maxY)
             if (clampedX != controlParams.x || clampedY != controlParams.y) {
                 controlParams.x = clampedX
                 controlParams.y = clampedY
@@ -4042,15 +4208,19 @@ class OverlayControllerService : Service() {
             setOnClickListener { dismissOverlayHelpPopup() }
         }
         val cardW = (screenW * 0.88f).toInt().coerceAtMost(dp(380))
-        val maxBodyH = (screenH * 0.54f).toInt().coerceAtLeast(dp(200))
+        val topSafe = getTopSafeInsetPx()
+        val ceilingY = computeTeamAvatarSafeCeilingPx()
+        val availAboveAvatar = (ceilingY - topSafe - dp(16)).coerceAtLeast(dp(140))
+        val maxBodyH = (availAboveAvatar - dp(86)).coerceAtLeast(dp(80))
         val cardBg = Color.argb(252, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(cardBg, dp(14).toFloat(), p.primary)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(cardW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = topSafe + dp(8)
             }
         }
         val hdr = LinearLayout(this).apply {
@@ -4174,7 +4344,35 @@ class OverlayControllerService : Service() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun toast(msg: String) {
-        Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+        if (msg.isBlank()) return
+        val showInHud: () -> Unit = {
+            if (::hudBannerPill.isInitialized && ::controlRoot.isInitialized && controlRoot.isAttachedToWindow) {
+                hudBannerHideJob?.cancel()
+                if (::palette.isInitialized) {
+                    val p = palette
+                    val bg = Color.argb(242, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
+                    hudBannerPill.setTextColor(p.onSurface)
+                    hudBannerPill.background = roundedBg(bg, dp(8).toFloat(), p.primary)
+                }
+                hudBannerPill.text = msg
+                hudBannerPill.visibility = View.VISIBLE
+                clampControlWindowToScreen(currentRightAnchorIfPinned())
+                hudBannerHideJob = serviceScope.launch {
+                    delay(2300L)
+                    if (::hudBannerPill.isInitialized) {
+                        hudBannerPill.visibility = View.GONE
+                        clampControlWindowToScreen(currentRightAnchorIfPinned())
+                    }
+                }
+            } else {
+                Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            showInHud()
+        } else {
+            serviceScope.launch(Dispatchers.Main) { showInHud() }
+        }
     }
 
     private fun createNotificationChannel() {

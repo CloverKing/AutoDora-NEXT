@@ -335,8 +335,8 @@
     <string name="mode_weijian_sub">向上探查第 6～8 行并受血条隔离保护防误判</string>
     <string name="mode_badges_title">路径预览显示识盘珠色角标</string>
     <string name="mode_badges_sub">画线预览时在每格显示识别出的珠色，方便核对首消连击</string>
-    <string name="mode_ai_vision_title">端侧 AI 混合识盘（BoardMasterV2 ONNX）</string>
-    <string name="mode_ai_vision_sub">优先运行 Stage 2A 双帧动态 ONNX（支持 6×5/6×8 违建与 7 大种族），异常自动回退 LiteRT / 纯规则 CV</string>
+    <string name="mode_ai_vision_title">端侧 AI 混合识盘（ONNX XNNPACK FP32）</string>
+    <string name="mode_ai_vision_sub">运行 4 线程 XNNPACK 原生 FP32 双帧动态 ONNX（支持 6×5/6×8 违建与 7 大种族），异常自动回退纯规则 CV</string>
     <string name="mode_question_mem_title">全屏问号珠记忆</string>
     <string name="mode_question_mem_sub">后台静默记住翻面前盘面；若进场直接全版问号，点击计算图标将自动按住微移显形重算。</string>
     <string name="mode_human_title">拟人化微抖动滑动</string>
@@ -744,10 +744,10 @@
     <string name="tab_enemy_hub">敌技</string>
     <string name="section_ai_vision">AI 视觉与敌技识别引擎</string>
     <string name="ai_engine_active_fmt">当前识盘引擎：%1$s</string>
-    <string name="ai_models_ready_fmt">Stage 2A 盘面：%1$s · Stage 2B 图标：%2$s · PP-OCRv5：%3$s</string>
+    <string name="ai_models_ready_fmt">V3 盘面：%1$s · V3 图标：%2$s · PP-OCRv5：%3$s</string>
     <string name="ai_model_ready">就绪</string>
     <string name="ai_model_missing">未载入</string>
-    <string name="mode_enemy_icon_title">战中敌区图标自动识别（EnemyIconV1）</string>
+    <string name="mode_enemy_icon_title">战中敌区图标自动识别（EnemyIconV3-XL）</string>
     <string name="mode_enemy_icon_sub">无剧本且未长按敌人时，2-tick 稳态扫描敌区图标补齐无歧义盾牌并联动幽闭空间复色（纯负样本 0 误报）</string>
     <string name="section_stage_scripts_hub">关卡波次剧本库</string>
     <string name="section_enemy_kb_hub">本地敌技知识库与规则热更新</string>

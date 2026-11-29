@@ -146,95 +146,145 @@ fun DashboardScreen(
     val activeCfg = activePresetRecord?.preset?.baseConfig ?: RuleConfig()
     val activeGoalSummary = LocaleHelper.goalSummary(ctx, activeCfg)
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column(modifier = Modifier.padding(end = 8.dp)) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.app_subtitle),
-                            fontSize = 10.5.sp,
-                            lineHeight = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                actions = {
-                    Surface(
-                        onClick = onToggleOverlayService,
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (health.overlayRunning) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        modifier = Modifier.padding(end = 10.dp)
-                    ) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        Scaffold(
+            topBar = {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = if (health.overlayRunning) Icons.Outlined.CheckCircle else Icons.Outlined.PauseCircle,
-                                contentDescription = null,
-                                tint = if (health.overlayRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(if (health.overlayRunning) R.string.status_running else R.string.status_stopped),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (health.overlayRunning) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.app_subtitle),
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                onClick = onToggleOverlayService,
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (health.overlayRunning) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (health.overlayRunning) Icons.Outlined.CheckCircle else Icons.Outlined.PauseCircle,
+                                        contentDescription = null,
+                                        tint = if (health.overlayRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(if (health.overlayRunning) R.string.status_running else R.string.status_stopped),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (health.overlayRunning) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+            },
+            bottomBar = {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+                        HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HomeTab.entries.forEach { tab ->
+                                val selected = activeTab == tab
+                                val label = stringResource(tab.labelRes)
+                                val icon = when (tab) {
+                                    HomeTab.OVERVIEW -> Icons.Outlined.Dashboard
+                                    HomeTab.STRATEGIES -> Icons.Outlined.Tune
+                                    HomeTab.ENEMY_HUB -> Icons.AutoMirrored.Outlined.MenuBook
+                                    HomeTab.SETTINGS -> Icons.Outlined.Settings
+                                }
+                                val fgColor = if (selected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { activeTab = tab },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(50.dp)
+                                            .height(26.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        when {
+                                            tab == HomeTab.STRATEGIES && activeWaveChips.isNotEmpty() -> {
+                                                BadgedBox(badge = { Badge { Text("${activeWaveChips.size}") } }) {
+                                                    Icon(icon, contentDescription = label, tint = fgColor, modifier = Modifier.size(19.dp))
+                                                }
+                                            }
+                                            tab == HomeTab.ENEMY_HUB && activeStageScript != null -> {
+                                                BadgedBox(badge = { Badge { Text("W$activeStageWaveIndex") } }) {
+                                                    Icon(icon, contentDescription = label, tint = fgColor, modifier = Modifier.size(19.dp))
+                                                }
+                                            }
+                                            else -> Icon(icon, contentDescription = label, tint = fgColor, modifier = Modifier.size(19.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(1.dp))
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 13.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                HomeTab.entries.forEach { tab ->
-                    val selected = activeTab == tab
-                    val label = stringResource(tab.labelRes)
-                    val icon = when (tab) {
-                        HomeTab.OVERVIEW -> Icons.Outlined.Dashboard
-                        HomeTab.STRATEGIES -> Icons.Outlined.Tune
-                        HomeTab.ENEMY_HUB -> Icons.AutoMirrored.Outlined.MenuBook
-                        HomeTab.SETTINGS -> Icons.Outlined.Settings
-                    }
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { activeTab = tab },
-                        icon = {
-                            when {
-                                tab == HomeTab.STRATEGIES && activeWaveChips.isNotEmpty() -> {
-                                    BadgedBox(badge = { Badge { Text("${activeWaveChips.size}") } }) {
-                                        Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
-                                    }
-                                }
-                                tab == HomeTab.ENEMY_HUB && activeStageScript != null -> {
-                                    BadgedBox(badge = { Badge { Text("W$activeStageWaveIndex") } }) {
-                                        Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
-                                    }
-                                }
-                                else -> Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
-                            }
-                        },
-                        label = { Text(label, fontSize = 11.5.sp, textAlign = TextAlign.Center) }
-                    )
                 }
             }
-        }
-    ) { innerPadding ->
+        ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -324,6 +374,7 @@ fun DashboardScreen(
                     onShowHelp = { title, body -> helpPopup = title to body }
                 )
             }
+            }
         }
     }
 
@@ -373,8 +424,8 @@ private fun OverviewTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // 1. Indigo Drawer: Active Strategy & Overlay Control
         ColoredCollapsibleDrawerCard(
@@ -437,8 +488,8 @@ private fun OverviewTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.overview_ai_status_title),
@@ -495,9 +546,9 @@ private fun OverviewTab(
                 onClick = onToggleOverlayService,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    .height(35.dp),
+                shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                 colors = if (health.overlayRunning) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -782,8 +833,8 @@ private fun EnemySkillHubTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // ==================== Drawer 1 (Indigo): Stage Wave Scripts (Inline 3-Level Filter + 6/Page) ====================
         ColoredCollapsibleDrawerCard(
@@ -1620,8 +1671,8 @@ private fun SettingsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // 0. Indigo Drawer: AI Vision & Split Pre-Battle / In-Battle Capture Switches (1:1 synced with Floating Settings Indigo!)
         ColoredCollapsibleDrawerCard(
@@ -2418,7 +2469,7 @@ internal fun ColoredCollapsibleDrawerCard(
     highlighted: Boolean = false,
     initialExpanded: Boolean = true,
     onHelp: (() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(10.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
     var expanded by rememberSaveable(title) { mutableStateOf(initialExpanded) }
@@ -2436,7 +2487,7 @@ internal fun ColoredCollapsibleDrawerCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(11.dp),
         color = cardBg,
         border = BorderStroke(if (expanded || highlighted) 1.25.dp else 1.dp, borderColor),
         tonalElevation = if (isDark) 1.dp else 0.dp,
@@ -2446,20 +2497,20 @@ internal fun ColoredCollapsibleDrawerCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 33.dp)
                     .background(headerTint)
                     .clickable { expanded = !expanded }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
                         .width(3.5.dp)
-                        .height(15.dp)
+                        .height(14.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(accentFg)
                 )
-                Spacer(Modifier.width(7.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = title,
                     fontSize = 13.sp,
@@ -2480,15 +2531,15 @@ internal fun ColoredCollapsibleDrawerCard(
                             color = if (highlighted) accentFg else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .widthIn(max = 155.dp)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp)
                         )
                     }
                 }
                 if (onHelp != null) {
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(3.dp))
                     HelpCircleButton(onClick = onHelp)
                 }
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = if (expanded) "▾" else "▸",
                     fontSize = 13.sp,
@@ -2504,7 +2555,7 @@ internal fun ColoredCollapsibleDrawerCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(contentPadding),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                         content = content
                     )
                 }
@@ -2532,9 +2583,9 @@ internal fun ElementColorTogglePill(
             width = if (selected) 1.5.dp else 1.dp,
             color = if (selected) badgeColor else MaterialTheme.colorScheme.outlineVariant
         ),
-        modifier = modifier.heightIn(min = 30.dp)
+        modifier = modifier.heightIn(min = 27.dp)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)) {
             Text(
                 text = label,
                 fontSize = 11.5.sp,
@@ -2614,7 +2665,7 @@ private fun InfoPill(label: String, onClick: () -> Unit, modifier: Modifier = Mo
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.5.dp)) {
             Text(
                 text = label,
                 fontSize = 11.sp,
@@ -2637,7 +2688,7 @@ private fun PermissionItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -2648,10 +2699,10 @@ private fun PermissionItemRow(
                 tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(18.dp)
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(7.dp))
             Column {
                 Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text(subtitle, fontSize = 10.5.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(subtitle, fontSize = 10.5.sp, lineHeight = 13.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.width(6.dp))
@@ -2674,20 +2725,22 @@ internal fun SwitchSettingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 34.dp)
+            .heightIn(min = 28.dp)
             .padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
             Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, fontSize = 10.5.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(subtitle, fontSize = 10.5.sp, lineHeight = 13.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.scale(0.78f)
-        )
+        Box(modifier = Modifier.height(24.dp), contentAlignment = Alignment.Center) {
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.scale(0.76f)
+            )
+        }
     }
 }
 
@@ -2700,7 +2753,7 @@ internal fun CompactSwitchLine(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 32.dp),
+            .heightIn(min = 26.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -2709,11 +2762,13 @@ internal fun CompactSwitchLine(
             fontSize = 12.sp,
             modifier = Modifier.weight(1f).padding(end = 6.dp)
         )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.scale(0.78f)
-        )
+        Box(modifier = Modifier.height(24.dp), contentAlignment = Alignment.Center) {
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.scale(0.76f)
+            )
+        }
     }
 }
 
@@ -2733,7 +2788,7 @@ internal fun CompactInputField(
         shape = RoundedCornerShape(9.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, borderCol),
-        modifier = modifier.fillMaxWidth().height(35.dp)
+        modifier = modifier.fillMaxWidth().height(31.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp),
@@ -2860,12 +2915,12 @@ internal fun CompactActionButton(
         shape = RoundedCornerShape(8.dp),
         color = bg,
         border = BorderStroke(1.dp, border),
-        modifier = modifier.heightIn(min = 29.dp)
+        modifier = modifier.heightIn(min = 26.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         ) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(14.dp))
@@ -2902,7 +2957,7 @@ internal fun SlimNativeSlider(
         interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp),
+            .height(20.dp),
         thumb = {
             Box(
                 modifier = Modifier
@@ -3066,13 +3121,13 @@ internal fun HelpCircleButton(
 ) {
     IconButton(
         onClick = onClick,
-        modifier = modifier.size(24.dp)
+        modifier = modifier.size(22.dp)
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(15.dp)
         )
     }
 }
@@ -3109,11 +3164,11 @@ internal fun CompactChoicePill(
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
         ),
-        modifier = modifier.heightIn(min = 30.dp)
+        modifier = modifier.heightIn(min = 27.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp)
         ) {
             Text(
                 text = label,
