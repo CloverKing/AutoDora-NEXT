@@ -14,6 +14,8 @@ import torch
 
 from ml.board_master_arch import BoardMasterGridNet
 from ml.enemy_icon_arch import STRIP_H, STRIP_W, EnemyIconNet
+from ml.enemy_icon_v3_arch import STRIP_V3_H, STRIP_V3_W, EnemyIconNetV3XL
+from ml.icon_digit_arch import DIGIT_ROI_H, DIGIT_ROI_W, IconDigitRoIHeadXL
 
 
 def export_board_master_to_onnx(
@@ -118,9 +120,106 @@ def export_enemy_icon_to_onnx(
     return max(float(np.max(np.abs(torch_out - ort_out))), float(np.max(np.abs(torch_pk - ort_pk))) * 1e-2)
 
 
+def export_enemy_icon_v3_to_onnx(
+    model: EnemyIconNetV3XL,
+    dest_path: Path,
+    strip_h: int = STRIP_V3_H,
+    strip_w: int = STRIP_V3_W,
+    opset: int = 17,
+) -> float:
+    """Exports `#3 EnemyIconNetV3-XL` in pure FP32 and verifies ORT equivalence."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    model_cpu = model.eval().cpu().float()
+    sample = torch.rand(1, 3, strip_h, strip_w, dtype=torch.float32)
+    with torch.no_grad():
+        t_probs, t_boxes, t_scores, t_cls, t_attrs = model_cpu(sample)
+
+    output_names = ["icon_probs", "det_boxes", "det_scores", "det_classes", "det_attrs"]
+    torch.onnx.export(
+        model_cpu,
+        (sample,),
+        str(dest_path),
+        input_names=["upper_strip"],
+        output_names=output_names,
+        dynamic_axes={
+            "upper_strip": {0: "batch"},
+            "icon_probs": {0: "batch"},
+            "det_boxes": {0: "batch"},
+            "det_scores": {0: "batch"},
+            "det_classes": {0: "batch"},
+            "det_attrs": {0: "batch"},
+        },
+        opset_version=opset,
+        dynamo=False,
+    )
+
+    sess = ort.InferenceSession(str(dest_path), providers=["CPUExecutionProvider"])
+    o_probs, o_boxes, o_scores, o_cls, o_attrs = sess.run(output_names, {"upper_strip": sample.numpy()})
+    diff = max(
+        float(np.max(np.abs(t_probs.numpy() - o_probs))),
+        float(np.max(np.abs(t_boxes.numpy() - o_boxes))),
+        float(np.max(np.abs(t_scores.numpy() - o_scores))),
+        float(np.max(np.abs(t_attrs.numpy() - o_attrs))),
+    )
+    if diff > 1e-4:
+        raise RuntimeError(f"EnemyIconNetV3XL ONNX parity error too large: {diff}")
+    return diff
+
+
+def export_icon_digit_v3_to_onnx(
+    model: IconDigitRoIHeadXL,
+    dest_path: Path,
+    roi_h: int = DIGIT_ROI_H,
+    roi_w: int = DIGIT_ROI_W,
+    opset: int = 17,
+) -> float:
+    """Exports `#4 IconDigitRoIHead-XL` in pure FP32 with dynamic batch axis and verifies ORT equivalence."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    model_cpu = model.eval().cpu().float()
+    s1 = torch.rand(1, 3, roi_h, roi_w, dtype=torch.float32)
+    s3 = torch.rand(3, 3, roi_h, roi_w, dtype=torch.float32)
+    with torch.no_grad():
+        t1 = model_cpu(s1)
+        t3 = model_cpu(s3)
+
+    output_names = ["value_logits", "op_logits", "unit_logits"]
+    torch.onnx.export(
+        model_cpu,
+        (s1,),
+        str(dest_path),
+        input_names=["digit_rois"],
+        output_names=output_names,
+        dynamic_axes={
+            "digit_rois": {0: "batch"},
+            "value_logits": {0: "batch"},
+            "op_logits": {0: "batch"},
+            "unit_logits": {0: "batch"},
+        },
+        opset_version=opset,
+        dynamo=False,
+    )
+
+    sess = ort.InferenceSession(str(dest_path), providers=["CPUExecutionProvider"])
+    o1 = sess.run(output_names, {"digit_rois": s1.numpy()})
+    o3 = sess.run(output_names, {"digit_rois": s3.numpy()})
+    diff = max(
+        float(np.max(np.abs(t1[0].numpy() - o1[0]))),
+        float(np.max(np.abs(t3[0].numpy() - o3[0]))),
+        float(np.max(np.abs(t3[1].numpy() - o3[1]))),
+        float(np.max(np.abs(t3[2].numpy() - o3[2]))),
+    )
+    if diff > 1e-4:
+        raise RuntimeError(f"IconDigitRoIHeadXL ONNX parity error too large: {diff}")
+    return diff
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Export Stage 2A/2B PyTorch checkpoints to ONNX")
-    parser.add_argument("--arch", choices=["board_master", "enemy_icon"], required=True)
+    parser = argparse.ArgumentParser(description="Export PyTorch checkpoints to pure-FP32 ONNX")
+    parser.add_argument(
+        "--arch",
+        choices=["board_master", "enemy_icon", "enemy_icon_v3", "icon_digit_v3"],
+        required=True,
+    )
     parser.add_argument("--ckpt", help="Optional .pt checkpoint path")
     parser.add_argument("--out", required=True, help="Output .onnx path")
     parser.add_argument("--rows", type=int, default=5)
@@ -133,6 +232,18 @@ def main() -> None:
             state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
             model.load_state_dict(state["model_state"])
         diff = export_board_master_to_onnx(model, Path(args.out), rows=args.rows, cols=args.cols)
+    elif args.arch == "enemy_icon_v3":
+        model = EnemyIconNetV3XL()
+        if args.ckpt:
+            state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+            model.load_state_dict(state.get("model_state", state))
+        diff = export_enemy_icon_v3_to_onnx(model, Path(args.out))
+    elif args.arch == "icon_digit_v3":
+        model = IconDigitRoIHeadXL()
+        if args.ckpt:
+            state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+            model.load_state_dict(state.get("model_state", state))
+        diff = export_icon_digit_v3_to_onnx(model, Path(args.out))
     else:
         model = EnemyIconNet()
         if args.ckpt:

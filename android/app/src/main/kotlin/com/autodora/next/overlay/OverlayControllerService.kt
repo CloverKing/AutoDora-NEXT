@@ -1467,7 +1467,7 @@ class OverlayControllerService : Service() {
                     val uiExclude = computeControlRootScreenRect()
                     val (iconRes, badgeChips) = withContext(Dispatchers.Default) {
                         val ir = enemyIconOnnxClassifier.classifyBitmap(frames.first(), uiExclude)
-                        val bc = if (ir != null) {
+                        val bc = if (ir != null && !ir.usedDedicatedDigitModel) {
                             paddleOcrOnnxEngine.recognizeEnemyNumericBadges(frames, ir)
                         } else emptyList()
                         ir to bc
@@ -2852,7 +2852,7 @@ class OverlayControllerService : Service() {
                                         val uiExclude = computeControlRootScreenRect()
                                         val (iconRes, badgeChips) = withContext(Dispatchers.Default) {
                                             val ir = enemyIconOnnxClassifier.classifyBitmap(bmp, uiExclude)
-                                            val bc = if (ir != null) {
+                                            val bc = if (ir != null && !ir.usedDedicatedDigitModel) {
                                                 paddleOcrOnnxEngine.recognizeEnemyNumericBadges(listOf(bmp), ir)
                                             } else emptyList()
                                             ir to bc
@@ -3683,7 +3683,7 @@ class OverlayControllerService : Service() {
                 val uiExclude = computeControlRootScreenRect()
                 val (iconRes, badgeChips) = withContext(Dispatchers.Default) {
                     val ir = enemyIconOnnxClassifier.classifyBitmap(bmp, uiExclude)
-                    val bc = if (ir != null) {
+                    val bc = if (ir != null && !ir.usedDedicatedDigitModel) {
                         paddleOcrOnnxEngine.recognizeEnemyNumericBadges(listOf(bmp), ir)
                     } else emptyList()
                     ir to bc

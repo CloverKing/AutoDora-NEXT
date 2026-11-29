@@ -9,6 +9,7 @@ import com.autodora.next.model.ShieldCategory
 import com.autodora.next.model.WaveShieldChip
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -18,13 +19,17 @@ import kotlin.math.floor
 
 data class EnemyIconMetaConfig(
     val classes: List<String>,
-    val thresholds: Map<String, Float>
+    val thresholds: Map<String, Float>,
+    val stripH: Int = EnemyIconStripPreprocessor.STRIP_H,
+    val stripW: Int = EnemyIconStripPreprocessor.STRIP_W
 ) {
     companion object {
         val DEFAULT_CLASSES = listOf(
             "ICON_PUZZLE",
             "ICON_EXACT_COMBO",
             "ICON_MIN_COMBO",
+            "ICON_MAX_COMBO",
+            "ICON_EQUAL_COMBO",
             "ICON_NO_CASCADE",
             "ICON_ANTI_FIRST_WAVE",
             "ICON_FORBID_ALL",
@@ -32,11 +37,16 @@ data class EnemyIconMetaConfig(
             "ICON_THREE_ELEMENTS",
             "ICON_ENCHANTED_BREAKTHROUGH",
             "ICON_CROSS_SHIELD",
+            "ICON_FORBID_CROSS",
             "ICON_L_SHAPE",
             "ICON_T_SHAPE",
             "ICON_SQUARE_2X2",
+            "ICON_SQUARE_3X3",
             "ICON_DIGITAL_COUNT",
-            "ICON_FULL_CLEAR",
+            "ICON_MAX_ELEM_ORBS",
+            "ICON_FULL_BOARD_CLEAR",
+            "ICON_CLEAR_ALL_ELEMENT",
+            "ICON_ORB_PROTECTION",
             "ICON_RACE_SHIELD",
             "ICON_UNMATCHABLE",
             "ICON_STEP_LIMIT",
@@ -46,14 +56,13 @@ data class EnemyIconMetaConfig(
             "ICON_BURNING_TRAIL",
             "ICON_CORROSION_TRAIL",
             "ICON_MONOCHROME_DISGUISE",
-            "ICON_MAX_COMBO",
-            "ICON_EQUAL_COMBO",
             "ICON_COLUMN_CLEAR",
             "ICON_LUMINOUS",
             "ICON_WEAKENED_FORBID",
             "ICON_ORB_GROUP_SIZE",
             "ICON_WAVE1_KIND",
             "ICON_ELEM_BURST",
+            "ICON_ODD_EVEN_COMBO",
             "ICON_ELECTRIFIED_HINT",
             "ICON_FROZEN_PETRIFIED_HINT",
             "ICON_WEATHERED_BOMB_HINT",
@@ -62,6 +71,7 @@ data class EnemyIconMetaConfig(
 
         fun fromJson(rawJson: String): EnemyIconMetaConfig {
             val defaultMap = DEFAULT_CLASSES.associateWith { 1.01f }
+            if (rawJson.isBlank()) return EnemyIconMetaConfig(DEFAULT_CLASSES, defaultMap)
             return runCatching {
                 val obj = Json.parseToJsonElement(rawJson).jsonObject
                 val clsArr = obj["classes"]?.jsonArray
@@ -70,13 +80,17 @@ data class EnemyIconMetaConfig(
                 } else {
                     DEFAULT_CLASSES
                 }
+                val sArr = obj["strip_size"]?.jsonArray
+                val sh = sArr?.getOrNull(0)?.jsonPrimitive?.intOrNull ?: EnemyIconStripPreprocessor.STRIP_H
+                val sw = sArr?.getOrNull(1)?.jsonPrimitive?.intOrNull ?: EnemyIconStripPreprocessor.STRIP_W
+
                 val thObj = obj["class_thresholds"]?.jsonObject
                 val thMap = HashMap<String, Float>(clsList.size)
                 for (c in clsList) {
                     val v = thObj?.get(c)?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 1.01f
                     thMap[c] = v.coerceIn(0.45f, 1.05f)
                 }
-                EnemyIconMetaConfig(clsList, thMap)
+                EnemyIconMetaConfig(clsList, thMap, stripH = sh, stripW = sw)
             }.getOrElse {
                 EnemyIconMetaConfig(DEFAULT_CLASSES, defaultMap)
             }
@@ -84,29 +98,47 @@ data class EnemyIconMetaConfig(
     }
 }
 
+data class EnemyIconDetectedInstance(
+    val classId: String,
+    val score: Float,
+    val stripBoxNorm: FloatArray,
+    val elemMask: Int,
+    val isStrict: Boolean,
+    val isEnchanted: Boolean,
+    val hasDigit: Boolean,
+    val digitPrediction: IconDigitPrediction? = null
+)
+
 data class EnemyIconInferenceResult(
     val detectedClasses: List<String>,
     val chips: List<WaveShieldChip>,
     val hints: BoardVisualHints,
     val elapsedMs: Double,
-    val classPeaksScreenRatio: Map<String, Pair<Float, Float>> = emptyMap()
+    val classPeaksScreenRatio: Map<String, Pair<Float, Float>> = emptyMap(),
+    val instances: List<EnemyIconDetectedInstance> = emptyList(),
+    val usedDedicatedDigitModel: Boolean = false
 )
 
 /**
- * Pure Kotlin upper-battle viewport preprocessor for Stage 2B `EnemyIconNet`:
- * crops `x in [0.04..0.96], y in [0.08..0.42]` and resamples to `[1, 3, 160, 256]` NCHW Float32 `[0, 1]`
- * using exact box-area averaging (matching Python `PIL.Image.resize` anti-aliasing 1:1) while masking out
+ * Pure Kotlin upper-battle viewport preprocessor for `#3 EnemyIconNetV3-XL`:
+ * crops `x in [0.04..0.96], y in [0.08..0.42]` and resamples to `[1, 3, 288, 512]` NCHW Float32 `[0, 1]`
+ * using exact box-area averaging (matching Python `PIL.Image.resize(BOX)` 1:1) while masking out
  * any overlapping AutoDora floating overlay rectangle (`excludeRect`).
  */
 object EnemyIconStripPreprocessor {
-    const val STRIP_H = 160
-    const val STRIP_W = 256
+    const val STRIP_H = 288
+    const val STRIP_W = 512
     private const val MASK_R = 18f
     private const val MASK_G = 20f
     private const val MASK_B = 26f
 
-    fun fillStripNchw(frame: VisionFrame, excludeRect: IntArray? = null): FloatArray {
-        val planeSize = STRIP_H * STRIP_W
+    fun fillStripNchw(
+        frame: VisionFrame,
+        excludeRect: IntArray? = null,
+        stripH: Int = STRIP_H,
+        stripW: Int = STRIP_W
+    ): FloatArray {
+        val planeSize = stripH * stripW
         val dst = FloatArray(3 * planeSize)
         val w = frame.width.coerceAtLeast(32)
         val h = frame.height.coerceAtLeast(32)
@@ -127,18 +159,18 @@ object EnemyIconStripPreprocessor {
         val gOff = planeSize
         val bOff = 2 * planeSize
 
-        val stepX = xSpan / STRIP_W
-        val stepY = ySpan / STRIP_H
+        val stepX = xSpan / stripW
+        val stepY = ySpan / stripH
 
         if (stepX <= 1.15f && stepY <= 1.15f) {
-            for (py in 0 until STRIP_H) {
+            for (py in 0 until stripH) {
                 val sy = (yStart + (py + 0.5f) * stepY - 0.5f).coerceIn(0f, maxY.toFloat())
                 val y0 = floor(sy.toDouble()).toInt().coerceIn(0, maxY)
                 val y1 = (y0 + 1).coerceAtMost(maxY)
                 val wy1 = sy - y0
                 val wy0 = 1f - wy1
-                val rowBase = py * STRIP_W
-                for (px in 0 until STRIP_W) {
+                val rowBase = py * stripW
+                for (px in 0 until stripW) {
                     val sx = (xStart + (px + 0.5f) * stepX - 0.5f).coerceIn(0f, maxX.toFloat())
                     val x0 = floor(sx.toDouble()).toInt().coerceIn(0, maxX)
                     val x1 = (x0 + 1).coerceAtMost(maxX)
@@ -173,14 +205,14 @@ object EnemyIconStripPreprocessor {
             return dst
         }
 
-        for (py in 0 until STRIP_H) {
+        for (py in 0 until stripH) {
             val fy0 = (yStart + py * stepY).coerceIn(0f, maxY.toFloat())
             val fy1 = (yStart + (py + 1) * stepY).coerceIn(fy0 + 0.5f, h.toFloat())
             val iy0 = fy0.toInt().coerceIn(0, maxY)
             val iy1 = (fy1 - 1e-4f).toInt().coerceIn(iy0, maxY)
-            val rowBase = py * STRIP_W
+            val rowBase = py * stripW
 
-            for (px in 0 until STRIP_W) {
+            for (px in 0 until stripW) {
                 val fx0 = (xStart + px * stepX).coerceIn(0f, maxX.toFloat())
                 val fx1 = (xStart + (px + 1) * stepX).coerceIn(fx0 + 0.5f, w.toFloat())
                 val ix0 = fx0.toInt().coerceIn(0, maxX)
@@ -233,12 +265,361 @@ object EnemyIconStripPreprocessor {
 }
 
 /**
- * Maps threshold-passing `EnemyIconNet` predictions into validated solver chips & `BoardVisualHints`
- * (Tier-3 Arbitration), enriched with CenterNet peak element-color extraction where unambiguous.
- * Never emits noisy `hasElectrified` / `hasFrozenOrPetrified` tags from upper icons.
+ * Maps threshold-passing `EnemyIconNetV3-XL` instances + `#4 IconDigitRoIHead-XL` numeric predictions
+ * into validated composite solver chips & `BoardVisualHints`, merging multi-enemy element masks!
  */
 object EnemyIconChipMapper {
 
+    val NUMERIC_ELIGIBLE_V3_CLASSES = setOf(
+        "ICON_MIN_COMBO",
+        "ICON_MAX_COMBO",
+        "ICON_EXACT_COMBO",
+        "ICON_DIGITAL_COUNT",
+        "ICON_MAX_ELEM_ORBS",
+        "ICON_STEP_LIMIT",
+        "ICON_THREE_ELEMENTS",
+        "ICON_ORB_GROUP_SIZE",
+        "ICON_ELEM_BURST",
+        "ICON_WAVE1_KIND"
+    )
+
+    private val MERGEABLE_MASK_CHIP_IDS = setOf(
+        "anti_first_wave",
+        "forbid_all",
+        "clear_all_element",
+        "keep_element_at_least_one",
+        "unmatchable_elements",
+        "forbid_cross",
+        "cross_shield",
+        "l_shape",
+        "t_shape",
+        "square_2x2",
+        "square_3x3"
+    )
+
+    fun formatMaskCn(mask: Int): String {
+        val sb = StringBuilder(6)
+        for (e in 0..5) {
+            if (((mask ushr e) and 1) != 0) {
+                sb.append(EnemyBadgeDigitExtractor.elementCodeNameCn(e))
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun lowestBitIndex(mask: Int): Int {
+        for (e in 0..5) {
+            if (((mask ushr e) and 1) != 0) return e
+        }
+        return -1
+    }
+
+    fun stripRatioToScreenRatio(cxNorm: Float, cyNorm: Float): Pair<Float, Float> {
+        val sx = (0.04f + cxNorm.coerceIn(0f, 1f) * 0.92f).coerceIn(0.04f, 0.96f)
+        val sy = (0.08f + cyNorm.coerceIn(0f, 1f) * 0.34f).coerceIn(0.08f, 0.42f)
+        return sx to sy
+    }
+
+    /**
+     * V3-XL Multi-Instance + 13-dim Attribute + `#4 IconDigitRoIHead-XL` Mapper.
+     */
+    fun mapV3Instances(
+        iconProbs: FloatArray,
+        config: EnemyIconMetaConfig,
+        rawInstances: List<EnemyIconDetectedInstance>,
+        frame: VisionFrame? = null,
+        excludeRect: IntArray? = null,
+        usedDedicatedDigitModel: Boolean = false
+    ): EnemyIconInferenceResult {
+        val detectedSet = LinkedHashSet<String>()
+        val validInstances = ArrayList<EnemyIconDetectedInstance>()
+        val rawChips = ArrayList<WaveShieldChip>()
+        val peakMap = LinkedHashMap<String, Pair<Float, Float>>()
+
+        var hasMonochrome = false
+        var hasBurning = false
+        var hasSticky = false
+
+        val clsIndexMap = HashMap<String, Int>(config.classes.size)
+        for (i in config.classes.indices) {
+            clsIndexMap[config.classes[i]] = i
+        }
+
+        for (inst in rawInstances) {
+            val cIdx = clsIndexMap[inst.classId] ?: continue
+            val th = config.thresholds[inst.classId] ?: 1.01f
+            // Both global class probability and instance peak score must pass the calibrated 0-FP threshold
+            val clsProb = iconProbs.getOrElse(cIdx) { 0f }
+            if (clsProb < th || inst.score < (th - 0.04f).coerceAtLeast(0.45f)) continue
+
+            val cxNorm = 0.5f * (inst.stripBoxNorm[0] + inst.stripBoxNorm[2])
+            val cyNorm = 0.5f * (inst.stripBoxNorm[1] + inst.stripBoxNorm[3])
+            val screenRatio = stripRatioToScreenRatio(cxNorm, cyNorm)
+
+            // Suppress monster-foot / team-portrait zone (`yScreen > 0.34`) and floating UI `excludeRect`
+            if (screenRatio.second > 0.34f || (screenRatio.first > 0.86f && screenRatio.second > 0.27f)) {
+                continue
+            }
+            if (frame != null && excludeRect != null && excludeRect.size >= 4) {
+                val px = (screenRatio.first * frame.width).toInt()
+                val py = (screenRatio.second * frame.height).toInt()
+                if (px in excludeRect[0] until excludeRect[2] && py in excludeRect[1] until excludeRect[3]) {
+                    continue
+                }
+            }
+            // Reject enemy `CD 1..9` turn counters flagged by `#4 IconDigitRoIHead-XL`
+            if (inst.digitPrediction?.isCdIgnore == true) {
+                continue
+            }
+
+            detectedSet.add(inst.classId)
+            validInstances.add(inst)
+            if (inst.classId !in peakMap) {
+                peakMap[inst.classId] = screenRatio
+            }
+
+            // Prefer neural 6-bit element mask; fall back to local HSV extractor when unambiguous
+            var mask = inst.elemMask and 0x3F
+            if (mask == 0 && frame != null) {
+                val hsvEl = EnemyBadgeDigitExtractor.extractSingleElementFromIcon(
+                    frame = frame,
+                    iconClass = inst.classId,
+                    cxRatio = screenRatio.first,
+                    cyRatio = screenRatio.second,
+                    excludeRect = excludeRect
+                )
+                if (hsvEl in 0..5) mask = 1 shl hsvEl
+            }
+
+            val dp = inst.digitPrediction
+            val numVal = dp?.digitValue
+
+            when (inst.classId) {
+                "ICON_PUZZLE" -> {
+                    val el = lowestBitIndex(mask)
+                    val packed = (if (inst.isStrict) 1 else 0) or
+                        (if (inst.isEnchanted) 2 else 0) or
+                        (if (el in 0..5) ((el + 1) shl 2) else 0)
+                    val parts = ArrayList<String>(3)
+                    parts.add(if (inst.isStrict) "严格拼图盾" else "拼图盾")
+                    if (inst.isEnchanted) parts.add("强化")
+                    if (el in 0..5) parts.add(EnemyBadgeDigitExtractor.elementCodeNameCn(el))
+                    rawChips.add(
+                        WaveShieldChip(
+                            id = "puzzle_shield",
+                            label = "${parts.joinToString("·")}(图标)",
+                            category = ShieldCategory.SHAPE_AND_PUZZLE,
+                            autoDetected = true,
+                            paramInt = packed
+                        )
+                    )
+                }
+                "ICON_MIN_COMBO" -> {
+                    if (numVal != null && numVal in 2..19) {
+                        rawChips.add(WaveShieldChip("min_combo", "≥ ${numVal}C(图标)", ShieldCategory.COMBO, autoDetected = true, paramInt = numVal))
+                    }
+                }
+                "ICON_MAX_COMBO" -> {
+                    if (numVal != null && numVal in 1..15) {
+                        rawChips.add(WaveShieldChip("max_combo", "≤ ${numVal}C(图标)", ShieldCategory.COMBO, autoDetected = true, paramInt = numVal))
+                    }
+                }
+                "ICON_EXACT_COMBO" -> {
+                    if (numVal != null && numVal in 1..19) {
+                        rawChips.add(WaveShieldChip("exact_first_combo", "首消 ${numVal}C(图标)", ShieldCategory.COMBO, autoDetected = true, paramInt = numVal))
+                    }
+                }
+                "ICON_EQUAL_COMBO" -> {
+                    var eqMask = mask
+                    if (Integer.bitCount(eqMask) < 2 && frame != null) {
+                        eqMask = EnemyBadgeDigitExtractor.extractEqualComboMask(frame, screenRatio.first, screenRatio.second, excludeRect)
+                    }
+                    if (Integer.bitCount(eqMask) >= 2) {
+                        rawChips.add(WaveShieldChip("equal_pair_light_dark", "${formatMaskCn(eqMask)}同C盾(图标)", ShieldCategory.COMBO, autoDetected = true, paramElementMask = 0x100 or eqMask))
+                    }
+                }
+                "ICON_NO_CASCADE" -> rawChips.add(WaveShieldChip("no_cascade", "禁天降(图标)", ShieldCategory.COMBO, autoDetected = true))
+                "ICON_ANTI_FIRST_WAVE" -> {
+                    if (mask != 0) {
+                        rawChips.add(WaveShieldChip("anti_first_wave", "反首消${formatMaskCn(mask)}(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
+                    }
+                }
+                "ICON_FORBID_ALL" -> {
+                    if (mask != 0) {
+                        rawChips.add(WaveShieldChip("forbid_all", "禁消${formatMaskCn(mask)}(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
+                    }
+                }
+                "ICON_FIVE_ELEMENTS" -> {
+                    if (inst.isEnchanted) {
+                        rawChips.add(WaveShieldChip("five_elements_enchanted", "五属强化盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                    } else {
+                        rawChips.add(WaveShieldChip("five_elements", "五属盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                    }
+                }
+                "ICON_THREE_ELEMENTS" -> {
+                    val k = if (numVal != null && numVal in 2..5) numVal else 3
+                    if (k == 5) {
+                        rawChips.add(WaveShieldChip("five_elements", "五属盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                    } else {
+                        rawChips.add(WaveShieldChip("three_elements", "${k}属同消盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = k))
+                    }
+                }
+                "ICON_ENCHANTED_BREAKTHROUGH" -> {
+                    if (mask != 0) {
+                        rawChips.add(WaveShieldChip("specific_enchanted_shield", "${formatMaskCn(mask)}强化盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
+                    } else {
+                        rawChips.add(WaveShieldChip("any_enchanted_orb_shield", "强化突破(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                    }
+                }
+                "ICON_CROSS_SHIELD" -> {
+                    val cnt = if (numVal != null && numVal in 1..3) numVal else 1
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}十字盾(图标)" else "十字限盾(图标)"
+                    rawChips.add(WaveShieldChip("cross_shield", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = cnt, paramElementMask = mask))
+                }
+                "ICON_FORBID_CROSS" -> {
+                    val m = if (mask != 0) mask else 0x3F
+                    val nm = if (mask != 0) "禁消${formatMaskCn(mask)}十字(图标)" else "十之诅咒(图标)"
+                    rawChips.add(WaveShieldChip("forbid_cross", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramElementMask = m))
+                }
+                "ICON_L_SHAPE" -> {
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}L字盾(图标)" else "L字限盾(图标)"
+                    rawChips.add(WaveShieldChip("l_shape", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
+                }
+                "ICON_T_SHAPE" -> {
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}T字盾(图标)" else "T字限盾(图标)"
+                    rawChips.add(WaveShieldChip("t_shape", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
+                }
+                "ICON_SQUARE_2X2" -> {
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}田字盾(图标)" else "田字盾(图标)"
+                    rawChips.add(WaveShieldChip("square_2x2", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
+                }
+                "ICON_SQUARE_3X3" -> {
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}正方3×3(图标)" else "正方 3×3 盾(图标)"
+                    rawChips.add(WaveShieldChip("square_3x3", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
+                }
+                "ICON_DIGITAL_COUNT" -> {
+                    if (numVal != null && numVal in 3..36) {
+                        rawChips.add(WaveShieldChip("digital_orb_count", "首消 $numVal 粒(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = numVal, paramElementMask = mask))
+                    }
+                }
+                "ICON_MAX_ELEM_ORBS" -> {
+                    if (numVal != null && numVal in 0..30 && mask != 0) {
+                        rawChips.add(WaveShieldChip("max_element_orbs", "${formatMaskCn(mask)}≤${numVal}粒(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = numVal, paramElementMask = mask))
+                    }
+                }
+                "ICON_FULL_BOARD_CLEAR" -> {
+                    rawChips.add(WaveShieldChip("first_wave_full_clear", "首消全版(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                }
+                "ICON_CLEAR_ALL_ELEMENT", "ICON_FULL_CLEAR" -> {
+                    if (mask != 0) {
+                        rawChips.add(WaveShieldChip("clear_all_element", "首消全${formatMaskCn(mask)}(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
+                    } else if (inst.classId == "ICON_FULL_CLEAR") {
+                        rawChips.add(WaveShieldChip("first_wave_full_clear", "首消全版(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                    }
+                }
+                "ICON_ORB_PROTECTION" -> {
+                    if (mask != 0) {
+                        rawChips.add(WaveShieldChip("keep_element_at_least_one", "留底${formatMaskCn(mask)}≥1(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
+                    }
+                }
+                "ICON_RACE_SHIELD" -> {
+                    rawChips.add(WaveShieldChip("race_orb_shield", "种族符石盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                }
+                "ICON_UNMATCHABLE" -> {
+                    if (mask != 0) {
+                        rawChips.add(WaveShieldChip("unmatchable_elements", "${formatMaskCn(mask)}禁咒(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
+                    }
+                }
+                "ICON_STEP_LIMIT" -> {
+                    if (numVal != null && numVal in 3..99) {
+                        if (dp?.op == "=") {
+                            rawChips.add(WaveShieldChip("exact_steps", "= $numVal 步(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true, paramInt = numVal))
+                        } else {
+                            rawChips.add(WaveShieldChip("step_limit", "≤ $numVal 步(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true, paramInt = numVal))
+                        }
+                    }
+                }
+                "ICON_TRAFFIC_LIGHT" -> rawChips.add(WaveShieldChip("traffic_light", "起结有序(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
+                "ICON_CHAR_ORB_TERRAIN" -> rawChips.add(WaveShieldChip("char_orb_terrain", "角色地形(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
+                "ICON_STARTING_BUOY" -> rawChips.add(WaveShieldChip("starting_buoy_shield", "起动浮标(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                "ICON_BURNING_TRAIL" -> {
+                    rawChips.add(WaveShieldChip("zero_trail_burning", "燃烧地形(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
+                    hasBurning = true
+                }
+                "ICON_CORROSION_TRAIL" -> {
+                    rawChips.add(WaveShieldChip("trail_corrosion", "轨迹/黏腐(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true, paramInt = 15))
+                    hasSticky = true
+                }
+                "ICON_MONOCHROME_DISGUISE" -> hasMonochrome = true
+                "ICON_COLUMN_CLEAR" -> rawChips.add(WaveShieldChip("all_columns_ameliorate", "纵横轮转/每列消除(图标)", ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true))
+                "ICON_LUMINOUS" -> rawChips.add(WaveShieldChip("luminous_orb_shield", "流光符石盾(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
+                "ICON_WEAKENED_FORBID" -> rawChips.add(WaveShieldChip("forbid_weakened_orb", "禁消弱化珠(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
+                "ICON_ORB_GROUP_SIZE" -> {
+                    if (numVal != null && numVal in 2..9) {
+                        rawChips.add(WaveShieldChip("min_orb_group_size", "仅限≥${numVal}消(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = numVal, paramElementMask = mask))
+                    }
+                }
+                "ICON_ELEM_BURST" -> {
+                    if (numVal != null && numVal in 3..30 && mask != 0) {
+                        rawChips.add(WaveShieldChip("elem_burst_shield", "${formatMaskCn(mask)}暴劫$numVal(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = numVal, paramElementMask = mask))
+                    }
+                }
+            }
+        }
+
+        val mergedChips = mergeIconChips(rawChips)
+        val hints = BoardVisualHints(
+            hasMonochrome = hasMonochrome,
+            hasBurning = hasBurning,
+            hasSticky = hasSticky
+        )
+        return EnemyIconInferenceResult(
+            detectedClasses = detectedSet.toList(),
+            chips = mergedChips,
+            hints = hints,
+            elapsedMs = 0.0,
+            classPeaksScreenRatio = peakMap,
+            instances = validInstances,
+            usedDedicatedDigitModel = usedDedicatedDigitModel
+        )
+    }
+
+    /**
+     * Merges multiple instances of the same shield ID across multiple enemies (e.g., `反首消水` + `反首消火` -> `反首消水火`).
+     */
+    fun mergeIconChips(chips: List<WaveShieldChip>): List<WaveShieldChip> {
+        if (chips.size <= 1) return chips
+        val merged = LinkedHashMap<String, WaveShieldChip>(chips.size)
+        for (c in chips) {
+            val prev = merged[c.id]
+            if (prev == null) {
+                merged[c.id] = c
+            } else if (c.id in MERGEABLE_MASK_CHIP_IDS) {
+                val unionMask = (prev.paramElementMask or c.paramElementMask) and 0x3F
+                val newLabel = when (c.id) {
+                    "anti_first_wave" -> "反首消${formatMaskCn(unionMask)}(图标)"
+                    "forbid_all" -> "禁消${formatMaskCn(unionMask)}(图标)"
+                    "clear_all_element" -> "首消全${formatMaskCn(unionMask)}(图标)"
+                    "keep_element_at_least_one" -> "留底${formatMaskCn(unionMask)}≥1(图标)"
+                    "unmatchable_elements" -> "${formatMaskCn(unionMask)}禁咒(图标)"
+                    "forbid_cross" -> "禁消${formatMaskCn(unionMask)}十字(图标)"
+                    else -> c.label
+                }
+                merged[c.id] = prev.copy(
+                    label = newLabel,
+                    paramInt = maxOf(prev.paramInt, c.paramInt),
+                    paramElementMask = unionMask
+                )
+            } else if (c.id == "puzzle_shield") {
+                merged[c.id] = if (c.paramInt > prev.paramInt) c else prev
+            }
+        }
+        return merged.values.toList()
+    }
+
+    /**
+     * Backwards-compatible legacy mapper for `[C]` class probabilities + optional `[C, 2]` `(gx, gy)` peaks.
+     */
     fun mapDetections(
         probs: FloatArray,
         config: EnemyIconMetaConfig,
@@ -246,155 +627,56 @@ object EnemyIconChipMapper {
         frame: VisionFrame? = null,
         excludeRect: IntArray? = null
     ): EnemyIconInferenceResult {
-        val detected = ArrayList<String>()
-        val chips = ArrayList<WaveShieldChip>()
-        val peakMap = LinkedHashMap<String, Pair<Float, Float>>()
-        var hasMonochrome = false
-        var hasBurning = false
-        var hasSticky = false
-
+        val synthInstances = ArrayList<EnemyIconDetectedInstance>()
         val count = minOf(probs.size, config.classes.size)
         for (i in 0 until count) {
             val cls = config.classes[i]
-            val th = config.thresholds[cls] ?: 0.98f
+            val th = config.thresholds[cls] ?: 1.01f
             if (probs[i] < th) continue
             val pk = peaksGrid?.getOrNull(i)
-            val screenRatio = if (pk != null && pk.size >= 2) {
-                EnemyBadgeDigitExtractor.gridPeakToScreenRatio(pk[0], pk[1])
-            } else null
-            // Reject false-positive icon peaks on bottom monster feet / team portraits (`yRatio > 0.34f`)
-            // or falling directly inside AutoDora's own floating toolbar/drawer (`excludeRect`)!
-            if (screenRatio != null) {
-                if (screenRatio.second > 0.34f || (screenRatio.first > 0.86f && screenRatio.second > 0.27f)) {
-                    continue
-                }
-                if (frame != null && excludeRect != null && excludeRect.size >= 4) {
-                    val px = (screenRatio.first * frame.width).toInt()
-                    val py = (screenRatio.second * frame.height).toInt()
-                    if (px in excludeRect[0] until excludeRect[2] && py in excludeRect[1] until excludeRect[3]) {
-                        continue
-                    }
-                }
+            val (cxNorm, cyNorm) = if (pk != null && pk.size >= 2) {
+                ((pk[0] + 0.5f) / 32f).coerceIn(0f, 1f) to ((pk[1] + 0.5f) / 20f).coerceIn(0f, 1f)
+            } else {
+                0.5f to 0.25f
             }
-            detected.add(cls)
-            if (screenRatio != null) {
-                peakMap[cls] = screenRatio
-            }
-
-            fun peakElemCode(): Int {
-                if (frame == null || screenRatio == null) return -1
-                return EnemyBadgeDigitExtractor.extractSingleElementFromIcon(
-                    frame = frame,
-                    iconClass = cls,
-                    cxRatio = screenRatio.first,
-                    cyRatio = screenRatio.second,
-                    excludeRect = excludeRect
+            val box = floatArrayOf(
+                (cxNorm - 0.03f).coerceAtLeast(0f),
+                (cyNorm - 0.04f).coerceAtLeast(0f),
+                (cxNorm + 0.03f).coerceAtMost(1f),
+                (cyNorm + 0.04f).coerceAtMost(1f)
+            )
+            synthInstances.add(
+                EnemyIconDetectedInstance(
+                    classId = cls,
+                    score = probs[i],
+                    stripBoxNorm = box,
+                    elemMask = 0,
+                    isStrict = false,
+                    isEnchanted = false,
+                    hasDigit = cls in NUMERIC_ELIGIBLE_V3_CLASSES
                 )
-            }
-
-            when (cls) {
-                "ICON_PUZZLE" -> {
-                    val el = peakElemCode()
-                    val packed = if (el in 0..5) ((el + 1) shl 2) else 0
-                    val lbl = if (el in 0..5) "${EnemyBadgeDigitExtractor.elementCodeNameCn(el)}拼图盾(图标)" else "拼图盾(图标)"
-                    chips.add(WaveShieldChip("puzzle_shield", lbl, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = packed))
-                }
-                "ICON_FIVE_ELEMENTS" -> chips.add(WaveShieldChip("five_elements", "五属盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
-                "ICON_CROSS_SHIELD" -> {
-                    val el = peakElemCode()
-                    val mask = if (el in 0..5) (1 shl el) else 0
-                    val lbl = if (el in 0..5) "${EnemyBadgeDigitExtractor.elementCodeNameCn(el)}十字盾(图标)" else "十字限盾(图标)"
-                    chips.add(WaveShieldChip("cross_shield", lbl, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
-                }
-                "ICON_L_SHAPE" -> {
-                    val el = peakElemCode()
-                    val mask = if (el in 0..5) (1 shl el) else 0
-                    chips.add(WaveShieldChip("l_shape", "L字限盾(图标)", ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
-                }
-                "ICON_T_SHAPE" -> {
-                    val el = peakElemCode()
-                    val mask = if (el in 0..5) (1 shl el) else 0
-                    chips.add(WaveShieldChip("t_shape", "T字限盾(图标)", ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
-                }
-                "ICON_SQUARE_2X2" -> {
-                    val el = peakElemCode()
-                    val mask = if (el in 0..5) (1 shl el) else 0
-                    chips.add(WaveShieldChip("square_2x2", "田字盾(图标)", ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
-                }
-                "ICON_ANTI_FIRST_WAVE" -> {
-                    val el = peakElemCode()
-                    if (el in 0..5) {
-                        val nm = EnemyBadgeDigitExtractor.elementCodeNameCn(el)
-                        chips.add(WaveShieldChip("anti_first_wave", "反首消$nm(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = 1 shl el))
-                    }
-                }
-                "ICON_FORBID_ALL" -> {
-                    val el = peakElemCode()
-                    if (el in 0..5) {
-                        val nm = EnemyBadgeDigitExtractor.elementCodeNameCn(el)
-                        chips.add(WaveShieldChip("forbid_all", "禁消$nm(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = 1 shl el))
-                    }
-                }
-                "ICON_EQUAL_COMBO" -> {
-                    val eqMask = if (frame != null && screenRatio != null) {
-                        EnemyBadgeDigitExtractor.extractEqualComboMask(frame, screenRatio.first, screenRatio.second, excludeRect)
-                    } else 0
-                    if (Integer.bitCount(eqMask) >= 2) {
-                        chips.add(WaveShieldChip("equal_pair_light_dark", "同C盾(图标)", ShieldCategory.COMBO, autoDetected = true, paramElementMask = 0x100 or eqMask))
-                    }
-                }
-                "ICON_NO_CASCADE" -> chips.add(WaveShieldChip("no_cascade", "禁天降(图标)", ShieldCategory.COMBO, autoDetected = true))
-                "ICON_FULL_CLEAR" -> {
-                    val el = peakElemCode()
-                    if (el in 0..5) {
-                        val nm = EnemyBadgeDigitExtractor.elementCodeNameCn(el)
-                        chips.add(WaveShieldChip("clear_all_element", "首消全$nm(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = 1 shl el))
-                    } else {
-                        chips.add(WaveShieldChip("first_wave_full_clear", "首消全版(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
-                    }
-                }
-                "ICON_ENCHANTED_BREAKTHROUGH" -> chips.add(WaveShieldChip("any_enchanted_orb_shield", "强化突破(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
-                "ICON_TRAFFIC_LIGHT" -> chips.add(WaveShieldChip("traffic_light", "起结有序(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
-                "ICON_STARTING_BUOY" -> chips.add(WaveShieldChip("starting_buoy_shield", "起动浮标(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
-                "ICON_CHAR_ORB_TERRAIN" -> chips.add(WaveShieldChip("char_orb_terrain", "角色地形(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
-                "ICON_COLUMN_CLEAR" -> chips.add(WaveShieldChip("all_columns_ameliorate", "纵横轮转/每列消除(图标)", ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true))
-                "ICON_LUMINOUS" -> chips.add(WaveShieldChip("luminous_orb_shield", "流光符石盾(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
-                "ICON_WEAKENED_FORBID" -> chips.add(WaveShieldChip("forbid_weakened_orb", "禁消弱化珠(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
-                "ICON_BURNING_TRAIL" -> {
-                    chips.add(WaveShieldChip("zero_trail_burning", "燃烧地形(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
-                    hasBurning = true
-                }
-                "ICON_CORROSION_TRAIL" -> {
-                    chips.add(WaveShieldChip("trail_corrosion", "轨迹/黏腐(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true, paramInt = 15))
-                    hasSticky = true
-                }
-                "ICON_MONOCHROME_DISGUISE" -> hasMonochrome = true
-            }
+            )
         }
-
-        val hints = BoardVisualHints(
-            hasMonochrome = hasMonochrome,
-            hasBurning = hasBurning,
-            hasSticky = hasSticky
-        )
-        return EnemyIconInferenceResult(
-            detectedClasses = detected,
-            chips = chips.distinctBy { it.id },
-            hints = hints,
-            elapsedMs = 0.0,
-            classPeaksScreenRatio = peakMap
+        return mapV3Instances(
+            iconProbs = probs,
+            config = config,
+            rawInstances = synthInstances,
+            frame = frame,
+            excludeRect = excludeRect,
+            usedDedicatedDigitModel = false
         )
     }
 }
 
 /**
- * On-device Stage 2B `EnemyIconNetV1` ONNX classifier scanning live battle upper strips for
- * enemy shield icons (`Tier-3` fallback when neither Stage Script nor Tier-2 OCR covered the wave).
+ * On-device `#3 EnemyIconNetV3-XL` (`10.36M FP32`) + `#4 IconDigitRoIHead-XL` (`3.38M FP32`)
+ * collaborative upper-strip multi-instance enemy skill & numeric badge detector (`XNNPACK 4T FP32`, `mmap`).
  */
 class EnemyIconOnnxClassifier(
     private val context: Context,
     private val assetModelPath: String = DEFAULT_MODEL_ASSET_PATH,
-    private val assetMetaPath: String = DEFAULT_META_ASSET_PATH
+    private val assetMetaPath: String = DEFAULT_META_ASSET_PATH,
+    val iconDigitRecognizer: IconDigitOnnxRecognizer = IconDigitOnnxRecognizer(context)
 ) {
     @Volatile
     private var env: OrtEnvironment? = null
@@ -409,7 +691,7 @@ class EnemyIconOnnxClassifier(
     private var checkedAvailability: Boolean = false
 
     @Volatile
-    private var assetAvailable: Boolean = false
+    private var resolvedModelPath: String? = null
 
     val metaConfig: EnemyIconMetaConfig by lazy {
         val raw = runCatching {
@@ -421,23 +703,31 @@ class EnemyIconOnnxClassifier(
     fun hasModel(): Boolean {
         if (!checkedAvailability) {
             checkedAvailability = true
-            assetAvailable = runCatching {
-                context.assets.list("models")?.contains(assetModelPath.substringAfterLast('/')) == true
-            }.getOrDefault(false)
+            val list = runCatching { context.assets.list("models")?.toSet() ?: emptySet() }.getOrDefault(emptySet())
+            val primary = assetModelPath.substringAfterLast('/')
+            resolvedModelPath = when {
+                primary in list -> assetModelPath
+                "enemy_icon_v3.onnx" in list -> "models/enemy_icon_v3.onnx"
+                "enemy_icon_v1.onnx" in list -> "models/enemy_icon_v1.onnx"
+                else -> null
+            }
         }
-        return assetAvailable
+        return resolvedModelPath != null
     }
+
+    fun hasDigitModel(): Boolean = iconDigitRecognizer.hasModel()
 
     @Synchronized
     private fun ensureLoaded(): Boolean {
         if (mappedSession != null) return true
         if (!hasModel()) return false
+        val path = resolvedModelPath ?: return false
         return runCatching {
             val ortEnv = env ?: OrtEnvironment.getEnvironment().also { env = it }
             val opened = OrtSessionHelper.openAssetSessionZeroCopy(
                 context = context,
                 ortEnv = ortEnv,
-                assetPath = assetModelPath,
+                assetPath = path,
                 numThreads = 4,
                 dynamicShapes = false
             )
@@ -459,23 +749,99 @@ class EnemyIconOnnxClassifier(
         val t0 = System.nanoTime()
 
         return runCatching {
-            val nchw = EnemyIconStripPreprocessor.fillStripNchw(frame, excludeRect)
-            val shape = longArrayOf(
-                1L,
-                3L,
-                EnemyIconStripPreprocessor.STRIP_H.toLong(),
-                EnemyIconStripPreprocessor.STRIP_W.toLong()
-            )
+            val cfg = metaConfig
+            val sh = cfg.stripH
+            val sw = cfg.stripW
+            val nchw = EnemyIconStripPreprocessor.fillStripNchw(frame, excludeRect, stripH = sh, stripW = sw)
+            val shape = longArrayOf(1L, 3L, sh.toLong(), sw.toLong())
+
             OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
                 sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
                     @Suppress("UNCHECKED_CAST")
-                    val rawOut = result[0].value as Array<FloatArray>
-                    val probs = rawOut.firstOrNull() ?: return null
+                    val probs = (result[0].value as Array<FloatArray>).firstOrNull() ?: return null
+
+                    // V3-XL 5-output contract: [icon_probs, det_boxes, det_scores, det_classes, det_attrs]
+                    if (result.size() >= 5) {
+                        @Suppress("UNCHECKED_CAST")
+                        val boxes = (result[1].value as Array<Array<FloatArray>>)[0]
+                        @Suppress("UNCHECKED_CAST")
+                        val scores = (result[2].value as Array<FloatArray>)[0]
+                        @Suppress("UNCHECKED_CAST")
+                        val clsIds = (result[3].value as Array<LongArray>)[0]
+                        @Suppress("UNCHECKED_CAST")
+                        val attrs = (result[4].value as Array<Array<FloatArray>>)[0]
+
+                        val rawCandidates = ArrayList<EnemyIconDetectedInstance>(boxes.size)
+                        val digitRoiBoxes = ArrayList<FloatArray>()
+                        val digitRoiClasses = ArrayList<String>()
+                        val digitSlotIndices = ArrayList<Int>()
+
+                        for (k in boxes.indices) {
+                            val cIdx = clsIds[k].toInt()
+                            val clsName = cfg.classes.getOrNull(cIdx) ?: continue
+                            val th = cfg.thresholds[clsName] ?: 1.01f
+                            if (probs.getOrElse(cIdx) { 0f } < th || scores[k] < (th - 0.04f).coerceAtLeast(0.45f)) {
+                                continue
+                            }
+                            val at = attrs[k]
+                            var eMask = 0
+                            for (bit in 0..5) {
+                                if (at.getOrElse(bit) { 0f } >= 0.48f) {
+                                    eMask = eMask or (1 shl bit)
+                                }
+                            }
+                            val strict = at.getOrElse(6) { 0f } >= 0.50f
+                            val ench = at.getOrElse(7) { 0f } >= 0.50f
+                            val hasDig = at.getOrElse(8) { 0f } >= 0.38f || clsName in EnemyIconChipMapper.NUMERIC_ELIGIBLE_V3_CLASSES
+
+                            val instIdx = rawCandidates.size
+                            rawCandidates.add(
+                                EnemyIconDetectedInstance(
+                                    classId = clsName,
+                                    score = scores[k],
+                                    stripBoxNorm = boxes[k],
+                                    elemMask = eMask,
+                                    isStrict = strict,
+                                    isEnchanted = ench,
+                                    hasDigit = hasDig
+                                )
+                            )
+                            if (hasDig) {
+                                digitSlotIndices.add(instIdx)
+                                digitRoiBoxes.add(boxes[k])
+                                digitRoiClasses.add(clsName)
+                            }
+                        }
+
+                        var usedDigitHead = false
+                        if (digitRoiBoxes.isNotEmpty() && iconDigitRecognizer.hasModel()) {
+                            val preds = iconDigitRecognizer.recognizeStripBoxes(frame, digitRoiBoxes, digitRoiClasses)
+                            usedDigitHead = true
+                            for (j in digitSlotIndices.indices) {
+                                val slot = digitSlotIndices[j]
+                                val dp = preds.getOrNull(j)
+                                if (dp != null) {
+                                    rawCandidates[slot] = rawCandidates[slot].copy(digitPrediction = dp)
+                                }
+                            }
+                        }
+
+                        val mapped = EnemyIconChipMapper.mapV3Instances(
+                            iconProbs = probs,
+                            config = cfg,
+                            rawInstances = rawCandidates,
+                            frame = frame,
+                            excludeRect = excludeRect,
+                            usedDedicatedDigitModel = usedDigitHead
+                        )
+                        return mapped.copy(elapsedMs = (System.nanoTime() - t0) / 1_000_000.0)
+                    }
+
                     @Suppress("UNCHECKED_CAST")
                     val rawPeaks = if (result.size() >= 2) {
                         runCatching { (result[1].value as? Array<Array<FloatArray>>)?.firstOrNull() }.getOrNull()
                     } else null
-                    val mapped = EnemyIconChipMapper.mapDetections(probs, metaConfig, rawPeaks, frame, excludeRect)
+                    val mapped = EnemyIconChipMapper.mapDetections(probs, cfg, rawPeaks, frame, excludeRect)
                     mapped.copy(elapsedMs = (System.nanoTime() - t0) / 1_000_000.0)
                 }
             }
@@ -486,10 +852,11 @@ class EnemyIconOnnxClassifier(
     fun close() {
         mappedSession?.close()
         mappedSession = null
+        iconDigitRecognizer.close()
     }
 
     companion object {
-        const val DEFAULT_MODEL_ASSET_PATH = "models/enemy_icon_v1.onnx"
+        const val DEFAULT_MODEL_ASSET_PATH = "models/enemy_icon_v3.onnx"
         const val DEFAULT_META_ASSET_PATH = "models/enemy_icon_meta.json"
     }
 }

@@ -6,8 +6,8 @@ import org.junit.Test
 class EnemyIconOnnxClassifierTest {
 
     private class GradientFrame(
-        override val width: Int = 540,
-        override val height: Int = 1200
+        override val width: Int = 1080,
+        override val height: Int = 2400
     ) : VisionFrame {
         override fun getArgb(x: Int, y: Int): Int {
             return if (y < height / 2) 0xFF2080C0.toInt() else 0xFFFFFFFF.toInt()
@@ -15,9 +15,11 @@ class EnemyIconOnnxClassifierTest {
     }
 
     @Test
-    fun `fillStripNchw crops upper battle band to 1x3x160x256 in NCHW planar RGB`() {
+    fun `fillStripNchw crops upper battle band to 1x3x288x512 in NCHW planar RGB`() {
         val nchw = EnemyIconStripPreprocessor.fillStripNchw(GradientFrame())
         val planeSize = EnemyIconStripPreprocessor.STRIP_H * EnemyIconStripPreprocessor.STRIP_W
+        assertEquals(288, EnemyIconStripPreprocessor.STRIP_H)
+        assertEquals(512, EnemyIconStripPreprocessor.STRIP_W)
         assertEquals(3 * planeSize, nchw.size)
         // Upper battle band lies strictly in y in [0.08..0.42] -> purely top half (0x20, 0x80, 0xC0)
         assertEquals(0x20 / 255f, nchw[0], 0.01f)
@@ -27,6 +29,7 @@ class EnemyIconOnnxClassifierTest {
 
     @Test
     fun `EnemyIconChipMapper maps non-parameterized safe shields and skips ambiguous numeric icons`() {
+        assertEquals(42, EnemyIconMetaConfig.DEFAULT_CLASSES.size)
         val thMap = EnemyIconMetaConfig.DEFAULT_CLASSES.associateWith { 0.80f }.toMutableMap()
         thMap["ICON_FIVE_ELEMENTS"] = 1.01f
         val cfg = EnemyIconMetaConfig(
@@ -34,8 +37,8 @@ class EnemyIconOnnxClassifierTest {
             thresholds = thMap
         )
         val probs = FloatArray(EnemyIconMetaConfig.DEFAULT_CLASSES.size) { 0.10f }
-        // Activate ICON_CROSS_SHIELD, ICON_EXACT_COMBO (ambiguous numeric -> must skip!), ICON_MONOCHROME_DISGUISE,
-        // and verify fail-safe 1.01f suppresses even 0.999f probability on ICON_FIVE_ELEMENTS.
+        // Activate ICON_CROSS_SHIELD, ICON_EXACT_COMBO (ambiguous numeric without digit pred -> must skip!),
+        // ICON_MONOCHROME_DISGUISE, and verify fail-safe 1.01f suppresses even 0.999f on ICON_FIVE_ELEMENTS.
         probs[EnemyIconMetaConfig.DEFAULT_CLASSES.indexOf("ICON_CROSS_SHIELD")] = 0.92f
         probs[EnemyIconMetaConfig.DEFAULT_CLASSES.indexOf("ICON_EXACT_COMBO")] = 0.99f
         probs[EnemyIconMetaConfig.DEFAULT_CLASSES.indexOf("ICON_FIVE_ELEMENTS")] = 0.999f
@@ -58,7 +61,6 @@ class EnemyIconOnnxClassifierTest {
         }
         val exRect = intArrayOf(0, 0, 576, 600)
         val nchw = EnemyIconStripPreprocessor.fillStripNchw(brightTopFrame, exRect)
-        // Entire upper strip [0.08..0.42] falls inside y in [0..600], so all pixels must equal neutral dark mask (18, 20, 26)
         assertEquals(18f / 255f, nchw[0], 0.01f)
 
         val thMap = EnemyIconMetaConfig.DEFAULT_CLASSES.associateWith { 0.75f }
@@ -69,5 +71,141 @@ class EnemyIconOnnxClassifierTest {
         val peaks = Array(EnemyIconMetaConfig.DEFAULT_CLASSES.size) { floatArrayOf(4f, 2f) }
         val res = EnemyIconChipMapper.mapDetections(probs, cfg, peaks, brightTopFrame, exRect)
         assertTrue("Peak inside floating toolbar excludeRect must be suppressed!", res.chips.isEmpty())
+    }
+
+    @Test
+    fun `mapV3Instances fuses composite attributes, multi-enemy masks, new V3 classes, and IconDigitRoIHead predictions`() {
+        val classes = EnemyIconMetaConfig.DEFAULT_CLASSES
+        val cfg = EnemyIconMetaConfig(classes, classes.associateWith { 0.70f })
+        val probs = FloatArray(classes.size) { 0.05f }
+        for (cid in listOf("ICON_PUZZLE", "ICON_ANTI_FIRST_WAVE", "ICON_MIN_COMBO", "ICON_STEP_LIMIT", "ICON_ORB_PROTECTION", "ICON_FORBID_CROSS")) {
+            probs[classes.indexOf(cid)] = 0.94f
+        }
+
+        val instances = listOf(
+            // 1) Water + Strict + Enchanted Puzzle Shield -> packed = 1 (strict) | 2 (ench) | ((0+1) << 2) = 7
+            EnemyIconDetectedInstance(
+                classId = "ICON_PUZZLE",
+                score = 0.95f,
+                stripBoxNorm = floatArrayOf(0.12f, 0.14f, 0.18f, 0.24f),
+                elemMask = 1 shl 0, // WATER
+                isStrict = true,
+                isEnchanted = true,
+                hasDigit = false
+            ),
+            // 2a) Enemy 1: Anti-First-Wave WATER
+            EnemyIconDetectedInstance(
+                classId = "ICON_ANTI_FIRST_WAVE",
+                score = 0.91f,
+                stripBoxNorm = floatArrayOf(0.24f, 0.14f, 0.30f, 0.24f),
+                elemMask = 1 shl 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false
+            ),
+            // 2b) Enemy 2: Anti-First-Wave FIRE -> must union with WATER into mask = 0b000011 (3)!
+            EnemyIconDetectedInstance(
+                classId = "ICON_ANTI_FIRST_WAVE",
+                score = 0.89f,
+                stripBoxNorm = floatArrayOf(0.54f, 0.14f, 0.60f, 0.24f),
+                elemMask = 1 shl 1,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false
+            ),
+            // 3) >= 8 COM from #4 IconDigitRoIHead-XL
+            EnemyIconDetectedInstance(
+                classId = "ICON_MIN_COMBO",
+                score = 0.93f,
+                stripBoxNorm = floatArrayOf(0.34f, 0.14f, 0.41f, 0.24f),
+                elemMask = 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = true,
+                digitPrediction = IconDigitPrediction(8, 0.98f, ">=", 0.97f, "COM", 0.99f)
+            ),
+            // 4) Exact `= 14 步` from #4 IconDigitRoIHead-XL -> `exact_steps(14)`
+            EnemyIconDetectedInstance(
+                classId = "ICON_STEP_LIMIT",
+                score = 0.90f,
+                stripBoxNorm = floatArrayOf(0.44f, 0.14f, 0.51f, 0.24f),
+                elemMask = 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = true,
+                digitPrediction = IconDigitPrediction(14, 0.96f, "=", 0.94f, "STEP", 0.98f)
+            ),
+            // 5) Enemy `CD 2` turn-counter distractor flagged as `CD_IGNORE` -> must be dropped!
+            EnemyIconDetectedInstance(
+                classId = "ICON_DIGITAL_COUNT",
+                score = 0.92f,
+                stripBoxNorm = floatArrayOf(0.64f, 0.14f, 0.72f, 0.24f),
+                elemMask = 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = true,
+                digitPrediction = IconDigitPrediction(null, 0.95f, "NONE", 0.99f, "CD_IGNORE", 0.99f)
+            ),
+            // 6) New V3 classes: Orb Protection (`keep_element_at_least_one`) & Forbid Cross (`forbid_cross`)
+            EnemyIconDetectedInstance(
+                classId = "ICON_ORB_PROTECTION",
+                score = 0.92f,
+                stripBoxNorm = floatArrayOf(0.74f, 0.14f, 0.80f, 0.24f),
+                elemMask = 1 shl 3, // LIGHT
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false
+            ),
+            EnemyIconDetectedInstance(
+                classId = "ICON_FORBID_CROSS",
+                score = 0.91f,
+                stripBoxNorm = floatArrayOf(0.82f, 0.14f, 0.88f, 0.24f),
+                elemMask = 1 shl 4, // DARK
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false
+            )
+        )
+        probs[classes.indexOf("ICON_DIGITAL_COUNT")] = 0.92f
+
+        val res = EnemyIconChipMapper.mapV3Instances(probs, cfg, instances, usedDedicatedDigitModel = true)
+        assertTrue(res.usedDedicatedDigitModel)
+        assertFalse("CD_IGNORE distractor must be rejected!", "ICON_DIGITAL_COUNT" in res.detectedClasses)
+
+        val byId = res.chips.associateBy { it.id }
+        assertEquals(7, byId.getValue("puzzle_shield").paramInt)
+        assertEquals(0b000011, byId.getValue("anti_first_wave").paramElementMask)
+        assertEquals("反首消水火(图标)", byId.getValue("anti_first_wave").label)
+        assertEquals(8, byId.getValue("min_combo").paramInt)
+        assertEquals(14, byId.getValue("exact_steps").paramInt)
+        assertEquals(1 shl 3, byId.getValue("keep_element_at_least_one").paramElementMask)
+        assertEquals(1 shl 4, byId.getValue("forbid_cross").paramElementMask)
+    }
+
+    @Test
+    fun `IconDigitOnnxRecognizer decodeLogits handles valid numbers, CD_IGNORE, and cropStripBoxToRoiNchw`() {
+        val vLog = FloatArray(101) { -5f }
+        vLog[17] = 9f
+        val oLog = floatArrayOf(8f, -2f, -2f, -2f)
+        val uLog = floatArrayOf(-3f, -3f, 9f, -3f, -3f, -3f) // NUM
+        val pred = IconDigitOnnxRecognizer.decodeLogits(vLog, oLog, uLog)
+        assertTrue(pred.hasValidNumber)
+        assertEquals(17, pred.digitValue)
+        assertEquals("NONE", pred.op)
+        assertEquals("NUM", pred.unit)
+
+        // CD_IGNORE unit must null out digitValue even if a raw digit slot had high logit
+        val cdUnitLog = floatArrayOf(-3f, -3f, -3f, -3f, -3f, 10f)
+        val cdPred = IconDigitOnnxRecognizer.decodeLogits(vLog, oLog, cdUnitLog)
+        assertTrue(cdPred.isCdIgnore)
+        assertNull(cdPred.digitValue)
+
+        val roi = IconDigitOnnxRecognizer.cropStripBoxToRoiNchw(
+            GradientFrame(),
+            floatArrayOf(0.20f, 0.15f, 0.26f, 0.25f),
+            iconClass = "ICON_DIGITAL_COUNT"
+        )
+        assertEquals(3 * 48 * 64, roi.size)
+        assertEquals(0x20 / 255f, roi[0], 0.01f)
     }
 }
