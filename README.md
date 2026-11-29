@@ -208,5 +208,6 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assemble
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
 
 # 启动 V3 四视图半自动标定与主动学习工作台 (http://127.0.0.1:7870)
-ml\.venv\Scripts\python.exe -m ml.tools.v3_annotator serve --port 7870
+powershell -ExecutionPolicy Bypass -File ml/start-annotator.ps1 -OpenBrowser
+# 或直接双击运行 ml\start-annotator.bat
 ```
