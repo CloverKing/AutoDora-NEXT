@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AutoDora V3 半自动标定与主动学习工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body>
   <!-- Top Bar -->
@@ -204,15 +204,20 @@
         </div>
 
         <div class="card">
+          <div class="card-title">④ 6类右上敌技角标印记 (虚之印记/力的印记/淡化/净化/消炎/除雷)</div>
+          <div class="visual-grid cols-4" id="paletteMarks"></div>
+        </div>
+
+        <div class="card">
           <div class="card-title">
-            <span>④ 19类特殊符石状态 (含加护盾珠[键K] · 可与种族叠加 · 右键擦除)</span>
+            <span>⑤ 19类特殊符石状态 (含加护盾珠[键K] · 可与种族叠加 · 右键擦除)</span>
             <button class="btn" id="btnClearCellStates" data-ref-group="SPECIAL" data-ref-id="ERASE_STATES" data-ref-zh="橡皮擦模式" style="padding:2px 7px;font-size:11px;">✦ 橡皮擦</button>
           </div>
           <div class="visual-grid cols-4" id="paletteHazards"></div>
         </div>
 
         <div class="card">
-          <div class="card-title">⑤ 8类跨格地形与拼图框 (版面实貌 · 支持拖拽拉框!)</div>
+          <div class="card-title">⑥ 8类跨格地形与拼图框 (版面实貌 · 支持拖拽拉框!)</div>
           <div class="visual-grid cols-4" id="paletteOverlays"></div>
           <div class="filter-row" style="margin-top:4px;">
             <select id="selPuzzleSub">
@@ -227,11 +232,6 @@
               <option value="BOTH">起终重叠</option>
             </select>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">⑥ 5类敌技角标印记 (淡化/净化/消炎/除雷/虚之印记)</div>
-          <div class="visual-grid cols-3" id="paletteMarks"></div>
         </div>
       </div>
 
@@ -329,6 +329,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

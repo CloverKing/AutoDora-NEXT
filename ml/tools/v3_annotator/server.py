@@ -9,6 +9,7 @@ same-video race propagation, Mode 2 thumbnail-wall batch assignment, and V3 gold
 from __future__ import annotations
 
 import functools
+import importlib
 import io
 import json
 import mimetypes
@@ -20,6 +21,8 @@ from typing import Any
 
 from PIL import Image
 
+import ml.tools.v3_annotator.ref_atlas as _ref_atlas_mod
+import ml.tools.v3_annotator.schema_v3 as _schema_v3_mod
 from ml.tools.v3_annotator.db import AnnotatorDB
 from ml.tools.v3_annotator.exporter import crop_cell_patch_64, export_v3_golden_dataset
 from ml.tools.v3_annotator.ref_atlas import ReferenceIconAtlas
@@ -27,6 +30,25 @@ from ml.tools.v3_annotator.schema_v3 import get_ui_schema_bundle, preview_parse_
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 REPO_ROOT = Path(__file__).resolve().parents[3]
+_HOT_MTIMES: dict[str, float] = {
+    "schema": Path(_schema_v3_mod.__file__).stat().st_mtime,
+    "atlas": Path(_ref_atlas_mod.__file__).stat().st_mtime,
+}
+
+
+def _maybe_hot_reload_atlas_and_schema(handler: Any) -> None:
+    """Automatically reloads `schema_v3` & `ref_atlas` when edited on disk — zero manual restarts!"""
+    s_mt = Path(_schema_v3_mod.__file__).stat().st_mtime
+    a_mt = Path(_ref_atlas_mod.__file__).stat().st_mtime
+    if s_mt != _HOT_MTIMES["schema"]:
+        _HOT_MTIMES["schema"] = s_mt
+        importlib.reload(_schema_v3_mod)
+    if a_mt != _HOT_MTIMES["atlas"]:
+        _HOT_MTIMES["atlas"] = a_mt
+        importlib.reload(_ref_atlas_mod)
+        type(handler).atlas = _ref_atlas_mod.ReferenceIconAtlas(
+            repo_root=REPO_ROOT, cache_dir=handler.db.db_path.parent / "ref_icons"
+        )
 
 
 @functools.lru_cache(maxsize=2048)
@@ -101,9 +123,11 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
                 return self._send_bytes(fp.read_bytes(), f"{ctype}; charset=utf-8", cache_sec=0)
 
             if route == "/api/schema":
-                return self._send_json(get_ui_schema_bundle())
+                _maybe_hot_reload_atlas_and_schema(self)
+                return self._send_json(_schema_v3_mod.get_ui_schema_bundle())
 
             if route == "/api/ref_icon":
+                _maybe_hot_reload_atlas_and_schema(self)
                 grp = qs.get("group", ["ELEMENT"])[0].strip().upper()
                 iid = qs.get("id", ["WATER"])[0].strip()
                 if not grp or not iid or len(grp) > 24 or len(iid) > 64:

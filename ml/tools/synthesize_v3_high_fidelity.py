@@ -256,15 +256,19 @@ def _extract_lossless_cell_library(atlas_cache: Path) -> dict[str, Any]:
             med = np.full((26, 26, 3), 210, dtype=np.uint8)
             lib["races_medallion_rgba"][rname] = np.dstack([med, circ_alpha])
 
-    # Extract official circular top-right RGBA Marks (`26x26`) for all 5 Corner Marks
+    # Extract official circular top-right RGBA Marks (`26x26`) for all 6 Corner Marks
     mark_specs = {
-        "CHASE": "MARK_CROP:status_14",
-        "GAZE": "MARK_CROP:status_15",
+        "CHASE": "CARD_EMBLEM:status_14",
+        "GAZE": "CARD_EMBLEM:status_15",
         "SCORCH_MARK": "ICON1554",
         "WEATHER_OMEN": "ICON1552",
+        "VOID_MARK": "CARD_EMBLEM:status_16",
+        "POWER_MARK": "ENC:019",
     }
     for mname, mspec in mark_specs.items():
         sp_m = atlas._load_single_enemy_source(mspec)
+        if sp_m is None and mname == "VOID_MARK":
+            sp_m = atlas._build_void_mark_rgba()
         if sp_m is not None:
             m_arr = np.asarray(sp_m.convert("RGBA").resize((26, 26), Image.Resampling.LANCZOS), dtype=np.uint8).copy()
             if mspec.startswith("MARK_CROP:"):
@@ -272,10 +276,6 @@ def _extract_lossless_cell_library(atlas_cache: Path) -> dict[str, Any]:
             lib["marks_rgba"][mname] = m_arr
         else:
             lib["marks_rgba"][mname] = np.dstack([np.full((26, 26, 3), 200, dtype=np.uint8), circ_alpha])
-    lib["marks_rgba"]["VOID_MARK"] = np.asarray(
-        atlas._build_void_mark_rgba().resize((26, 26), Image.Resampling.LANCZOS),
-        dtype=np.uint8,
-    )
 
     return lib
 
@@ -526,8 +526,8 @@ def synthesize_boards_and_micro(
                 patch = _apply_yuv420_and_sensor_jitter(patch, rng)
                 _append_micro(patch, r_i=r_idx, bl_v=(1.0 if use_blessed else 0.0))
 
-        # 2) 5 Active Corner Marks (`CHASE`, `GAZE`, `SCORCH_MARK`, `WEATHER_OMEN`, `VOID_MARK`)
-        for m_idx, mname in enumerate(("CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK"), start=1):
+        # 2) 6 Active Corner Marks (`CHASE`, `GAZE`, `SCORCH_MARK`, `WEATHER_OMEN`, `VOID_MARK`, `POWER_MARK`)
+        for m_idx, mname in enumerate(("CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK", "POWER_MARK"), start=1):
             for k in range(n_per_cat):
                 el = six_elems[k % 6]
                 patch = lib["elements"].get(el, np.full((64, 64, 3), 80, dtype=np.uint8)).copy()

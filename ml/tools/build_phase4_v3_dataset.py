@@ -144,7 +144,7 @@ def compile_phase4_v3_dataset(
     val_vids: set[str] = set()
     source_breakdown = Counter()
 
-    mark_to_idx = {k: i for i, k in enumerate(["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK"])}
+    mark_to_idx = {k: i for i, k in enumerate(["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK", "POWER_MARK"])}
     traf_to_idx = {k: i for i, k in enumerate(TRAFFIC_SUBMODES)}
     op_to_idx = {k: i for i, k in enumerate(DIGIT_OPS)}
     unit_to_idx = {k: i for i, k in enumerate(DIGIT_UNITS)}

@@ -95,12 +95,12 @@
       `盘面 <b>${b.total}</b> (🔴${b.RED} · ✓${b.REVIEWED}) | 顶栏 <b>${s.total}</b> (🔴${s.RED}) | 弹窗 <b>${p.total}</b> | 切片簇 <b>${st.total_clustered_patches}</b>`;
   }
 
-  const REF_VER = "9";
+  const REF_VER = "11";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
     "GOD", "DEMON", "HUMAN", "BEAST", "DRAGON", "ELF", "MACHINA",
-    "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK",
+    "VOID_MARK", "POWER_MARK", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN",
     "ENCHANTED", "WEAKENED",
     "BLESSED_SHIELD", "MUSIC_ORB",
     "WEATHERED", "ELECTRIFIED", "FROZEN", "ICE_SEALED", "BLOOD_DRAIN_LOCKED",

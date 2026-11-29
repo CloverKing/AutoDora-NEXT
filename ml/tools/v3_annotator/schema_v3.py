@@ -112,14 +112,15 @@ OVERLAY_LABELS_ZH = {
 
 PUZZLE_SUBMODES = ["NONE", "NORMAL", "STRICT", "DUAL_1", "DUAL_2"]
 TRAFFIC_SUBMODES = ["NONE", "START_GO", "END_STOP", "BOTH"]
-CORNER_MARK_NAMES = ["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "VOID_MARK", "UNCERTAIN"]
+CORNER_MARK_NAMES = ["NONE", "VOID_MARK", "POWER_MARK", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "UNCERTAIN"]
 CORNER_MARK_LABELS_ZH = {
     "NONE": "无印记",
+    "VOID_MARK": "虚之印记",
+    "POWER_MARK": "力的印记",
     "CHASE": "淡化/追击印",
     "GAZE": "净化/凝视印",
     "SCORCH_MARK": "消炎/灼热印",
     "WEATHER_OMEN": "除雷/风化印",
-    "VOID_MARK": "虚之印记",
     "UNCERTAIN": "⊘印记看不清(免算)",
 }
 

@@ -90,13 +90,14 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "OVERLAY:END_FORBIDDEN_BLOODBATH": "血浴地形：版面格位浸泡在暗红血池漩涡中，在此结束转珠则攻击无效",
     "OVERLAY:BLACK_HOLE": "黑洞地形：版面符石背后呈现紫黑色扭曲引力漩涡",
     "OVERLAY:TRAFFIC_LIGHT_MARKER": "起结漩涡(红绿灯)：左侧为绿色起点漩涡(GO)，右侧为粉红终点漩涡(STOP)",
-    # 5 Corner Marks
+    # 6 Corner Marks
     "MARK:NONE": "无敌技角标印记",
+    "MARK:VOID_MARK": "虚之印记：珠体右上角悬浮【紫粉圆环+粉紫彼岸花/树爪纹】圆印（每消叠层，满 10 重即死！）",
+    "MARK:POWER_MARK": "力的印记：珠体右上角悬浮【蓝铁齿轮+橙光握拳】圆印（消除提升我方或敌方印记层数）",
     "MARK:CHASE": "淡化/追击印记：珠体右上角悬浮【红底白剑】圆章（消除减少敌人阳之气）",
     "MARK:GAZE": "净化/凝视印记：珠体右上角悬浮【金黄满月】圆章（消除减少敌人阴之气）",
     "MARK:SCORCH_MARK": "消炎/灼热印记：珠体右上角悬浮【红圈绿叶/消炎】圆章（消除减少炎之气）",
     "MARK:WEATHER_OMEN": "除雷/风化印记：珠体右上角悬浮【金圈避雷针】圆章（消除减少雷之气）",
-    "MARK:VOID_MARK": "虚之印记：珠体右上角悬浮【紫圈暗芒】圆章（累计消除满 10 粒回合末即死！）",
     "MARK:UNCERTAIN": "印记看不清(免算)：右上角印记模糊难辨时使用，跳过显微印记切片导出",
 }
 
@@ -140,12 +141,13 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "DRAGON": ["ICON411"],
     "ELF": ["ICON412"],
     "MACHINA": ["ICON415"],
-    # 5 Corner Marks -> Standalone enlarged official circular Mark!
-    "CHASE": ["MARK_CROP:status_14"],
-    "GAZE": ["MARK_CROP:status_15"],
-    "SCORCH_MARK": ["ICON1554", "ICON1550"],
-    "WEATHER_OMEN": ["ICON1552", "ICON1551"],
-    "VOID_MARK": ["ICON1331", "ICON1556"],
+    # 6 Corner Marks -> Standalone enlarged official circular Mark!
+    "VOID_MARK": ["CARD_EMBLEM:status_16"],
+    "POWER_MARK": ["ENC:019"],
+    "CHASE": ["CARD_EMBLEM:status_14", "MARK_CROP:status_14"],
+    "GAZE": ["CARD_EMBLEM:status_15", "MARK_CROP:status_15"],
+    "SCORCH_MARK": ["CARD_EMBLEM:status_18", "ICON1554"],
+    "WEATHER_OMEN": ["CARD_EMBLEM:status_19", "ICON1552"],
     # Variants, 19 Hazards, & 8 Overlays -> Paired official enemy skill icons!
     "ENCHANTED": ["ENC:003", "ICON151"],
     "WEAKENED": ["ICON407", "ICON776"],
@@ -319,7 +321,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v8.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v11.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -533,15 +535,15 @@ class ReferenceIconAtlas:
 
         # 2) Paired `group=SKILL_SUB` (standalone enlarged emblems & official skill icons) + Mode-3 `group=ICON`
         if group == "SKILL_SUB":
+            for spec in _PAIRED_SKILL_SUB_SOURCES.get(item_id, []):
+                im = self._render_enemy_source_spec(spec)
+                if im is not None:
+                    return im
             if item_id == "VOID_MARK":
                 canvas = _make_dark_slate_canvas(ICON_PX)
                 vm = self._build_void_mark_rgba().resize((96, 96), Image.Resampling.LANCZOS)
                 canvas.alpha_composite(vm, (8, 8))
                 return canvas
-            for spec in _PAIRED_SKILL_SUB_SOURCES.get(item_id, []):
-                im = self._render_enemy_source_spec(spec)
-                if im is not None:
-                    return im
             return self._build_fallback_vector_icon(group, item_id)
 
         if group == "ICON":
@@ -691,28 +693,46 @@ class ReferenceIconAtlas:
                     canvas.alpha_composite(im_r.convert("RGBA"), (58, 8))
                     return canvas
 
-        # 9) Remaining Corner Marks (`NONE`, `SCORCH_MARK`, `WEATHER_OMEN`, `VOID_MARK`) — 100% Complete Studio Composites!
+        # 9) Remaining Corner Marks (`NONE`, `VOID_MARK`, `POWER_MARK`, `SCORCH_MARK`, `WEATHER_OMEN`) — 100% Complete Studio Composites!
         if group == "MARK":
             if item_id == "NONE":
                 return self._build_none_badge("无角标印")
+            if item_id == "VOID_MARK":
+                orb = self._get_studio_base_orb("FIRE")
+                med = self._load_single_enemy_source("CARD_EMBLEM:status_16") or self._build_void_mark_rgba()
+                if orb is not None:
+                    return _composite_orb_with_clean_medallion(orb, med)
+            if item_id == "POWER_MARK":
+                orb = self._get_studio_base_orb("WATER")
+                med = self._load_single_enemy_source("ENC:019")
+                if orb is not None and med is not None:
+                    return _composite_orb_with_clean_medallion(orb, med)
             if item_id == "SCORCH_MARK":
                 orb = self._get_studio_base_orb("DARK")
                 med = self._load_single_enemy_source("ICON1554")
                 if orb is not None and med is not None:
                     return _composite_orb_with_clean_medallion(orb, med)
             if item_id == "WEATHER_OMEN":
-                orb = self._get_studio_base_orb("FIRE")
+                orb = self._get_studio_base_orb("LIGHT")
                 med = self._load_single_enemy_source("ICON1552")
                 if orb is not None and med is not None:
                     return _composite_orb_with_clean_medallion(orb, med)
-            if item_id == "VOID_MARK":
-                orb = self._get_studio_base_orb("HEART")
-                if orb is not None:
-                    return _composite_orb_with_clean_medallion(orb, self._build_void_mark_rgba())
 
         return self._build_fallback_vector_icon(group, item_id)
 
     def _load_single_enemy_source(self, spec: str) -> Image.Image | None:
+        if spec.startswith("CARD_EMBLEM:"):
+            st = spec.split(":")[1]
+            p = self.repo_root / "backups" / "tos_encyclopedia" / "runestone_statuses_clean" / st / "card_0.png"
+            if p.is_file():
+                im = Image.open(p).convert("RGB")
+                # Exact `(26, 36, 114, 124)` circular header emblem on `status_XX/card_0.png` (`88x88`)
+                sub = im.crop((26, 36, 114, 124)).resize((64, 64), Image.Resampling.LANCZOS)
+                arr = np.asarray(sub, dtype=np.uint8)
+                yy, xx = np.mgrid[0:64, 0:64]
+                alpha = np.clip((30.8 - np.sqrt((xx - 31.5) ** 2 + (yy - 31.5) ** 2)) * 85.0, 0.0, 255.0).astype(np.uint8)
+                return Image.fromarray(np.dstack([arr, alpha]), mode="RGBA")
+            return None
         if spec.startswith("MARK_CROP:"):
             st = spec.split(":")[1]
             p = self.repo_root / "backups" / "tos_encyclopedia" / "runestone_statuses_clean" / st / "orb_0.png"
