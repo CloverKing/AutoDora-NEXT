@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.9.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-55%20C%2B%2B%20%2B%20128%20JVM%20%2B%2011%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-55%20C%2B%2B%20%2B%20128%20JVM%20%2B%2012%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -202,7 +202,7 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、半自动标定工作台与 ML 管线单测（11/11）
+### 4. PC 端权威库清洗、半自动标定工作台与 ML 管线单测（12/12）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
@@ -210,4 +210,7 @@ ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
 # 启动 V3 四视图半自动标定与主动学习工作台 (http://127.0.0.1:7870)
 powershell -ExecutionPolicy Bypass -File ml/start-annotator.ps1 -OpenBrowser
 # 或直接双击运行 ml\start-annotator.bat
+
+# 编译零泄漏 Phase 4 V3 全栈训练集与审计报告 (只读读取 SQLite，与标定台并行不冲突)
+ml\.venv\Scripts\python.exe ml/tools/build_phase4_v3_dataset.py
 ```

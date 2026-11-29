@@ -40,6 +40,7 @@ def main() -> int:
     p_ing.add_argument("--db", type=Path, default=DEFAULT_DB)
     p_ing.add_argument("--real-videos-dir", type=Path, default=None, help="Optional folder of real device .mp4 videos")
     p_ing.add_argument("--skip-broad", action="store_true", help="Skip youtube_broad_corpus_v1 ingestion")
+    p_ing.add_argument("--only-longtail-v3", action="store_true", help="Only append youtube_v3_longtail_1080p60")
 
     p_srv = sub.add_parser("serve", help="Start local web workbench server")
     p_srv.add_argument("--db", type=Path, default=DEFAULT_DB)
@@ -68,12 +69,20 @@ def main() -> int:
             print(f"[INGEST] Extracting {len(vids)} real device videos -> {xm_out} ...", flush=True)
             xm_mf = extract_real_videos_to_inbox(vids, xm_out)
             print(f"[INGEST] Extracted real videos: {json.dumps({k: v for k, v in xm_mf.items() if k != 'items'})}", flush=True)
-        if xm_out.is_dir():
-            roots.append(("xiaomi15_real_v1", xm_out, 3.0))
-        if not args.skip_broad:
-            broad_dir = inbox / "youtube_broad_corpus_v1"
-            if broad_dir.is_dir():
-                roots.append(("yt_broad_v1", broad_dir, 1.0))
+        if args.only_longtail_v3:
+            lt_dir = inbox / "youtube_v3_longtail_1080p60"
+            if lt_dir.is_dir():
+                roots.append(("yt_longtail_1080p60", lt_dir, 1.5))
+        else:
+            if xm_out.is_dir():
+                roots.append(("xiaomi15_real_v1", xm_out, 3.0))
+            if not args.skip_broad:
+                broad_dir = inbox / "youtube_broad_corpus_v1"
+                if broad_dir.is_dir():
+                    roots.append(("yt_broad_v1", broad_dir, 1.0))
+            lt_dir = inbox / "youtube_v3_longtail_1080p60"
+            if lt_dir.is_dir():
+                roots.append(("yt_longtail_1080p60", lt_dir, 1.5))
 
         db = AnnotatorDB(args.db)
         try:

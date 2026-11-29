@@ -125,6 +125,7 @@ class AnnotatorDB:
         disagreement_indices: list[int] | None = None,
         sample_weight: float = 1.0,
         overwrite_reviewed: bool = False,
+        insert_only: bool = False,
     ) -> None:
         now = time.time()
         tags_str = ",".join(sorted(set(mechanic_tags or [])))
@@ -136,8 +137,11 @@ class AnnotatorDB:
             row = self._conn.execute(
                 "SELECT status FROM samples WHERE sample_id = ?", (sample_id,)
             ).fetchone()
-            if row is not None and row["status"] == "REVIEWED" and not overwrite_reviewed:
-                return
+            if row is not None:
+                if insert_only:
+                    return
+                if row["status"] in ("REVIEWED", "REJECTED") and not overwrite_reviewed:
+                    return
             self._conn.execute(
                 """
                 INSERT INTO samples (
