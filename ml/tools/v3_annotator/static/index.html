@@ -152,13 +152,28 @@
           <button class="btn" id="btnPropagateRace" title="将当前选中种族一键传播至同视频其余波次候选格">⚡ 同视频队伍种族一键传播 (Ctrl+Shift+R)</button>
         </div>
 
+        <div class="card" style="border-color:rgba(245,158,11,0.55);background:rgba(245,158,11,0.08);">
+          <div class="card-title" style="color:#fcd34d;">
+            <span>⓪ 看不清 / 局部免算工具 (保留好珠子!)</span>
+            <span id="curBrushBadge" class="badge badge-GREEN">WATER</span>
+          </div>
+          <div class="chip-grid">
+            <button class="brush-btn" id="btnBrushIgnoreCell" title="整颗珠子被挡死或完全看不清：跳过该格全部训练误差，保留同盘其他好珠子">⊘ 整格看不清·跳过此珠 (键 I)</button>
+            <button class="brush-btn" id="btnBrushHazUncertain" title="仅跳过该格 17 类状态的训练误差">⊘ 状态看不清(免算)</button>
+            <button class="brush-btn" id="btnBrushOvlUncertain" title="仅跳过该格 8 类地形的训练误差">⊘ 地形看不清(免算)</button>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);line-height:1.35;">
+            提示：下方珠色、变体(键 U)、种族、印记也均内置独立的 <b>⊘看不清(免算)</b> 按钮，支持只标看得清的属性！
+          </div>
+        </div>
+
         <div class="card">
-          <div class="card-title"><span>① 基础珠色画笔 (键 1~6 / Q)</span><span id="curBrushBadge" class="badge badge-GREEN">WATER</span></div>
+          <div class="card-title"><span>① 基础珠色画笔 (键 1~6 / Q · 含底色免算)</span></div>
           <div class="chip-grid" id="paletteElements"></div>
         </div>
 
         <div class="card">
-          <div class="card-title">② 珠型变体 (键 E 强化 / W 弱化)</div>
+          <div class="card-title">② 珠型变体 (与种族独立! 键 E 强化 / W 弱化 / U 免算)</div>
           <div class="chip-grid" id="paletteVariants"></div>
         </div>
 
@@ -218,12 +233,18 @@
           <div class="filter-row" style="margin-top:4px;">
             <button class="btn" id="btnToggleStrict" style="flex:1;">严格限形 (S)</button>
             <button class="btn" id="btnToggleEnch" style="flex:1;">强化限定 (E)</button>
+            <button class="btn" id="btnToggleIgnoreBox" style="flex:1;border-color:var(--amber);color:#fcd34d;">⊘模糊免算框 (U)</button>
             <button class="btn btn-danger" id="btnToggleHardNeg" style="flex:1;">硬负样本 (N)</button>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title">数字角标速填 (自动裁切 48×64 读数切片!)</div>
+          <div class="card-title">
+            <span>数字角标速填 (自动裁切 48×64 读数切片!)</span>
+            <label style="font-weight:400;color:#fcd34d;display:flex;align-items:center;gap:4px;">
+              <input type="checkbox" id="chkDigitUncertain" /> ⊘数字看不清(免算)
+            </label>
+          </div>
           <div class="filter-row">
             <input type="text" id="inpQuickDigit" placeholder="速填如 >=7 / =5 / <=6 / 17" />
             <button class="btn btn-primary" id="btnApplyQuickDigit">解析填入</button>

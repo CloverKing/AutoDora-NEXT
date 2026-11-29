@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from ml.tools.v3_annotator.db import AnnotatorDB
-from ml.tools.v3_annotator.schema_v3 import cell_dict_to_47_vec, preview_parse_popup_lines
+from ml.tools.v3_annotator.schema_v3 import cell_dict_to_47_vec_and_mask, preview_parse_popup_lines
 
 
 def assign_video_split(video_id: str, val_ratio: float = 0.20) -> str:
@@ -72,10 +72,10 @@ def export_v3_golden_dataset(
     val_vids: set[str] = set()
 
     b65_splits: dict[str, dict[str, list[Any]]] = {
-        sp: {"a": [], "b": [], "y": [], "w": [], "vid": [], "sid": []} for sp in ("train", "val")
+        sp: {"a": [], "b": [], "y": [], "m": [], "w": [], "vid": [], "sid": []} for sp in ("train", "val")
     }
     b68_splits: dict[str, dict[str, list[Any]]] = {
-        sp: {"a": [], "b": [], "y": [], "w": [], "vid": [], "sid": []} for sp in ("train", "val")
+        sp: {"a": [], "b": [], "y": [], "m": [], "w": [], "vid": [], "sid": []} for sp in ("train", "val")
     }
     micro_records: list[dict[str, Any]] = []
     strip_records: list[dict[str, Any]] = []
@@ -121,13 +121,16 @@ def export_v3_golden_dataset(
             cells = ann.get("cells", [])
             if len(cells) != cols * rows_n:
                 continue
-            y_mat = np.asarray([cell_dict_to_47_vec(c, is_valid_board=is_valid) for c in cells], dtype=np.float32)
+            ym_pairs = [cell_dict_to_47_vec_and_mask(c, is_valid_board=is_valid) for c in cells]
+            y_mat = np.asarray([p[0] for p in ym_pairs], dtype=np.float32)
+            m_mat = np.asarray([p[1] for p in ym_pairs], dtype=np.float32)
 
             bucket = b68_splits[split] if rows_n == 8 else b65_splits[split]
             if rows_n in (5, 8) and cols == 6:
                 bucket["a"].append(np.asarray(ima, dtype=np.uint8))
                 bucket["b"].append(np.asarray(imb, dtype=np.uint8))
                 bucket["y"].append(y_mat)
+                bucket["m"].append(m_mat)
                 bucket["w"].append(np.float32(weight))
                 bucket["vid"].append(vid)
                 bucket["sid"].append(sid)
@@ -135,14 +138,16 @@ def export_v3_golden_dataset(
             if len(qa_thumbs) < 24 and rows_n == 5:
                 qa_thumbs.append(ima.resize((192, 160), Image.Resampling.BILINEAR))
 
-            # Auto-derive `#2 BadgeMicroNet-XL` 64x64 patches for race / corner mark / vortex / monochrome cells!
+            # Auto-derive `#2 BadgeMicroNet-XL` 64x64 patches ONLY for non-ignored, non-uncertain cells!
             if is_valid:
                 for c_idx, c in enumerate(cells):
+                    if c.get("ignore_cell"):
+                        continue
                     race = c.get("race", "NONE")
                     mark = c.get("corner_mark", "NONE")
-                    hazs = c.get("hazards", [])
-                    ovls = c.get("overlays", [])
-                    if race != "NONE":
+                    hazs = [] if c.get("hazards_uncertain") else c.get("hazards", [])
+                    ovls = [] if c.get("overlays_uncertain") else c.get("overlays", [])
+                    if race not in ("NONE", "UNCERTAIN"):
                         race_counter[race] += 1
                     for h in hazs:
                         hazard_counter[h] += 1
@@ -150,10 +155,10 @@ def export_v3_golden_dataset(
                         overlay_counter[o] += 1
 
                     needs_micro = (
-                        race != "NONE"
-                        or mark != "NONE"
+                        race not in ("NONE", "UNCERTAIN")
+                        or mark not in ("NONE", "UNCERTAIN")
                         or "TRAFFIC_LIGHT_MARKER" in ovls
-                        or "BLACK_WHITE" in hazs
+                        or ("BLACK_WHITE" in hazs and c.get("element") not in ("UNKNOWN", "UNCERTAIN"))
                         or "QUESTION" in hazs
                     )
                     if needs_micro and len(micro_records) < 25000:
@@ -196,10 +201,15 @@ def export_v3_golden_dataset(
             src_img: Image.Image | None = None
             for b_i, b in enumerate(boxes):
                 cls_id = b.get("class_id", "")
-                if not b.get("is_hard_negative"):
+                if not b.get("is_hard_negative") and not b.get("is_ignore_region"):
                     icon_counter[cls_id] += 1
-                # Auto-derive `#4 IconDigitRoIHead-XL` 48x64 patches for digit-bearing icons!
-                if b.get("has_digit") and b.get("digit_value") is not None:
+                # Auto-derive `#4 IconDigitRoIHead-XL` 48x64 patches ONLY when digit is clear & non-uncertain!
+                if (
+                    not b.get("is_ignore_region")
+                    and not b.get("digit_uncertain")
+                    and b.get("has_digit")
+                    and b.get("digit_value") is not None
+                ):
                     if src_img is None:
                         p_src = Path(r["extra_media_path"]) if r["extra_media_path"] and Path(r["extra_media_path"]).is_file() else ps
                         src_img = Image.open(p_src).convert("RGB")
@@ -249,6 +259,7 @@ def export_v3_golden_dataset(
             frame_a=np.stack(d["a"], axis=0),
             frame_b=np.stack(d["b"], axis=0),
             targets=np.stack(d["y"], axis=0),
+            masks=np.stack(d["m"], axis=0),
             weights=np.asarray(d["w"], dtype=np.float32),
             video_ids=np.asarray(d["vid"]),
             sample_ids=np.asarray(d["sid"]),

@@ -7,11 +7,11 @@
   };
   const ELEM_SHORT = {
     WATER: "水", FIRE: "火", WOOD: "木", LIGHT: "光", DARK: "暗",
-    HEART: "心", HIDDEN: "隐", UNKNOWN: "?", EMPTY: "空",
+    HEART: "心", HIDDEN: "隐", UNKNOWN: "底?", UNCERTAIN: "底?", EMPTY: "空",
   };
   const RACE_SHORT = {
     NONE: "", GOD: "神", DEMON: "魔", HUMAN: "人",
-    BEAST: "兽", DRAGON: "龙", ELF: "妖", MACHINA: "机",
+    BEAST: "兽", DRAGON: "龙", ELF: "妖", MACHINA: "机", UNCERTAIN: "族?",
   };
   const HAZ_SHORT = {
     WEATHERED: "风", ELECTRIFIED: "电", FROZEN: "冻", ICE_SEALED: "冰",
@@ -114,6 +114,12 @@
 
     document.getElementById("btnClearCellStates").onclick = () =>
       selectBrush("ERASE_STATES", "ERASE", "橡皮擦(清状态)");
+    document.getElementById("btnBrushIgnoreCell").onclick = () =>
+      selectBrush("IGNORE_CELL", "TOGGLE", "⊘整格跳过(免算)");
+    document.getElementById("btnBrushHazUncertain").onclick = () =>
+      selectBrush("HAZ_UNCERTAIN", "TOGGLE", "⊘状态免算");
+    document.getElementById("btnBrushOvlUncertain").onclick = () =>
+      selectBrush("OVL_UNCERTAIN", "TOGGLE", "⊘地形免算");
 
     // Strip 6-element buttons
     const se = document.getElementById("stripElemButtons");
@@ -162,9 +168,15 @@
   function selectBrush(kind, value, labelZh) {
     activeBrush = { kind, value };
     document.querySelectorAll("#boardPalettePane .brush-btn").forEach((el) => {
-      el.classList.toggle("active", el.dataset.kind === kind && el.dataset.val === value);
+      const matchData = el.dataset.kind === kind && el.dataset.val === value;
+      const matchSpecial =
+        (kind === "IGNORE_CELL" && el.id === "btnBrushIgnoreCell") ||
+        (kind === "HAZ_UNCERTAIN" && el.id === "btnBrushHazUncertain") ||
+        (kind === "OVL_UNCERTAIN" && el.id === "btnBrushOvlUncertain") ||
+        (kind === "ERASE_STATES" && el.id === "btnClearCellStates");
+      el.classList.toggle("active", matchData || matchSpecial);
     });
-    document.getElementById("curBrushBadge").textContent = `${kind}:${labelZh || value}`;
+    document.getElementById("curBrushBadge").textContent = `${labelZh || value}`;
   }
 
   async function switchMode(mode) {
@@ -343,6 +355,23 @@
         ctx.lineWidth = 1;
         ctx.strokeRect(x, y, cw, ch);
 
+        // Whole-cell IGNORE_CELL hatched mask
+        if (cell.ignore_cell) {
+          ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+          ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2);
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.85)";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 2, y + 2, cw - 4, ch - 4);
+          ctx.beginPath();
+          ctx.moveTo(x + 4, y + 4);
+          ctx.lineTo(x + cw - 4, y + ch - 4);
+          ctx.stroke();
+          ctx.fillStyle = "#fcd34d";
+          ctx.font = "bold 11px Microsoft YaHei UI, sans-serif";
+          ctx.fillText("⊘免算", x + cw * 0.5 - 17, y + ch * 0.5 + 4);
+          continue;
+        }
+
         // Disagreement red dashed highlight
         if (disSet.has(idx)) {
           ctx.save();
@@ -355,50 +384,63 @@
 
         // Cross-cell Overlay Borders (PUZZLE / BURNING / SHATTERED / STORM / TRAFFIC)
         const ovs = cell.overlays || [];
-        if (ovs.includes("PUZZLE")) {
-          ctx.strokeStyle = cell.puzzle_submode === "STRICT" ? "#38bdf8" : "#facc15";
-          ctx.lineWidth = 3.5;
-          ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
-        }
-        if (ovs.includes("BURNING_TILE") || ovs.includes("SCORCHING_TILE")) {
-          ctx.strokeStyle = "#fb7185";
-          ctx.lineWidth = 3;
-          ctx.strokeRect(x + 5, y + 5, cw - 10, ch - 10);
-        }
-        if (ovs.includes("TRAFFIC_LIGHT_MARKER")) {
-          ctx.fillStyle = cell.traffic_submode === "END_STOP" ? "#ef4444" : "#22c55e";
-          ctx.fillRect(x + 3, y + ch - 14, 24, 12);
-          ctx.fillStyle = "#000";
-          ctx.font = "bold 9px sans-serif";
-          ctx.fillText(cell.traffic_submode === "END_STOP" ? "STOP" : "GO", x + 5, y + ch - 5);
+        if (cell.overlays_uncertain) {
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.75)";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 4, y + 4, cw - 8, ch - 8);
+        } else {
+          if (ovs.includes("PUZZLE")) {
+            ctx.strokeStyle = cell.puzzle_submode === "STRICT" ? "#38bdf8" : "#facc15";
+            ctx.lineWidth = 3.5;
+            ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
+          }
+          if (ovs.includes("BURNING_TILE") || ovs.includes("SCORCHING_TILE")) {
+            ctx.strokeStyle = "#fb7185";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(x + 5, y + 5, cw - 10, ch - 10);
+          }
+          if (ovs.includes("TRAFFIC_LIGHT_MARKER")) {
+            ctx.fillStyle = cell.traffic_submode === "END_STOP" ? "#ef4444" : "#22c55e";
+            ctx.fillRect(x + 3, y + ch - 14, 24, 12);
+            ctx.fillStyle = "#000";
+            ctx.font = "bold 9px sans-serif";
+            ctx.fillText(cell.traffic_submode === "END_STOP" ? "STOP" : "GO", x + 5, y + ch - 5);
+          }
         }
 
-        // Top-left Element + Variant pill
+        // Top-left Element + Variant pill (decoupled from Race!)
         const el = cell.element || "UNKNOWN";
-        const vSym = cell.variant === "ENCHANTED" ? "+" : (cell.variant === "WEAKENED" ? "-" : "");
-        ctx.fillStyle = "rgba(10, 14, 22, 0.78)";
-        ctx.fillRect(x + 3, y + 3, 28, 16);
-        ctx.fillStyle = ELEM_COLORS[el] || "#fff";
+        const vSym = cell.variant === "ENCHANTED" ? "+" : (cell.variant === "WEAKENED" ? "-" : (cell.variant === "UNCERTAIN" ? "·?" : ""));
+        ctx.fillStyle = "rgba(10, 14, 22, 0.82)";
+        ctx.fillRect(x + 3, y + 3, 34, 16);
+        ctx.fillStyle = (el === "UNKNOWN" || el === "UNCERTAIN") ? "#fcd34d" : (ELEM_COLORS[el] || "#fff");
         ctx.font = "bold 11px Microsoft YaHei UI, sans-serif";
-        ctx.fillText(`${ELEM_SHORT[el] || "?"}${vSym}`, x + 6, y + 15);
+        ctx.fillText(`${ELEM_SHORT[el] || "底?"}${vSym}`, x + 5, y + 15);
 
         // Top-right Race circular medallion badge
         if (cell.race && cell.race !== "NONE") {
+          const isUncRace = cell.race === "UNCERTAIN";
           ctx.beginPath();
           ctx.arc(x + cw - 12, y + 12, 9.5, 0, Math.PI * 2);
-          ctx.fillStyle = "#fef08a";
+          ctx.fillStyle = isUncRace ? "#475569" : "#fef08a";
           ctx.fill();
-          ctx.strokeStyle = "#854d0e";
+          ctx.strokeStyle = isUncRace ? "#fcd34d" : "#854d0e";
           ctx.lineWidth = 1.5;
           ctx.stroke();
-          ctx.fillStyle = "#1e1b4b";
-          ctx.font = "bold 11px Microsoft YaHei UI, sans-serif";
-          ctx.fillText(RACE_SHORT[cell.race] || "族", x + cw - 17.5, y + 16);
+          ctx.fillStyle = isUncRace ? "#fcd34d" : "#1e1b4b";
+          ctx.font = "bold 10px Microsoft YaHei UI, sans-serif";
+          ctx.fillText(RACE_SHORT[cell.race] || "族", x + cw - (isUncRace ? 19.5 : 17.5), y + 15.5);
         }
 
         // Bottom Hazard tags
         const hzs = cell.hazards || [];
-        if (hzs.length > 0) {
+        if (cell.hazards_uncertain) {
+          ctx.fillStyle = "rgba(245, 158, 11, 0.85)";
+          ctx.fillRect(x + 3, y + ch - 17, 30, 14);
+          ctx.fillStyle = "#000";
+          ctx.font = "bold 10px Microsoft YaHei UI, sans-serif";
+          ctx.fillText("态?", x + 6, y + ch - 6);
+        } else if (hzs.length > 0) {
           const txt = hzs.map((h) => HAZ_SHORT[h] || h.slice(0, 2)).join("·");
           ctx.fillStyle = "rgba(244, 63, 94, 0.86)";
           ctx.fillRect(x + 3, y + ch - 17, Math.min(cw - 6, txt.length * 12 + 8), 14);
@@ -409,11 +451,12 @@
 
         // Corner mark tag
         if (cell.corner_mark && cell.corner_mark !== "NONE") {
-          ctx.fillStyle = "#a855f7";
-          ctx.fillRect(x + cw - 24, y + ch - 16, 21, 13);
+          const isUncMk = cell.corner_mark === "UNCERTAIN";
+          ctx.fillStyle = isUncMk ? "#d97706" : "#a855f7";
+          ctx.fillRect(x + cw - 25, y + ch - 16, 22, 13);
           ctx.fillStyle = "#fff";
           ctx.font = "9px sans-serif";
-          ctx.fillText("印", x + cw - 18, y + ch - 6);
+          ctx.fillText(isUncMk ? "印?" : "印", x + cw - 21, y + ch - 6);
         }
       }
 
@@ -442,13 +485,16 @@
         const rw = (x2 - x1) * mainCanvas.width;
         const rh = (y2 - y1) * mainCanvas.height;
         const isSel = i === selectedBoxIdx;
-        ctx.strokeStyle = b.is_hard_negative ? "#f43f5e" : (isSel ? "#38bdf8" : "#22c55e");
+        ctx.save();
+        if (b.is_ignore_region) ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = b.is_ignore_region ? "#f59e0b" : (b.is_hard_negative ? "#f43f5e" : (isSel ? "#38bdf8" : "#22c55e"));
         ctx.lineWidth = isSel ? 3 : 2;
         ctx.strokeRect(rx, ry, rw, rh);
+        ctx.restore();
 
-        const dTxt = b.has_digit ? ` [${b.digit_op !== "NONE" ? b.digit_op : ""}${b.digit_value ?? "?"}${b.digit_unit !== "NONE" ? b.digit_unit : ""}]` : "";
+        const dTxt = b.has_digit ? (b.digit_uncertain ? " [数?]" : ` [${b.digit_op !== "NONE" ? b.digit_op : ""}${b.digit_value ?? "?"}${b.digit_unit !== "NONE" ? b.digit_unit : ""}]`) : "";
         const mTxt = `${b.is_strict ? "·严" : ""}${b.is_enchanted ? "·强" : ""}`;
-        const tag = `#${i + 1} ${b.class_id.replace("ICON_", "")}${mTxt}${dTxt}`;
+        const tag = b.is_ignore_region ? `#${i + 1} ⊘模糊免算` : `#${i + 1} ${b.class_id.replace("ICON_", "")}${mTxt}${dTxt}`;
         ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
         ctx.fillRect(rx, Math.max(0, ry - 18), Math.min(280, tag.length * 7.2 + 10), 18);
         ctx.fillStyle = isSel ? "#7dd3fc" : "#86efac";
@@ -470,21 +516,33 @@
 
   function applyBrushToCell(cell) {
     const { kind, value } = activeBrush;
+    if (kind === "IGNORE_CELL") {
+      cell.ignore_cell = !cell.ignore_cell;
+      return;
+    }
+    // Painting any concrete attribute automatically un-ignores the cell
+    cell.ignore_cell = false;
     if (kind === "ELEMENT") {
       cell.element = value;
       if (value === "EMPTY") { cell.variant = "NORMAL"; cell.race = "NONE"; }
     } else if (kind === "VARIANT") {
       cell.variant = value;
-      if (value !== "RACE") cell.race = "NONE";
     } else if (kind === "RACE") {
       cell.race = value;
-      cell.variant = value === "NONE" ? "NORMAL" : "RACE";
+    } else if (kind === "HAZ_UNCERTAIN") {
+      cell.hazards_uncertain = !cell.hazards_uncertain;
+      if (cell.hazards_uncertain) cell.hazards = [];
+    } else if (kind === "OVL_UNCERTAIN") {
+      cell.overlays_uncertain = !cell.overlays_uncertain;
+      if (cell.overlays_uncertain) cell.overlays = [];
     } else if (kind === "HAZARD") {
+      cell.hazards_uncertain = false;
       cell.hazards = cell.hazards || [];
       const i = cell.hazards.indexOf(value);
       if (i >= 0) cell.hazards.splice(i, 1);
       else cell.hazards.push(value);
     } else if (kind === "OVERLAY") {
+      cell.overlays_uncertain = false;
       cell.overlays = cell.overlays || [];
       if (!cell.overlays.includes(value)) cell.overlays.push(value);
       if (value === "PUZZLE") cell.puzzle_submode = document.getElementById("selPuzzleSub").value;
@@ -492,12 +550,16 @@
     } else if (kind === "MARK") {
       cell.corner_mark = value;
     } else if (kind === "ERASE_STATES") {
+      cell.ignore_cell = false;
       cell.hazards = [];
+      cell.hazards_uncertain = false;
       cell.overlays = [];
+      cell.overlays_uncertain = false;
       cell.puzzle_submode = "NONE";
       cell.traffic_submode = "NONE";
       cell.corner_mark = "NONE";
-      if (cell.race !== "NONE") { cell.race = "NONE"; cell.variant = "NORMAL"; }
+      cell.race = "NONE";
+      cell.variant = "NORMAL";
     }
   }
 
@@ -630,7 +692,9 @@
     });
     document.getElementById("btnToggleStrict").classList.toggle("active", !!(bx && bx.is_strict));
     document.getElementById("btnToggleEnch").classList.toggle("active", !!(bx && bx.is_enchanted));
+    document.getElementById("btnToggleIgnoreBox").classList.toggle("active", !!(bx && bx.is_ignore_region));
     document.getElementById("btnToggleHardNeg").classList.toggle("active", !!(bx && bx.is_hard_negative));
+    document.getElementById("chkDigitUncertain").checked = !!(bx && bx.digit_uncertain);
     document.getElementById("selDigitOp").value = bx ? (bx.digit_op || "NONE") : "NONE";
     document.getElementById("inpDigitVal").value = (bx && bx.digit_value !== null && bx.digit_value !== undefined) ? bx.digit_value : "";
     document.getElementById("selDigitUnit").value = bx ? (bx.digit_unit || "NONE") : "NONE";
@@ -924,11 +988,25 @@
       const bx = currentSample.annotation.boxes[selectedBoxIdx];
       bx.is_enchanted = !bx.is_enchanted; syncStripInspector(); renderMainCanvas();
     };
+    document.getElementById("btnToggleIgnoreBox").onclick = () => {
+      if (!currentSample || selectedBoxIdx < 0) return;
+      const bx = currentSample.annotation.boxes[selectedBoxIdx];
+      bx.is_ignore_region = !bx.is_ignore_region;
+      if (bx.is_ignore_region) { bx.is_hard_negative = false; bx.class_id = "IGNORE_UNCERTAIN_ICON"; }
+      syncStripInspector(); renderMainCanvas();
+    };
     document.getElementById("btnToggleHardNeg").onclick = () => {
       if (!currentSample || selectedBoxIdx < 0) return;
       const bx = currentSample.annotation.boxes[selectedBoxIdx];
       bx.is_hard_negative = !bx.is_hard_negative;
-      if (bx.is_hard_negative) bx.class_id = "HARD_NEG_MONSTER_PART";
+      if (bx.is_hard_negative) { bx.is_ignore_region = false; bx.class_id = "HARD_NEG_MONSTER_PART"; }
+      syncStripInspector(); renderMainCanvas();
+    };
+    document.getElementById("chkDigitUncertain").onchange = (e) => {
+      if (!currentSample || selectedBoxIdx < 0) return;
+      const bx = currentSample.annotation.boxes[selectedBoxIdx];
+      bx.digit_uncertain = e.target.checked;
+      if (bx.digit_uncertain) { bx.has_digit = true; bx.digit_value = null; }
       syncStripInspector(); renderMainCanvas();
     };
     document.getElementById("btnApplyQuickDigit").onclick = () => {
@@ -991,6 +1069,8 @@
       if (currentMode === "BOARD") {
         const elemMap = { "1": "WATER", "2": "FIRE", "3": "WOOD", "4": "LIGHT", "5": "DARK", "6": "HEART", "q": "HIDDEN" };
         if (elemMap[k]) return selectBrush("ELEMENT", elemMap[k], ELEM_SHORT[elemMap[k]]);
+        if (k === "i") return selectBrush("IGNORE_CELL", "TOGGLE", "⊘整格跳过(免算)");
+        if (k === "u") return selectBrush("VARIANT", "UNCERTAIN", "⊘变体免算");
         if (k === "e") return selectBrush("VARIANT", "ENCHANTED", "强化(+)");
         if (k === "w") return selectBrush("VARIANT", "WEAKENED", "弱化(-)");
         const raceMap = { g: "GOD", m: "DEMON", h: "HUMAN", b: "BEAST", l: "DRAGON", f: "ELF", j: "MACHINA" };
@@ -1000,6 +1080,7 @@
         if (k >= "1" && k <= "6") return toggleSelectedBoxElem(parseInt(k, 10) - 1);
         if (k === "s") return document.getElementById("btnToggleStrict").click();
         if (k === "e") return document.getElementById("btnToggleEnch").click();
+        if (k === "u") return document.getElementById("btnToggleIgnoreBox").click();
         if (k === "n") return document.getElementById("btnToggleHardNeg").click();
       }
     });
@@ -1032,7 +1113,9 @@
         <li><span class="kbd">Space</span> 原位瞬时闪烁切换 <b>帧 A ↔ 帧 B</b>（瞬间辨识弱电击弧、冻结晶格反光、流光与漩涡）</li>
         <li><span class="kbd">D</span> 开启/关闭 <code>2×|FrameA - FrameB|</code> 跨帧闪烁热力图；<b>鼠标滚轮</b> 无级缩放 (0.8×~5.0×)</li>
         <li><b>鼠标左键点涂 / 按住拖拽拉框</b>：一次框涂整块 2×2 拼图盾或整行燃烧地形；<b>右键单击</b> 快速清除该格叠加异常</li>
-        <li><span class="kbd">1~6</span> 切换 水/火/木/光/暗/心 · <span class="kbd">E / W</span> 强化/弱化 · <span class="kbd">G/M/H/B/L/F/J</span> 直切 神/魔/人/兽/龙/妖/机 (自动联动种族变体!)</li>
+        <li><span class="kbd">I</span> <b>⊘整格看不清·跳过此珠</b>：一帧内某几颗珠子看不出时直接点/框涂跳过，保留其余好珠子 100% 参与训练！</li>
+        <li><b>全分类独立免算掩码</b>：珠色、变体(<span class="kbd">U</span>)、种族、状态、地形、印记各自内置 <b>⊘看不清(免算)</b>，看得清哪项标哪项，看不清的单项跳过不计误差！</li>
+        <li><span class="kbd">1~6</span> 切换 水/火/木/光/暗/心 · <span class="kbd">E / W</span> 强化/弱化 · <span class="kbd">G/M/H/B/L/F/J</span> 直切 神/魔/人/兽/龙/妖/机 (与强化/弱化完全独立共存!)</li>
         <li><span class="kbd">Ctrl+Shift+R</span> 将当前确认的队伍种族一键传播至同一视频其余全部波次的候选种族格</li>
       </ul>
       <p><b>二、相似缩略图墙批标 (模式 ② · 10× 提速)</b></p>

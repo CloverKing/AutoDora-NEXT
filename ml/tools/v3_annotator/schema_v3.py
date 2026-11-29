@@ -1,5 +1,6 @@
 """
 Unified V3 annotation schemas, 42-class enemy icon taxonomy, regex chip previewer,
+per-cell / per-head partial-label loss masks (`UNCERTAIN` / `ignore_cell`),
 and real-time logical lint validators for `ml.tools.v3_annotator`.
 """
 
@@ -47,19 +48,21 @@ ELEMENT_LABELS_ZH = {
     "DARK": "暗",
     "HEART": "心",
     "HIDDEN": "隐藏",
-    "UNKNOWN": "未知",
     "EMPTY": "空洞",
+    "UNKNOWN": "⊘底色看不清(免算)",
 }
 
-VARIANT_LABELS_ZH = {
-    "NORMAL": "普通",
-    "ENCHANTED": "强化(+)",
-    "RACE": "种族珠",
-    "WEAKENED": "弱化(-)",
-}
+# UI decouples Variant (`NORMAL / ENCHANTED / WEAKENED / UNCERTAIN`) from Race so
+# "Enchanted God Orb" and "Uncertain-Variant God Orb" can both be represented cleanly!
+UI_VARIANT_OPTIONS = [
+    {"id": "NORMAL", "zh": "普通"},
+    {"id": "ENCHANTED", "zh": "强化(+)"},
+    {"id": "WEAKENED", "zh": "弱化(-)"},
+    {"id": "UNCERTAIN", "zh": "⊘变体看不清(免算)"},
+]
 
 RACE_LABELS_ZH = {
-    "NONE": "无",
+    "NONE": "无种族",
     "GOD": "神族",
     "DEMON": "魔族",
     "HUMAN": "人类",
@@ -67,6 +70,7 @@ RACE_LABELS_ZH = {
     "DRAGON": "龙族",
     "ELF": "妖精",
     "MACHINA": "机械",
+    "UNCERTAIN": "⊘种族看不清(免算)",
 }
 
 HAZARD_LABELS_ZH = {
@@ -102,16 +106,17 @@ OVERLAY_LABELS_ZH = {
 
 PUZZLE_SUBMODES = ["NONE", "NORMAL", "STRICT", "DUAL_1", "DUAL_2"]
 TRAFFIC_SUBMODES = ["NONE", "START_GO", "END_STOP", "BOTH"]
-CORNER_MARK_NAMES = ["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN"]
+CORNER_MARK_NAMES = ["NONE", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "UNCERTAIN"]
 CORNER_MARK_LABELS_ZH = {
     "NONE": "无印记",
     "CHASE": "追击印记",
     "GAZE": "凝视印记",
     "SCORCH_MARK": "灼热印记",
     "WEATHER_OMEN": "风化先兆",
+    "UNCERTAIN": "⊘印记看不清(免算)",
 }
 
-# Expanded 42-class V3 Enemy Icon taxonomy (splitting conflated V2 classes + adding 2025-2026 shields)
+# Expanded 42-class V3 Enemy Icon taxonomy
 ENEMY_ICON_V3_CATALOG: list[dict[str, Any]] = [
     {"id": "ICON_PUZZLE", "zh": "拼图盾", "py": "ptd pingtu", "elem": True, "digit": False},
     {"id": "ICON_EXACT_COMBO", "zh": "固定连击盾 (=N COM)", "py": "gdlj exact combo", "elem": False, "digit": True},
@@ -166,11 +171,14 @@ DIGIT_UNITS = ["NONE", "COM", "NUM", "STEP", "PCT", "CD_IGNORE"]
 
 def make_default_cell(element: str = "WATER") -> dict[str, Any]:
     return {
-        "element": element if element in ELEMENT_TO_IDX else "UNKNOWN",
+        "ignore_cell": False,
+        "element": element if (element in ELEMENT_TO_IDX or element == "UNCERTAIN") else "UNKNOWN",
         "variant": "NORMAL",
         "race": "NONE",
         "hazards": [],
+        "hazards_uncertain": False,
         "overlays": [],
+        "overlays_uncertain": False,
         "puzzle_submode": "NONE",
         "traffic_submode": "NONE",
         "corner_mark": "NONE",
@@ -193,38 +201,93 @@ def make_default_board_annotation(cols: int = 6, rows: int = 5, is_valid_board: 
     }
 
 
-def cell_dict_to_47_vec(cell: dict[str, Any], is_valid_board: bool = True) -> list[float]:
+def cell_dict_to_47_vec_and_mask(
+    cell: dict[str, Any], is_valid_board: bool = True
+) -> tuple[list[float], list[float]]:
+    """
+    Converts a cell dictionary into `(target_47, loss_mask_47)`:
+      - `ignore_cell == True` -> `loss_mask_47 = [0.0] * 47` (skips the entire cell in loss while keeping image context!)
+      - Any individual uncertain head (`element == UNKNOWN/UNCERTAIN`, `variant == UNCERTAIN`,
+        `race == UNCERTAIN`, `hazards_uncertain == True`, `overlays_uncertain == True`) zeroes ONLY
+        that head's slice in `loss_mask_47` while training 100% on all other known heads of the cell!
+    """
     vec = [0.0] * OUTPUT_DIM
+    mask = [1.0] * OUTPUT_DIM
+
     if not is_valid_board:
         vec[0] = 0.0
         vec[SLICE_ELEMENT[0] + ELEMENT_TO_IDX["UNKNOWN"]] = 1.0
         vec[SLICE_VARIANT[0] + VARIANT_TO_IDX["NORMAL"]] = 1.0
         vec[SLICE_RACE[0] + RACE_TO_IDX["NONE"]] = 1.0
-        return vec
+        # Non-battle frame supervises `is_rune = 0` only; orb sub-heads masked out
+        for i in range(1, OUTPUT_DIM):
+            mask[i] = 0.0
+        return vec, mask
 
+    if bool(cell.get("ignore_cell", False)):
+        return vec, [0.0] * OUTPUT_DIM
+
+    # 1) Element & is_rune
     elem = cell.get("element", "UNKNOWN")
-    if elem not in ELEMENT_TO_IDX:
-        elem = "UNKNOWN"
-    vec[0] = 0.0 if elem == "EMPTY" else 1.0
-    vec[SLICE_ELEMENT[0] + ELEMENT_TO_IDX[elem]] = 1.0
+    if elem in ("UNCERTAIN", "UNKNOWN") or elem not in ELEMENT_TO_IDX:
+        vec[0] = 1.0
+        vec[SLICE_ELEMENT[0] + ELEMENT_TO_IDX["UNKNOWN"]] = 1.0
+        mask[0] = 0.0
+        for i in range(*SLICE_ELEMENT):
+            mask[i] = 0.0
+    else:
+        vec[0] = 0.0 if elem == "EMPTY" else 1.0
+        vec[SLICE_ELEMENT[0] + ELEMENT_TO_IDX[elem]] = 1.0
 
+    # 2) Race (independent of Variant, with UNCERTAIN mask support)
     race = cell.get("race", "NONE")
-    if race not in RACE_TO_IDX:
-        race = "NONE"
-    variant = cell.get("variant", "NORMAL")
-    if race != "NONE":
-        variant = "RACE"
-    if variant not in VARIANT_TO_IDX:
-        variant = "NORMAL"
-    vec[SLICE_VARIANT[0] + VARIANT_TO_IDX[variant]] = 1.0
-    vec[SLICE_RACE[0] + RACE_TO_IDX[race]] = 1.0
+    if race == "UNCERTAIN" or race not in RACE_TO_IDX:
+        vec[SLICE_RACE[0] + RACE_TO_IDX["NONE"]] = 1.0
+        for i in range(*SLICE_RACE):
+            mask[i] = 0.0
+    else:
+        vec[SLICE_RACE[0] + RACE_TO_IDX[race]] = 1.0
 
-    for h in cell.get("hazards", []):
-        if h in HAZARD_TO_IDX:
-            vec[SLICE_HAZARDS[0] + HAZARD_TO_IDX[h]] = 1.0
-    for ov in cell.get("overlays", []):
-        if ov in TILE_OVERLAY_TO_IDX:
-            vec[SLICE_TILE_OVERLAY[0] + TILE_OVERLAY_TO_IDX[ov]] = 1.0
+    # 3) Variant (supports decoupled ENCHANTED/WEAKENED + UNCERTAIN mask, and 47-dim compatibility)
+    variant = cell.get("variant", "NORMAL")
+    if variant == "UNCERTAIN":
+        vec[SLICE_VARIANT[0] + VARIANT_TO_IDX["NORMAL"]] = 1.0
+        for i in range(*SLICE_VARIANT):
+            mask[i] = 0.0
+    else:
+        if variant in ("ENCHANTED", "WEAKENED"):
+            mapped_var = variant
+        elif race in RACE_TO_IDX and race != "NONE":
+            mapped_var = "RACE"
+        elif variant in VARIANT_TO_IDX:
+            mapped_var = variant
+        else:
+            mapped_var = "NORMAL"
+        vec[SLICE_VARIANT[0] + VARIANT_TO_IDX[mapped_var]] = 1.0
+
+    # 4) Hazards (17-bit multi-label + UNCERTAIN mask)
+    if bool(cell.get("hazards_uncertain", False)):
+        for i in range(*SLICE_HAZARDS):
+            mask[i] = 0.0
+    else:
+        for h in cell.get("hazards", []):
+            if h in HAZARD_TO_IDX:
+                vec[SLICE_HAZARDS[0] + HAZARD_TO_IDX[h]] = 1.0
+
+    # 5) Tile Overlays (8-bit multi-label + UNCERTAIN mask)
+    if bool(cell.get("overlays_uncertain", False)):
+        for i in range(*SLICE_TILE_OVERLAY):
+            mask[i] = 0.0
+    else:
+        for ov in cell.get("overlays", []):
+            if ov in TILE_OVERLAY_TO_IDX:
+                vec[SLICE_TILE_OVERLAY[0] + TILE_OVERLAY_TO_IDX[ov]] = 1.0
+
+    return vec, mask
+
+
+def cell_dict_to_47_vec(cell: dict[str, Any], is_valid_board: bool = True) -> list[float]:
+    vec, _ = cell_dict_to_47_vec_and_mask(cell, is_valid_board=is_valid_board)
     return vec
 
 
@@ -264,11 +327,8 @@ def vec_47_to_cell_dict(vec: list[float] | Any) -> dict[str, Any]:
     if arr[0] < 0.35 and elem not in ("EMPTY", "UNKNOWN"):
         elem = "EMPTY"
     race = RACE_NAMES[race_idx] if race_slice[race_idx] >= 0.48 else "NONE"
-    variant = VARIANT_NAMES[var_idx]
-    if race != "NONE":
-        variant = "RACE"
-    elif variant == "RACE":
-        variant = "NORMAL"
+    raw_var = VARIANT_NAMES[var_idx]
+    variant = raw_var if raw_var in ("ENCHANTED", "WEAKENED") else "NORMAL"
 
     haz_th, ovl_th = _get_calibrated_bm_thresholds()
     hazards = [
@@ -295,8 +355,8 @@ def vec_47_to_cell_dict(vec: list[float] | Any) -> dict[str, Any]:
 
 def lint_and_normalize_board(ann: dict[str, Any]) -> tuple[dict[str, Any], list[str], list[str]]:
     """
-    Auto-normalizes coupled fields (e.g. `race != NONE` <-> `variant == RACE`) and returns
-    `(normalized_ann, errors, warnings)`.
+    Normalizes cell dictionaries (preserving `ignore_cell` and per-head `UNCERTAIN` masks, plus
+    allowing `ENCHANTED / WEAKENED / UNCERTAIN` to coexist with `race != NONE`!) and validates rules.
     """
     out = copy.deepcopy(ann)
     errors: list[str] = []
@@ -314,25 +374,39 @@ def lint_and_normalize_board(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
         return out, errors, warnings
 
     puzzle_count = 0
+    has_uncertain_puzzle = False
     for idx, c in enumerate(cells):
         r_i, c_i = divmod(idx, cols)
         coord = f"(R{r_i + 1},C{c_i + 1})"
+        c["ignore_cell"] = bool(c.get("ignore_cell", False))
+        c["hazards_uncertain"] = bool(c.get("hazards_uncertain", False))
+        c["overlays_uncertain"] = bool(c.get("overlays_uncertain", False))
+
+        if c["ignore_cell"]:
+            has_uncertain_puzzle = True
+            continue
+        if c["overlays_uncertain"]:
+            has_uncertain_puzzle = True
+
         elem = c.get("element", "UNKNOWN")
+        if elem == "UNCERTAIN":
+            elem = "UNKNOWN"
+            c["element"] = "UNKNOWN"
         if elem not in ELEMENT_TO_IDX:
             errors.append(f"{coord}: 非法珠色 '{elem}'")
             c["element"] = "UNKNOWN"
 
         race = c.get("race", "NONE")
-        if race not in RACE_TO_IDX:
+        if race not in RACE_TO_IDX and race != "UNCERTAIN":
             c["race"] = "NONE"
             race = "NONE"
 
         variant = c.get("variant", "NORMAL")
-        if race != "NONE" and variant != "RACE":
-            c["variant"] = "RACE"
-            variant = "RACE"
-        elif race == "NONE" and variant == "RACE":
-            warnings.append(f"{coord}: 变体为种族珠但未选定具体种族，已回退为普通变体")
+        if variant == "RACE":
+            # Legacy compatibility: keep `NORMAL` in UI variant slot if a specific race is set
+            variant = "NORMAL" if race != "NONE" else "NORMAL"
+            c["variant"] = variant
+        if variant not in ("NORMAL", "ENCHANTED", "WEAKENED", "UNCERTAIN"):
             c["variant"] = "NORMAL"
             variant = "NORMAL"
 
@@ -341,10 +415,8 @@ def lint_and_normalize_board(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
         c["hazards"] = hazards
         c["overlays"] = overlays
 
-        if elem == "EMPTY" and (variant != "NORMAL" or race != "NONE"):
+        if elem == "EMPTY" and (variant in ("ENCHANTED", "WEAKENED") or race not in ("NONE", "UNCERTAIN")):
             errors.append(f"{coord}: 碎裂/空洞无珠格不能同时拥有强化/弱化或种族徽章")
-        if "QUESTION" in hazards and race != "NONE":
-            warnings.append(f"{coord}: 问号珠同时标有种族徽章 '{race}'，请确认是否为半遮挡状态")
         if out.get("is_monochrome_space") and elem in ("WATER", "FIRE", "WOOD", "LIGHT", "DARK", "HEART"):
             if "BLACK_WHITE" not in hazards:
                 c["hazards"].append("BLACK_WHITE")
@@ -365,8 +437,8 @@ def lint_and_normalize_board(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
         if c.get("corner_mark") not in CORNER_MARK_NAMES:
             c["corner_mark"] = "NONE"
 
-    if puzzle_count == 1:
-        warnings.append("整盘仅标了 1 格拼图框（官方拼图盾至少包含 2 格），请核查是否漏涂相邻格")
+    if puzzle_count == 1 and not has_uncertain_puzzle:
+        warnings.append("整盘仅标了 1 格拼图框（官方拼图盾至少包含 2 格），若有相邻格看不清可将其标为『⊘免算』")
     return out, errors, warnings
 
 
@@ -377,16 +449,21 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
     out.setdefault("schema_version", 3)
     out.setdefault("is_clean_negative", False)
     boxes = out.get("boxes", [])
-    if out["is_clean_negative"] and any(not b.get("is_hard_negative") for b in boxes):
+    if out["is_clean_negative"] and any(
+        not b.get("is_hard_negative") and not b.get("is_ignore_region") for b in boxes
+    ):
         warnings.append("已取消『无图标纯净顶栏』勾选，因为当前存在正样本图标框")
         out["is_clean_negative"] = False
 
-    valid_cls = set(ENEMY_ICON_V3_CLASSES) | {"HARD_NEG_MONSTER_PART"}
+    valid_cls = set(ENEMY_ICON_V3_CLASSES) | {"HARD_NEG_MONSTER_PART", "IGNORE_UNCERTAIN_ICON"}
     norm_boxes: list[dict[str, Any]] = []
     for idx, b in enumerate(boxes):
         cls_id = b.get("class_id", "ICON_MIN_COMBO")
-        is_neg = bool(b.get("is_hard_negative", False)) or cls_id == "HARD_NEG_MONSTER_PART"
-        if is_neg:
+        is_ignore = bool(b.get("is_ignore_region", False)) or cls_id == "IGNORE_UNCERTAIN_ICON"
+        is_neg = (not is_ignore) and (bool(b.get("is_hard_negative", False)) or cls_id == "HARD_NEG_MONSTER_PART")
+        if is_ignore:
+            cls_id = "IGNORE_UNCERTAIN_ICON"
+        elif is_neg:
             cls_id = "HARD_NEG_MONSTER_PART"
         elif cls_id not in valid_cls:
             errors.append(f"框 #{idx + 1}: 未知图标类别 '{cls_id}'")
@@ -410,6 +487,7 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
         elem_mask = [1 if v > 0 else 0 for v in elem_mask]
 
         has_digit = bool(b.get("has_digit", False))
+        digit_uncertain = bool(b.get("digit_uncertain", False))
         digit_val = b.get("digit_value")
         if digit_val is not None and str(digit_val).strip() != "":
             try:
@@ -420,8 +498,9 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
                 digit_val = None
         else:
             digit_val = None
-            if has_digit:
-                warnings.append(f"框 #{idx + 1}: 勾选了带数字角标但未填写具体数字 (0..99)")
+            if has_digit and not digit_uncertain and not is_ignore:
+                # Auto-mark digit_uncertain instead of nagging when user leaves blurred digit blank!
+                digit_uncertain = True
 
         op = b.get("digit_op", "NONE")
         if op not in DIGIT_OPS:
@@ -433,11 +512,14 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
         norm_boxes.append({
             "class_id": cls_id,
             "is_hard_negative": is_neg,
+            "is_ignore_region": is_ignore,
             "bbox_norm": [round(x1, 5), round(y1, 5), round(x2, 5), round(y2, 5)],
             "elem_mask": elem_mask,
+            "elem_uncertain": bool(b.get("elem_uncertain", False)),
             "is_strict": bool(b.get("is_strict", False)),
             "is_enchanted": bool(b.get("is_enchanted", False)),
             "has_digit": has_digit,
+            "digit_uncertain": digit_uncertain,
             "digit_op": op,
             "digit_value": digit_val,
             "digit_unit": unit,
@@ -445,7 +527,7 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
 
     out["boxes"] = norm_boxes[:8]
     if len(boxes) > 8:
-        warnings.append("单屏最多保留置信度/顺序前 8 个独立图标框 (Top-8 契约)")
+        warnings.append("单屏最多保留前 8 个独立图标框 (Top-8 契约)")
     return out, errors, warnings
 
 
@@ -503,10 +585,12 @@ def preview_parse_popup_lines(lines: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 def get_ui_schema_bundle() -> dict[str, Any]:
+    elem_order = ["WATER", "FIRE", "WOOD", "LIGHT", "DARK", "HEART", "HIDDEN", "EMPTY", "UNKNOWN"]
+    race_order = [*RACE_NAMES, "UNCERTAIN"]
     return {
-        "elements": [{"id": k, "zh": ELEMENT_LABELS_ZH[k]} for k in ELEMENT_NAMES],
-        "variants": [{"id": k, "zh": VARIANT_LABELS_ZH[k]} for k in VARIANT_NAMES],
-        "races": [{"id": k, "zh": RACE_LABELS_ZH[k]} for k in RACE_NAMES],
+        "elements": [{"id": k, "zh": ELEMENT_LABELS_ZH[k]} for k in elem_order],
+        "variants": UI_VARIANT_OPTIONS,
+        "races": [{"id": k, "zh": RACE_LABELS_ZH[k]} for k in race_order],
         "hazards": [{"id": k, "zh": HAZARD_LABELS_ZH[k]} for k in HAZARD_NAMES],
         "overlays": [{"id": k, "zh": OVERLAY_LABELS_ZH[k]} for k in TILE_OVERLAY_NAMES],
         "puzzle_submodes": PUZZLE_SUBMODES,

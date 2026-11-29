@@ -19,6 +19,7 @@ from ml.tools.v3_annotator.exporter import export_v3_golden_dataset
 from ml.tools.v3_annotator.schema_v3 import (
     ENEMY_ICON_V3_CLASSES,
     cell_dict_to_47_vec,
+    cell_dict_to_47_vec_and_mask,
     lint_and_normalize_board,
     lint_and_normalize_strip,
     make_default_board_annotation,
@@ -39,13 +40,14 @@ class TestV3AnnotatorSuite(unittest.TestCase):
         ann = make_default_board_annotation(6, 5)
         ann["cells"][0]["element"] = "LIGHT"
         ann["cells"][0]["race"] = "GOD"
-        ann["cells"][0]["variant"] = "NORMAL"  # Should auto-upgrade to RACE
+        ann["cells"][0]["variant"] = "ENCHANTED"  # Decoupled: Enchanted + God Race coexist!
         ann["cells"][1]["element"] = "FIRE"
         ann["cells"][1]["overlays"] = ["PUZZLE"]  # Single-cell puzzle -> warning
 
         norm, errors, warnings = lint_and_normalize_board(ann)
         self.assertEqual(errors, [])
-        self.assertEqual(norm["cells"][0]["variant"], "RACE")
+        self.assertEqual(norm["cells"][0]["variant"], "ENCHANTED")
+        self.assertEqual(norm["cells"][0]["race"], "GOD")
         self.assertTrue(any("1 格拼图框" in w for w in warnings))
 
         v47 = cell_dict_to_47_vec(norm["cells"][0])
@@ -53,7 +55,22 @@ class TestV3AnnotatorSuite(unittest.TestCase):
         rt = vec_47_to_cell_dict(v47)
         self.assertEqual(rt["element"], "LIGHT")
         self.assertEqual(rt["race"], "GOD")
-        self.assertEqual(rt["variant"], "RACE")
+        self.assertEqual(rt["variant"], "ENCHANTED")
+
+        # Verify partial-label `UNCERTAIN` mask & whole-cell `ignore_cell` mask
+        unc_cell = copy_cell = dict(norm["cells"][0])
+        copy_cell["variant"] = "UNCERTAIN"
+        copy_cell["hazards_uncertain"] = True
+        _, mask_partial = cell_dict_to_47_vec_and_mask(copy_cell)
+        self.assertEqual(sum(mask_partial[1:10]), 9.0)    # Element known -> mask 1.0
+        self.assertEqual(sum(mask_partial[10:14]), 0.0)   # Variant UNCERTAIN -> mask 0.0
+        self.assertEqual(sum(mask_partial[14:22]), 8.0)   # Race GOD known -> mask 1.0
+        self.assertEqual(sum(mask_partial[22:39]), 0.0)   # Hazards UNCERTAIN -> mask 0.0
+
+        ign_cell = dict(norm["cells"][0])
+        ign_cell["ignore_cell"] = True
+        _, mask_ign = cell_dict_to_47_vec_and_mask(ign_cell)
+        self.assertEqual(sum(mask_ign), 0.0)              # Entire cell masked out -> 0.0!
 
         # EMPTY + ENCHANTED must trigger a hard lint error
         bad = make_default_board_annotation(6, 5)

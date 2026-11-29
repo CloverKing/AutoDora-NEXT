@@ -489,10 +489,11 @@ class AnnotatorDB:
                 cands = cand_map.get(r["sample_id"], set())
                 changed = False
                 for idx, c in enumerate(cells):
-                    if c.get("variant") == "RACE" or c.get("race", "NONE") != "NONE" or idx in cands:
+                    if c.get("ignore_cell"):
+                        continue
+                    if c.get("variant") == "RACE" or c.get("race", "NONE") not in ("NONE", "UNCERTAIN") or idx in cands:
                         if c.get("race") != race_name:
                             c["race"] = race_name
-                            c["variant"] = "RACE" if race_name != "NONE" else "NORMAL"
                             updated_cells += 1
                             changed = True
                 if changed:
@@ -617,7 +618,8 @@ class AnnotatorDB:
                         cell = cells[c_idx]
                         if field_kind == "RACE":
                             cell["race"] = label_value
-                            cell["variant"] = "RACE" if label_value != "NONE" else "NORMAL"
+                        elif field_kind == "IGNORE_CELL":
+                            cell["ignore_cell"] = (label_value == "1")
                         elif field_kind == "HAZARD_ADD":
                             if label_value != "NONE" and label_value not in cell["hazards"]:
                                 cell["hazards"].append(label_value)
