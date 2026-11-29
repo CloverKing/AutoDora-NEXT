@@ -42,6 +42,7 @@ class OverlayTuningDrawerController(
     private val onDeactivateStageScript: () -> Unit = {},
     private val onRestoreBypassedSkill: (BypassedEnemySkill) -> Unit = {},
     private val onShowDrawerHelp: ((String, String) -> Unit)? = null,
+    private val onPanelHeightChanged: (() -> Unit)? = null,
     private val onClose: () -> Unit
 ) {
     val rootView: LinearLayout
@@ -50,7 +51,7 @@ class OverlayTuningDrawerController(
     private val contentHost: LinearLayout
     private val tabButtons = ArrayList<TextView>()
 
-    private val maxScrollH: Int
+    private var maxScrollH: Int
     private var activeTab = 1 // Default directly to unified 策略 tab
     private var lctx: Context = context
     private var palette: OverlayPalette? = null
@@ -104,14 +105,14 @@ class OverlayTuningDrawerController(
     init {
         val density = context.resources.displayMetrics.density
         val maxDrawerW = (context.resources.displayMetrics.widthPixels * 0.92f).toInt().coerceAtMost((390 * density).toInt())
-        maxScrollH = (context.resources.displayMetrics.heightPixels * 0.48f).toInt().coerceIn((240 * density).toInt(), (400 * density).toInt())
+        maxScrollH = (context.resources.displayMetrics.heightPixels * 0.30f).toInt().coerceIn((150 * density).toInt(), (300 * density).toInt())
 
         rootView = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            setPadding(dp(7), dp(5), dp(7), dp(6))
             layoutParams = LinearLayout.LayoutParams(maxDrawerW, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4)
+                topMargin = dp(3)
             }
         }
 
@@ -122,7 +123,7 @@ class OverlayTuningDrawerController(
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(6) }
+            ).apply { bottomMargin = dp(4) }
         }
         val tabResIds = listOf(
             R.string.ov_tab_quick,
@@ -136,13 +137,14 @@ class OverlayTuningDrawerController(
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setSingleLine(true)
-                setPadding(dp(8), dp(5), dp(8), dp(5))
+                setPadding(dp(8), dp(4), dp(8), dp(4))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = dp(4)
                 }
                 setOnClickListener {
                     activeTab = idx
                     rebuildContent(preserveScroll = false)
+                    onPanelHeightChanged?.invoke()
                 }
             }
             tabButtons.add(tv)
@@ -153,15 +155,23 @@ class OverlayTuningDrawerController(
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener { onClose() }
         }
         tabRow.addView(closeBtn)
         rootView.addView(tabRow)
 
-        scrollView = ScrollView(context).apply {
+        scrollView = object : ScrollView(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val boundedH = MeasureSpec.makeMeasureSpec(maxScrollH, MeasureSpec.AT_MOST)
+                super.onMeasure(widthMeasureSpec, boundedH)
+            }
+        }.apply {
             isVerticalScrollBarEnabled = true
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxScrollH)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         contentHost = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -182,13 +192,26 @@ class OverlayTuningDrawerController(
         if (visible) rebuildContent(preserveScroll = true)
     }
 
-    fun setMaxPanelWidth(widthPx: Int, topMarginPx: Int = dp(4)) {
+    fun setMaxPanelWidth(widthPx: Int, topMarginPx: Int = dp(3)) {
         val lp = (rootView.layoutParams as? LinearLayout.LayoutParams)
             ?: LinearLayout.LayoutParams(widthPx, LinearLayout.LayoutParams.WRAP_CONTENT)
         if (lp.width != widthPx || lp.topMargin != topMarginPx) {
             lp.width = widthPx
             lp.topMargin = topMarginPx
             rootView.layoutParams = lp
+        }
+    }
+
+    fun setMaxPanelHeight(maxTotalHeightPx: Int) {
+        val lpTop = (rootView.layoutParams as? LinearLayout.LayoutParams)?.topMargin ?: dp(3)
+        val tabH = tabRow.height.takeIf { it > 0 } ?: dp(28)
+        val tabBottom = (tabRow.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin ?: dp(4)
+        val chromePx = lpTop + rootView.paddingTop + rootView.paddingBottom + tabH + tabBottom
+        val nextScrollH = (maxTotalHeightPx - chromePx).coerceAtLeast(dp(76))
+        if (nextScrollH != maxScrollH) {
+            maxScrollH = nextScrollH
+            scrollView.requestLayout()
+            rootView.requestLayout()
         }
     }
 
@@ -329,9 +352,11 @@ class OverlayTuningDrawerController(
         val p = palette ?: return
         val savedScrollY = if (preserveScroll) scrollView.scrollY else 0
         applyChromeTheme()
-        val targetH = if (activeTab == 1 && expandedCardByTab[1] != null) maxScrollH else LinearLayout.LayoutParams.WRAP_CONTENT
-        if (scrollView.layoutParams.height != targetH) {
-            scrollView.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, targetH)
+        if (scrollView.layoutParams.height != LinearLayout.LayoutParams.WRAP_CONTENT) {
+            scrollView.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         contentHost.removeAllViews()
         when (activeTab) {
@@ -2476,7 +2501,7 @@ class OverlayTuningDrawerController(
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
+            ).apply { bottomMargin = dp(5) }
         }
 
         val hdr = LinearLayout(context).apply {
@@ -2484,11 +2509,12 @@ class OverlayTuningDrawerController(
             gravity = Gravity.CENTER_VERTICAL
             background = if (isOpen) topRoundedBg(cardHeaderTint(accentColor, p), dp(9).toFloat())
             else roundedBg(cardHeaderTint(accentColor, p), dp(9).toFloat(), null)
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener {
                 // Exclusive single-open accordion: opening a drawer automatically collapses all other drawers in this tab!
                 expandedCardByTab[activeTab] = if (isOpen) null else cardId
                 rebuildContent(preserveScroll = false)
+                onPanelHeightChanged?.invoke()
             }
         }
         // Colored vertical left accent strip

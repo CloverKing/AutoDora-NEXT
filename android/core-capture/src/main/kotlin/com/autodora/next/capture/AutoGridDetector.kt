@@ -47,6 +47,29 @@ data class BoardCalibration(
         )
     }
 
+    /**
+     * Computes the Y coordinate (in physical screen pixels) of the TOP edge of Tower of Saviors'
+     * 6-slot Team Character Avatar Bar (`队伍头像栏`) across any screen resolution / aspect ratio
+     * (`16:9`, `18:9`, `19.5:9`, `20:9`, `21:9`) and board expansion state (`6x5` .. `6x8` Weijian).
+     *
+     * Layout directly above row 0 (`boardTopPx`):
+     *  - `[boardTopPx - 0.30 * cellH .. boardTopPx]`: Player HP Bar & Heart medallion
+     *  - `[boardTopPx - 1.34 * cellH .. boardTopPx - 0.30 * cellH]`: 6 Team Character Avatars + Buoy / Attribute Emblems
+     */
+    fun computeTeamAvatarTopPx(
+        screenWidth: Int,
+        screenHeight: Int,
+        liveGeometry: BoardGeometry? = null
+    ): Float {
+        val base = toBase6x5Geometry(screenWidth, screenHeight)
+        val validLive = liveGeometry?.takeIf {
+            (it.rightPx - it.leftPx) >= 60f && (it.bottomPx - it.topPx) >= 60f && it.topPx >= 0f && it.bottomPx <= screenHeight * 1.02f
+        }
+        val boardTop = if (validLive != null) min(base.topPx, validLive.topPx) else base.topPx
+        val cellH = if (validLive != null) max(base.cellHeight, validLive.cellHeight) else base.cellHeight
+        return (boardTop - 1.34f * cellH).coerceAtLeast(0f)
+    }
+
     companion object {
         const val AUTO_BOTTOM_RATIO = -1f
 

@@ -744,10 +744,10 @@
     <string name="tab_enemy_hub">敌技</string>
     <string name="section_ai_vision">AI 视觉与敌技识别引擎</string>
     <string name="ai_engine_active_fmt">当前识盘引擎：%1$s</string>
-    <string name="ai_models_ready_fmt">Stage 2A 盘面：%1$s · Stage 2B 图标：%2$s · PP-OCRv5：%3$s</string>
+    <string name="ai_models_ready_fmt">V3 盘面：%1$s · V3 图标：%2$s · PP-OCRv5：%3$s</string>
     <string name="ai_model_ready">就绪</string>
     <string name="ai_model_missing">未载入</string>
-    <string name="mode_enemy_icon_title">战中敌区图标自动识别（EnemyIconV1）</string>
+    <string name="mode_enemy_icon_title">战中敌区图标自动识别（EnemyIconV3-XL）</string>
     <string name="mode_enemy_icon_sub">无剧本且未长按敌人时，2-tick 稳态扫描敌区图标补齐无歧义盾牌并联动幽闭空间复色（纯负样本 0 误报）</string>
     <string name="section_stage_scripts_hub">关卡波次剧本库</string>
     <string name="section_enemy_kb_hub">本地敌技知识库与规则热更新</string>

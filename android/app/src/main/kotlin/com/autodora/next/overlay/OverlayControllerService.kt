@@ -196,6 +196,7 @@ class OverlayControllerService : Service() {
     private var editedBoard: BoardState? = null
     private var savedEditedBoard: BoardState? = null
     private var lockedCustomOpsTemplate: BoardState? = null
+    private var prePanelParkedY: Int? = null
     private var helpOverlayRoot: View? = null
     private var lastSolveOutput: SolveOutput? = null
     private var lastPuzzleMaskMissing = false
@@ -1151,6 +1152,7 @@ class OverlayControllerService : Service() {
                 toast(lctx.getString(R.string.ov_toast_bypassed_restored_fmt, restored))
             },
             onShowDrawerHelp = { hTitle, hBody -> showOverlayHelpPopup(hTitle, hBody) },
+            onPanelHeightChanged = { clampControlWindowToScreen(currentRightAnchorIfPinned()) },
             onClose = { setTuningDrawerOpen(false) }
         )
         panelsColumn.addView(tuningDrawer.rootView)
@@ -1189,8 +1191,17 @@ class OverlayControllerService : Service() {
                     val dy = (ev.rawY - touchY).toInt()
                     if (abs(dx) > 8 || abs(dy) > 8) {
                         moved = true
+                        if (hasAnyExpandedSubPanel()) {
+                            prePanelParkedY = null
+                        }
                         val maxX = (screenW - controlRoot.width.coerceAtLeast(dp(40))).coerceAtLeast(0)
-                        val maxY = (screenH - controlRoot.height.coerceAtLeast(dp(48))).coerceAtLeast(0)
+                        val maxY = if (hasAnyExpandedSubPanel()) {
+                            val ceilingY = computeTeamAvatarSafeCeilingPx()
+                            val panelsBottomH = currentPanelsBottomInRoot()
+                            minOf((screenH - controlRoot.height.coerceAtLeast(dp(48))).coerceAtLeast(0), (ceilingY - panelsBottomH).coerceAtLeast(getTopSafeInsetPx()))
+                        } else {
+                            (screenH - controlRoot.height.coerceAtLeast(dp(48))).coerceAtLeast(0)
+                        }
                         controlParams.x = (initX + dx).coerceIn(0, maxX)
                         controlParams.y = (initY + dy).coerceIn(0, maxY)
                         windowManager.updateViewLayout(controlRoot, controlParams)
@@ -2180,6 +2191,8 @@ class OverlayControllerService : Service() {
         }
         updatePathOverlayTouchability()
         refreshMainToggleChips()
+        updateSummaryStrip()
+        refreshActiveShieldStrip()
         syncDrawerData()
         refreshPathCanvas()
         clampControlWindowToScreen(anchorRight)
@@ -2338,6 +2351,8 @@ class OverlayControllerService : Service() {
         tuningDrawerOpen = open
         tuningDrawer.setVisible(tuningDrawerOpen && toolbarExpanded)
         refreshMainToggleChips()
+        updateSummaryStrip()
+        refreshActiveShieldStrip()
         syncDrawerData()
         clampControlWindowToScreen(anchorRight)
     }
@@ -3370,7 +3385,7 @@ class OverlayControllerService : Service() {
         val hasBypassed = bypassedGreySkills.isNotEmpty()
         val hasScript = activeStageScript != null
         val hasVisualBadges = activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise
-        if ((activeWaveChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded) {
+        if ((activeWaveChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
             activeShieldScroll.visibility = View.GONE
             clampControlWindowToScreen(anchorRight)
             return
@@ -3713,7 +3728,7 @@ class OverlayControllerService : Service() {
         val out = lastSolveOutput
         val sol = currentSolution()
         val geom = currentGeometry
-        if (out == null || sol == null || geom == null || !showResultCard || !toolbarExpanded) {
+        if (out == null || sol == null || geom == null || !showResultCard || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
             summaryStrip.visibility = View.GONE
             clampControlWindowToScreen(anchorRight)
             return
@@ -4046,20 +4061,114 @@ class OverlayControllerService : Service() {
         }
     }
 
+    private fun getTopSafeInsetPx(): Int {
+        return runCatching {
+            val insets = windowManager.currentWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
+                )
+            insets.top.coerceIn(dp(24), dp(58))
+        }.getOrDefault(dp(30))
+    }
+
+    /**
+     * Resolution-adaptive ceiling strictly ABOVE the 6-slot Team Character Avatar Bar (`队伍头像栏`)
+     * so no expanded floating panel ever occludes the team avatars, HP bar, or runestone board!
+     */
+    private fun computeTeamAvatarSafeCeilingPx(): Int {
+        val topSafe = getTopSafeInsetPx()
+        val liveGeom = currentGeometry ?: lastRawBoardGeom
+        val avatarTop = settings.calibration.computeTeamAvatarTopPx(screenW, screenH, liveGeom)
+        return (avatarTop - dp(4)).toInt().coerceAtLeast(topSafe + dp(132))
+    }
+
+    private fun hasAnyExpandedSubPanel(): Boolean {
+        if (!toolbarExpanded) return false
+        return tuningDrawerOpen ||
+            boardEditorMode ||
+            calibrationMode ||
+            (::summaryStrip.isInitialized && summaryStrip.visibility == View.VISIBLE) ||
+            (::activeShieldScroll.isInitialized && activeShieldScroll.visibility == View.VISIBLE)
+    }
+
+    private fun currentPanelsBottomInRoot(): Int {
+        if (!::controlRoot.isInitialized) return dp(48)
+        if (!settings.floatingBarVertical) return controlRoot.height.coerceAtLeast(dp(48))
+        if (!::panelsColumn.isInitialized) return dp(48)
+        val pcH = panelsColumn.height
+        return if (pcH > 0) panelsColumn.top + pcH else dp(48)
+    }
+
     private fun clampControlWindowToScreen(anchorRightEdgePx: Int? = null) {
+        val topSafe = getTopSafeInsetPx()
+        val ceilingY = computeTeamAvatarSafeCeilingPx()
+        val majorPanelOpen = toolbarExpanded && (tuningDrawerOpen || boardEditorMode)
+        val anySubPanelOpen = hasAnyExpandedSubPanel()
+
+        if (majorPanelOpen) {
+            if (prePanelParkedY == null) {
+                prePanelParkedY = controlParams.y
+            }
+            val barOverhead = if (settings.floatingBarVertical) {
+                0
+            } else {
+                barRow.height.takeIf { it > 0 } ?: dp(36)
+            }
+            val bannerOverhead = if (::hudBannerPill.isInitialized && hudBannerPill.visibility == View.VISIBLE) {
+                (hudBannerPill.height.takeIf { it > 0 } ?: dp(24)) + dp(3)
+            } else {
+                0
+            }
+            val preferredMinPanelH = dp(248).coerceAtMost((ceilingY - topSafe - barOverhead - bannerOverhead - dp(4)).coerceAtLeast(dp(104)))
+            val maxStartTopY = (ceilingY - barOverhead - bannerOverhead - preferredMinPanelH - dp(4)).coerceAtLeast(topSafe)
+            val targetTopY = controlParams.y.coerceIn(topSafe, maxStartTopY)
+            if (controlParams.y != targetTopY) {
+                controlParams.y = targetTopY
+            }
+            val maxPanelTotalH = (ceilingY - targetTopY - barOverhead - bannerOverhead - dp(4)).coerceAtLeast(dp(104))
+            if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(maxPanelTotalH)
+            if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(maxPanelTotalH)
+        } else if (!anySubPanelOpen && prePanelParkedY != null) {
+            val restoredY = prePanelParkedY!!
+            prePanelParkedY = null
+            controlParams.y = restoredY
+        }
+
         controlRoot.post {
             val w = controlRoot.width
             val h = controlRoot.height
             if (w <= 0 || h <= 0) return@post
+            val postCeilingY = computeTeamAvatarSafeCeilingPx()
+            val postSubOpen = hasAnyExpandedSubPanel()
+            val panelsBottomInRoot = currentPanelsBottomInRoot()
+
+            // Closed-loop guarantee: if measured panel bottom still exceeds postCeilingY even at topSafe,
+            // shrink the active drawer/editor height by the exact overshoot!
+            if (toolbarExpanded && (tuningDrawerOpen || boardEditorMode)) {
+                val minPossibleBottom = topSafe + panelsBottomInRoot
+                if (minPossibleBottom > postCeilingY) {
+                    val overshoot = minPossibleBottom - postCeilingY + dp(2)
+                    val curDrawerH = if (tuningDrawerOpen) tuningDrawer.rootView.height else boardEditor.rootView.height
+                    val shrunkH = (curDrawerH - overshoot).coerceAtLeast(dp(96))
+                    if (tuningDrawerOpen) tuningDrawer.setMaxPanelHeight(shrunkH)
+                    if (boardEditorMode) boardEditor.setMaxPanelHeight(shrunkH)
+                }
+            }
+
             val maxX = (screenW - w).coerceAtLeast(0)
-            val maxY = (screenH - h).coerceAtLeast(0)
+            val screenMaxY = (screenH - h).coerceAtLeast(0)
+            val maxY = if (postSubOpen) {
+                minOf(screenMaxY, (postCeilingY - panelsBottomInRoot).coerceAtLeast(topSafe))
+            } else {
+                screenMaxY
+            }
             val desiredX = if (anchorRightEdgePx != null && settings.floatingBarDockRight) {
                 anchorRightEdgePx - w
             } else {
                 controlParams.x
             }
             val clampedX = desiredX.coerceIn(0, maxX)
-            val clampedY = controlParams.y.coerceIn(0, maxY)
+            val clampedY = controlParams.y.coerceIn(if (postSubOpen) topSafe else 0, maxY)
             if (clampedX != controlParams.x || clampedY != controlParams.y) {
                 controlParams.x = clampedX
                 controlParams.y = clampedY
@@ -4099,15 +4208,19 @@ class OverlayControllerService : Service() {
             setOnClickListener { dismissOverlayHelpPopup() }
         }
         val cardW = (screenW * 0.88f).toInt().coerceAtMost(dp(380))
-        val maxBodyH = (screenH * 0.54f).toInt().coerceAtLeast(dp(200))
+        val topSafe = getTopSafeInsetPx()
+        val ceilingY = computeTeamAvatarSafeCeilingPx()
+        val availAboveAvatar = (ceilingY - topSafe - dp(16)).coerceAtLeast(dp(140))
+        val maxBodyH = (availAboveAvatar - dp(86)).coerceAtLeast(dp(80))
         val cardBg = Color.argb(252, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(cardBg, dp(14).toFloat(), p.primary)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(cardW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = topSafe + dp(8)
             }
         }
         val hdr = LinearLayout(this).apply {

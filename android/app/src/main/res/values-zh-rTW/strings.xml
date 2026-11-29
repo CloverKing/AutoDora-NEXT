@@ -744,10 +744,10 @@
     <string name="tab_enemy_hub">敵技</string>
     <string name="section_ai_vision">AI 視覺與敵技識別引擎</string>
     <string name="ai_engine_active_fmt">當前識盤引擎：%1$s</string>
-    <string name="ai_models_ready_fmt">Stage 2A 盤面：%1$s · Stage 2B 圖示：%2$s · PP-OCRv5：%3$s</string>
+    <string name="ai_models_ready_fmt">V3 盤面：%1$s · V3 圖示：%2$s · PP-OCRv5：%3$s</string>
     <string name="ai_model_ready">就緒</string>
     <string name="ai_model_missing">未載入</string>
-    <string name="mode_enemy_icon_title">戰中敵區圖示自動識別（EnemyIconV1）</string>
+    <string name="mode_enemy_icon_title">戰中敵區圖示自動識別（EnemyIconV3-XL）</string>
     <string name="mode_enemy_icon_sub">無劇本且未長按敵人時，2-tick 穩態掃描敵區圖示補齊無歧義盾牌並聯動幽閉空間復色（純負樣本 0 誤報）</string>
     <string name="section_stage_scripts_hub">關卡波次劇本庫</string>
     <string name="section_enemy_kb_hub">本地敵技知識庫與規則熱更新</string>

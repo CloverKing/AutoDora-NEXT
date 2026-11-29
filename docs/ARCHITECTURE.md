@@ -227,19 +227,19 @@ flowchart TD
     PathSmooth -.-> ShizukuExec
 ```
 
-### 仓库模块与测试矩阵（当前 `204` 项自动化测试全通过）
+### 仓库模块与测试矩阵（当前 `206` 项自动化测试全通过）
 
 | 模块 | 职责说明 | 自动化测试覆盖 |
 | :--- | :--- | :--- |
 | `solver-core/` | 纯 C++20 求解引擎（CMake，零 Android 依赖） | `test_main.cpp`：**55 / 55** 通过（含独立路径回放核验、硬必消/硬保留、正方 3×3 & 避消十字、符石加护留底≥1 & 限消≤N粒） |
 | `android/core-model/` | 不可变棋盘/规则模型（含 `StageHierarchyHelper` 三级入口 / 18 维 `BoardVisualHints`）、`RuleComposer`、`ShieldVerdictEvaluator` | `RuleComposerTest`：**14 / 14** 通过 |
-| `android/core-capture/` | `AccessibilityScreenCapturer`（Android 11+ 兼容系统录屏）+ `MediaProjectionCapturer` + `EglCaptureRelay` + `BuiltInScreenRecorder`、`AutoGridDetector` | `AutoGridDetectorTest` (14) + `ScreenCaptureSessionTest` (3) + `AccessibilityScreenCapturerTest` (3) + `BuiltInScreenRecorderTest` (3)：**23 / 23** 通过 |
+| `android/core-capture/` | `AccessibilityScreenCapturer`（Android 11+ 兼容系统录屏）+ `MediaProjectionCapturer` + `EglCaptureRelay` + `BuiltInScreenRecorder`、`AutoGridDetector`（含跨分辨率 `computeTeamAvatarTopPx` 队伍头像安全边界计算） | `AutoGridDetectorTest` (15) + `ScreenCaptureSessionTest` (3) + `AccessibilityScreenCapturerTest` (3) + `BuiltInScreenRecorderTest` (3)：**24 / 24** 通过 |
 | `android/core-vision/` | 非瀑布多得分 `CvBoardRecognizer` + `MonochromeOrbMatcher` + `SkillPriorVisionFilter`、`FlashRevealMemoryTracker`、`BoardCaptureQualityGate`、`OrtSessionHelper` + `BoardMasterOnnxClassifier` (`V3-XL`) + `BadgeMicroOnnxVerifier` + `HybridBoardRecognizer`、42 类 BiFPN `EnemyIconOnnxClassifier` (`V3-XL`) + `IconDigitOnnxRecognizer` + `EnemyBadgeDigitExtractor`、`PaddleOcrOnnxEngine` (`PP-OCRv5_server`)、`TosEnemySkillParserV2` + `EnemySkillKnowledgeMatcher`、`StageWaveScriptParser`、`WaveTransitionDetector`、`BoardAutoPolicySummary` | `CvBoardRecognizerTest` (24) + `HybridBoardRecognizerTest` (5) + `BoardMasterOnnxClassifierTest` (2) + `OrtSessionHelperTest` (2) + `EnemyIconOnnxClassifierTest` (4) + `EnemyBadgeDigitExtractorTest` (3) + `MonochromeOrbMatcherTest` (2) + `PaddleOcrPostprocessTest` (6) + `TosEnemySkillParserV2Test` (6) + `EnemySkillKnowledgeMatcherTest` (3) + `StageWaveScriptParserTest` (4) + `WaveTransitionDetectorTest` (1) + `BoardCaptureQualityGateTest` (2)：**64 / 64** 通过 |
 | `android/core-touch/` | `AccessibilityTouchExecutor`、`PathInterpolator`、`SwipeSpeedPreset` | `PathInterpolatorTest`：**9 / 9** 通过 |
 | `android/core-data/` | DataStore 设置、`AutoDoraDatabase v4`（`MIGRATION_3_4` 三级分类关卡波次剧本 + 敌技库 + 训练样本）、`ActiveStrategyStore`（含 `S2→S1` 盘面闭环反哺、双向矩阵同步与协同图标合并）、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (7) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1)：**11 / 11** 通过 |
 | `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`） | 随 Release/Debug APK 与真机/模拟器测速验证 |
-| `android/app/` | 4-Tab 紧凑零截断启动台（`概览 / 策略 / 内嵌敌技中枢 / 设置` + 全抽屉 `(?)` 帮助）、4 态悬浮服务、3-Tab 同步单抽屉面板、6 抽屉盘面编排（含蓝色「自定义操作」）、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **864 / 864** |
-| `ml/` | `BoardMasterGridNetV3XL` (`25.00M`)、`BadgeMicroNetXL` (`5.39M`)、`EnemyIconNetV3XL` (`10.36M`)、`IconDigitRoIHeadXL` (`3.38M`)、`v3_annotator`（四视图半自动标定与主动学习工作台）、零泄漏 V3 数据集编译器、权威库清洗与三级关卡百科编译器 | `test_ml_pipeline.py` (4) + `test_enemy_skill_cleaner.py` (4) + `test_v3_annotator.py` (2) + `test_phase4_v3_step2.py` (1) + `test_phase4_v3_step4.py` (2) + `test_phase4_v3_step5.py` (2) + `test_stage_wiki_compiler.py` (1)：**16 / 16** 通过 |
+| `android/app/` | 4-Tab 高密度低留白启动台（`概览 / 策略 / 内嵌敌技中枢 / 设置` + 全抽屉 `(?)` 帮助）、4 态悬浮服务、跨分辨率防遮挡 3-Tab 同步调参抽屉与 6 抽屉盘面编排（严格约束于队伍头像栏上沿）、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **864 / 864** |
+| `ml/` | `BoardMasterGridNetV3XL` (`25.00M`)、`BadgeMicroNetXL` (`5.39M`)、`EnemyIconNetV3XL` (`10.36M`)、`IconDigitRoIHeadXL` (`3.38M`)、`v3_annotator`、零泄漏 V3 数据集编译器、全栈 6 模型纯 `FP32` 基准回归套件、权威库清洗与三级关卡百科编译器 | `test_ml_pipeline.py` (4) + `test_enemy_skill_cleaner.py` (4) + `test_v3_annotator.py` (2) + `test_phase4_v3_step2.py` (1) + `test_phase4_v3_step4.py` (2) + `test_phase4_v3_step5.py` (2) + `test_phase4_v3_step6.py` (1) + `test_stage_wiki_compiler.py` (1)：**17 / 17** 通过 |
 
 ---
 

@@ -744,10 +744,10 @@
     <string name="tab_enemy_hub">Enemies</string>
     <string name="section_ai_vision">AI Vision &amp; Enemy Recognition</string>
     <string name="ai_engine_active_fmt">Active Board Engine: %1$s</string>
-    <string name="ai_models_ready_fmt">Stage 2A Board: %1$s · Stage 2B Icons: %2$s · PP-OCRv5: %3$s</string>
+    <string name="ai_models_ready_fmt">V3 Board: %1$s · V3 Icons: %2$s · PP-OCRv5: %3$s</string>
     <string name="ai_model_ready">Ready</string>
     <string name="ai_model_missing">Missing</string>
-    <string name="mode_enemy_icon_title">In-Battle Enemy Icon Detection (EnemyIconV1)</string>
+    <string name="mode_enemy_icon_title">In-Battle Enemy Icon Detection (EnemyIconV3-XL)</string>
     <string name="mode_enemy_icon_sub">When no script or popup is active, runs 2-tick stable icon scanning to add safe shields &amp; Monochrome AI recovery (0 FP on negatives)</string>
     <string name="section_stage_scripts_hub">Stage Wave Scripts</string>
     <string name="section_enemy_kb_hub">Enemy Skill KB &amp; Hot-Reload</string>
