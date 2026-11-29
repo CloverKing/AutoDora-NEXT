@@ -91,16 +91,129 @@
       `盘面 <b>${b.total}</b> (🔴${b.RED} · ✓${b.REVIEWED}) | 顶栏 <b>${s.total}</b> (🔴${s.RED}) | 弹窗 <b>${p.total}</b> | 切片簇 <b>${st.total_clustered_patches}</b>`;
   }
 
+  // Items in VARIANT / HAZARD / OVERLAY that also have a 1-to-1 official enemy skill icon (`group=SKILL_SUB`)
+  const HAS_PAIRED_SKILL_SUB = new Set([
+    "ENCHANTED", "WEAKENED",
+    "WEATHERED", "ELECTRIFIED", "FROZEN", "ICE_SEALED", "BLOOD_DRAIN_LOCKED",
+    "PETRIFIED", "BOMB", "QUESTION", "BLACK_WHITE", "PURGATORY_FIRE",
+    "EVIL_ENERGY", "THORN", "COAGULATED", "LUMINOUS",
+    "PUZZLE", "STORM", "SHATTERED", "BURNING_TILE", "SCORCHING_TILE",
+    "END_FORBIDDEN_BLOODBATH", "BLACK_HOLE", "TRAFFIC_LIGHT_MARKER",
+  ]);
+
+  // Reverse map from Mode-3 Enemy Skill Icon -> corresponding on-board runestone/terrain preview!
+  const ICON_TO_BOARD_PREVIEW = {
+    ICON_PUZZLE: ["OVERLAY", "PUZZLE"],
+    ICON_ENCHANTED_BREAKTHROUGH: ["VARIANT", "ENCHANTED"],
+    ICON_RACE_SHIELD: ["RACE", "GOD"],
+    ICON_TRAFFIC_LIGHT: ["OVERLAY", "TRAFFIC_LIGHT_MARKER"],
+    ICON_MONOCHROME_DISGUISE: ["HAZARD", "BLACK_WHITE"],
+    ICON_LUMINOUS: ["HAZARD", "LUMINOUS"],
+    ICON_WEAKENED_FORBID: ["HAZARD", "BLOOD_DRAIN_LOCKED"],
+    ICON_ELECTRIFIED_HINT: ["HAZARD", "ELECTRIFIED"],
+    ICON_FROZEN_PETRIFIED_HINT: ["HAZARD", "PETRIFIED"],
+    ICON_WEATHERED_BOMB_HINT: ["HAZARD", "BOMB"],
+    ICON_TERRAIN_HAZARD_HINT: ["OVERLAY", "BURNING_TILE"],
+    ICON_BURNING_TRAIL: ["OVERLAY", "BURNING_TILE"],
+  };
+
+  function shortCardLabel(zh) {
+    return String(zh || "")
+      .replace(/^⊘/, "")
+      .replace(/看不清\(免算\)/g, "免算")
+      .replace(/地形$/g, "");
+  }
+
+  function showRefHoverCard(anchorEl) {
+    const card = document.getElementById("refHoverPreview");
+    if (!card || !anchorEl) return;
+    const grp = anchorEl.dataset.refGroup;
+    const id = anchorEl.dataset.refId;
+    const zh = anchorEl.dataset.refZh || id;
+    if (!grp || !id) return;
+
+    const mainImg = document.getElementById("refHoverMainImg");
+    const mainCap = document.getElementById("refHoverMainCap");
+    const subWrap = document.getElementById("refHoverSubWrap");
+    const subImg = document.getElementById("refHoverSubImg");
+    const subCap = document.getElementById("refHoverSubCap");
+    const titleEl = document.getElementById("refHoverTitle");
+    const tipEl = document.getElementById("refHoverTip");
+
+    mainImg.src = `/api/ref_icon?group=${encodeURIComponent(grp)}&id=${encodeURIComponent(id)}`;
+    if (grp === "ICON") {
+      mainCap.textContent = "敌技状态栏图标";
+      const bp = ICON_TO_BOARD_PREVIEW[id];
+      if (bp) {
+        subImg.src = `/api/ref_icon?group=${encodeURIComponent(bp[0])}&id=${encodeURIComponent(bp[1])}`;
+        subCap.textContent = "版面符石/地形实貌";
+        subWrap.classList.remove("hidden");
+      } else {
+        subWrap.classList.add("hidden");
+      }
+    } else {
+      mainCap.textContent = (grp === "OVERLAY") ? "版面地形+符石实貌" : "版面清晰符石实貌";
+      if ((grp === "HAZARD" || grp === "OVERLAY" || grp === "VARIANT") && HAS_PAIRED_SKILL_SUB.has(id)) {
+        subImg.src = `/api/ref_icon?group=SKILL_SUB&id=${encodeURIComponent(id)}`;
+        subCap.textContent = "对应敌技图标";
+        subWrap.classList.remove("hidden");
+      } else {
+        subWrap.classList.add("hidden");
+      }
+    }
+
+    titleEl.textContent = zh;
+    const tips = (schema && schema.visual_tips) || {};
+    tipEl.textContent = tips[`${grp}:${id}`] || "标准游戏内实机图像对照（点击按钮即可切换该画笔）";
+
+    const r = anchorEl.getBoundingClientRect();
+    card.classList.remove("hidden");
+    const cardH = card.offsetHeight || 240;
+    if (currentMode === "CLUSTER") {
+      card.style.right = "auto";
+      card.style.left = `${Math.max(16, Math.min(window.innerWidth - 320, r.left))}px`;
+      card.style.top = `${Math.min(window.innerHeight - cardH - 12, r.bottom + 8)}px`;
+    } else {
+      card.style.left = "auto";
+      card.style.right = "412px";
+      const idealTop = Math.max(58, Math.min(window.innerHeight - cardH - 12, r.top - 30));
+      card.style.top = `${idealTop}px`;
+    }
+  }
+
+  function hideRefHoverCard() {
+    const card = document.getElementById("refHoverPreview");
+    if (card) card.classList.add("hidden");
+  }
+
   function buildPalettes() {
     const makeBtns = (containerId, list, brushKind) => {
       const wrap = document.getElementById(containerId);
       wrap.innerHTML = "";
       list.forEach((item) => {
         const b = document.createElement("button");
-        b.className = "brush-btn";
-        b.textContent = item.zh;
+        b.className = "brush-btn visual-card";
         b.dataset.kind = brushKind;
         b.dataset.val = item.id;
+        b.dataset.refGroup = brushKind;
+        b.dataset.refId = item.id;
+        b.dataset.refZh = item.key ? `${item.zh} (快捷键 ${item.key})` : item.zh;
+
+        const imgUrl = `/api/ref_icon?group=${encodeURIComponent(brushKind)}&id=${encodeURIComponent(item.id)}`;
+        const showMiniSkill = (brushKind === "HAZARD" || brushKind === "OVERLAY") && HAS_PAIRED_SKILL_SUB.has(item.id);
+        const miniHtml = showMiniSkill
+          ? `<img class="vc-mini-skill" src="/api/ref_icon?group=SKILL_SUB&id=${encodeURIComponent(item.id)}" alt="" loading="lazy" />`
+          : "";
+        const kbdHtml = item.key ? `<span class="vc-kbd">${item.key}</span>` : "";
+
+        b.innerHTML = `
+          <div class="vc-thumb-wrap">
+            <img class="vc-main-img" src="${imgUrl}" alt="" loading="lazy" />
+            ${miniHtml}
+            ${kbdHtml}
+          </div>
+          <span class="vc-label">${shortCardLabel(item.zh)}</span>
+        `;
         b.onclick = () => selectBrush(brushKind, item.id, item.zh);
         wrap.appendChild(b);
       });
@@ -121,14 +234,25 @@
     document.getElementById("btnBrushOvlUncertain").onclick = () =>
       selectBrush("OVL_UNCERTAIN", "TOGGLE", "⊘地形免算");
 
-    // Strip 6-element buttons
+    // Strip 6-element visual buttons
     const se = document.getElementById("stripElemButtons");
     se.innerHTML = "";
+    const sixElems = ["WATER", "FIRE", "WOOD", "LIGHT", "DARK", "HEART"];
     ["水", "火", "木", "光", "暗", "心"].forEach((lbl, i) => {
+      const eid = sixElems[i];
       const b = document.createElement("button");
-      b.className = "brush-btn";
-      b.textContent = `${i + 1}:${lbl}`;
+      b.className = "brush-btn visual-card";
       b.dataset.eidx = String(i);
+      b.dataset.refGroup = "ELEMENT";
+      b.dataset.refId = eid;
+      b.dataset.refZh = `${lbl}属性掩码 (键 ${i + 1})`;
+      b.innerHTML = `
+        <div class="vc-thumb-wrap">
+          <img class="vc-main-img" src="/api/ref_icon?group=ELEMENT&id=${eid}" alt="" loading="lazy" />
+          <span class="vc-kbd">${i + 1}</span>
+        </div>
+        <span class="vc-label">${lbl}</span>
+      `;
       b.onclick = () => toggleSelectedBoxElem(i);
       se.appendChild(b);
     });
@@ -145,18 +269,24 @@
         return;
       }
       const b = document.createElement("button");
-      b.className = "brush-btn";
+      b.className = "brush-btn visual-row-card";
       if (currentSample && currentMode === "STRIP" && selectedBoxIdx >= 0) {
         const bx = currentSample.annotation.boxes[selectedBoxIdx];
         if (bx && bx.class_id === ic.id) b.classList.add("active");
       }
-      b.textContent = ic.zh;
-      b.title = ic.id;
+      b.dataset.refGroup = "ICON";
+      b.dataset.refId = ic.id;
+      b.dataset.refZh = `${ic.zh} (${ic.id})`;
+      b.innerHTML = `
+        <img src="/api/ref_icon?group=ICON&id=${encodeURIComponent(ic.id)}" alt="" loading="lazy" />
+        <span class="vc-row-txt">${ic.zh}</span>
+      `;
       b.onclick = () => {
         if (!currentSample || selectedBoxIdx < 0) return;
         const bx = currentSample.annotation.boxes[selectedBoxIdx];
         bx.class_id = ic.id;
         bx.is_hard_negative = false;
+        bx.is_ignore_region = false;
         if (ic.digit && !bx.has_digit) bx.has_digit = true;
         syncStripInspector();
         renderMainCanvas();
@@ -766,15 +896,19 @@
       listEl.appendChild(d);
     });
 
-    // Build 1-click batch assign buttons
+    // Build 1-click batch assign buttons with standard game artwork
     const btnWrap = document.getElementById("clusterAssignButtons");
     btnWrap.innerHTML = "";
-    const targets = group === "RACE" ? schema.races : schema.hazards.slice(0, 10);
+    const targets = group === "RACE" ? schema.races : schema.hazards;
     const fieldKind = group === "RACE" ? "RACE" : "HAZARD_ADD";
+    const refGrp = group === "RACE" ? "RACE" : "HAZARD";
     targets.forEach((t) => {
       const b = document.createElement("button");
-      b.className = "btn btn-primary";
-      b.textContent = `赋标: ${t.zh}`;
+      b.className = "btn btn-primary cluster-assign-btn";
+      b.dataset.refGroup = refGrp;
+      b.dataset.refId = t.id;
+      b.dataset.refZh = `批量赋标: ${t.zh}`;
+      b.innerHTML = `<img src="/api/ref_icon?group=${refGrp}&id=${encodeURIComponent(t.id)}" alt="" loading="lazy" /><span>${shortCardLabel(t.zh)}</span>`;
       b.onclick = async () => {
         if (selectedPatchIds.size === 0) return setStatus("请先拉框或点击选择至少一枚缩略图");
         const r = await apiPost("/api/clusters/assign", {
@@ -926,8 +1060,16 @@
 
   // Bind Controls & Keyboard Shortcuts
   function bindEvents() {
+    document.addEventListener("mouseover", (ev) => {
+      const refEl = ev.target.closest("[data-ref-group]");
+      if (refEl) showRefHoverCard(refEl);
+    });
+    document.addEventListener("mouseout", (ev) => {
+      const refEl = ev.target.closest("[data-ref-group]");
+      if (refEl && !refEl.contains(ev.relatedTarget)) hideRefHoverCard();
+    });
     document.querySelectorAll(".mode-tab").forEach((t) => {
-      t.onclick = () => switchMode(t.dataset.mode);
+      t.onclick = () => { hideRefHoverCard(); switchMode(t.dataset.mode); };
     });
     document.getElementById("btnRefreshList").onclick = () => loadSampleQueue();
     document.getElementById("selTriage").onchange = () => loadSampleQueue();

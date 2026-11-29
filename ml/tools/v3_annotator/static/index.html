@@ -157,39 +157,51 @@
             <span>⓪ 看不清 / 局部免算工具 (保留好珠子!)</span>
             <span id="curBrushBadge" class="badge badge-GREEN">WATER</span>
           </div>
-          <div class="chip-grid">
-            <button class="brush-btn" id="btnBrushIgnoreCell" title="整颗珠子被挡死或完全看不清：跳过该格全部训练误差，保留同盘其他好珠子">⊘ 整格看不清·跳过此珠 (键 I)</button>
-            <button class="brush-btn" id="btnBrushHazUncertain" title="仅跳过该格 17 类状态的训练误差">⊘ 状态看不清(免算)</button>
-            <button class="brush-btn" id="btnBrushOvlUncertain" title="仅跳过该格 8 类地形的训练误差">⊘ 地形看不清(免算)</button>
+          <div class="visual-grid cols-3" id="paletteUncertainTools">
+            <button class="brush-btn visual-card" id="btnBrushIgnoreCell" data-ref-group="SPECIAL" data-ref-id="IGNORE_CELL" data-ref-zh="⊘ 整格看不清·跳过此珠 (键 I)">
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=IGNORE_CELL" alt="" loading="lazy" /><span class="vc-kbd">I</span></div>
+              <span class="vc-label">整格跳过</span>
+            </button>
+            <button class="brush-btn visual-card" id="btnBrushHazUncertain" data-ref-group="SPECIAL" data-ref-id="HAZ_UNCERTAIN" data-ref-zh="⊘ 状态看不清(免算)">
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=HAZ_UNCERTAIN" alt="" loading="lazy" /></div>
+              <span class="vc-label">状态免算</span>
+            </button>
+            <button class="brush-btn visual-card" id="btnBrushOvlUncertain" data-ref-group="SPECIAL" data-ref-id="OVL_UNCERTAIN" data-ref-zh="⊘ 地形看不清(免算)">
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=OVL_UNCERTAIN" alt="" loading="lazy" /></div>
+              <span class="vc-label">地形免算</span>
+            </button>
           </div>
           <div style="font-size:11px;color:var(--text-muted);line-height:1.35;">
-            提示：下方珠色、变体(键 U)、种族、印记也均内置独立的 <b>⊘看不清(免算)</b> 按钮，支持只标看得清的属性！
+            鼠标悬停任一图卡可弹出 <b>高清版面符石实貌 + 敌技图标双图对照放大镜</b>；看不清的属性点对应「免算」即可！
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title"><span>① 基础珠色画笔 (键 1~6 / Q · 含底色免算)</span></div>
-          <div class="chip-grid" id="paletteElements"></div>
+          <div class="card-title"><span>① 基础珠色画笔 (键 1~6 / Q · 版面实珠)</span></div>
+          <div class="visual-grid cols-5" id="paletteElements"></div>
         </div>
 
         <div class="card">
           <div class="card-title">② 珠型变体 (与种族独立! 键 E 强化 / W 弱化 / U 免算)</div>
-          <div class="chip-grid" id="paletteVariants"></div>
+          <div class="visual-grid cols-4" id="paletteVariants"></div>
         </div>
 
         <div class="card">
-          <div class="card-title">③ 7大官方种族圆章 (键 G/M/H/B/L/F/J)</div>
-          <div class="chip-grid" id="paletteRaces"></div>
+          <div class="card-title">③ 7大官方种族圆章 (右上角圆章已放大 · 键 G/M/H/B/L/F/J)</div>
+          <div class="visual-grid cols-5" id="paletteRaces"></div>
         </div>
 
         <div class="card">
-          <div class="card-title"><span>④ 17类符石状态 (可叠加 · 右键擦除)</span><button class="btn" id="btnClearCellStates" style="padding:2px 6px;font-size:10px;">橡皮擦模式</button></div>
-          <div class="chip-grid" id="paletteHazards"></div>
+          <div class="card-title">
+            <span>④ 17类特殊符石状态 (版面实珠 + 敌技角标 · 右键擦除)</span>
+            <button class="btn" id="btnClearCellStates" data-ref-group="SPECIAL" data-ref-id="ERASE_STATES" data-ref-zh="橡皮擦模式" style="padding:2px 7px;font-size:11px;">✦ 橡皮擦</button>
+          </div>
+          <div class="visual-grid cols-4" id="paletteHazards"></div>
         </div>
 
         <div class="card">
-          <div class="card-title">⑤ 8类跨格地形与拼图框 (支持拖拽拉框!)</div>
-          <div class="chip-grid" id="paletteOverlays"></div>
+          <div class="card-title">⑤ 8类跨格地形与拼图框 (版面实貌 + 敌技角标 · 可拉框!)</div>
+          <div class="visual-grid cols-4" id="paletteOverlays"></div>
           <div class="filter-row" style="margin-top:4px;">
             <select id="selPuzzleSub">
               <option value="NORMAL">普通拼图框</option>
@@ -206,8 +218,8 @@
         </div>
 
         <div class="card">
-          <div class="card-title">⑥ 4类敌技角标印记 (自动裁切 64×64 显微块)</div>
-          <div class="chip-grid" id="paletteMarks"></div>
+          <div class="card-title">⑥ 4类敌技角标印记 (右上角印记已放大)</div>
+          <div class="visual-grid cols-3" id="paletteMarks"></div>
         </div>
       </div>
 
@@ -222,14 +234,14 @@
         </div>
 
         <div class="card">
-          <div class="card-title"><span>当前选中框复合语义</span><span id="selBoxLabel" class="badge badge-AMBER">未选中</span></div>
+          <div class="card-title"><span>当前选中框复合语义 (标准游戏图标 + 名称)</span><span id="selBoxLabel" class="badge badge-AMBER">未选中</span></div>
           <input type="text" id="inpIconFilter" placeholder="输入拼音/关键字秒搜 42 类图标 (如 pt / qx / lj)" />
-          <div class="chip-grid" id="iconClassList" style="max-height:195px;overflow-y:auto;"></div>
+          <div class="visual-grid cols-2" id="iconClassList" style="max-height:265px;overflow-y:auto;padding-right:2px;"></div>
         </div>
 
         <div class="card">
           <div class="card-title">6位元素多选掩码 (键 1~6 切换) & 修饰位</div>
-          <div class="chip-grid" id="stripElemButtons"></div>
+          <div class="visual-grid cols-6" id="stripElemButtons"></div>
           <div class="filter-row" style="margin-top:4px;">
             <button class="btn" id="btnToggleStrict" style="flex:1;">严格限形 (S)</button>
             <button class="btn" id="btnToggleEnch" style="flex:1;">强化限定 (E)</button>
@@ -280,6 +292,22 @@
       </div>
       <div id="modalBody" style="font-size:13px;line-height:1.7;color:var(--text-main);"></div>
     </div>
+  </div>
+
+  <!-- Floating Dual-Image Standard Game Reference Magnifier -->
+  <div class="ref-hover-card hidden" id="refHoverPreview">
+    <div class="ref-hover-imgs">
+      <div class="ref-img-box">
+        <img id="refHoverMainImg" src="" alt="" />
+        <span class="ref-img-cap" id="refHoverMainCap">版面符石实貌</span>
+      </div>
+      <div class="ref-img-box sub hidden" id="refHoverSubWrap">
+        <img id="refHoverSubImg" src="" alt="" />
+        <span class="ref-img-cap" id="refHoverSubCap">对应敌技图标</span>
+      </div>
+    </div>
+    <div class="ref-hover-title" id="refHoverTitle"></div>
+    <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
   <script src="/static/app.js"></script>

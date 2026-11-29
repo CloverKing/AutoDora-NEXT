@@ -585,18 +585,25 @@ def preview_parse_popup_lines(lines: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 def get_ui_schema_bundle() -> dict[str, Any]:
+    from ml.tools.v3_annotator.ref_atlas import get_visual_tips_bundle
+
     elem_order = ["WATER", "FIRE", "WOOD", "LIGHT", "DARK", "HEART", "HIDDEN", "EMPTY", "UNKNOWN"]
+    elem_keys = {"WATER": "1", "FIRE": "2", "WOOD": "3", "LIGHT": "4", "DARK": "5", "HEART": "6", "HIDDEN": "Q"}
+    var_keys = {"ENCHANTED": "E", "WEAKENED": "W", "UNCERTAIN": "U"}
+    race_keys = {"GOD": "G", "DEMON": "M", "HUMAN": "H", "BEAST": "B", "DRAGON": "L", "ELF": "F", "MACHINA": "J"}
+    ovl_keys = {"PUZZLE": "P"}
     race_order = [*RACE_NAMES, "UNCERTAIN"]
     return {
-        "elements": [{"id": k, "zh": ELEMENT_LABELS_ZH[k]} for k in elem_order],
-        "variants": UI_VARIANT_OPTIONS,
-        "races": [{"id": k, "zh": RACE_LABELS_ZH[k]} for k in race_order],
-        "hazards": [{"id": k, "zh": HAZARD_LABELS_ZH[k]} for k in HAZARD_NAMES],
-        "overlays": [{"id": k, "zh": OVERLAY_LABELS_ZH[k]} for k in TILE_OVERLAY_NAMES],
+        "elements": [{"id": k, "zh": ELEMENT_LABELS_ZH[k], "key": elem_keys.get(k, "")} for k in elem_order],
+        "variants": [{**opt, "key": var_keys.get(opt["id"], "")} for opt in UI_VARIANT_OPTIONS],
+        "races": [{"id": k, "zh": RACE_LABELS_ZH[k], "key": race_keys.get(k, "")} for k in race_order],
+        "hazards": [{"id": k, "zh": HAZARD_LABELS_ZH[k], "key": ""} for k in HAZARD_NAMES],
+        "overlays": [{"id": k, "zh": OVERLAY_LABELS_ZH[k], "key": ovl_keys.get(k, "")} for k in TILE_OVERLAY_NAMES],
         "puzzle_submodes": PUZZLE_SUBMODES,
         "traffic_submodes": TRAFFIC_SUBMODES,
-        "corner_marks": [{"id": k, "zh": CORNER_MARK_LABELS_ZH[k]} for k in CORNER_MARK_NAMES],
+        "corner_marks": [{"id": k, "zh": CORNER_MARK_LABELS_ZH[k], "key": ""} for k in CORNER_MARK_NAMES],
         "enemy_icons_v3": ENEMY_ICON_V3_CATALOG,
         "digit_ops": DIGIT_OPS,
         "digit_units": DIGIT_UNITS,
+        "visual_tips": get_visual_tips_bundle(),
     }

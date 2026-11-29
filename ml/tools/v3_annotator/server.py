@@ -22,6 +22,7 @@ from PIL import Image
 
 from ml.tools.v3_annotator.db import AnnotatorDB
 from ml.tools.v3_annotator.exporter import crop_cell_patch_64, export_v3_golden_dataset
+from ml.tools.v3_annotator.ref_atlas import ReferenceIconAtlas
 from ml.tools.v3_annotator.schema_v3 import get_ui_schema_bundle, preview_parse_popup_lines
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -39,6 +40,7 @@ def _render_cached_cell_png(media_path: str, cols: int, rows: int, cell_idx: int
 
 class AnnotatorRequestHandler(BaseHTTPRequestHandler):
     db: AnnotatorDB
+    atlas: ReferenceIconAtlas
     export_dir: Path
     allowed_media_roots: tuple[Path, ...]
 
@@ -96,6 +98,14 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
 
             if route == "/api/schema":
                 return self._send_json(get_ui_schema_bundle())
+
+            if route == "/api/ref_icon":
+                grp = qs.get("group", ["ELEMENT"])[0].strip().upper()
+                iid = qs.get("id", ["WATER"])[0].strip()
+                if not grp or not iid or len(grp) > 24 or len(iid) > 64:
+                    return self._send_json({"error": "Invalid icon params"}, 400)
+                webp_bytes = self.atlas.get_icon_webp(grp, iid)
+                return self._send_bytes(webp_bytes, "image/webp", cache_sec=86400)
 
             if route == "/api/stats":
                 return self._send_json(self.db.get_dashboard_stats())
@@ -224,11 +234,13 @@ def create_workbench_server(
     for er in extra_media_roots or []:
         roots.append(Path(er).resolve())
 
+    atlas = ReferenceIconAtlas(repo_root=REPO_ROOT, cache_dir=db.db_path.parent / "ref_icons")
     handler_cls = type(
         "BoundAnnotatorHandler",
         (AnnotatorRequestHandler,),
         {
             "db": db,
+            "atlas": atlas,
             "export_dir": exp_dir,
             "allowed_media_roots": tuple(roots),
         },

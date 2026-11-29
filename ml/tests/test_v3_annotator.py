@@ -16,6 +16,7 @@ from PIL import Image
 
 from ml.tools.v3_annotator.db import AnnotatorDB
 from ml.tools.v3_annotator.exporter import export_v3_golden_dataset
+from ml.tools.v3_annotator.ref_atlas import ReferenceIconAtlas
 from ml.tools.v3_annotator.schema_v3 import (
     ENEMY_ICON_V3_CLASSES,
     cell_dict_to_47_vec,
@@ -234,6 +235,28 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stats") as resp:
                         st = json.loads(resp.read().decode("utf-8"))
                         self.assertEqual(st["total_samples"], 13)
+
+                    # Verify `/api/ref_icon` serves valid 112x112 WebP images across on-board orbs, terrains, skill_sub & 42 icons
+                    for grp, iid in (
+                        ("ELEMENT", "WATER"),
+                        ("RACE", "GOD"),
+                        ("HAZARD", "PETRIFIED"),
+                        ("HAZARD", "BLOOD_THORN"),
+                        ("OVERLAY", "PUZZLE"),
+                        ("SKILL_SUB", "PUZZLE"),
+                        ("ICON", "ICON_PUZZLE"),
+                        ("SPECIAL", "IGNORE_CELL"),
+                    ):
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ref_icon?group={grp}&id={iid}") as resp:
+                            self.assertEqual(resp.status, 200)
+                            self.assertEqual(resp.headers.get("Content-Type"), "image/webp")
+                            raw_webp = resp.read()
+                            self.assertGreater(len(raw_webp), 200)
+
+                    # Verify zero-asset fallback mode works cleanly when `backups/` is absent
+                    fallback_atlas = ReferenceIconAtlas(repo_root=root / "empty_repo", cache_dir=root / "fb_cache")
+                    fb_bytes = fallback_atlas.get_icon_webp("HAZARD", "ELECTRIFIED")
+                    self.assertGreater(len(fb_bytes), 200)
 
                     req = urllib.request.Request(
                         f"http://127.0.0.1:{port}/api/export",
