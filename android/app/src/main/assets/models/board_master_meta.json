@@ -1,321 +1,304 @@
 {
-  "model_name": "BoardMasterGridNetV2",
-  "schema_version": 1,
+  "model_name": "BoardMasterGridNetV3XL",
+  "schema_version": 3,
   "input_name": "dual_board",
   "output_name": "cell_probs",
   "quantization": "fp32",
-  "param_count": 536719,
-  "onnx_bytes": 2176175,
-  "onnx_kb": 2125.2,
-  "onnx_parity_max_abs_diff": 1.61e-06,
-  "cpu_ms_6x5_desktop_4t": 6.16,
-  "cpu_ms_6x8_desktop_4t": 9.52,
+  "param_count": 25004527,
+  "onnx_bytes": 100096974,
+  "onnx_mb": 95.46,
+  "onnx_parity_max_abs_diff": 7.09e-06,
+  "cpu_ms_6x5_desktop_4t": 127.44,
+  "cpu_ms_6x8_desktop_4t": 186.17,
+  "active_hazards": 17,
+  "active_overlays": 8,
+  "active_total_25": 25,
   "hazard_thresholds": {
-    "WEATHERED": 1.01,
-    "ELECTRIFIED": 1.01,
-    "FROZEN": 1.01,
-    "ICE_SEALED": 0.95,
-    "BLOOD_DRAIN_LOCKED": 0.64,
-    "PETRIFIED": 0.58,
-    "BOMB": 0.9,
-    "QUESTION": 1.01,
-    "BLACK_WHITE": 0.99,
-    "PURGATORY_FIRE": 1.01,
-    "EVIL_ENERGY": 1.01,
-    "THORN": 1.01,
-    "COAGULATED": 0.58,
-    "FOAM": 0.85,
-    "LUMINOUS": 0.95,
-    "MAGIC_ORB": 0.94,
-    "BLOOD_THORN": 0.84
+    "WEATHERED": 0.6,
+    "ELECTRIFIED": 0.83,
+    "FROZEN": 0.65,
+    "ICE_SEALED": 0.73,
+    "BLOOD_DRAIN_LOCKED": 0.84,
+    "PETRIFIED": 0.5,
+    "BOMB": 0.5,
+    "QUESTION": 0.74,
+    "BLACK_WHITE": 0.83,
+    "PURGATORY_FIRE": 0.94,
+    "EVIL_ENERGY": 0.52,
+    "THORN": 0.61,
+    "COAGULATED": 0.53,
+    "FOAM": 0.63,
+    "LUMINOUS": 0.86,
+    "MAGIC_ORB": 0.58,
+    "BLOOD_THORN": 0.73
   },
   "tile_overlay_thresholds": {
-    "PUZZLE": 1.01,
-    "STORM": 1.01,
-    "SHATTERED": 1.01,
-    "BURNING_TILE": 1.01,
-    "SCORCHING_TILE": 1.01,
-    "END_FORBIDDEN_BLOODBATH": 1.01,
-    "BLACK_HOLE": 1.01,
-    "TRAFFIC_LIGHT_MARKER": 0.81
+    "PUZZLE": 0.72,
+    "STORM": 0.56,
+    "SHATTERED": 0.5,
+    "BURNING_TILE": 0.73,
+    "SCORCHING_TILE": 0.63,
+    "END_FORBIDDEN_BLOODBATH": 0.83,
+    "BLACK_HOLE": 0.92,
+    "TRAFFIC_LIGHT_MARKER": 0.87
   },
+  "best_epoch": 20,
   "val_summary": {
-    "is_rune_acc": 0.9889,
-    "element_acc": 0.971,
-    "clean_6color_element_acc": 0.9731,
-    "monochrome_val_element_acc": 0.5333,
-    "monochrome_val_cells": 60,
-    "phase4_v1_val_element_acc": 0.9237,
-    "phase4_v1_val_clean6_acc": 0.9469,
-    "phase4_v1_val_all_clean6_acc": 0.9317,
-    "variant_acc": 0.8986,
-    "race_acc": 0.863,
-    "race_macro_recall": 0.6802,
-    "race_per_class_recall": {
-      "NONE": {
-        "cells": 2722,
-        "recall": 0.9357
-      },
-      "GOD": {
-        "cells": 135,
-        "recall": 0.4519
-      },
-      "DEMON": {
-        "cells": 184,
-        "recall": 0.7228
-      },
-      "HUMAN": {
-        "cells": 183,
-        "recall": 0.7705
-      },
-      "BEAST": {
-        "cells": 137,
-        "recall": 0.4599
-      },
-      "DRAGON": {
-        "cells": 160,
-        "recall": 0.8313
-      },
-      "ELF": {
-        "cells": 73,
-        "recall": 0.726
-      },
-      "MACHINA": {
-        "cells": 92,
-        "recall": 0.5435
-      }
+    "epoch": 20,
+    "lr": 0.000237,
+    "loss_total": 0.5963,
+    "loss_elem": 0.1041,
+    "loss_var": 0.0755,
+    "loss_race": 0.2189,
+    "loss_haz": 0.0006,
+    "loss_ovl": 0.0015,
+    "val_is_rune_acc": 0.9992,
+    "val_clean6_elem_acc": 0.9898,
+    "val_clean6_6x8_acc": 0.9979,
+    "val_mono_elem_acc": 0.9924,
+    "val_variant_acc": 0.9678,
+    "val_race_macro_recall": 0.8313,
+    "val_per_race_recall": {
+      "NONE": 0.9786,
+      "GOD": 0.7681,
+      "DEMON": 0.7956,
+      "HUMAN": 0.8567,
+      "BEAST": 0.7315,
+      "DRAGON": 0.8953,
+      "ELF": 0.8602,
+      "MACHINA": 0.7644
     },
-    "dragon_race_recall": 0.8313,
-    "dragon_val_cells": 160
+    "val_haz_macro_f1_050": 0.9191,
+    "ep_sec": 42.2
   },
   "production_safety_metrics": {
     "hazards": {
       "WEATHERED": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 11,
-        "tp": 0,
+        "threshold": 0.6,
+        "fail_safe": false,
+        "pos_val": 91,
+        "tp": 88,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.0
+        "recall": 0.967
       },
       "ELECTRIFIED": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 7,
-        "tp": 0,
+        "threshold": 0.83,
+        "fail_safe": false,
+        "pos_val": 67,
+        "tp": 64,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.0
+        "recall": 0.9552
       },
       "FROZEN": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 10,
-        "tp": 0,
+        "threshold": 0.65,
+        "fail_safe": false,
+        "pos_val": 70,
+        "tp": 62,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.0
+        "recall": 0.8857
       },
       "ICE_SEALED": {
-        "threshold": 0.95,
+        "threshold": 0.73,
         "fail_safe": false,
-        "pos_val": 42,
-        "tp": 19,
+        "pos_val": 102,
+        "tp": 94,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.4524
+        "recall": 0.9216
       },
       "BLOOD_DRAIN_LOCKED": {
-        "threshold": 0.64,
+        "threshold": 0.84,
         "fail_safe": false,
-        "pos_val": 9,
-        "tp": 8,
+        "pos_val": 69,
+        "tp": 68,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.8889
+        "recall": 0.9855
       },
       "PETRIFIED": {
-        "threshold": 0.58,
+        "threshold": 0.5,
         "fail_safe": false,
-        "pos_val": 8,
-        "tp": 8,
+        "pos_val": 68,
+        "tp": 68,
         "fp": 0,
         "precision": 1.0,
         "recall": 1.0
       },
       "BOMB": {
-        "threshold": 0.9,
+        "threshold": 0.5,
         "fail_safe": false,
-        "pos_val": 28,
-        "tp": 15,
+        "pos_val": 88,
+        "tp": 83,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.5357
+        "recall": 0.9432
       },
       "QUESTION": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 0,
-        "tp": 0,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.0
-      },
-      "BLACK_WHITE": {
-        "threshold": 0.99,
+        "threshold": 0.74,
         "fail_safe": false,
         "pos_val": 60,
-        "tp": 35,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.5833
+        "tp": 47,
+        "fp": 3,
+        "precision": 0.94,
+        "recall": 0.7833
+      },
+      "BLACK_WHITE": {
+        "threshold": 0.83,
+        "fail_safe": false,
+        "pos_val": 3564,
+        "tp": 3533,
+        "fp": 7,
+        "precision": 0.998,
+        "recall": 0.9913
       },
       "PURGATORY_FIRE": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 14,
-        "tp": 0,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.0
-      },
-      "EVIL_ENERGY": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 30,
-        "tp": 0,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.0
-      },
-      "THORN": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 2,
-        "tp": 0,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.0
-      },
-      "COAGULATED": {
-        "threshold": 0.58,
-        "fail_safe": false,
-        "pos_val": 16,
-        "tp": 9,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.5625
-      },
-      "FOAM": {
-        "threshold": 0.85,
-        "fail_safe": false,
-        "pos_val": 7,
-        "tp": 5,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.7143
-      },
-      "LUMINOUS": {
-        "threshold": 0.95,
-        "fail_safe": false,
-        "pos_val": 13,
-        "tp": 4,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.3077
-      },
-      "MAGIC_ORB": {
         "threshold": 0.94,
         "fail_safe": false,
-        "pos_val": 18,
-        "tp": 3,
+        "pos_val": 74,
+        "tp": 63,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.1667
+        "recall": 0.8514
+      },
+      "EVIL_ENERGY": {
+        "threshold": 0.52,
+        "fail_safe": false,
+        "pos_val": 90,
+        "tp": 73,
+        "fp": 3,
+        "precision": 0.9605,
+        "recall": 0.8111
+      },
+      "THORN": {
+        "threshold": 0.61,
+        "fail_safe": false,
+        "pos_val": 62,
+        "tp": 60,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.9677
+      },
+      "COAGULATED": {
+        "threshold": 0.53,
+        "fail_safe": false,
+        "pos_val": 76,
+        "tp": 71,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.9342
+      },
+      "FOAM": {
+        "threshold": 0.63,
+        "fail_safe": false,
+        "pos_val": 67,
+        "tp": 67,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "LUMINOUS": {
+        "threshold": 0.86,
+        "fail_safe": false,
+        "pos_val": 73,
+        "tp": 72,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.9863
+      },
+      "MAGIC_ORB": {
+        "threshold": 0.58,
+        "fail_safe": false,
+        "pos_val": 78,
+        "tp": 72,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.9231
       },
       "BLOOD_THORN": {
-        "threshold": 0.84,
+        "threshold": 0.73,
         "fail_safe": false,
-        "pos_val": 28,
-        "tp": 12,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.4286
+        "pos_val": 88,
+        "tp": 84,
+        "fp": 3,
+        "precision": 0.9655,
+        "recall": 0.9545
       }
     },
     "tile_overlay": {
       "PUZZLE": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 13,
-        "tp": 0,
+        "threshold": 0.72,
+        "fail_safe": false,
+        "pos_val": 97,
+        "tp": 84,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.0
+        "recall": 0.866
       },
       "STORM": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 0,
-        "tp": 0,
+        "threshold": 0.56,
+        "fail_safe": false,
+        "pos_val": 84,
+        "tp": 84,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.0
+        "recall": 1.0
       },
       "SHATTERED": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 15,
-        "tp": 0,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.0
+        "threshold": 0.5,
+        "fail_safe": false,
+        "pos_val": 93,
+        "tp": 81,
+        "fp": 1,
+        "precision": 0.9878,
+        "recall": 0.871
       },
       "BURNING_TILE": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 5,
-        "tp": 0,
+        "threshold": 0.73,
+        "fail_safe": false,
+        "pos_val": 83,
+        "tp": 82,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.0
+        "recall": 0.988
       },
       "SCORCHING_TILE": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 20,
-        "tp": 0,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.0
+        "threshold": 0.63,
+        "fail_safe": false,
+        "pos_val": 98,
+        "tp": 85,
+        "fp": 1,
+        "precision": 0.9884,
+        "recall": 0.8673
       },
       "END_FORBIDDEN_BLOODBATH": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 12,
-        "tp": 0,
+        "threshold": 0.83,
+        "fail_safe": false,
+        "pos_val": 90,
+        "tp": 78,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.0
+        "recall": 0.8667
       },
       "BLACK_HOLE": {
-        "threshold": 1.01,
-        "fail_safe": true,
-        "pos_val": 7,
-        "tp": 0,
+        "threshold": 0.92,
+        "fail_safe": false,
+        "pos_val": 79,
+        "tp": 72,
         "fp": 0,
         "precision": 1.0,
-        "recall": 0.0
+        "recall": 0.9114
       },
       "TRAFFIC_LIGHT_MARKER": {
-        "threshold": 0.81,
+        "threshold": 0.87,
         "fail_safe": false,
-        "pos_val": 146,
-        "tp": 49,
-        "fp": 0,
-        "precision": 1.0,
-        "recall": 0.3356
+        "pos_val": 218,
+        "tp": 107,
+        "fp": 5,
+        "precision": 0.9554,
+        "recall": 0.4908
       }
     }
   }

@@ -330,7 +330,11 @@ object HybridFusionPolicy {
             when {
                 isMono && hasCvMonoProbs && cnnMatchProb >= 0.35f -> {
                     val cnnBwProb = pred.hazardProbs.getOrElse(OrbNetSchema.IDX_HAZ_BLACK_WHITE) { 0f }.coerceIn(0f, 1f)
-                    val cnnWeight = 0.12f + 0.38f * cnnBwProb
+                    val cnnWeight = if (cnnMatchProb >= 0.78f) {
+                        0.65f + 0.20f * cnnBwProb
+                    } else {
+                        0.12f + 0.38f * cnnBwProb
+                    }
                     val monoWeight = 1.0f - cnnWeight
                     var bestE = 0
                     var bestJoint = -1f

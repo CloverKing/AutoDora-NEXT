@@ -140,9 +140,10 @@ object DualBoardPreprocessor {
 }
 
 /**
- * On-device ONNX Runtime inference engine for Stage 2A `BoardMasterGridNetV2` (`board_master_v2.onnx`),
- * dynamically supporting both 6x5 (30 cells) and 6x8 Weijian (48 cells) boards with dual-frame
- * temporal flicker encoding and global Grid Transformer context.
+ * On-device ONNX Runtime (`XNNPACKExecutionProvider` 4T FP32) inference engine for `#1 BoardMasterGridNetV3-XL`
+ * (`board_master_v3.onnx`, `25.00M` params), dynamically supporting both `6x5` (30 cells) and `6x8` Weijian
+ * (48 cells) boards with 9-channel dual-frame flicker encoding, 3-stream decoupled spatial features, and
+ * 6-layer `d=512` global Grid Transformer context.
  */
 class BoardMasterOnnxClassifier(
     private val context: Context,
@@ -167,6 +168,9 @@ class BoardMasterOnnxClassifier(
     @Volatile
     private var assetAvailable: Boolean = false
 
+    @Volatile
+    private var resolvedAssetPath: String? = null
+
     val fusionConfig: HybridFusionConfig by lazy {
         runCatching {
             val raw = context.assets.open(assetMetaPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -180,9 +184,15 @@ class BoardMasterOnnxClassifier(
         }
         if (!checkedAvailability) {
             checkedAvailability = true
-            assetAvailable = runCatching {
-                context.assets.list("models")?.contains(assetModelPath.substringAfterLast('/')) == true
-            }.getOrDefault(false)
+            val list = runCatching { context.assets.list("models")?.toSet() ?: emptySet() }.getOrDefault(emptySet())
+            val primary = assetModelPath.substringAfterLast('/')
+            resolvedAssetPath = when {
+                primary in list -> assetModelPath
+                "board_master_v3.onnx" in list -> "models/board_master_v3.onnx"
+                "board_master_v2.onnx" in list -> "models/board_master_v2.onnx"
+                else -> null
+            }
+            assetAvailable = resolvedAssetPath != null
         }
         return assetAvailable
     }
@@ -190,16 +200,18 @@ class BoardMasterOnnxClassifier(
     @Synchronized
     private fun ensureLoaded(customModelFile: File? = null): Boolean {
         val validCustom = customModelFile?.takeIf { it.exists() && it.length() > 0L }
-        val targetKey = validCustom?.absolutePath ?: "asset:$assetModelPath"
+        val activeAsset = resolvedAssetPath ?: assetModelPath
+        val targetKey = validCustom?.absolutePath ?: "asset:$activeAsset"
         if (mappedSession != null && loadedSourceKey == targetKey) return true
         if (!hasModel(validCustom)) return false
+        val finalAsset = resolvedAssetPath ?: assetModelPath
         close()
         return runCatching {
             val ortEnv = env ?: OrtEnvironment.getEnvironment().also { env = it }
             val opened = if (validCustom != null) {
                 OrtSessionHelper.openFileSession(ortEnv, validCustom, numThreads = 4, dynamicShapes = true)
             } else {
-                OrtSessionHelper.openAssetSessionZeroCopy(context, ortEnv, assetModelPath, numThreads = 4, dynamicShapes = true)
+                OrtSessionHelper.openAssetSessionZeroCopy(context, ortEnv, finalAsset, numThreads = 4, dynamicShapes = true)
             }
             inputName = opened.session.inputNames.firstOrNull() ?: "dual_board"
             mappedSession = opened
@@ -261,7 +273,7 @@ class BoardMasterOnnxClassifier(
     }
 
     companion object {
-        const val DEFAULT_MODEL_ASSET_PATH = "models/board_master_v2.onnx"
+        const val DEFAULT_MODEL_ASSET_PATH = "models/board_master_v3.onnx"
         const val DEFAULT_META_ASSET_PATH = "models/board_master_meta.json"
     }
 }

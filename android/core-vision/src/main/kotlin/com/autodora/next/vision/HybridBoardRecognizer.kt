@@ -9,13 +9,15 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Pure-ONNX FP32 XNNPACK + Rule-CV Hybrid Board Recognizer (Phase 4 V3):
- *  - Executes calibrated [CvBoardRecognizer] baseline (preserving Starting Buoy, Jordan-curve
+ * Pure-ONNX FP32 XNNPACK Two-Stage (`#1 BoardMasterGridNetV3-XL` + `#2 BadgeMicroNet-XL`) + Rule-CV
+ * Hybrid Board Recognizer (Phase 4 V3-XL):
+ *  - Stage 0: Executes calibrated [CvBoardRecognizer] baseline (preserving Starting Buoy, Jordan-curve
  *    Puzzle Polygons, Traffic Light Start/End, and Storm full-column tornado tips).
- *  - Runs [BoardMasterOnnxClassifier] via 4-thread `XNNPACKExecutionProvider` pure `FP32`
- *    (supporting dynamic `6x5` and `6x8` Weijian boards + real dual-frame temporal flicker).
- *  - Merges AI predictions through confidence-gated [HybridFusionPolicy] and falls back seamlessly
- *    to pure [CvBoardRecognizer] whenever AI is disabled or unavailable.
+ *  - Stage 1: Runs `#1 BoardMasterGridNetV3-XL` (`board_master_v3.onnx`, `24.81M FP32`) via 4-thread
+ *    `XNNPACKExecutionProvider` on dynamic `6x5` / `6x8` dual-frame boards.
+ *  - Stage 2: On-demand triggers `#2 BadgeMicroNet-XL` (`badge_micro_v3.onnx`, `5.39M FP32`) over
+ *    `0 ~ 10` uncertain Race / Monochrome / `?` candidate cells cropped directly from the native `1080p`
+ *    [VisionFrame] (`64x64` box-area anti-aliased) before final [HybridFusionPolicy] arbitration.
  */
 class HybridBoardRecognizer(
     private val context: Context,
@@ -24,6 +26,7 @@ class HybridBoardRecognizer(
 
     private var customModelFile: File? = null
     private val boardMasterClassifier: BoardMasterOnnxClassifier by lazy { BoardMasterOnnxClassifier(context) }
+    private val badgeMicroVerifier: BadgeMicroOnnxVerifier by lazy { BadgeMicroOnnxVerifier(context) }
 
     @Volatile
     var useAiModel: Boolean = true
@@ -44,11 +47,13 @@ class HybridBoardRecognizer(
         !hasAiModel() -> "CV Fallback (No ONNX model asset)"
         !useAiModel -> "Pure CV Mode (AI Paused)"
         customModelFile != null -> "Hybrid Custom ONNX (XNNPACK FP32) + CV Active"
+        badgeMicroVerifier.hasModel() -> "Hybrid BoardMasterV3 + BadgeMicro (XNNPACK 4T FP32) + CV Active"
         else -> "Hybrid BoardMaster ONNX (XNNPACK 4T FP32) + CV Active"
     }
 
     fun close() {
         boardMasterClassifier.close()
+        badgeMicroVerifier.close()
     }
 
     override suspend fun recognize(frames: List<Bitmap>, geometry: BoardGeometry): RecognitionResult =
@@ -69,20 +74,29 @@ class HybridBoardRecognizer(
                 1.0f
             }
 
-            val preds = boardMasterClassifier.classifyFrames(
+            val basePreds = boardMasterClassifier.classifyFrames(
                 frames = frames,
                 geometry = geometry,
                 brightnessGain = gain,
                 customModelFile = customModelFile
             ) ?: return@withContext cvResult
 
+            val refinedPreds = badgeMicroVerifier.maybeVerifyAndRefine(
+                frame = visionFrames.first(),
+                geometry = geometry,
+                cvResult = cvResult,
+                predictions = basePreds,
+                visualHints = hints,
+                brightnessGain = gain
+            )
+
             val totalMs = (System.nanoTime() - t0) / 1_000_000.0
             HybridFusionPolicy.fuse(
                 cvResult = cvResult,
-                predictions = preds,
+                predictions = refinedPreds,
                 totalElapsedMs = totalMs,
                 config = boardMasterClassifier.fusionConfig,
-                visualHints = activeVisualHints
+                visualHints = hints
             ).copy(engineName = name)
         }
 
@@ -107,7 +121,7 @@ class HybridBoardRecognizer(
         } else {
             1.0f
         }
-        val preds = boardMasterClassifier.classifyVisionFrames(
+        val basePreds = boardMasterClassifier.classifyVisionFrames(
             frameA = vf,
             frameB = vf,
             geometry = geometry,
@@ -115,13 +129,22 @@ class HybridBoardRecognizer(
             customModelFile = customModelFile
         ) ?: return@withContext cvResult
 
+        val refinedPreds = badgeMicroVerifier.maybeVerifyAndRefine(
+            frame = vf,
+            geometry = geometry,
+            cvResult = cvResult,
+            predictions = basePreds,
+            visualHints = hints,
+            brightnessGain = gain
+        )
+
         val totalMs = (System.nanoTime() - t0) / 1_000_000.0
         HybridFusionPolicy.fuse(
             cvResult = cvResult,
-            predictions = preds,
+            predictions = refinedPreds,
             totalElapsedMs = totalMs,
             config = boardMasterClassifier.fusionConfig,
-            visualHints = activeVisualHints
+            visualHints = hints
         ).copy(engineName = name)
     }
 }

@@ -12,7 +12,9 @@ import numpy as np
 import onnxruntime as ort
 import torch
 
+from ml.badge_micro_arch import MICRO_PATCH_SIZE, BadgeMicroNetXL
 from ml.board_master_arch import BoardMasterGridNet
+from ml.board_master_v3_arch import BoardMasterGridNetV3XL
 from ml.enemy_icon_arch import STRIP_H, STRIP_W, EnemyIconNet
 from ml.enemy_icon_v3_arch import STRIP_V3_H, STRIP_V3_W, EnemyIconNetV3XL
 from ml.icon_digit_arch import DIGIT_ROI_H, DIGIT_ROI_W, IconDigitRoIHeadXL
@@ -213,11 +215,109 @@ def export_icon_digit_v3_to_onnx(
     return diff
 
 
+def export_board_master_v3_to_onnx(
+    model: BoardMasterGridNetV3XL,
+    dest_path: Path,
+    rows: int = 5,
+    cols: int = 6,
+    cell_px: int = 64,
+    opset: int = 17,
+) -> float:
+    """Exports `#1 BoardMasterGridNetV3-XL` in pure FP32 supporting dynamic `6x5` & `6x8` grids."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    model_cpu = model.eval().cpu().float()
+
+    sample_5 = torch.rand(1, 6, rows * cell_px, cols * cell_px, dtype=torch.float32)
+    sample_8 = torch.rand(1, 6, 8 * cell_px, cols * cell_px, dtype=torch.float32)
+
+    with torch.no_grad():
+        torch_5 = model_cpu(sample_5).numpy()
+        torch_8 = model_cpu(sample_8).numpy()
+
+    torch.onnx.export(
+        model_cpu,
+        (sample_5,),
+        str(dest_path),
+        input_names=["dual_board"],
+        output_names=["cell_probs"],
+        dynamic_axes={
+            "dual_board": {0: "batch", 2: "height", 3: "width"},
+            "cell_probs": {0: "batch", 1: "cells"},
+        },
+        opset_version=opset,
+        dynamo=False,
+    )
+
+    so = ort.SessionOptions()
+    so.enable_mem_pattern = False
+    sess = ort.InferenceSession(str(dest_path), sess_options=so, providers=["CPUExecutionProvider"])
+    ort_5 = sess.run(["cell_probs"], {"dual_board": sample_5.numpy()})[0]
+    ort_8 = sess.run(["cell_probs"], {"dual_board": sample_8.numpy()})[0]
+    if ort_8.shape != torch_8.shape:
+        raise RuntimeError(f"Dynamic 6x8 shape mismatch: expected {torch_8.shape}, got {ort_8.shape}")
+    diff = max(float(np.max(np.abs(torch_5 - ort_5))), float(np.max(np.abs(torch_8 - ort_8))))
+    if diff > 1e-4:
+        raise RuntimeError(f"BoardMasterGridNetV3XL ONNX parity error too large: {diff}")
+    return diff
+
+
+def export_badge_micro_v3_to_onnx(
+    model: BadgeMicroNetXL,
+    dest_path: Path,
+    patch_px: int = MICRO_PATCH_SIZE,
+    opset: int = 17,
+) -> float:
+    """Exports `#2 BadgeMicroNet-XL` in pure FP32 with dynamic batch size (`1..12` candidate cells)."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    model_cpu = model.eval().cpu().float()
+
+    s1 = torch.rand(1, 3, patch_px, patch_px, dtype=torch.float32)
+    s4 = torch.rand(4, 3, patch_px, patch_px, dtype=torch.float32)
+    with torch.no_grad():
+        t1 = model_cpu(s1)
+        t4 = model_cpu(s4)
+
+    output_names = ["race_probs", "mark_probs", "traffic_probs", "mono_elem_probs", "aux_probs"]
+    torch.onnx.export(
+        model_cpu,
+        (s1,),
+        str(dest_path),
+        input_names=["micro_patches"],
+        output_names=output_names,
+        dynamic_axes={
+            "micro_patches": {0: "batch"},
+            **{name: {0: "batch"} for name in output_names},
+        },
+        opset_version=opset,
+        dynamo=False,
+    )
+
+    so = ort.SessionOptions()
+    so.enable_mem_pattern = False
+    sess = ort.InferenceSession(str(dest_path), sess_options=so, providers=["CPUExecutionProvider"])
+    o1 = sess.run(output_names, {"micro_patches": s1.numpy()})
+    o4 = sess.run(output_names, {"micro_patches": s4.numpy()})
+    diff = max(
+        max(float(np.max(np.abs(a.numpy() - b))) for a, b in zip(t1, o1)),
+        max(float(np.max(np.abs(a.numpy() - b))) for a, b in zip(t4, o4)),
+    )
+    if diff > 1e-4:
+        raise RuntimeError(f"BadgeMicroNetXL ONNX parity error too large: {diff}")
+    return diff
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export PyTorch checkpoints to pure-FP32 ONNX")
     parser.add_argument(
         "--arch",
-        choices=["board_master", "enemy_icon", "enemy_icon_v3", "icon_digit_v3"],
+        choices=[
+            "board_master",
+            "board_master_v3",
+            "badge_micro_v3",
+            "enemy_icon",
+            "enemy_icon_v3",
+            "icon_digit_v3",
+        ],
         required=True,
     )
     parser.add_argument("--ckpt", help="Optional .pt checkpoint path")
@@ -232,6 +332,18 @@ def main() -> None:
             state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
             model.load_state_dict(state["model_state"])
         diff = export_board_master_to_onnx(model, Path(args.out), rows=args.rows, cols=args.cols)
+    elif args.arch == "board_master_v3":
+        model = BoardMasterGridNetV3XL()
+        if args.ckpt:
+            state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+            model.load_state_dict(state.get("model_state", state))
+        diff = export_board_master_v3_to_onnx(model, Path(args.out), rows=args.rows, cols=args.cols)
+    elif args.arch == "badge_micro_v3":
+        model = BadgeMicroNetXL()
+        if args.ckpt:
+            state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+            model.load_state_dict(state.get("model_state", state))
+        diff = export_badge_micro_v3_to_onnx(model, Path(args.out))
     elif args.arch == "enemy_icon_v3":
         model = EnemyIconNetV3XL()
         if args.ckpt:

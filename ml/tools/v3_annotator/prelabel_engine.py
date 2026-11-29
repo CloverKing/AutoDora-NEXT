@@ -325,11 +325,14 @@ class FourTeacherPrelabeler:
         opts.intra_op_num_threads = 4
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
-        bm_path = self.repo_root / "android/app/src/main/assets/models/board_master_v2.onnx"
+        bm_v3 = self.repo_root / "android/app/src/main/assets/models/board_master_v3.onnx"
+        bm_path = bm_v3 if bm_v3.is_file() else (self.repo_root / "android/app/src/main/assets/models/board_master_v2.onnx")
         ei_path = self.repo_root / "android/app/src/main/assets/models/enemy_icon_v1.onnx"
         ei_meta_path = self.repo_root / "android/app/src/main/assets/models/enemy_icon_meta.json"
-        det_path = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_mobile.onnx"
-        rec_path = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_mobile.onnx"
+        det_srv = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_server.onnx"
+        det_path = det_srv if det_srv.is_file() else (self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_mobile.onnx")
+        rec_srv = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_server.onnx"
+        rec_path = rec_srv if rec_srv.is_file() else (self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_mobile.onnx")
         dict_path = self.repo_root / "android/app/src/main/assets/ocr/ppocrv5_dict.txt"
 
         self.bm_sess = ort.InferenceSession(str(bm_path), sess_options=opts, providers=["CPUExecutionProvider"]) if bm_path.is_file() else None
