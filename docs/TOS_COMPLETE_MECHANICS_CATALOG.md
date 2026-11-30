@@ -1,7 +1,7 @@
 # 《神魔之塔》13 年全机制、敌技、特殊符石与盘面规则全景调研手册（2013–2026）
 
 > **调研与核验渠道**：游戏内官方 **《神魔百科》全量 98 项敵人技能 + 22 项符石狀態（官方百科 20 项 + 百科外经典锁定/荆棘 2 项）**（详表见 [enemy_skill_audit.md](./enemy_skill_audit.md) 与 [runestone_status_audit.md](./runestone_status_audit.md)）、Tower of Saviors Fandom 繁中维基（`tos.fandom.com/zh`）、官方版本更新公告与实战录像标定。  
-> **同步基线**：状态栏已按 **`AutoDora-NEXT v0.10.1+`**（`56` 项 C++20 引擎单测 + `141` 项 Android JVM 单测 + `17` 项 Python ML 单测共 `214` 项全通过，覆盖 `Phase 4 V3-XL + V2-Real` 全栈 9 颗纯 `FP32` 模型 `92.99M` 四路共识架构：`#1 BoardMasterGridNetV3-XL` + `#1B BoardMasterGridNetV2-Real` 纯实机双主干 `25/25` 类高安全门控 + `#2 BadgeMicroNet-XL` 原生 `1080p` 微复核 + `#3 EnemyIconNetV3-XL` `42/42` 零误报 + `#4 IconDigitRoIHead-XL` 专职读数 + 两级级联常驻 `PP-OCRv5 Mobile/Server` 秒级弹窗识字、双侧跨缝【連環光牢】激光去光晕识盘、499 权威敌技闭环、燃烧/电击/化血必消波束聚焦与 1:1 已编排版面 Tier-0 最高优先级锁定）的真实落地情况全面刷新。
+> **同步基线**：状态栏已按 **`AutoDora-NEXT v0.10.2`**（`56` 项 C++20 引擎单测 + `141` 项 Android JVM 单测 + `17` 项 Python ML 单测共 `214` 项全通过，覆盖 `Phase 4 V3-XL + V2-Real` 全栈 9 颗纯 `FP32` 模型 `92.99M` 四路共识架构：`#1 BoardMasterGridNetV3-XL` + `#1B BoardMasterGridNetV2-Real` 纯实机双主干 `25/25` 类高安全门控 + `#2 BadgeMicroNet-XL` 原生 `1080p` 微复核 + `#3 EnemyIconNetV3-XL` `42/42` 零误报 + `#4 IconDigitRoIHead-XL` 专职读数 + 两级级联常驻 `PP-OCRv5 Mobile/Server` 秒级弹窗识字、双侧跨缝【連環光牢】激光去光晕识盘、499 权威敌技闭环、燃烧/电击/化血必消波束聚焦与 1:1 已编排版面 Tier-0 最高优先级锁定）的真实落地情况全面刷新。
 
 ---
 
