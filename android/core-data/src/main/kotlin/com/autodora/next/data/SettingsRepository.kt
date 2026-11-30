@@ -5,10 +5,15 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.autodora.next.capture.BoardCalibration
+import com.autodora.next.model.GameProfile
+import com.autodora.next.model.Pad0ActiveSkillConfig
+import com.autodora.next.model.Pad0BoardSpec
 import com.autodora.next.model.RuleConfig
 import com.autodora.next.touch.SwipeConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.autoDoraDataStore: DataStore<Preferences> by preferencesDataStore(name = "autodora_prefs")
 
@@ -80,10 +85,55 @@ data class AppSettings(
     val holdReplanNudge: Boolean = true,
     val invertDragX: Boolean = false,
     val invertDragY: Boolean = false,
-    val activePresetId: String = "builtin_general"
+    val activePresetId: String = "builtin_general",
+
+    // Dual-game support: Tower of Saviors (TOS) <-> Puzzle & Dragons 0 (PAD0)
+    val activeGameProfile: GameProfile = GameProfile.TOS,
+    val autoSwitchGameByForeground: Boolean = true,
+    val pad0PortraitCalibration: BoardCalibration = BoardCalibration(
+        leftRatio = 0.01f,
+        rightRatio = 0.99f,
+        bottomRatio = 0.96f,
+        heightScale = 1.0f,
+        autoDetectWeijian = false,
+        autoDetectArbitraryGrid = false
+    ),
+    val pad0LandscapeCalibration: BoardCalibration = BoardCalibration(
+        leftRatio = 0.36f,
+        rightRatio = 0.94f,
+        bottomRatio = 0.96f,
+        heightScale = 1.0f,
+        autoDetectWeijian = false,
+        autoDetectArbitraryGrid = false
+    ),
+    val pad0BoardSpec: Pad0BoardSpec = Pad0BoardSpec.AUTO,
+    val pad0ActivePresetId: String = TeamPresetRepository.ID_PAD0_GENERAL,
+    val pad0SkillConfig: Pad0ActiveSkillConfig = Pad0ActiveSkillConfig()
 ) {
     val autoEnemySkillOcrEnabled: Boolean
         get() = autoCapturePreBattleStageInfo || autoCaptureInBattleEnemyInfo
+
+    fun calibrationFor(profile: GameProfile, isLandscape: Boolean): BoardCalibration = when (profile) {
+        GameProfile.TOS -> calibration
+        GameProfile.PAD0 -> if (isLandscape) pad0LandscapeCalibration else pad0PortraitCalibration
+    }
+
+    fun withCalibrationFor(profile: GameProfile, isLandscape: Boolean, nextCalib: BoardCalibration): AppSettings =
+        when (profile) {
+            GameProfile.TOS -> copy(calibration = nextCalib)
+            GameProfile.PAD0 -> if (isLandscape) copy(pad0LandscapeCalibration = nextCalib)
+            else copy(pad0PortraitCalibration = nextCalib)
+        }
+
+    fun activePresetIdFor(profile: GameProfile): String = when (profile) {
+        GameProfile.TOS -> activePresetId
+        GameProfile.PAD0 -> pad0ActivePresetId
+    }
+
+    fun withActivePresetIdFor(profile: GameProfile, presetId: String): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(activePresetId = presetId)
+        GameProfile.PAD0 -> copy(pad0ActivePresetId = presetId)
+    }
     fun toRuleConfig(): RuleConfig {
         val scaledTimeMs = (550 + (maxSteps - 40).coerceAtLeast(0) * 8).coerceIn(550, 2200)
         return RuleConfig(
@@ -148,7 +198,24 @@ class SettingsRepository(private val context: Context) {
         val INVERT_DRAG_X = booleanPreferencesKey("touch_invert_drag_x")
         val INVERT_DRAG_Y = booleanPreferencesKey("touch_invert_drag_y")
         val ACTIVE_PRESET_ID = stringPreferencesKey("strategy_active_preset_id")
+
+        // Dual-game P&D 0 keys
+        val ACTIVE_GAME_PROFILE = stringPreferencesKey("game_active_profile")
+        val AUTO_SWITCH_GAME_FG = booleanPreferencesKey("game_auto_switch_fg")
+        val PAD0_PORT_LEFT = floatPreferencesKey("pad0_port_left")
+        val PAD0_PORT_RIGHT = floatPreferencesKey("pad0_port_right")
+        val PAD0_PORT_BOTTOM = floatPreferencesKey("pad0_port_bottom")
+        val PAD0_PORT_HSCALE = floatPreferencesKey("pad0_port_hscale")
+        val PAD0_LAND_LEFT = floatPreferencesKey("pad0_land_left")
+        val PAD0_LAND_RIGHT = floatPreferencesKey("pad0_land_right")
+        val PAD0_LAND_BOTTOM = floatPreferencesKey("pad0_land_bottom")
+        val PAD0_LAND_HSCALE = floatPreferencesKey("pad0_land_hscale")
+        val PAD0_BOARD_SPEC = intPreferencesKey("pad0_board_spec")
+        val PAD0_ACTIVE_PRESET_ID = stringPreferencesKey("pad0_active_preset_id")
+        val PAD0_SKILL_CONFIG_JSON = stringPreferencesKey("pad0_skill_config_json")
     }
+
+    private val pad0Json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private fun readFromPrefs(p: Preferences): AppSettings = AppSettings(
         themeMode = ThemeMode.fromOrdinalSafe(p[Keys.THEME_MODE]),
@@ -190,7 +257,30 @@ class SettingsRepository(private val context: Context) {
         holdReplanNudge = p[Keys.HOLD_REPLAN_NUDGE] ?: true,
         invertDragX = p[Keys.INVERT_DRAG_X] ?: false,
         invertDragY = p[Keys.INVERT_DRAG_Y] ?: false,
-        activePresetId = p[Keys.ACTIVE_PRESET_ID] ?: "builtin_general"
+        activePresetId = p[Keys.ACTIVE_PRESET_ID] ?: "builtin_general",
+        activeGameProfile = GameProfile.fromCode(p[Keys.ACTIVE_GAME_PROFILE]),
+        autoSwitchGameByForeground = p[Keys.AUTO_SWITCH_GAME_FG] ?: true,
+        pad0PortraitCalibration = BoardCalibration(
+            leftRatio = p[Keys.PAD0_PORT_LEFT] ?: 0.01f,
+            rightRatio = p[Keys.PAD0_PORT_RIGHT] ?: 0.99f,
+            bottomRatio = p[Keys.PAD0_PORT_BOTTOM] ?: 0.96f,
+            heightScale = p[Keys.PAD0_PORT_HSCALE] ?: 1.0f,
+            autoDetectWeijian = false,
+            autoDetectArbitraryGrid = false
+        ),
+        pad0LandscapeCalibration = BoardCalibration(
+            leftRatio = p[Keys.PAD0_LAND_LEFT] ?: 0.36f,
+            rightRatio = p[Keys.PAD0_LAND_RIGHT] ?: 0.94f,
+            bottomRatio = p[Keys.PAD0_LAND_BOTTOM] ?: 0.96f,
+            heightScale = p[Keys.PAD0_LAND_HSCALE] ?: 1.0f,
+            autoDetectWeijian = false,
+            autoDetectArbitraryGrid = false
+        ),
+        pad0BoardSpec = Pad0BoardSpec.fromOrdinalSafe(p[Keys.PAD0_BOARD_SPEC]),
+        pad0ActivePresetId = p[Keys.PAD0_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD0_GENERAL,
+        pad0SkillConfig = p[Keys.PAD0_SKILL_CONFIG_JSON]?.let { raw ->
+            runCatching { pad0Json.decodeFromString<Pad0ActiveSkillConfig>(raw) }.getOrNull()
+        } ?: Pad0ActiveSkillConfig()
     )
 
     val settingsFlow: Flow<AppSettings> = context.autoDoraDataStore.data.map { p -> readFromPrefs(p) }
@@ -242,6 +332,19 @@ class SettingsRepository(private val context: Context) {
             p[Keys.INVERT_DRAG_X] = next.invertDragX
             p[Keys.INVERT_DRAG_Y] = next.invertDragY
             p[Keys.ACTIVE_PRESET_ID] = next.activePresetId
+            p[Keys.ACTIVE_GAME_PROFILE] = next.activeGameProfile.code
+            p[Keys.AUTO_SWITCH_GAME_FG] = next.autoSwitchGameByForeground
+            p[Keys.PAD0_PORT_LEFT] = next.pad0PortraitCalibration.leftRatio.coerceIn(0f, 0.45f)
+            p[Keys.PAD0_PORT_RIGHT] = next.pad0PortraitCalibration.rightRatio.coerceIn(0.55f, 1f)
+            p[Keys.PAD0_PORT_BOTTOM] = next.pad0PortraitCalibration.bottomRatio.coerceIn(0.45f, 1f)
+            p[Keys.PAD0_PORT_HSCALE] = next.pad0PortraitCalibration.heightScale.coerceIn(0.65f, 1.35f)
+            p[Keys.PAD0_LAND_LEFT] = next.pad0LandscapeCalibration.leftRatio.coerceIn(0f, 0.65f)
+            p[Keys.PAD0_LAND_RIGHT] = next.pad0LandscapeCalibration.rightRatio.coerceIn(0.35f, 1f)
+            p[Keys.PAD0_LAND_BOTTOM] = next.pad0LandscapeCalibration.bottomRatio.coerceIn(0.45f, 1f)
+            p[Keys.PAD0_LAND_HSCALE] = next.pad0LandscapeCalibration.heightScale.coerceIn(0.65f, 1.35f)
+            p[Keys.PAD0_BOARD_SPEC] = next.pad0BoardSpec.ordinal
+            p[Keys.PAD0_ACTIVE_PRESET_ID] = next.pad0ActivePresetId
+            p[Keys.PAD0_SKILL_CONFIG_JSON] = pad0Json.encodeToString(next.pad0SkillConfig)
         }
     }
 }

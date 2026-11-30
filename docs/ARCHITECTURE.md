@@ -1,7 +1,7 @@
 # AutoDora-NEXT v3.0 系统架构、功能设计与演进规划
 
-> **当前基线版本**：`v0.10.2`（`versionCode = 1002`，`minSdk = 29` / `targetSdk = 35`，Android 10 ~ Android 16+）  
-> **项目定位**：面向《神魔之塔》（Tower of Saviors）13 年全机制演进与现代 Android 设备的**免 Root、全规格动态棋盘自适应、可自由组合解盾、问号/按珠变盘双模破局、1:1 实时盘面编排、C++20 端侧高速引擎驱动**的新一代智能转珠辅助工程。  
+> **当前基线版本**：`v0.10.2` + `feat/pad0-support`（`minSdk = 29` / `targetSdk = 35`，Android 10 ~ Android 16+）  
+> **项目定位**：面向《神魔之塔》（Tower of Saviors）与《智龙迷城 0》（Puzzle & Dragons 0 / `jp.gungho.hangerss`）双游戏架构的**免 Root、全规格动态棋盘自适应、可自由组合解盾与觉醒、高阶转盘取珠、自动主动技编排、1:1 实时盘面编排、C++20 端侧高速引擎驱动**的新一代智能转珠辅助工程。  
 > **设计基线**：全面继承并升级旧版 [AutoDora-V3.4.3](./LEGACY_AUTODORA_ANALYSIS.md) 经实战验证的悬浮窗交互、调参与「问号‧转/风化‧转」按珠重算精华；完整对照 [《神魔之塔》13 年全机制全景调研手册](./TOS_COMPLETE_MECHANICS_CATALOG.md)、[98 项官方敌技审计报告](./enemy_skill_audit.md) 与 [22 项符石状态核验报告](./runestone_status_audit.md)（官方百科 20 项 + 百科外经典 2 项）。  
 > **标定与合规原则**：所有棋盘几何探测、校准基准与视觉特征阈值均严格以**真实《神魔之塔》游戏画面**实测标定；仓库仅包含工程代码、结构化技术规范与应用自身纯净截图，严禁提交任何第三方版权游戏素材。
 

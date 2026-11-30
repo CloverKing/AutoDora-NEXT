@@ -501,6 +501,7 @@ double computeClusterShaping(const BoardState& settled, const RuleConfig& rules)
             const uint8_t idx = cellIndex(r, c, cols);
             const Cell& cell = settled.cells[idx];
             if (!cell.isMatchable() || cell.isUnmatchableHazard()) continue;
+            if (!isBasicElement(cell.element)) continue;
             const uint8_t e = static_cast<uint8_t>(cell.element);
             const auto& er = rules.elementRules[e];
             if (er.timing == MatchTiming::ForbidAll || er.priority == ElementPriority::Reserve) continue;
@@ -713,6 +714,7 @@ EvalResult evaluateCandidate(
     auto hasEnoughColorToMatch = [&](uint8_t idx) noexcept -> bool {
         const Cell& c = boardAfterMoves.cells[idx];
         if (!c.isMatchable() || c.isUnmatchableHazard()) return false;
+        if (!isBasicElement(c.element)) return true;
         const uint8_t e = static_cast<uint8_t>(c.element);
         const uint8_t req = std::clamp<uint8_t>(rules.elementRules[e].minMatchCount, 1, 6);
         return sim.initialElementCounts[e] >= req;
@@ -1408,6 +1410,8 @@ EvalResult evaluateCandidate(
                 case TargetShape::TShape: return 5;
                 case TargetShape::Square2x2: return 4;
                 case TargetShape::Square3x3: return 9;
+                case TargetShape::Connect10: return 10;
+                case TargetShape::Connect12: return 12;
                 default: return 0;
             }
         };
@@ -1456,6 +1460,14 @@ EvalResult evaluateCandidate(
                         break;
                     case TargetShape::Square3x3:
                         if (g.isSquare3x3) soft += 75.0;
+                        break;
+                    case TargetShape::Connect10:
+                        if (g.orbCount >= 10) soft += 460.0;
+                        else if (g.orbCount >= 6) soft += static_cast<double>(g.orbCount) * 28.0;
+                        break;
+                    case TargetShape::Connect12:
+                        if (g.orbCount >= 12) soft += 640.0;
+                        else if (g.orbCount >= 6) soft += static_cast<double>(g.orbCount) * 32.0;
                         break;
                     case TargetShape::ClearAll:
                         if (sim.remainingAfterFirstWave[e] == 0) soft += 50.0;
@@ -1679,6 +1691,105 @@ EvalResult evaluateCandidate(
     }
     if (anyRowEnabled && rowHardOk) {
         markSat(ShieldStatusBits::RowBonus);
+    }
+
+    // =========================================================================
+    // 8B. PUZZLE & DRAGONS 0 (P&D 0) SPECIAL ORBS, AWAKENINGS & ROULETTE
+    // =========================================================================
+    const bool hasPad0Content =
+        rules.pad0Mode ||
+        sim.padBombRemaining > 0 || sim.padBombCleared > 0 ||
+        sim.padPoisonCleared > 0 || sim.padMortalPoisonCleared > 0 ||
+        sim.padJammerCleared > 0 || sim.padJammerRemaining > 0 ||
+        rules.pad0RequireHeartColumnFua || rules.pad0RequireHeart3x3Sfua;
+    if (hasPad0Content) {
+        bool padHazardOk = true;
+        // 1. Bomb orbs (爆弹珠): MUST be cleared or explodes row+col!
+        if (rules.pad0MustClearBombs && sim.padBombRemaining > 0) {
+            padHazardOk = false;
+            unmetFocusShield = true;
+            markFail(ShieldStatusBits::Pad0HazardRule, static_cast<double>(sim.padBombRemaining) * 1.8);
+            for (uint8_t i = 0; i < totalCells; ++i) {
+                if (boardAfterMoves.cells[i].element == Element::Bomb &&
+                    (sim.allWavesClearedMask & bitOf(i)) == 0) {
+                    shaping += computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 260.0);
+                }
+            }
+        }
+        // 2. Poison / Mortal Poison (毒 / 猛毒): hard avoid by default
+        if (rules.pad0AvoidPoison && sim.padPoisonCleared > 0) {
+            padHazardOk = false;
+            markFail(ShieldStatusBits::Pad0HazardRule, static_cast<double>(sim.padPoisonCleared) * 0.6);
+            shaping -= static_cast<double>(sim.padPoisonCleared) * 260.0;
+        }
+        if (rules.pad0AvoidMortalPoison && sim.padMortalPoisonCleared > 0) {
+            padHazardOk = false;
+            markFail(ShieldStatusBits::Pad0HazardRule, static_cast<double>(sim.padMortalPoisonCleared) * 1.2);
+            shaping -= static_cast<double>(sim.padMortalPoisonCleared) * 420.0;
+        }
+        // 3. Jammer (邪魔): 0=ignore, 1=soft clear, 2=hard clear all
+        if (rules.pad0JammerPolicy == 1 && sim.padJammerCleared > 0) {
+            soft += static_cast<double>(sim.padJammerCleared) * 24.0;
+        } else if (rules.pad0JammerPolicy == 2 && sim.padJammerRemaining > 0) {
+            padHazardOk = false;
+            markFail(ShieldStatusBits::Pad0HazardRule, static_cast<double>(sim.padJammerRemaining) * 1.0);
+        }
+        if (padHazardOk && (sim.padBombCleared > 0 || rules.pad0Mode)) {
+            markSat(ShieldStatusBits::Pad0HazardRule);
+        }
+
+        // 4. Heart Column FUA (心直排追打) & Heart 3x3 SFUA (心 3x3 超追打)
+        bool padShapeOk = true;
+        if (rules.pad0RequireHeartColumnFua) {
+            if (sim.padHeartColumnFuaCount == 0) {
+                padShapeOk = false;
+                unmetFocusShield = true;
+                markFail(ShieldStatusBits::Pad0AwakeningShape, 1.5);
+                // Shaping: reward lining up Heart orbs along a vertical column
+                uint8_t bestColHearts = 0;
+                for (uint8_t c = 0; c < boardAfterMoves.cols; ++c) {
+                    uint8_t cnt = 0;
+                    for (uint8_t r = 0; r < boardAfterMoves.rows; ++r) {
+                        if (boardAfterMoves.at(r, c).element == Element::Heart) cnt++;
+                    }
+                    if (cnt > bestColHearts) bestColHearts = cnt;
+                }
+                shaping += static_cast<double>(bestColHearts) * 165.0;
+            } else {
+                soft += 120.0;
+            }
+        }
+        if (rules.pad0RequireHeart3x3Sfua) {
+            if (sim.padHeart3x3SfuaCount == 0) {
+                padShapeOk = false;
+                unmetFocusShield = true;
+                markFail(ShieldStatusBits::Pad0AwakeningShape, 1.5);
+                shaping += computeSquareShaping(
+                    boardAfterMoves, sim, 3,
+                    elementBit(Element::Heart),
+                    false,
+                    path.endIdx
+                );
+            } else {
+                soft += 150.0;
+            }
+        }
+        if (padShapeOk && (rules.pad0RequireHeartColumnFua || rules.pad0RequireHeart3x3Sfua)) {
+            markSat(ShieldStatusBits::Pad0AwakeningShape);
+        }
+
+        // 5. L-Shape Unlock Bonus when PadLocked orbs exist
+        if (rules.pad0PreferLUnlock && sim.padLockedCountInitial > 0 && sim.padLShapeUnlocked) {
+            soft += 220.0;
+        }
+        // 6. Minus orbs soft penalty
+        if (sim.padMinusCleared > 0) {
+            soft -= static_cast<double>(sim.padMinusCleared) * 14.0;
+        }
+        // 7. Roulette safety avoidance (when not synchronized)
+        if (rules.pad0AvoidRouletteMatches && sim.padRouletteMatchCells > 0) {
+            soft -= static_cast<double>(sim.padRouletteMatchCells) * 95.0;
+        }
     }
 
     // =========================================================================

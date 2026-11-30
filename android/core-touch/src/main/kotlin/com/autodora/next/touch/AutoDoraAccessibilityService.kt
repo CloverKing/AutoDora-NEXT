@@ -43,9 +43,17 @@ object AccessibilityServiceBridge {
     private val serviceRef = AtomicReference<AutoDoraAccessibilityService?>(null)
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+    private val _foregroundPackage = MutableStateFlow("")
+    val foregroundPackage: StateFlow<String> = _foregroundPackage.asStateFlow()
 
     val isScreenshotSupported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    internal fun onForegroundPackageChanged(pkg: String) {
+        if (pkg.isNotBlank() && pkg != _foregroundPackage.value) {
+            _foregroundPackage.value = pkg
+        }
+    }
 
     internal fun attach(service: AutoDoraAccessibilityService) {
         serviceRef.set(service)
@@ -89,7 +97,10 @@ class AutoDoraAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Gesture & on-demand screenshot service; no heavy event processing needed
+        val pkg = event?.packageName?.toString()?.trim().orEmpty()
+        if (pkg.isNotEmpty()) {
+            AccessibilityServiceBridge.onForegroundPackageChanged(pkg)
+        }
     }
 
     override fun onInterrupt() {

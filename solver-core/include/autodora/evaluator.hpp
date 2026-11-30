@@ -41,6 +41,8 @@ constexpr uint32_t MiasmaLimit         = 1u << 26;
 constexpr uint32_t Wave1KindShield     = 1u << 27; // #57 首消相同種類盾 / #58 首消不同種類盾
 constexpr uint32_t CustomPriorityClear = 1u << 28; // 版面编排: 必消此珠 (PRIORITY) 硬约束
 constexpr uint32_t CustomReserveKeep   = 1u << 29; // 版面编排: 保留不消 (RESERVE) 硬约束
+constexpr uint32_t Pad0HazardRule      = 1u << 30; // P&D 0: 爆弹必消 / 避毒 / 猛毒 / 邪魔规则
+constexpr uint32_t Pad0AwakeningShape  = 1u << 31; // P&D 0: 心直排追打 / 心3x3超追打 / 连珠觉醒
 } // namespace ShieldStatusBits
 
 struct PathMetrics {

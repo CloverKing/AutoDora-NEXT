@@ -2253,6 +2253,139 @@ void testMustClearBurningAndMultiElectrifiedFocus() {
 
 } // namespace
 
+void testPad0BombClearAndPoisonAvoidance() {
+    BoardState b = BoardState::fromString(
+        "BFWGLD"
+        "FWBGLD"
+        "GLDWFH"
+        "PMPFWG"
+        "WFGLDH",
+        6, 5
+    );
+    // Add 3rd bomb at (0, 5)
+    b.at(0, 5).element = Element::Bomb;
+    b.rebuildMasks();
+
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.pad0MustClearBombs = true;
+    rules.pad0AvoidPoison = true;
+    rules.pad0AvoidMortalPoison = true;
+    rules.maxSteps = 22;
+    rules.beamWidth = 180;
+    rules.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 bomb+poison board should return a solution");
+    if (!out.solutions.empty()) {
+        const auto& best = out.solutions.front();
+        require(best.simulation.padBombRemaining == 0, "All 3 P&D 0 Bomb orbs must be cleared");
+        require(best.simulation.padBombCleared >= 3, "At least 3 Bomb orbs cleared");
+        require(best.simulation.padPoisonCleared == 0, "Poison orbs must not be matched");
+        require(best.simulation.padMortalPoisonCleared == 0, "Mortal Poison orbs must not be matched");
+        require((best.evaluation.failedFlags & ShieldStatusBits::Pad0HazardRule) == 0,
+              "Pad0HazardRule flag should be satisfied");
+    }
+}
+
+void testPad0TapeImpassableYetMatchable() {
+    BoardState b = BoardState::fromString(
+        "FFWGLD"
+        "FWFGLD"
+        "GLDWFH"
+        "LDHWFG"
+        "WFGLDH",
+        6, 5
+    );
+    // Tape entire row 0: path cannot start on or enter row 0, yet orbs in row 0 can still match!
+    for (uint8_t c = 0; c < 6; ++c) {
+        b.setTileFlag(0, c, TileFlagBits::PadTape);
+    }
+    b.rebuildMasks();
+
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.maxSteps = 16;
+    rules.beamWidth = 140;
+    rules.maxTimeMs = 1000;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 taped board should return a solution");
+    if (!out.solutions.empty()) {
+        const auto& best = out.solutions.front();
+        bool touchedTape = false;
+        for (const auto& wp : best.waypoints) {
+            if (wp.row == 0) touchedTape = true;
+        }
+        require(!touchedTape, "Swipe path must never start on or enter PadTape row 0");
+        require(best.simulation.totalCombo >= 3, "Solver should still produce combos around taped row");
+    }
+}
+
+void testPad0HeartColumnFuaAndLUnlock() {
+    BoardState b = BoardState::fromString(
+        "HWFGLD"
+        "FHGWLD"
+        "GHWFLD"
+        "FLHGDW"
+        "WFLGHW",
+        6, 5
+    );
+    // Mark a locked orb so L-shape unlock bonus is also exercised
+    b.at(0, 5).hazards |= HazardBits::PadLocked;
+    b.rebuildMasks();
+
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.pad0RequireHeartColumnFua = true;
+    rules.pad0PreferLUnlock = true;
+    rules.maxSteps = 28;
+    rules.beamWidth = 220;
+    rules.maxTimeMs = 2000;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 Heart Column FUA board should return a solution");
+    if (!out.solutions.empty()) {
+        const auto& best = out.solutions.front();
+        require(best.simulation.padHeartColumnFuaCount >= 1,
+              "Solver should form a strict vertical 5-Heart FUA column");
+        require((best.evaluation.failedFlags & ShieldStatusBits::Pad0AwakeningShape) == 0,
+              "Pad0AwakeningShape flag should be satisfied");
+    }
+}
+
+void testPad07x6BoardConnect12AndJammerClear() {
+    BoardState b = BoardState::fromString(
+        "FFFFFFF"
+        "FFFFFGG"
+        "JJJGLDH"
+        "WGLDHWF"
+        "LDHWFGL"
+        "WFGLDHW",
+        7, 6
+    );
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.pad0JammerPolicy = 2; // Hard clear all Jammers
+    rules.elementRules[static_cast<uint8_t>(Element::Fire)].targetShape = TargetShape::Connect12;
+    rules.maxSteps = 18;
+    rules.beamWidth = 140;
+    rules.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 7x6 board should return a solution");
+    if (!out.solutions.empty()) {
+        const auto& best = out.solutions.front();
+        require(best.simulation.padJammerRemaining == 0, "All Jammers should be cleared under policy=2");
+        require(best.simulation.totalElementOrbs[static_cast<uint8_t>(Element::Fire)] >= 12,
+              "Fire should achieve >=12 orbs cleared for Connect12");
+    }
+}
+
 int main() {
     std::cout << "=== AutoDora-NEXT C++20 Solver Core Test Suite ===\n";
 
@@ -2312,6 +2445,10 @@ int main() {
     runTest("54. Square 3x3 Shield (正方3x3) & Forbid Cross (十之詛咒)", testSquare3x3AndForbidCrossShields);
     runTest("55. KeepAtLeastOne (符石加護留底>=1) & MaxTotalOrbs (<=N粒)", testKeepAtLeastOneAndMaxElementOrbs);
     runTest("56. Must-Clear Burning (燃烧/炼狱必消) & Multi-Electrified Focus", testMustClearBurningAndMultiElectrifiedFocus);
+    runTest("57. P&D 0 Bomb Must-Clear & Poison/MortalPoison Avoidance", testPad0BombClearAndPoisonAvoidance);
+    runTest("58. P&D 0 Tape (操作不可胶带) Impassable Yet Matchable", testPad0TapeImpassableYetMatchable);
+    runTest("59. P&D 0 Heart Column FUA (心直排追打) & L-Shape Unlock", testPad0HeartColumnFuaAndLUnlock);
+    runTest("60. P&D 0 7x6 Board Connect-12 & Hard Jammer Clear", testPad07x6BoardConnect12AndJammerClear);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

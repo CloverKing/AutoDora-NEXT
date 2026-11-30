@@ -36,7 +36,9 @@ enum class TargetShape(val code: Int) {
     T_SHAPE(13),
     SQUARE_2X2(14),
     CLEAR_ALL(15),
-    SQUARE_3X3(16)
+    SQUARE_3X3(16),
+    CONNECT_10(17),
+    CONNECT_12(18)
 }
 
 @Serializable
@@ -287,6 +289,19 @@ data class RuleConfig(
     val prioritizeLuminous: Boolean = true,
     val prioritizeFrozen: Boolean = true,
     val prioritizePetrifiedClear: Boolean = true,
+
+    // Puzzle & Dragons 0 (P&D 0) Dedicated Rules
+    val pad0Mode: Boolean = false,
+    val pad0MustClearBombs: Boolean = true,
+    val pad0AvoidPoison: Boolean = true,
+    val pad0AvoidMortalPoison: Boolean = true,
+    val pad0JammerPolicy: Int = 0, // 0=Ignore, 1=Soft Clear, 2=Hard Clear All
+    val pad0RequireHeartColumnFua: Boolean = false,
+    val pad0RequireHeart3x3Sfua: Boolean = false,
+    val pad0PreferLUnlock: Boolean = true,
+    val pad0AvoidRouletteMatches: Boolean = true,
+    val pad0RouletteExtractEnabled: Boolean = true,
+    val pad0MaxRouletteExtracts: Int = 2,
 
     val beamWidth: Int = 180,
     val maxTimeMs: Int = 500,

@@ -42,7 +42,8 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
                         id = e.id,
                         name = e.name,
                         description = e.description,
-                        baseConfig = cfg
+                        baseConfig = cfg,
+                        gameProfile = GameProfile.fromCode(e.gameProfile)
                     ),
                     isBuiltIn = e.isBuiltIn,
                     updatedAtMs = e.updatedAtMs
@@ -51,11 +52,15 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
         }
     }
 
+    fun observePresetsForGame(profile: GameProfile): Flow<List<TeamPresetRecord>> {
+        return observePresets().map { list -> list.filter { it.preset.gameProfile == profile } }
+    }
+
     suspend fun getById(id: String): TeamBasePreset? {
         val e = dao.getById(id) ?: return null
         val cfg = runCatching { json.decodeFromString<RuleConfig>(e.ruleConfigJson) }
             .getOrElse { RuleConfig() }
-        return TeamBasePreset(e.id, e.name, e.description, cfg)
+        return TeamBasePreset(e.id, e.name, e.description, cfg, GameProfile.fromCode(e.gameProfile))
     }
 
     suspend fun savePreset(preset: TeamBasePreset, isBuiltIn: Boolean = false) {
@@ -66,7 +71,8 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
                 description = preset.description.trim(),
                 ruleConfigJson = json.encodeToString(preset.baseConfig),
                 isBuiltIn = isBuiltIn,
-                updatedAtMs = System.currentTimeMillis()
+                updatedAtMs = System.currentTimeMillis(),
+                gameProfile = preset.gameProfile.code
             )
         )
     }
@@ -100,7 +106,8 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
                 description = preset.description,
                 ruleConfigJson = json.encodeToString(preset.baseConfig),
                 isBuiltIn = true,
-                updatedAtMs = now - index * 1000L
+                updatedAtMs = now - index * 1000L,
+                gameProfile = preset.gameProfile.code
             )
         }
         dao.insertAllIgnore(builtIns)
@@ -108,6 +115,10 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
 
     companion object {
         const val ID_GENERAL = "builtin_general"
+        const val ID_PAD0_GENERAL = "pad0_general"
+        const val ID_PAD0_MULTICOLOR = "pad0_multicolor"
+        const val ID_PAD0_VDP_3X3 = "pad0_vdp_3x3"
+        const val ID_PAD0_ROW_CONNECT = "pad0_row_connect"
         private val RETIRED_BUILTIN_IDS = listOf(
             "builtin_two_match",
             "builtin_column_ameliorate",
@@ -127,8 +138,89 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
                     allowDiagonalMove = true,
                     preferEnchanted = true,
                     fourPlusPolicy = FourPlusPolicy.MAX_COMBO
-                )
+                ),
+                gameProfile = GameProfile.TOS
+            ),
+            TeamBasePreset(
+                id = ID_PAD0_GENERAL,
+                name = "P&D 0 通用高连击",
+                description = "高连击优先 · 必消爆弹 · 避毒/猛毒 · L字自动解锁",
+                baseConfig = RuleConfig(
+                    allowDiagonalMove = true,
+                    preferEnchanted = true,
+                    fourPlusPolicy = FourPlusPolicy.MAX_COMBO,
+                    pad0Mode = true,
+                    pad0MustClearBombs = true,
+                    pad0AvoidPoison = true,
+                    pad0AvoidMortalPoison = true,
+                    pad0JammerPolicy = 1,
+                    pad0PreferLUnlock = true,
+                    pad0AvoidRouletteMatches = true,
+                    pad0RouletteExtractEnabled = true
+                ),
+                gameProfile = GameProfile.PAD0
+            ),
+            TeamBasePreset(
+                id = ID_PAD0_MULTICOLOR,
+                name = "P&D 0 多色觉醒队",
+                description = "5色全消触发多色倍率 · L字解锁 · 必消爆弹 · 避毒",
+                baseConfig = RuleConfig(
+                    goalMode = StrategyGoalMode.N_COLOR_BALANCE,
+                    goalParamN = 5,
+                    minDistinctElements = 5,
+                    allowDiagonalMove = true,
+                    preferEnchanted = true,
+                    pad0Mode = true,
+                    pad0MustClearBombs = true,
+                    pad0AvoidPoison = true,
+                    pad0AvoidMortalPoison = true,
+                    pad0JammerPolicy = 1,
+                    pad0PreferLUnlock = true,
+                    pad0RouletteExtractEnabled = true
+                ),
+                gameProfile = GameProfile.PAD0
+            ),
+            TeamBasePreset(
+                id = ID_PAD0_VDP_3X3,
+                name = "P&D 0 3×3贯通+心追打",
+                description = "主色 3×3 无效贯通方块 + 心直排追打 · 必消爆弹 · 避毒",
+                baseConfig = RuleConfig(
+                    allowDiagonalMove = true,
+                    preferEnchanted = true,
+                    shapeShield = ShapeShieldRule(requireSquare3x3Count = 1),
+                    pad0Mode = true,
+                    pad0MustClearBombs = true,
+                    pad0AvoidPoison = true,
+                    pad0AvoidMortalPoison = true,
+                    pad0RequireHeartColumnFua = true,
+                    pad0PreferLUnlock = true,
+                    pad0RouletteExtractEnabled = true
+                ),
+                gameProfile = GameProfile.PAD0
+            ),
+            TeamBasePreset(
+                id = ID_PAD0_ROW_CONNECT,
+                name = "P&D 0 横排/12连速刷",
+                description = "主色 12+ 超连结/豆枝 · 必消爆弹 · 避毒",
+                baseConfig = RuleConfig(
+                    allowDiagonalMove = true,
+                    preferEnchanted = true,
+                    elementRules = List(6) { idx ->
+                        if (idx == 1) ElementRule(targetShape = TargetShape.CONNECT_12, priority = ElementPriority.HIGH)
+                        else ElementRule()
+                    },
+                    pad0Mode = true,
+                    pad0MustClearBombs = true,
+                    pad0AvoidPoison = true,
+                    pad0AvoidMortalPoison = true,
+                    pad0JammerPolicy = 1,
+                    pad0RouletteExtractEnabled = true
+                ),
+                gameProfile = GameProfile.PAD0
             )
         )
+
+        fun defaultBuiltInPresetsForGame(profile: GameProfile): List<TeamBasePreset> =
+            defaultBuiltInPresets().filter { it.gameProfile == profile }
     }
 }

@@ -12,7 +12,8 @@ data class TeamBasePreset(
     val id: String,
     val name: String,
     val description: String = "",
-    val baseConfig: RuleConfig = RuleConfig()
+    val baseConfig: RuleConfig = RuleConfig(),
+    val gameProfile: GameProfile = GameProfile.TOS
 )
 
 @Serializable

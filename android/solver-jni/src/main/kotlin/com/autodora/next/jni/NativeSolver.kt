@@ -42,7 +42,7 @@ object NativeSolver {
         val tileFlags = IntArray(n) { board.tileFlags[it] }
         val checkpoints = board.orderedCheckpoints.toIntArray()
 
-        val ruleInts = IntArray(108)
+        val ruleInts = IntArray(118)
         ruleInts[0] = if (rules.allowDiagonalMove) 1 else 0
         ruleInts[1] = rules.maxSteps
         ruleInts[2] = rules.exactSteps
@@ -147,6 +147,15 @@ object NativeSolver {
         ruleInts[104] = rules.shapeShield.sq3x3ElementsMask
         ruleInts[105] = if (rules.crossShield.forbidCross) 1 else 0
         ruleInts[106] = if (rules.mustClearBurning) 1 else 0
+        ruleInts[107] = if (rules.pad0Mode) 1 else 0
+        ruleInts[108] = if (rules.pad0MustClearBombs) 1 else 0
+        ruleInts[109] = if (rules.pad0AvoidPoison) 1 else 0
+        ruleInts[110] = if (rules.pad0AvoidMortalPoison) 1 else 0
+        ruleInts[111] = rules.pad0JammerPolicy.coerceIn(0, 2)
+        ruleInts[112] = if (rules.pad0RequireHeartColumnFua) 1 else 0
+        ruleInts[113] = if (rules.pad0RequireHeart3x3Sfua) 1 else 0
+        ruleInts[114] = if (rules.pad0PreferLUnlock) 1 else 0
+        ruleInts[115] = if (rules.pad0AvoidRouletteMatches) 1 else 0
 
         val ruleDoubles = doubleArrayOf(rules.stepPenaltyWeight, rules.diagonalPenaltyWeight)
 

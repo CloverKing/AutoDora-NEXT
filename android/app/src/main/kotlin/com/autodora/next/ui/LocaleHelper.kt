@@ -323,6 +323,11 @@ object LocaleHelper {
         }
     }
 
+    fun gameProfileLabel(ctx: Context, profile: com.autodora.next.model.GameProfile): String = when (profile) {
+        com.autodora.next.model.GameProfile.TOS -> ctx.getString(R.string.game_profile_tos)
+        com.autodora.next.model.GameProfile.PAD0 -> ctx.getString(R.string.game_profile_pad0)
+    }
+
     fun targetShapeLabel(ctx: Context, shape: TargetShape): String = when (shape) {
         TargetShape.ANY -> ctx.getString(R.string.shape_default)
         TargetShape.SPLIT_3 -> ctx.getString(R.string.shape_split3)
@@ -341,6 +346,8 @@ object LocaleHelper {
         TargetShape.SQUARE_2X2 -> ctx.getString(R.string.shape_sq2x2)
         TargetShape.SQUARE_3X3 -> ctx.getString(R.string.shape_sq3x3)
         TargetShape.CLEAR_ALL -> ctx.getString(R.string.shape_all)
+        TargetShape.CONNECT_10 -> ctx.getString(R.string.pad0_shape_connect10)
+        TargetShape.CONNECT_12 -> ctx.getString(R.string.pad0_shape_connect12)
     }
 
     fun elementPriorityLabel(ctx: Context, prio: ElementPriority): String = when (prio) {

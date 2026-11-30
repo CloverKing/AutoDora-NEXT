@@ -118,7 +118,8 @@ inline bool canEnterCell(const BoardState& board, uint8_t idx, const RuleConfig&
     const uint64_t b = bitOf(idx);
     if ((b & board.validMask) == 0) return false;
     // Note: BlackHole (#32) & EndForbidden (#31) ARE passable during movement and only forbidden as final endpoint!
-    if ((b & (board.stormMask | board.noPassMask)) != 0) return false;
+    // P&D 0 PadTape (操作不可胶带): cannot start on, enter, or drag out of taped cells, though taped orbs can still match!
+    if ((b & (board.stormMask | board.noPassMask | board.padTapeMask)) != 0) return false;
     // Skill #78 (角色符石通行地型): only Character Runestone can traverse CharOrbPass terrain!
     if (!usedCharacterOrb && (b & board.charOrbPassMask) != 0) return false;
     const Cell& c = board.cells[idx];

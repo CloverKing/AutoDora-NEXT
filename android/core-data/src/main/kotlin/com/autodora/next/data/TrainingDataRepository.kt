@@ -33,6 +33,8 @@ object TrainingSampleDomains {
     const val BOARD_AUTO_IDLE = "BOARD_AUTO_IDLE"
     const val ENEMY_POPUP_LONG_PRESS = "ENEMY_POPUP_LONG_PRESS"
     const val STAGE_INFO_MODAL = "STAGE_INFO_MODAL"
+    const val PAD0_BOARD_SOLVE = "PAD0_BOARD_SOLVE"
+    const val PAD0_BOARD_EDITOR_CORRECTION = "PAD0_BOARD_EDITOR_CORRECTION"
 }
 
 data class TrainingStorageStats(
@@ -243,11 +245,17 @@ object TrainingSampleHasher {
             HazardBits.BLOOD_THORN to "HAZ_BLOOD_THORN",
             HazardBits.THORN to "HAZ_THORN",
             HazardBits.PRIORITY to "HAZ_MARK_PRIORITY",
-            HazardBits.RESERVE to "HAZ_MARK_RESERVE"
+            HazardBits.RESERVE to "HAZ_MARK_RESERVE",
+            HazardBits.PAD_LOCKED to "PAD0_LOCKED",
+            HazardBits.PAD_BLIND to "PAD0_BLIND",
+            HazardBits.PAD_MINUS to "PAD0_MINUS"
         )
         for ((bit, label) in hazardTagMap) {
             if ((combinedHaz and bit) != 0) tags.add(label)
         }
+        if (board.cells.any { it.element == Element.BOMB }) tags.add("PAD0_BOMB")
+        if (board.cells.any { it.element == Element.POISON || it.element == Element.MORTAL_POISON }) tags.add("PAD0_POISON")
+        if (board.cells.any { it.element == Element.JAMMER }) tags.add("PAD0_JAMMER")
 
         val flagTagMap = listOf(
             TileFlagBits.PUZZLE_1 to "OV_PUZZLE",
@@ -262,7 +270,10 @@ object TrainingSampleHasher {
             TileFlagBits.END_FORBIDDEN to "OV_BLOODBATH",
             TileFlagBits.BARRIER_FIRST_WAVE_ONLY to "OV_BARRIER",
             TileFlagBits.CHAR_ORB_PASS to "OV_CHAR_PASS",
-            TileFlagBits.CHAR_ORB_END to "OV_CHAR_END"
+            TileFlagBits.CHAR_ORB_END to "OV_CHAR_END",
+            TileFlagBits.PAD_TAPE to "PAD0_TAPE",
+            TileFlagBits.PAD_CLOUD to "PAD0_CLOUD",
+            TileFlagBits.PAD_ROULETTE to "PAD0_ROULETTE"
         )
         for ((bit, label) in flagTagMap) {
             if ((combinedFlags and bit) != 0) tags.add(label)
@@ -497,27 +508,35 @@ class TrainingDataRepository(
 
         ioScope.launch {
             try {
-                val id = makeSampleId(now, if (isEditorCorrection) "ed" else "bd")
-                val boardsDir = File(inboxRoot, "boards").apply { mkdirs() }
-                val vpDir = File(inboxRoot, "viewports").apply { mkdirs() }
-                val metaDir = File(inboxRoot, "meta").apply { mkdirs() }
+                val isPad0Domain = domain.startsWith("PAD0_")
+                val idPrefix = when {
+                    isPad0Domain && isEditorCorrection -> "pad0_ed"
+                    isPad0Domain -> "pad0_bd"
+                    isEditorCorrection -> "ed"
+                    else -> "bd"
+                }
+                val id = makeSampleId(now, idPrefix)
+                val relPrefix = if (isPad0Domain) "pad0/" else ""
+                File(inboxRoot, "${relPrefix}boards").mkdirs()
+                File(inboxRoot, "${relPrefix}viewports").mkdirs()
+                File(inboxRoot, "${relPrefix}meta").mkdirs()
 
-                val relA = "boards/${id}_a.webp"
+                val relA = "${relPrefix}boards/${id}_a.webp"
                 writeWebp(boardBitmapA, File(inboxRoot, relA), quality = 92)
 
                 var relB: String? = null
                 if (boardBitmapB != null) {
-                    relB = "boards/${id}_b.webp"
+                    relB = "${relPrefix}boards/${id}_b.webp"
                     writeWebp(boardBitmapB, File(inboxRoot, relB), quality = 92)
                 }
 
                 var relVp: String? = null
                 if (viewportBitmap != null) {
-                    relVp = "viewports/${id}_upper.webp"
+                    relVp = "${relPrefix}viewports/${id}_upper.webp"
                     writeWebp(viewportBitmap, File(inboxRoot, relVp), quality = 88)
                 }
 
-                val relMeta = "meta/${id}.json"
+                val relMeta = "${relPrefix}meta/${id}.json"
                 val sidecar = TrainingSampleSidecar(
                     sampleId = id,
                     domain = domain,

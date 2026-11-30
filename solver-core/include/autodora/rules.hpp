@@ -38,7 +38,9 @@ enum class TargetShape : uint8_t {
     TShape = 13,
     Square2x2 = 14,
     ClearAll = 15,
-    Square3x3 = 16
+    Square3x3 = 16,
+    Connect10 = 17, // P&D 0: 10+ 超连结
+    Connect12 = 18  // P&D 0: 12+ 豆枝超连结
 };
 
 enum class NotEnoughPolicy : uint8_t {
@@ -233,6 +235,17 @@ struct RuleConfig {
     bool prioritizeLuminous = true;        // 光晕符石高优消除
     bool prioritizeFrozen = true;          // 冻结珠高优清除
     bool prioritizePetrifiedClear = true;  // 石化/冰封珠四邻消除解层加权
+
+    // --- Puzzle & Dragons 0 (P&D 0) Dedicated Rules ---
+    bool pad0Mode = false;                 // 启用 P&D 0 评分与觉醒语义
+    bool pad0MustClearBombs = true;        // 爆弹珠必消 (未消爆炸硬罚)
+    bool pad0AvoidPoison = true;           // 避消毒珠 (毒无效队长可关)
+    bool pad0AvoidMortalPoison = true;     // 避消猛毒珠
+    uint8_t pad0JammerPolicy = 0;          // 0=忽略, 1=顺手清除(软加分), 2=强制全清(硬约束)
+    bool pad0RequireHeartColumnFua = false; // 心直排追打 (纵一列纯心珠不黏连)
+    bool pad0RequireHeart3x3Sfua = false;  // 心 3x3 超追打
+    bool pad0PreferLUnlock = true;         // 盘面存在锁定珠时优先 L 字解锁
+    bool pad0AvoidRouletteMatches = true;  // 默认避免关键消珠依赖转盘格
 
     // --- Search Budget & Output ---
     uint32_t beamWidth = 180;              // 算力档位 (16 ~ 1000)

@@ -101,12 +101,13 @@ class OverlayBoardEditorController(
         private set
     private var isScanningState: Boolean = false
     private var lockCustomOpsAcrossTurns: Boolean = false
+    private var currentGameProfile: GameProfile = GameProfile.TOS
     private var expandedGroupIdx: Int? = 0
     private var lctx: Context = context
     private var currentPalette: OverlayPalette? = null
     private var isDraggingResize: Boolean = false
 
-    private val brushGroups: List<BrushGroupSpec> = listOf(
+    private val tosBrushGroups: List<BrushGroupSpec> = listOf(
         BrushGroupSpec(
             titleRes = R.string.editor_grp_orb,
             helpTitleRes = R.string.help_editor_orb_title,
@@ -268,12 +269,83 @@ class OverlayBoardEditorController(
         )
     )
 
-    private val allGroupBrushes: List<Pair<BoardBrush, Int>> = brushGroups.flatMap { grp ->
-        grp.rows.flatten().map { brush -> brush to grp.accentColor }
+    private val pad0BrushGroups: List<BrushGroupSpec> by lazy {
+        listOf(
+            BrushGroupSpec(
+                titleRes = R.string.pad0_editor_grp_basic,
+                helpTitleRes = R.string.help_editor_orb_title,
+                helpBodyRes = R.string.help_editor_orb_body,
+                accentColor = ACCENT_INDIGO,
+                rows = listOf(
+                    listOf(
+                        BoardBrush.PaintElement(Element.WATER),
+                        BoardBrush.PaintElement(Element.FIRE),
+                        BoardBrush.PaintElement(Element.WOOD),
+                        BoardBrush.PaintElement(Element.LIGHT),
+                        BoardBrush.PaintElement(Element.DARK),
+                        BoardBrush.PaintElement(Element.HEART)
+                    ),
+                    listOf(
+                        BoardBrush.ToggleEnchanted,
+                        BoardBrush.ToggleHazard(HazardBits.PAD_MINUS, "减珠 -", R.string.pad0_brush_minus)
+                    )
+                )
+            ),
+            BrushGroupSpec(
+                titleRes = R.string.pad0_editor_grp_special,
+                helpTitleRes = R.string.help_pad0_editor_special_title,
+                helpBodyRes = R.string.help_pad0_editor_special_body,
+                accentColor = ACCENT_PURPLE,
+                rows = listOf(
+                    listOf(
+                        BoardBrush.PaintElement(Element.JAMMER),
+                        BoardBrush.PaintElement(Element.POISON),
+                        BoardBrush.PaintElement(Element.MORTAL_POISON),
+                        BoardBrush.PaintElement(Element.BOMB)
+                    )
+                )
+            ),
+            BrushGroupSpec(
+                titleRes = R.string.pad0_editor_grp_gimmick,
+                helpTitleRes = R.string.help_pad0_editor_gimmick_title,
+                helpBodyRes = R.string.help_pad0_editor_gimmick_body,
+                accentColor = ACCENT_AMBER,
+                rows = listOf(
+                    listOf(
+                        BoardBrush.ToggleHazard(HazardBits.PAD_LOCKED, "锁定珠", R.string.pad0_brush_locked),
+                        BoardBrush.ToggleHazard(HazardBits.PAD_BLIND, "暗闇珠", R.string.pad0_brush_blind),
+                        BoardBrush.ToggleHazard(HazardBits.THORN, "荆棘珠", R.string.pad0_brush_thorn),
+                        BoardBrush.ToggleTileFlag(TileFlagBits.PAD_ROULETTE, "转盘格", R.string.pad0_brush_roulette)
+                    )
+                )
+            ),
+            BrushGroupSpec(
+                titleRes = R.string.pad0_editor_grp_terrain,
+                helpTitleRes = R.string.help_pad0_editor_terrain_title,
+                helpBodyRes = R.string.help_pad0_editor_terrain_body,
+                accentColor = ACCENT_CRIMSON,
+                rows = listOf(
+                    listOf(
+                        BoardBrush.ToggleTileFlag(TileFlagBits.PAD_TAPE, "操作不可胶带", R.string.pad0_brush_tape),
+                        BoardBrush.ToggleTileFlag(TileFlagBits.PAD_CLOUD, "云遮挡", R.string.pad0_brush_cloud)
+                    )
+                )
+            ),
+            tosBrushGroups.last() // Reuse identical Custom Ops (Blue) drawer!
+        )
     }
+
+    private val brushGroups: List<BrushGroupSpec>
+        get() = if (currentGameProfile == GameProfile.PAD0) pad0BrushGroups else tosBrushGroups
+
+    private val allGroupBrushes: List<Pair<BoardBrush, Int>>
+        get() = brushGroups.flatMap { grp ->
+            grp.rows.flatten().map { brush -> brush to grp.accentColor }
+        }
 
     private val brushButtons = LinkedHashMap<String, TextView>()
     private val accordionGroups = ArrayList<AccordionGroupViews>()
+    private val groupsHost: LinearLayout
     private val titleLabel: TextView
     private val statusBadge: TextView
     private val hintLabel: TextView
@@ -408,179 +480,14 @@ class OverlayBoardEditorController(
         }
         scrollView = scroll
 
-        val groupsHost = LinearLayout(context).apply {
+        groupsHost = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-
-        brushGroups.forEachIndexed { gIdx, group ->
-            val groupBox = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = if (gIdx == brushGroups.lastIndex) 0 else dp(4)
-                }
-            }
-
-            val gHdr = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(7), dp(4), dp(7), dp(4))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                setOnClickListener {
-                    expandedGroupIdx = if (expandedGroupIdx == gIdx) null else gIdx
-                    refreshAccordionState()
-                    onPanelHeightChanged?.invoke()
-                }
-            }
-            gHdr.addView(View(context).apply {
-                background = rounded(group.accentColor, dp(2).toFloat(), null)
-                layoutParams = LinearLayout.LayoutParams(dp(3), dp(12)).apply { marginEnd = dp(6) }
-            })
-            val gTitle = TextView(context).apply {
-                text = context.getString(group.titleRes)
-                textSize = 9.8f
-                typeface = Typeface.DEFAULT_BOLD
-                setSingleLine(true)
-            }
-            gHdr.addView(gTitle)
-            gHdr.addView(View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
-            })
-            val activeBadge = TextView(context).apply {
-                textSize = 8.6f
-                typeface = Typeface.DEFAULT_BOLD
-                setSingleLine(true)
-                setPadding(dp(5), dp(1), dp(5), dp(1))
-                visibility = View.GONE
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(4) }
-            }
-            gHdr.addView(activeBadge)
-
-            val helpBtn = TextView(context).apply {
-                text = "?"
-                textSize = 9f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(5) }
-                setOnClickListener {
-                    onShowDrawerHelp?.invoke(
-                        lctx.getString(group.helpTitleRes),
-                        lctx.getString(group.helpBodyRes)
-                    )
-                }
-            }
-            gHdr.addView(helpBtn)
-
-            val chevron = TextView(context).apply {
-                text = if (expandedGroupIdx == gIdx) "▾" else "▸"
-                textSize = 10.5f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(group.accentColor)
-            }
-            gHdr.addView(chevron)
-            groupBox.addView(gHdr)
-
-            val divider = View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-                visibility = if (expandedGroupIdx == gIdx) View.VISIBLE else View.GONE
-            }
-            groupBox.addView(divider)
-
-            val bodyContainer = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(6), dp(4), dp(6), dp(5))
-                visibility = if (expandedGroupIdx == gIdx) View.VISIBLE else View.GONE
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-
-            group.rows.forEachIndexed { rIdx, rowBrushes ->
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = if (rIdx == group.rows.lastIndex && !group.isCustomOpsGroup) 0 else dp(3)
-                    }
-                }
-                rowBrushes.forEachIndexed { bIdx, brush ->
-                    val btn = makeGridBrushBtn(
-                        label = brush.resolveLabel(context),
-                        marginEndDp = if (bIdx == rowBrushes.lastIndex) 0 else 3
-                    ) {
-                        activeBrush = brush
-                        refreshBrushStyles()
-                    }
-                    brushButtons[brush.id] = btn
-                    row.addView(btn)
-                }
-                bodyContainer.addView(row)
-            }
-
-            if (group.isCustomOpsGroup) {
-                val opsFooter = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(2) }
-                }
-                val lockBtn = makeGridBrushBtn(
-                    label = context.getString(R.string.editor_lock_custom_ops),
-                    marginEndDp = 4,
-                    weight = 1.45f
-                ) {
-                    onToggleLockCustomOps()
-                }
-                val clrCustomBtn = makeGridBrushBtn(
-                    label = context.getString(R.string.editor_clear_custom_ops),
-                    marginEndDp = 0,
-                    weight = 0.85f
-                ) {
-                    onClearCustomOpsOnly()
-                }
-                lockCustomOpsBtn = lockBtn
-                clearCustomOpsBtn = clrCustomBtn
-                opsFooter.addView(lockBtn)
-                opsFooter.addView(clrCustomBtn)
-                bodyContainer.addView(opsFooter)
-            }
-
-            groupBox.addView(bodyContainer)
-            groupsHost.addView(groupBox)
-
-            accordionGroups.add(
-                AccordionGroupViews(
-                    index = gIdx,
-                    spec = group,
-                    box = groupBox,
-                    headerRow = gHdr,
-                    titleView = gTitle,
-                    activeBadge = activeBadge,
-                    helpBtnView = helpBtn,
-                    chevronView = chevron,
-                    dividerView = divider,
-                    bodyContainer = bodyContainer
-                )
-            )
-        }
+        rebuildBrushAccordions()
 
         scroll.addView(groupsHost)
         rootView.addView(scroll)
@@ -648,6 +555,196 @@ class OverlayBoardEditorController(
             }
         }
         rootView.addView(resizeHandleView)
+    }
+
+    fun setGameProfile(profile: GameProfile) {
+        if (currentGameProfile == profile) return
+        currentGameProfile = profile
+        expandedGroupIdx = 0
+        activeBrush = BoardBrush.PaintElement(Element.WATER)
+        rebuildBrushAccordions()
+        currentPalette?.let { applyTheme(it) }
+    }
+
+    private fun rebuildBrushAccordions() {
+        groupsHost.removeAllViews()
+        accordionGroups.clear()
+        brushButtons.clear()
+        lockCustomOpsBtn = null
+        clearCustomOpsBtn = null
+
+        val activeCtx = lctx
+        brushGroups.forEachIndexed { gIdx, group ->
+            val groupBox = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = if (gIdx == brushGroups.lastIndex) 0 else dp(4)
+                }
+            }
+
+            val gHdr = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(7), dp(4), dp(7), dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                setOnClickListener {
+                    expandedGroupIdx = if (expandedGroupIdx == gIdx) null else gIdx
+                    refreshAccordionState()
+                    onPanelHeightChanged?.invoke()
+                }
+            }
+            gHdr.addView(View(context).apply {
+                background = rounded(group.accentColor, dp(2).toFloat(), null)
+                layoutParams = LinearLayout.LayoutParams(dp(3), dp(12)).apply { marginEnd = dp(6) }
+            })
+            val gTitle = TextView(context).apply {
+                text = activeCtx.getString(group.titleRes)
+                textSize = 9.8f
+                typeface = Typeface.DEFAULT_BOLD
+                setSingleLine(true)
+            }
+            gHdr.addView(gTitle)
+            gHdr.addView(View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
+            })
+            val activeBadge = TextView(context).apply {
+                textSize = 8.4f
+                typeface = Typeface.DEFAULT_BOLD
+                setSingleLine(true)
+                setPadding(dp(5), dp(1), dp(5), dp(1))
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
+            }
+            gHdr.addView(activeBadge)
+            val helpBtn = TextView(context).apply {
+                text = "?"
+                textSize = 8.8f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                    marginEnd = dp(5)
+                }
+                setOnClickListener {
+                    onShowDrawerHelp?.invoke(
+                        lctx.getString(group.helpTitleRes),
+                        lctx.getString(group.helpBodyRes)
+                    )
+                }
+            }
+            gHdr.addView(helpBtn)
+            val chevron = TextView(context).apply {
+                text = if (expandedGroupIdx == gIdx) "▾" else "▸"
+                textSize = 9.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+            }
+            gHdr.addView(chevron)
+            groupBox.addView(gHdr)
+
+            val divider = View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(1)
+                ).apply {
+                    marginStart = dp(6)
+                    marginEnd = dp(6)
+                }
+            }
+            groupBox.addView(divider)
+
+            val bodyContainer = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6), dp(4), dp(6), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            group.rows.forEachIndexed { rIdx, rowBrushes ->
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = if (rIdx == group.rows.lastIndex && !group.isCustomOpsGroup) 0 else dp(3)
+                    }
+                }
+                rowBrushes.forEachIndexed { bIdx, brush ->
+                    val btn = makeGridBrushBtn(
+                        label = brush.resolveLabel(activeCtx),
+                        marginEndDp = if (bIdx == rowBrushes.lastIndex) 0 else 3
+                    ) {
+                        activeBrush = brush
+                        refreshBrushStyles()
+                    }
+                    brushButtons[brush.id] = btn
+                    row.addView(btn)
+                }
+                bodyContainer.addView(row)
+            }
+
+            if (group.isCustomOpsGroup) {
+                val opsFooter = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(2) }
+                }
+                val lockBtn = makeGridBrushBtn(
+                    label = activeCtx.getString(R.string.editor_lock_custom_ops),
+                    marginEndDp = 4,
+                    weight = 1.45f
+                ) {
+                    onToggleLockCustomOps()
+                }
+                val clrCustomBtn = makeGridBrushBtn(
+                    label = activeCtx.getString(R.string.editor_clear_custom_ops),
+                    marginEndDp = 0,
+                    weight = 0.85f
+                ) {
+                    onClearCustomOpsOnly()
+                }
+                lockCustomOpsBtn = lockBtn
+                clearCustomOpsBtn = clrCustomBtn
+                opsFooter.addView(lockBtn)
+                opsFooter.addView(clrCustomBtn)
+                bodyContainer.addView(opsFooter)
+            }
+
+            groupBox.addView(bodyContainer)
+            groupsHost.addView(groupBox)
+
+            accordionGroups.add(
+                AccordionGroupViews(
+                    index = gIdx,
+                    spec = group,
+                    box = groupBox,
+                    headerRow = gHdr,
+                    titleView = gTitle,
+                    activeBadge = activeBadge,
+                    helpBtnView = helpBtn,
+                    chevronView = chevron,
+                    dividerView = divider,
+                    bodyContainer = bodyContainer
+                )
+            )
+        }
+        refreshAccordionState()
+        refreshBrushStyles()
     }
 
     fun setMaxPanelWidth(

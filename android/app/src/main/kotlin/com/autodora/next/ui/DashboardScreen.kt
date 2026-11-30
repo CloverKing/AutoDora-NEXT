@@ -142,7 +142,11 @@ fun DashboardScreen(
     var activeTab by remember { mutableStateOf(HomeTab.OVERVIEW) }
     var helpPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val activePresetRecord = presets.firstOrNull { it.preset.id == settings.activePresetId }
+    val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+    val activePresetRecord = presets.firstOrNull {
+        it.preset.id == settings.activePresetIdFor(settings.activeGameProfile) &&
+            it.preset.gameProfile == settings.activeGameProfile
+    } ?: presets.firstOrNull { it.preset.gameProfile == settings.activeGameProfile }
         ?: presets.firstOrNull()
     val activeCfg = activePresetRecord?.preset?.baseConfig ?: RuleConfig()
     val activeGoalSummary = LocaleHelper.goalSummary(ctx, activeCfg)
@@ -205,6 +209,37 @@ fun DashboardScreen(
                                 }
                             }
                         }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            CompactChoicePill(
+                                label = stringResource(R.string.game_profile_tos),
+                                selected = !isPad0,
+                                onClick = {
+                                    if (isPad0) onUpdateSettings { it.copy(activeGameProfile = GameProfile.TOS) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactChoicePill(
+                                label = stringResource(R.string.game_profile_pad0),
+                                selected = isPad0,
+                                onClick = {
+                                    if (!isPad0) onUpdateSettings { it.copy(activeGameProfile = GameProfile.PAD0) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactChoicePill(
+                                label = stringResource(R.string.game_auto_switch_title),
+                                selected = settings.autoSwitchGameByForeground,
+                                onClick = {
+                                    onUpdateSettings { it.copy(autoSwitchGameByForeground = !it.autoSwitchGameByForeground) }
+                                }
+                            )
+                        }
                         HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
@@ -225,11 +260,15 @@ fun DashboardScreen(
                         ) {
                             HomeTab.entries.forEach { tab ->
                                 val selected = activeTab == tab
-                                val label = stringResource(tab.labelRes)
+                                val label = if (tab == HomeTab.ENEMY_HUB && isPad0) {
+                                    stringResource(R.string.nav_pad0_skills)
+                                } else {
+                                    stringResource(tab.labelRes)
+                                }
                                 val icon = when (tab) {
                                     HomeTab.OVERVIEW -> Icons.Outlined.Dashboard
                                     HomeTab.STRATEGIES -> Icons.Outlined.Tune
-                                    HomeTab.ENEMY_HUB -> Icons.AutoMirrored.Outlined.MenuBook
+                                    HomeTab.ENEMY_HUB -> if (isPad0) Icons.Outlined.AutoAwesome else Icons.AutoMirrored.Outlined.MenuBook
                                     HomeTab.SETTINGS -> Icons.Outlined.Settings
                                 }
                                 val fgColor = if (selected) {
@@ -313,46 +352,65 @@ fun DashboardScreen(
                     onShowHelp = { title, body -> helpPopup = title to body }
                 )
 
-                HomeTab.STRATEGIES -> UnifiedStrategyTab(
-                    settings = settings,
-                    presets = presets,
-                    activeWaveChips = activeWaveChips,
-                    bypassedGreySkills = bypassedGreySkills,
-                    activeVisualHints = activeVisualHints,
-                    onRestoreBypassedSkill = onRestoreBypassedSkill,
-                    onUpdateSettings = onUpdateSettings,
-                    onSavePreset = onSavePreset,
-                    onResetStrategy = onResetStrategy,
-                    onToggleWaveChip = onToggleWaveChip,
-                    onClearWaveChips = onClearWaveChips,
-                    onShowHelp = { title, body -> helpPopup = title to body }
-                )
+                HomeTab.STRATEGIES -> if (isPad0) {
+                    Pad0StrategyTab(
+                        settings = settings,
+                        presets = presets,
+                        onUpdateSettings = onUpdateSettings,
+                        onSavePreset = onSavePreset,
+                        onResetStrategy = onResetStrategy,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                } else {
+                    UnifiedStrategyTab(
+                        settings = settings,
+                        presets = presets,
+                        activeWaveChips = activeWaveChips,
+                        bypassedGreySkills = bypassedGreySkills,
+                        activeVisualHints = activeVisualHints,
+                        onRestoreBypassedSkill = onRestoreBypassedSkill,
+                        onUpdateSettings = onUpdateSettings,
+                        onSavePreset = onSavePreset,
+                        onResetStrategy = onResetStrategy,
+                        onToggleWaveChip = onToggleWaveChip,
+                        onClearWaveChips = onClearWaveChips,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                }
 
-                HomeTab.ENEMY_HUB -> EnemySkillHubTab(
-                    capturedEnemySkills = capturedEnemySkills,
-                    savedStageScripts = savedStageScripts,
-                    activeStageScript = activeStageScript,
-                    activeStageWaveIndex = activeStageWaveIndex,
-                    rulesVersionLabel = rulesVersionLabel,
-                    hasCustomRulesOverride = hasCustomRulesOverride,
-                    onEvaluateRuleTestText = onEvaluateRuleTestText,
-                    onImportCustomRulesJson = onImportCustomRulesJson,
-                    onResetCustomRulesJson = onResetCustomRulesJson,
-                    onImportStageWikiJson = onImportStageWikiJson,
-                    onImportBuiltInStageBundle = onImportBuiltInStageBundle,
-                    onImportBuiltInAuthoritativeSkills = onImportBuiltInAuthoritativeSkills,
-                    onActivateStageScript = onActivateStageScript,
-                    onDeactivateStageScript = onDeactivateStageScript,
-                    onStepStageWave = onStepStageWave,
-                    onDeleteStageScript = onDeleteStageScript,
-                    onClearAllStageScripts = onClearAllStageScripts,
-                    onUpsertEnemySkill = onUpsertEnemySkill,
-                    onDeleteEnemySkill = onDeleteEnemySkill,
-                    onCleanNoiseEnemySkills = onCleanNoiseEnemySkills,
-                    onReparseAllEnemySkills = onReparseAllEnemySkills,
-                    onClearAllEnemySkills = onClearAllEnemySkills,
-                    onShowHelp = { title, body -> helpPopup = title to body }
-                )
+                HomeTab.ENEMY_HUB -> if (isPad0) {
+                    Pad0ActiveSkillTab(
+                        settings = settings,
+                        onUpdateSettings = onUpdateSettings,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                } else {
+                    EnemySkillHubTab(
+                        capturedEnemySkills = capturedEnemySkills,
+                        savedStageScripts = savedStageScripts,
+                        activeStageScript = activeStageScript,
+                        activeStageWaveIndex = activeStageWaveIndex,
+                        rulesVersionLabel = rulesVersionLabel,
+                        hasCustomRulesOverride = hasCustomRulesOverride,
+                        onEvaluateRuleTestText = onEvaluateRuleTestText,
+                        onImportCustomRulesJson = onImportCustomRulesJson,
+                        onResetCustomRulesJson = onResetCustomRulesJson,
+                        onImportStageWikiJson = onImportStageWikiJson,
+                        onImportBuiltInStageBundle = onImportBuiltInStageBundle,
+                        onImportBuiltInAuthoritativeSkills = onImportBuiltInAuthoritativeSkills,
+                        onActivateStageScript = onActivateStageScript,
+                        onDeactivateStageScript = onDeactivateStageScript,
+                        onStepStageWave = onStepStageWave,
+                        onDeleteStageScript = onDeleteStageScript,
+                        onClearAllStageScripts = onClearAllStageScripts,
+                        onUpsertEnemySkill = onUpsertEnemySkill,
+                        onDeleteEnemySkill = onDeleteEnemySkill,
+                        onCleanNoiseEnemySkills = onCleanNoiseEnemySkills,
+                        onReparseAllEnemySkills = onReparseAllEnemySkills,
+                        onClearAllEnemySkills = onClearAllEnemySkills,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                }
 
                 HomeTab.SETTINGS -> SettingsTab(
                     settings = settings,
