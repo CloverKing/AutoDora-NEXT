@@ -478,7 +478,7 @@ internal fun Pad0ActiveSkillTab(
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.pad0_sec_skill_global),
             accentColor = PadAccentPurple,
-            summaryText = if (skCfg.autoCastEnabled) "$enabledSlotsCount/6 开启" else stringResource(R.string.ov_card_none_set),
+            summaryText = if (skCfg.autoCastEnabled) "$enabledSlotsCount/5 开启" else stringResource(R.string.ov_card_none_set),
             highlighted = skCfg.autoCastEnabled,
             initialExpanded = true,
             onHelp = {
@@ -526,11 +526,11 @@ internal fun Pad0ActiveSkillTab(
             }
         }
 
-        // Card 2 (Indigo): 1-6 号位技能触发规则
+        // Card 2 (Indigo): 1-5 号位技能触发规则
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.pad0_sec_skill_slots),
             accentColor = PadAccentIndigo,
-            summaryText = "$enabledSlotsCount/6",
+            summaryText = "$enabledSlotsCount/5",
             highlighted = enabledSlotsCount > 0,
             initialExpanded = true,
             onHelp = {
@@ -541,11 +541,15 @@ internal fun Pad0ActiveSkillTab(
             }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val slots = if (skCfg.slots.size == 6) skCfg.slots else (1..6).map { Pad0SkillSlotRule(slotIndex = it) }
+                val slots = if (skCfg.slots.size == 5) skCfg.slots else (1..5).map { idx ->
+                    skCfg.slots.firstOrNull { it.slotIndex == idx } ?: Pad0SkillSlotRule(slotIndex = idx)
+                }
                 slots.forEachIndexed { idx, slot ->
                     fun updateSlot(transform: (Pad0SkillSlotRule) -> Pad0SkillSlotRule) {
                         updateSkillCfg { prev ->
-                            val next = (if (prev.slots.size == 6) prev.slots else (1..6).map { Pad0SkillSlotRule(slotIndex = it) }).toMutableList()
+                            val next = (if (prev.slots.size == 5) prev.slots else (1..5).map { sIdx ->
+                                prev.slots.firstOrNull { it.slotIndex == sIdx } ?: Pad0SkillSlotRule(slotIndex = sIdx)
+                            }).toMutableList()
                             next[idx] = transform(next[idx])
                             prev.copy(slots = next)
                         }
@@ -575,7 +579,7 @@ internal fun Pad0ActiveSkillTab(
                                 CompactChoicePill(
                                     label = stringResource(R.string.pad0_slot_order_fmt, slot.castOrder),
                                     selected = slot.enabled,
-                                    onClick = { updateSlot { it.copy(castOrder = (it.castOrder % 6) + 1) } }
+                                    onClick = { updateSlot { it.copy(castOrder = (it.castOrder % 5) + 1) } }
                                 )
                                 Spacer(Modifier.weight(1f))
                                 CompactChoicePill(

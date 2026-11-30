@@ -20,11 +20,10 @@ class Pad0AutomationTest {
                 Pad0SkillSlotRule(slotIndex = 2, enabled = true, castOrder = 1, triggerType = Pad0SkillTriggerType.HAZARD_PRESENT, hazardKind = Pad0HazardTriggerKind.BOMB),
                 Pad0SkillSlotRule(slotIndex = 3, enabled = true, castOrder = 2, triggerType = Pad0SkillTriggerType.MISSING_ELEMENT, targetElement = Element.FIRE.code, minOrbThreshold = 9),
                 Pad0SkillSlotRule(slotIndex = 4, enabled = true, castOrder = 4, triggerType = Pad0SkillTriggerType.MISSING_ELEMENT, targetElement = Element.WATER.code, minOrbThreshold = 3),
-                Pad0SkillSlotRule(slotIndex = 5, enabled = false, castOrder = 5, triggerType = Pad0SkillTriggerType.EVERY_TURN_LOOP),
-                Pad0SkillSlotRule(slotIndex = 6, enabled = true, castOrder = 6, triggerType = Pad0SkillTriggerType.EVERY_TURN_LOOP) // Not ready!
+                Pad0SkillSlotRule(slotIndex = 5, enabled = true, castOrder = 5, triggerType = Pad0SkillTriggerType.EVERY_TURN_LOOP) // Not ready!
             )
         )
-        val ready = booleanArrayOf(true, true, true, true, true, false)
+        val ready = booleanArrayOf(true, true, true, true, false)
 
         val triggered = Pad0SkillAutomator.evaluateTriggeredSlots(cfg, board, ready, currentWave = 1)
         assertEquals(listOf(2, 3, 1), triggered.map { it.slotIndex })

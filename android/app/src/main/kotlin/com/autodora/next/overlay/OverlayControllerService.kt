@@ -130,20 +130,20 @@ class OverlayControllerService : Service() {
     private lateinit var palette: OverlayPalette
 
     private fun isLandscapeScreen(): Boolean {
-        val dm = resources.displayMetrics
-        screenW = dm.widthPixels.coerceAtLeast(320)
-        screenH = dm.heightPixels.coerceAtLeast(320)
+        resolvePhysicalScreenSize()
         return screenW > screenH
+    }
+
+    private fun pad0GridDims(): Pair<Int, Int> = when (settings.pad0BoardSpec) {
+        Pad0BoardSpec.GRID_7X6 -> 7 to 6
+        Pad0BoardSpec.GRID_5X4 -> 5 to 4
+        Pad0BoardSpec.GRID_6X5, Pad0BoardSpec.AUTO -> 6 to 5
     }
 
     private fun computePad0Geometry(): BoardGeometry {
         val land = isLandscapeScreen()
         val cal = settings.calibrationFor(GameProfile.PAD0, land)
-        val (cols, rows) = when (settings.pad0BoardSpec) {
-            Pad0BoardSpec.GRID_7X6 -> 7 to 6
-            Pad0BoardSpec.GRID_5X4 -> 5 to 4
-            Pad0BoardSpec.GRID_6X5, Pad0BoardSpec.AUTO -> 6 to 5
-        }
+        val (cols, rows) = pad0GridDims()
         val base = cal.toBase6x5Geometry(screenW, screenH)
         return base.copy(cols = cols, rows = rows, isWeijianExpanded = false)
     }
@@ -1146,7 +1146,11 @@ class OverlayControllerService : Service() {
                         lowConfidenceIndices = lastRawBoardLowConf,
                         activeWaveChips = activeWaveChips,
                         captureMode = settings.captureMode.name,
-                        domain = TrainingSampleDomains.BOARD_EDITOR_CORRECTION,
+                        domain = if (settings.activeGameProfile == GameProfile.PAD0) {
+                            TrainingSampleDomains.PAD0_BOARD_EDITOR_CORRECTION
+                        } else {
+                            TrainingSampleDomains.BOARD_EDITOR_CORRECTION
+                        },
                         userCorrectedBoard = cur,
                         calibrationSource = lastRawBoardCalibSource
                     )
@@ -2230,14 +2234,22 @@ class OverlayControllerService : Service() {
             lastRoulettePlan = null
             try {
                 val land = isLandscapeScreen()
-                val geom = computePad0Geometry()
+                var geom = computePad0Geometry()
                 currentGeometry = geom
+
+                // Hide our own path/grid overlay cleanly BEFORE capturing frames so old strokes never pollute CV!
+                val hadVisibleOverlay = pathOverlayView.visibility == View.VISIBLE && pathOverlayView.hasVisibleDrawing()
+                pathOverlayView.visibility = View.INVISIBLE
+                if (hadVisibleOverlay) {
+                    capturer.clearCachedFrame()
+                    delay(85L)
+                }
 
                 val effectiveBoard: BoardState
                 if (editedToSolve != null && editedToSolve.cols == geom.cols && editedToSolve.rows == geom.rows) {
                     effectiveBoard = editedToSolve
                 } else {
-                    // 1. Optional pre-solve Active Skill Automation (1-6 slots)
+                    // 1. Optional pre-solve Active Skill Automation (1-5 slots)
                     if (settings.pad0SkillConfig.autoCastEnabled && touchExecutor.isAvailable.value) {
                         val preFrame = capturer.captureSingleFrame()
                         if (preFrame != null) {
@@ -2284,6 +2296,15 @@ class OverlayControllerService : Service() {
                         return@launch
                     }
                     val vFrames = frames.map { DirectBitmapVisionFrame(it) }
+                    // Auto-refine bounds when board frame is clearly visible (handles notch/aspect ratio changes cleanly)
+                    val (cols, rows) = pad0GridDims()
+                    val autoGeom = withContext(Dispatchers.Default) {
+                        pad0Recognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
+                    }
+                    if (autoGeom != null) {
+                        geom = autoGeom
+                        currentGeometry = geom
+                    }
                     val rec = withContext(Dispatchers.Default) {
                         pad0Recognizer.recognizeFromFrames(vFrames, geom, timestamps)
                     }
@@ -2353,6 +2374,8 @@ class OverlayControllerService : Service() {
                 toast("P&D 0 求解失败: ${e.message}")
                 setPhase(OverlayPhase.IDLE)
             } finally {
+                pathOverlayView.visibility = View.VISIBLE
+                refreshPathCanvas()
                 refreshMainToggleChips()
             }
         }
@@ -2469,7 +2492,11 @@ class OverlayControllerService : Service() {
         calibrationBar.visibility = if (calibrationMode) View.VISIBLE else View.GONE
         updatePathOverlayTouchability()
         if (calibrationMode) {
-            currentGeometry = settings.calibration.toBase6x5Geometry(screenW, screenH)
+            currentGeometry = if (settings.activeGameProfile == GameProfile.PAD0) {
+                computePad0Geometry()
+            } else {
+                settings.calibration.toBase6x5Geometry(screenW, screenH)
+            }
         }
         refreshMainToggleChips()
         refreshPathCanvas()
@@ -2491,7 +2518,11 @@ class OverlayControllerService : Service() {
             editorScanJob = null
             boardEditor.setScanningState(false)
         } else {
-            val geom = currentGeometry ?: settings.calibration.toBase6x5Geometry(screenW, screenH)
+            val geom = currentGeometry ?: if (settings.activeGameProfile == GameProfile.PAD0) {
+                computePad0Geometry()
+            } else {
+                settings.calibration.toBase6x5Geometry(screenW, screenH)
+            }
             currentGeometry = geom
             val saved = savedEditedBoard
             if (saved != null && saved.cols == geom.cols && saved.rows == geom.rows) {
@@ -2579,6 +2610,37 @@ class OverlayControllerService : Service() {
                     if (explicitTrigger) {
                         toast(lctx.getString(R.string.ov_toast_capture_blank))
                     }
+                    return@launch
+                }
+
+                if (settings.activeGameProfile == GameProfile.PAD0) {
+                    val (cols, rows) = pad0GridDims()
+                    val vFrames = frames.map { DirectBitmapVisionFrame(it) }
+                    val padGeom = withContext(Dispatchers.Default) {
+                        pad0Recognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
+                    } ?: computePad0Geometry()
+                    val padRec = withContext(Dispatchers.Default) {
+                        pad0Recognizer.recognizeFromFrames(vFrames, padGeom)
+                    }
+                    if (!boardEditorMode) return@launch
+                    currentGeometry = padGeom
+                    lastRecognition = padRec
+                    editedBoard = padRec.board
+                    cacheLastBoardSnapshot(
+                        frameA = frames.first(),
+                        frameB = frames.getOrNull(1),
+                        geom = padGeom,
+                        aiBoard = padRec.board,
+                        avgConf = padRec.averageConfidence,
+                        lowConf = padRec.lowConfidenceIndices,
+                        calibSource = if (isLandscapeScreen()) "PAD0_LANDSCAPE" else "PAD0_PORTRAIT"
+                    )
+                    if (clearSavedFirst) {
+                        savedEditedBoard = null
+                        boardEditor.setSavedState(false)
+                        refreshActiveShieldStrip()
+                    }
+                    refreshPathCanvas()
                     return@launch
                 }
 
@@ -2702,18 +2764,18 @@ class OverlayControllerService : Service() {
         sideInsetDelta: Float = 0f,
         heightScaleDelta: Float = 0f
     ) {
+        val land = isLandscapeScreen()
         serviceScope.launch {
             settingsRepository.update { s ->
-                val c = s.calibration
+                val c = s.calibrationFor(s.activeGameProfile, land)
                 val curBottom = c.effectiveBottomRatio(screenW, screenH)
-                s.copy(
-                    calibration = c.copy(
-                        leftRatio = (c.leftRatio + sideInsetDelta).coerceIn(0f, 0.25f),
-                        rightRatio = (c.rightRatio - sideInsetDelta).coerceIn(0.75f, 1f),
-                        bottomRatio = (curBottom + bottomDelta).coerceIn(0.50f, 1f),
-                        heightScale = (c.heightScale + heightScaleDelta).coerceIn(0.80f, 1.20f)
-                    )
+                val updated = c.copy(
+                    leftRatio = (c.leftRatio + sideInsetDelta).coerceIn(0f, if (land) 0.65f else 0.35f),
+                    rightRatio = (c.rightRatio - sideInsetDelta).coerceIn(if (land) 0.35f else 0.65f, 1f),
+                    bottomRatio = (curBottom + bottomDelta).coerceIn(0.45f, 1f),
+                    heightScale = (c.heightScale + heightScaleDelta).coerceIn(0.65f, 1.35f)
                 )
+                s.withCalibrationFor(s.activeGameProfile, land, updated)
             }
         }
     }
@@ -2743,26 +2805,36 @@ class OverlayControllerService : Service() {
                 return@launch
             }
             try {
+                val land = isLandscapeScreen()
+                val isPad0 = settings.activeGameProfile == GameProfile.PAD0
                 val detected = withContext(Dispatchers.Default) {
-                    val frame = com.autodora.next.capture.BitmapPixelFrame(bmp)
-                    AutoGridDetector.autoCalibrateFromRealScreen(frame)
-                        ?: AutoGridDetector.detectArbitraryGrid(frame)
+                    if (isPad0) {
+                        val (cols, rows) = pad0GridDims()
+                        pad0Recognizer.autoDetectBoardBounds(DirectBitmapVisionFrame(bmp), cols, rows)
+                    } else {
+                        val frame = com.autodora.next.capture.BitmapPixelFrame(bmp)
+                        AutoGridDetector.autoCalibrateFromRealScreen(frame)
+                            ?: AutoGridDetector.detectArbitraryGrid(frame)
+                    }
                 }
                 if (detected != null) {
                     currentGeometry = detected
                     settingsRepository.update { s ->
-                        s.copy(
-                            calibration = s.calibration.copy(
-                                leftRatio = detected.leftPx / bmp.width,
-                                rightRatio = detected.rightPx / bmp.width,
-                                bottomRatio = detected.bottomPx / bmp.height,
-                                heightScale = detected.cellHeight / detected.cellWidth
-                            )
+                        val cur = s.calibrationFor(s.activeGameProfile, land)
+                        val updated = cur.copy(
+                            leftRatio = detected.leftPx / bmp.width,
+                            rightRatio = detected.rightPx / bmp.width,
+                            bottomRatio = detected.bottomPx / bmp.height,
+                            heightScale = detected.cellHeight / detected.cellWidth
                         )
+                        s.withCalibrationFor(s.activeGameProfile, land, updated)
                     }
                     pathOverlayView.visibility = View.VISIBLE
                     refreshPathCanvas()
-                    toast("血条锚定成功：${detected.cols}×${detected.rows} 棋盘")
+                    toast(
+                        if (isPad0) "P&D 0 自动框定成功：${detected.cols}×${detected.rows} 棋盘"
+                        else "血条锚定成功：${detected.cols}×${detected.rows} 棋盘"
+                    )
                 } else {
                     pathOverlayView.visibility = View.VISIBLE
                     refreshPathCanvas()
@@ -2776,9 +2848,16 @@ class OverlayControllerService : Service() {
     }
 
     private fun resetCalibration() {
+        val land = isLandscapeScreen()
         serviceScope.launch {
-            settingsRepository.update { it.copy(calibration = BoardCalibration()) }
-            toast("已恢复自动 9:16 比例校准")
+            settingsRepository.update { s ->
+                val defaultCal = AppSettings().calibrationFor(s.activeGameProfile, land)
+                s.withCalibrationFor(s.activeGameProfile, land, defaultCal)
+            }
+            toast(
+                if (settings.activeGameProfile == GameProfile.PAD0) "已恢复 P&D 0 默认精准校准"
+                else "已恢复自动 9:16 比例校准"
+            )
         }
     }
 

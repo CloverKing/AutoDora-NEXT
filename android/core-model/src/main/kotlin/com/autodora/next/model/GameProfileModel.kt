@@ -81,9 +81,9 @@ enum class Pad0HazardTriggerKind {
 
 @Serializable
 data class Pad0SkillSlotRule(
-    val slotIndex: Int, // 1..6
+    val slotIndex: Int, // 1..5 (P&D 0 uses a 5-monster team!)
     val enabled: Boolean = false,
-    val castOrder: Int = slotIndex, // 1..6 execution priority
+    val castOrder: Int = slotIndex, // 1..5 execution priority
     val triggerType: Pad0SkillTriggerType = Pad0SkillTriggerType.NONE,
     val targetElement: Int = 1, // 0..5 (Water..Heart) for MISSING_ELEMENT
     val minOrbThreshold: Int = 3, // e.g. <3 or <9 orbs triggers cast
@@ -99,7 +99,7 @@ data class Pad0ActiveSkillConfig(
     val confirmTapXRatio: Float = 0.34f,
     val confirmTapYRatio: Float = 0.61f,
     val postCastSettleDelayMs: Long = 950L,
-    val slots: List<Pad0SkillSlotRule> = (1..6).map { Pad0SkillSlotRule(slotIndex = it) }
+    val slots: List<Pad0SkillSlotRule> = (1..5).map { Pad0SkillSlotRule(slotIndex = it) }
 )
 
 /**

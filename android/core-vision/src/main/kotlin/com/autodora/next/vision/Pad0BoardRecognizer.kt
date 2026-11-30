@@ -128,28 +128,155 @@ class Pad0BoardRecognizer : BoardRecognizer {
     }
 
     /**
-     * Detects which of the 6 monster slots (index 0..5) have an active-skill ready glow
-     * in the monster bar directly above the board (portrait) or alongside/above the board (landscape).
+     * Automatically locates Puzzle & Dragons 0's high-contrast rounded glossy board frame
+     * in both portrait and landscape layouts (verified <= 1px error on real P&D 0 gameplay!).
+     */
+    fun autoDetectBoardBounds(
+        frame: VisionFrame,
+        cols: Int = 6,
+        rows: Int = 5
+    ): BoardGeometry? {
+        val w = frame.width
+        val h = frame.height
+        if (w < 200 || h < 200) return null
+        val isLand = w > h
+        val yMin = (h * if (isLand) 0.05f else 0.50f).toInt().coerceIn(0, h - 10)
+        val xMin = (w * if (isLand) 0.25f else 0.0f).toInt().coerceIn(0, w - 10)
+        val xMax = (w * 0.998f).toInt().coerceIn(xMin + 40, w - 1)
+
+        fun luma(x: Int, y: Int): Float {
+            val px = frame.getArgb(x.coerceIn(0, w - 1), y.coerceIn(0, h - 1))
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+            return (r + g + b) / 3f
+        }
+
+        // Sample horizontal row-to-row luma gradient across central 76% of board width
+        val xlS = (xMin + (xMax - xMin) * 0.12f).toInt()
+        val xrS = (xMin + (xMax - xMin) * 0.88f).toInt()
+        val xStep = max(2, (xrS - xlS) / 48)
+        val rowGrad = FloatArray(h)
+        for (y in yMin until h - 1) {
+            var sum = 0f
+            var cnt = 0
+            var x = xlS
+            while (x < xrS) {
+                sum += abs(luma(x, y + 1) - luma(x, y))
+                cnt++
+                x += xStep
+            }
+            rowGrad[y] = if (cnt > 0) sum / cnt else 0f
+        }
+
+        // 1. Bottom outer frame line (in bottom 16% of viewport)
+        val botLo = (h * 0.84f).toInt().coerceIn(yMin, h - 2)
+        val botHi = (h - 2).coerceAtLeast(botLo + 1)
+        var bottomY = botLo
+        var bestBotGrad = -1f
+        for (y in botLo until botHi) {
+            if (rowGrad[y] > bestBotGrad) {
+                bestBotGrad = rowGrad[y]
+                bottomY = y
+            }
+        }
+        if (bestBotGrad < 22f) return null
+
+        // 2. Left & Right outer frame lines across the board band
+        val ytS = (bottomY - ((xMax - xMin) * 0.70f).toInt()).coerceIn(0, bottomY - 20)
+        val ybS = (bottomY - 8).coerceAtLeast(ytS + 10)
+        val yStep = max(2, (ybS - ytS) / 44)
+        val colGrad = FloatArray(w)
+        for (x in xMin until xMax) {
+            var sum = 0f
+            var cnt = 0
+            var y = ytS
+            while (y < ybS) {
+                sum += abs(luma(x + 1, y) - luma(x, y))
+                cnt++
+                y += yStep
+            }
+            colGrad[x] = if (cnt > 0) sum / cnt else 0f
+        }
+
+        val leftHi = (xMin + w * 0.25f).toInt().coerceIn(xMin + 2, xMax - 20)
+        var leftX = xMin
+        var bestL = -1f
+        for (x in xMin until leftHi) {
+            if (colGrad[x] > bestL) {
+                bestL = colGrad[x]
+                leftX = x
+            }
+        }
+
+        val rightLo = (w * 0.75f).toInt().coerceIn(leftX + 60, xMax - 1)
+        var rightX = xMax - 1
+        var bestR = -1f
+        for (x in rightLo until xMax) {
+            if (colGrad[x] > bestR) {
+                bestR = colGrad[x]
+                rightX = x
+            }
+        }
+        if (bestL < 22f || bestR < 22f || (rightX - leftX) < w * 0.35f) return null
+
+        // Inset outer white/silver rounded frame bezel
+        val bwOuter = (rightX - leftX).toFloat()
+        val inset = max(2f, bwOuter * 0.014f)
+        val leftIn = leftX + inset
+        val rightIn = rightX - inset
+        val bottomIn = bottomY - max(1f, bwOuter * 0.006f)
+
+        // 3. Refine top edge within ±6% of expected square grid height
+        val expectedH = (rightIn - leftIn) * (rows.toFloat() / cols.toFloat())
+        val expTop = (bottomIn - expectedH).toInt()
+        val tLo = (expTop - (expectedH * 0.06f).toInt()).coerceIn(yMin, bottomIn.toInt() - 40)
+        val tHi = (expTop + (expectedH * 0.06f).toInt()).coerceIn(tLo + 1, bottomIn.toInt() - 30)
+        var topIn = expTop.toFloat()
+        var bestT = -1f
+        for (y in tLo until tHi) {
+            if (rowGrad[y] > bestT) {
+                bestT = rowGrad[y]
+                topIn = y + 2f
+            }
+        }
+        if (bestT < 18f) topIn = bottomIn - expectedH
+
+        return BoardGeometry(
+            leftPx = leftIn,
+            topPx = topIn,
+            rightPx = rightIn,
+            bottomPx = bottomIn,
+            cols = cols,
+            rows = rows,
+            isWeijianExpanded = false
+        )
+    }
+
+    /**
+     * Detects which of the 5 P&D 0 monster slots (index 0..4) have an active-skill ready glow
+     * in the 5-card monster bar above the HP bar & board.
      */
     fun detectReadySkillSlots(
         frame: VisionFrame,
         geometry: BoardGeometry,
         isLandscape: Boolean
     ): BooleanArray {
-        val ready = BooleanArray(6) { false }
+        val slotCount = 5
+        val ready = BooleanArray(slotCount) { false }
         val barLeft = geometry.leftPx
         val barWidth = (geometry.rightPx - geometry.leftPx).coerceAtLeast(60f)
-        val slotW = barWidth / 6f
-        val slotH = (geometry.cellHeight * if (isLandscape) 0.72f else 0.88f).coerceAtLeast(24f)
-        val barBottom = (geometry.topPx - geometry.cellHeight * 0.16f).coerceAtLeast(slotH + 4f)
+        val slotW = barWidth / slotCount.toFloat()
+        val slotH = (geometry.cellHeight * if (isLandscape) 0.90f else 1.25f).coerceAtLeast(28f)
+        val barBottom = (geometry.topPx - geometry.cellHeight * 0.36f).coerceAtLeast(slotH + 4f)
         val barTop = (barBottom - slotH).coerceAtLeast(0f)
 
         val hsv = FloatArray(3)
-        for (slot in 0 until 6) {
-            val sx = (barLeft + slot * slotW + slotW * 0.12f).toInt().coerceIn(0, frame.width - 1)
-            val ex = (barLeft + (slot + 1) * slotW - slotW * 0.12f).toInt().coerceIn(sx + 1, frame.width)
+        for (slot in 0 until slotCount) {
+            val sx = (barLeft + slot * slotW + slotW * 0.14f).toInt().coerceIn(0, frame.width - 1)
+            val ex = (barLeft + (slot + 1) * slotW - slotW * 0.14f).toInt().coerceIn(sx + 1, frame.width)
             val sy = barTop.toInt().coerceIn(0, frame.height - 1)
-            val ey = (barTop + slotH * 0.30f).toInt().coerceIn(sy + 1, frame.height)
+            val ey = (barTop + slotH * 0.28f).toInt().coerceIn(sy + 1, frame.height)
 
             var glowCount = 0
             var totalSamples = 0
@@ -161,8 +288,7 @@ class Pad0BoardRecognizer : BoardRecognizer {
                 while (x < ex) {
                     val px = frame.getArgb(x, y)
                     rgbToHsv((px ushr 16) and 0xFF, (px ushr 8) and 0xFF, px and 0xFF, hsv)
-                    // Ready skill avatars pulse with bright cyan/gold/white top rim glow
-                    if (hsv[2] > 0.76f && (hsv[1] > 0.40f || hsv[2] > 0.90f)) {
+                    if (hsv[2] > 0.80f && (hsv[1] > 0.45f || hsv[2] > 0.92f)) {
                         glowCount++
                     }
                     totalSamples++
@@ -170,7 +296,7 @@ class Pad0BoardRecognizer : BoardRecognizer {
                 }
                 y += stepY
             }
-            ready[slot] = totalSamples > 0 && (glowCount.toFloat() / totalSamples) >= 0.24f
+            ready[slot] = totalSamples > 0 && (glowCount.toFloat() / totalSamples) >= 0.28f
         }
         return ready
     }
@@ -288,9 +414,10 @@ class Pad0BoardRecognizer : BoardRecognizer {
 
         val isCloud = brightWhiteRatio >= 0.72f && meanVal > 0.84f && meanSat < 0.14f
         val isBlind = !isCloud && meanVal < 0.16f && meanSat < 0.22f
-        val hasGoldenLock = badgeN > 0 && (goldPixels.toFloat() / badgeN) >= 0.34f && !(meanHue in 34f..66f)
-        val hasPlusSparkle = badgeN > 0 && (whitePlusPixels.toFloat() / badgeN) >= 0.32f && !isCloud
-        val hasMinusBadge = badgeN > 0 && (blueMinusPixels.toFloat() / badgeN) >= 0.36f && !(meanHue in 188f..232f)
+        // Calibrated against real P&D 0 glossy spheres (where normal orbs reach ~0.20 specular white/blue/gold)
+        val hasGoldenLock = badgeN > 0 && (goldPixels.toFloat() / badgeN) >= 0.46f && !(meanHue in 34f..68f)
+        val hasPlusSparkle = badgeN > 0 && (whitePlusPixels.toFloat() / badgeN) >= 0.44f && !isCloud
+        val hasMinusBadge = badgeN > 0 && (blueMinusPixels.toFloat() / badgeN) >= 0.48f && !(meanHue in 182f..238f)
 
         return Pad0CellStats(
             meanHue = meanHue,
@@ -321,23 +448,24 @@ class Pad0BoardRecognizer : BoardRecognizer {
             return Element.JAMMER to 0.84f
         }
         // 3. Mortal Poison: very dark crimson-violet with bright white skull highlights
-        if (s.meanHue in 292f..348f && s.meanVal < 0.38f && s.brightWhiteRatio >= 0.08f) {
+        if (s.meanHue in 295f..345f && s.meanVal < 0.35f && s.brightWhiteRatio >= 0.10f) {
             return Element.MORTAL_POISON to 0.85f
         }
-        // 4. Poison: dark sickly violet-magenta droplet (darker than Heart, distinct from Dark)
-        if (s.meanHue in 285f..325f && s.meanVal in 0.22f..0.48f && s.meanSat in 0.30f..0.72f) {
+        // 4. Poison: dark sickly violet-magenta droplet (strictly darker than Heart >=0.80 & distinct from Dark)
+        if (s.meanHue in 295f..322f && s.meanVal in 0.22f..0.44f && s.meanSat in 0.32f..0.68f) {
             return Element.POISON to 0.80f
         }
 
-        // 5. Standard 6 P&D basic elements
+        // 5. Real-video calibrated 6 P&D 0 basic elements:
+        //    Fire ~8°, Light ~58°, Wood ~142°, Water ~203°, Dark ~265-295°, Heart ~328°
         val h = s.meanHue
         return when {
-            h >= 346f || h < 22f -> Element.FIRE to 0.93f
-            h in 22f..68f -> Element.LIGHT to 0.93f
-            h in 72f..166f -> Element.WOOD to 0.93f
-            h in 176f..240f -> Element.WATER to 0.93f
-            h in 244f..304f -> Element.DARK to 0.91f
-            h in 304f..346f -> Element.HEART to 0.91f
+            h >= 348f || h < 26f -> Element.FIRE to 0.94f
+            h in 26f..74f -> Element.LIGHT to 0.94f
+            h in 74f..170f -> Element.WOOD to 0.94f
+            h in 170f..242f -> Element.WATER to 0.94f
+            h in 242f..306f -> Element.DARK to 0.92f
+            h in 306f..348f -> Element.HEART to 0.94f
             else -> Element.UNKNOWN to 0.40f
         }
     }

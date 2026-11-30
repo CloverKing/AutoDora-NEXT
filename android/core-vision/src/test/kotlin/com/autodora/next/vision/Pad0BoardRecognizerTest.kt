@@ -71,4 +71,26 @@ class Pad0BoardRecognizerTest {
         assertSame(tos, router.forGame(GameProfile.TOS))
         assertSame(pad0, router.forGame(GameProfile.PAD0))
     }
+
+    @Test
+    fun autoDetectBoardBoundsLocksOntoPad0OuterFrame() {
+        // Synthetic 576x1280 frame matching real P&D 0 layout (white border around L=2..573, T=802..1276)
+        val frame = object : VisionFrame {
+            override val width: Int = 576
+            override val height: Int = 1280
+            override fun getArgb(x: Int, y: Int): Int {
+                val onBorder = (y in 802..804 && x in 2..573) ||
+                    (y in 1274..1276 && x in 2..573) ||
+                    (x in 1..3 && y in 802..1276) ||
+                    (x in 572..574 && y in 802..1276)
+                return if (onBorder) 0xFFFFFFFF.toInt() else 0xFF282828.toInt()
+            }
+        }
+        val geom = Pad0BoardRecognizer().autoDetectBoardBounds(frame, cols = 6, rows = 5)
+        assertNotNull("Should detect P&D 0 board outer frame", geom)
+        assertTrue("leftPx=${geom!!.leftPx}", geom.leftPx in 4f..16f)
+        assertTrue("rightPx=${geom.rightPx}", geom.rightPx in 560f..572f)
+        assertTrue("topPx=${geom.topPx}", geom.topPx in 796f..812f)
+        assertTrue("bottomPx=${geom.bottomPx}", geom.bottomPx in 1266f..1276f)
+    }
 }

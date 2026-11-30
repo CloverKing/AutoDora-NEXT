@@ -91,10 +91,10 @@ data class AppSettings(
     val activeGameProfile: GameProfile = GameProfile.TOS,
     val autoSwitchGameByForeground: Boolean = true,
     val pad0PortraitCalibration: BoardCalibration = BoardCalibration(
-        leftRatio = 0.01f,
-        rightRatio = 0.99f,
-        bottomRatio = 0.96f,
-        heightScale = 1.0f,
+        leftRatio = 0.017f,
+        rightRatio = 0.983f,
+        bottomRatio = 0.994f,
+        heightScale = 1.010f,
         autoDetectWeijian = false,
         autoDetectArbitraryGrid = false
     ),
@@ -202,10 +202,10 @@ class SettingsRepository(private val context: Context) {
         // Dual-game P&D 0 keys
         val ACTIVE_GAME_PROFILE = stringPreferencesKey("game_active_profile")
         val AUTO_SWITCH_GAME_FG = booleanPreferencesKey("game_auto_switch_fg")
-        val PAD0_PORT_LEFT = floatPreferencesKey("pad0_port_left")
-        val PAD0_PORT_RIGHT = floatPreferencesKey("pad0_port_right")
-        val PAD0_PORT_BOTTOM = floatPreferencesKey("pad0_port_bottom")
-        val PAD0_PORT_HSCALE = floatPreferencesKey("pad0_port_hscale")
+        val PAD0_PORT_LEFT = floatPreferencesKey("pad0_port_left_v2")
+        val PAD0_PORT_RIGHT = floatPreferencesKey("pad0_port_right_v2")
+        val PAD0_PORT_BOTTOM = floatPreferencesKey("pad0_port_bottom_v2")
+        val PAD0_PORT_HSCALE = floatPreferencesKey("pad0_port_hscale_v2")
         val PAD0_LAND_LEFT = floatPreferencesKey("pad0_land_left")
         val PAD0_LAND_RIGHT = floatPreferencesKey("pad0_land_right")
         val PAD0_LAND_BOTTOM = floatPreferencesKey("pad0_land_bottom")
@@ -261,10 +261,10 @@ class SettingsRepository(private val context: Context) {
         activeGameProfile = GameProfile.fromCode(p[Keys.ACTIVE_GAME_PROFILE]),
         autoSwitchGameByForeground = p[Keys.AUTO_SWITCH_GAME_FG] ?: true,
         pad0PortraitCalibration = BoardCalibration(
-            leftRatio = p[Keys.PAD0_PORT_LEFT] ?: 0.01f,
-            rightRatio = p[Keys.PAD0_PORT_RIGHT] ?: 0.99f,
-            bottomRatio = p[Keys.PAD0_PORT_BOTTOM] ?: 0.96f,
-            heightScale = p[Keys.PAD0_PORT_HSCALE] ?: 1.0f,
+            leftRatio = p[Keys.PAD0_PORT_LEFT] ?: 0.017f,
+            rightRatio = p[Keys.PAD0_PORT_RIGHT] ?: 0.983f,
+            bottomRatio = p[Keys.PAD0_PORT_BOTTOM] ?: 0.994f,
+            heightScale = p[Keys.PAD0_PORT_HSCALE] ?: 1.010f,
             autoDetectWeijian = false,
             autoDetectArbitraryGrid = false
         ),

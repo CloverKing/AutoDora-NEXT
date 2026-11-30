@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.10.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-60%20C%2B%2B%20%2B%20148%20JVM%20%2B%2017%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-60%20C%2B%2B%20%2B%20149%20JVM%20%2B%2017%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -44,7 +44,7 @@
   - **前台包名自动切换 & 竖/横屏双校准**：通过无障碍窗口事件自动识别 `com.madhead.tos.*` 与 `jp.gungho.hangerss` 并切换游戏模式（亦可在启动页顶部与悬浮栏快捷页一键热切）；P&D 0 独立持久化竖屏/横屏双套校准框，支持 **`6×5 / 7×6 / 5×4`** 动态棋盘。
   - **C++20 10 色珠种 + 全觉醒形态 + 盘面机关**：向后兼容扩展 **邪魔 / 毒 / 猛毒 / 爆弹** 4 种 P&D 专属可消珠（爆弹必消 `-180,000` 硬约束、默认避毒/猛毒、邪魔三态策略）、**操作不可胶带（不可起手/经过但可消除）**、锁定（L 字优先解锁）、暗闇、云、荆棘与减珠；完整支持 **TPA 4 珠、L 字、十字、3×3 无效贯通、心直排追打（FUA）、心 3×3 超追打（SFUA）、横排列强、10+/12+ 超连结豆枝**。
   - **高阶转盘取珠模式（`Pad0RoulettePlanner` + `Pad0RouletteExecutor`）**：多帧测算转盘变色周期与色序，在策略缺珠时自动通过连续 `willContinue` 停顿保活手势从转盘格拉出目标色后无缝续滑完成主解盘。
-  - **1–6 号位全自动主动技释放编排（`Pad0SkillAutomator`）**：支持每回合循环、缺指定色、缺心珠、出现妨碍珠、指定波次等条件触发与优先级顺序宏，自动检测技能亮灯头像并可选自动点击确认框，待转色稳定后再解版。
+  - **1–5 号位全自动主动技释放编排（`Pad0SkillAutomator`）**：适配 P&D 0 真实 5 怪兽卡槽，支持每回合循环、缺指定色、缺心珠、出现妨碍珠、指定波次等条件触发与优先级顺序宏，自动检测技能亮灯头像并可选自动点击确认框，待转色稳定后再解版。
   - **绝对隔离的 P&D 0 专用视觉 & 风格统一 UI**：`GameRecognizerRouter` 确保神魔 ONNX 与敌技 OCR 绝不干扰 P&D 0；独立 `pad0/` 训练采集域；启动页、悬浮调参抽屉与 5 抽屉 P&D 0 盘面编排 100% 复用与神魔一致的紧凑组件、零 `...` 约束与全抽屉 `(?)` 帮助。
 
 ### 2. 免 Root 零拷贝采集与多帧融合 CV 识盘（`core-capture` + `core-vision`）

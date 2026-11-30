@@ -953,7 +953,7 @@
     <string name="pad0_sec_awakening">觉醒形态与单色矩阵</string>
     <string name="pad0_sec_hazards">特殊珠、机关与转盘</string>
     <string name="pad0_sec_skill_global">自动主动技总控</string>
-    <string name="pad0_sec_skill_slots">1–6 号位技能触发规则</string>
+    <string name="pad0_sec_skill_slots">1–5 号位技能触发规则</string>
     <string name="pad0_sw_auto_skill">算盘前自动释放主动技</string>
     <string name="pad0_sw_auto_skill_sub">识盘后按顺序点放满足条件且就绪的头像技能，等待转色稳定再解版</string>
     <string name="pad0_sw_skill_confirm">自动点击技能确认框</string>
@@ -1008,7 +1008,7 @@
     <string name="help_pad0_hazards_title">P&amp;D 0 特殊珠、机关与转盘说明</string>
     <string name="help_pad0_hazards_body">• 爆弹珠必消：硬约束强制消除盘面所有爆弹珠，防止爆炸炸毁整行整列。\n• 避毒/避猛毒：默认严避消除毒与猛毒珠（毒无效队长可关闭）。\n• 邪魔珠策略：可选忽略、顺手清除或强制全清。\n• 操作不可胶带：路径绝不进入胶带格，但格内珠仍可参与消除。\n• 高阶转盘取珠模式：当策略缺珠（如 3×3 缺火或 5 色缺木）且盘面有转盘格时，自动按多帧实测周期在转盘格停顿等待目标色并拉出后无缝续滑解版。</string>
     <string name="help_pad0_skills_title">P&amp;D 0 自动主动技编排说明</string>
-    <string name="help_pad0_skills_body">• 工作流程：点击「算/行」前先扫描盘面与 1–6 号位技能亮灯状态，按设定的释放顺序依次点放满足触发条件的就绪技能，待转色动画收敛后再正式识盘解版。\n• 支持条件：每回合循环、缺某色（&lt;N颗）、缺心珠（&lt;N颗）、盘面出现妨碍珠（爆弹/毒/邪魔/锁定/暗闇/胶带）、或指定波次。\n• 如游戏内已关闭技能使用确认弹窗，可关闭「自动点击技能确认框」提速。</string>
+    <string name="help_pad0_skills_body">• 工作流程：点击「算/行」前先扫描盘面与 1–5 号位技能亮灯状态，按设定的释放顺序依次点放满足触发条件的就绪技能，待转色动画收敛后再正式识盘解版。\n• 支持条件：每回合循环、缺某色（&lt;N颗）、缺心珠（&lt;N颗）、盘面出现妨碍珠（爆弹/毒/邪魔/锁定/暗闇/胶带）、或指定波次。\n• 如游戏内已关闭技能使用确认弹窗，可关闭「自动点击技能确认框」提速。</string>
     <string name="help_pad0_editor_special_title">P&amp;D 0 特殊珠画笔说明</string>
     <string name="help_pad0_editor_special_body">在 1:1 盘面上手动涂绘邪魔珠、毒珠、猛毒珠与爆弹珠，用于纠错或验证避毒/全清爆弹解盘。</string>
     <string name="help_pad0_editor_gimmick_title">P&amp;D 0 盘面机关画笔说明</string>

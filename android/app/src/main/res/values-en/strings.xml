@@ -953,7 +953,7 @@
     <string name="pad0_sec_awakening">Awakenings &amp; Matrix</string>
     <string name="pad0_sec_hazards">Orbs, Hazards &amp; Roulette</string>
     <string name="pad0_sec_skill_global">Auto-Skill Master</string>
-    <string name="pad0_sec_skill_slots">Slot 1–6 Trigger Rules</string>
+    <string name="pad0_sec_skill_slots">Slot 1–5 Trigger Rules</string>
     <string name="pad0_sw_auto_skill">Auto-Cast Skills Before Solve</string>
     <string name="pad0_sw_auto_skill_sub">Tap ready triggered slots in order, wait for board settle, then solve</string>
     <string name="pad0_sw_skill_confirm">Auto-Tap Skill Confirm</string>
@@ -1008,7 +1008,7 @@
     <string name="help_pad0_hazards_title">P&amp;D 0 Orbs, Hazards &amp; Roulette Guide</string>
     <string name="help_pad0_hazards_body">• Must Clear Bombs: Hard constraint eliminating all Bomb orbs.\n• Avoid Poison/Mortal Poison: Prevents matching poison orbs unless disabled for poison-immune teams.\n• Roulette Extraction: Automatically holds on Roulette cells at the measured cycle phase to pull missing colors, then chains seamlessly into the main solve path.</string>
     <string name="help_pad0_skills_title">P&amp;D 0 Auto-Skill Automation Guide</string>
-    <string name="help_pad0_skills_body">• Workflow: Scans board &amp; 1–6 skill ready glows before solving, casts triggered ready slots in priority order, waits for board animation settle, then solves.\n• Triggers: Every Turn, Low Element (&lt;N), Low Heart (&lt;N), Hazard Present, or Specific Wave.</string>
+    <string name="help_pad0_skills_body">• Workflow: Scans board &amp; 1–5 skill ready glows before solving, casts triggered ready slots in priority order, waits for board animation settle, then solves.\n• Triggers: Every Turn, Low Element (&lt;N), Low Heart (&lt;N), Hazard Present, or Specific Wave.</string>
     <string name="help_pad0_editor_special_title">P&amp;D 0 Special Orbs Brush</string>
     <string name="help_pad0_editor_special_body">Paint Jammer, Poison, Mortal Poison, and Bomb orbs directly on the 1:1 board.</string>
     <string name="help_pad0_editor_gimmick_title">P&amp;D 0 Gimmicks Brush</string>

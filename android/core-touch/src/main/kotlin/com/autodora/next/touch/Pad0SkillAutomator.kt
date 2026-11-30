@@ -45,7 +45,7 @@ object Pad0SkillAutomator {
             .filter { slot ->
                 if (!slot.enabled) return@filter false
                 val idx0 = slot.slotIndex - 1
-                if (idx0 !in 0..5) return@filter false
+                if (idx0 !in 0..4) return@filter false
                 if (!ignoreReadyCheck && idx0 < readySlots.size && !readySlots[idx0]) return@filter false
 
                 when (slot.triggerType) {
@@ -78,12 +78,13 @@ object Pad0SkillAutomator {
         geometry: BoardGeometry,
         isLandscape: Boolean
     ): ScreenPoint {
-        val clampedSlot = slotIndex.coerceIn(1, 6) - 1
+        // Real P&D 0 uses 5 monster cards centered above the HP bar & timer strip
+        val clampedSlot = slotIndex.coerceIn(1, 5) - 1
         val barLeft = geometry.leftPx
         val barWidth = (geometry.rightPx - geometry.leftPx).coerceAtLeast(60f)
-        val slotW = barWidth / 6f
+        val slotW = barWidth / 5f
         val x = barLeft + (clampedSlot + 0.5f) * slotW
-        val offsetY = geometry.cellHeight * if (isLandscape) 0.54f else 0.64f
+        val offsetY = geometry.cellHeight * if (isLandscape) 0.85f else 1.15f
         val y = (geometry.topPx - offsetY).coerceAtLeast(24f)
         return ScreenPoint(x, y)
     }
