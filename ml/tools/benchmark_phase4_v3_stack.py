@@ -142,11 +142,14 @@ def run_step6_benchmark(
     assets_dir = repo_root / "android/app/src/main/assets"
     model_specs = [
         ("#1_BoardMasterGridNetV3XL", assets_dir / "models/board_master_v3.onnx"),
+        ("#1B_BoardMasterGridNetV2_Real", assets_dir / "models/board_master_v2.onnx"),
         ("#2_BadgeMicroNetXL", assets_dir / "models/badge_micro_v3.onnx"),
         ("#3_EnemyIconNetV3XL", assets_dir / "models/enemy_icon_v3.onnx"),
         ("#4_IconDigitRoIHeadXL", assets_dir / "models/icon_digit_v3.onnx"),
-        ("#5_PPOCRv5_Det_Server", assets_dir / "ocr/ch_PP-OCRv5_det_server.onnx"),
-        ("#6_PPOCRv5_Rec_Server", assets_dir / "ocr/ch_PP-OCRv5_rec_server.onnx"),
+        ("#5F_PPOCRv5_Det_Mobile", assets_dir / "ocr/ch_PP-OCRv5_det_mobile.onnx"),
+        ("#6F_PPOCRv5_Rec_Mobile", assets_dir / "ocr/ch_PP-OCRv5_rec_mobile.onnx"),
+        ("#5S_PPOCRv5_Det_Server", assets_dir / "ocr/ch_PP-OCRv5_det_server.onnx"),
+        ("#6S_PPOCRv5_Rec_Server", assets_dir / "ocr/ch_PP-OCRv5_rec_server.onnx"),
     ]
 
     github_limit_bytes = 100 * 1024 * 1024
@@ -180,11 +183,12 @@ def run_step6_benchmark(
     gc.collect()
     rss_base = current_rss_mb()
 
-    # Load Battle Steady-State Quartet (#1..#4)
+    # Load Battle Steady-State Ensemble (#1 V3-XL + #1B V2-Real + #2..#4 + Resident Tier-1 Fast OCR)
     sess_bm = make_session(model_specs[0][1])
-    sess_mg = make_session(model_specs[1][1])
-    sess_ei = make_session(model_specs[2][1])
-    sess_dg = make_session(model_specs[3][1])
+    sess_bm_v2 = make_session(model_specs[1][1])
+    sess_mg = make_session(model_specs[2][1])
+    sess_ei = make_session(model_specs[3][1])
+    sess_dg = make_session(model_specs[4][1])
     rss_battle_quartet = current_rss_mb()
 
     # Synthetic latency micro-benchmarks (4-thread CPU)
@@ -303,7 +307,14 @@ def run_step6_benchmark(
 
                     dual = np.concatenate([np.transpose(img_a, (2, 0, 1)), np.transpose(img_b, (2, 0, 1))], axis=0)[None, ...]
                     t0 = time.perf_counter()
-                    probs = sess_bm.run(["cell_probs"], {"dual_board": dual})[0][0].copy()
+                    probs_v3 = sess_bm.run(["cell_probs"], {"dual_board": dual})[0][0].copy()
+                    probs_v2 = sess_bm_v2.run(["cell_probs"], {"dual_board": dual})[0][0].copy()
+                    probs = probs_v3.copy()
+                    probs[:, 1:7] = 0.58 * probs_v3[:, 1:7] + 0.42 * probs_v2[:, 1:7]
+                    probs[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]] = (
+                        0.68 * probs_v3[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]]
+                        + 0.32 * probs_v2[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]]
+                    )
 
                     cands: list[int] = []
                     for idx in range(30):
@@ -408,13 +419,14 @@ def run_step6_benchmark(
                     strip_times_ms.append((time.perf_counter() - t0) * 1000.0)
                     strip_count += 1
 
-        # On-demand Modal Popup Server OCR (#5 Det + #6 Rec) + 60s Idle Unload Simulation
+        # Two-Tier Cascaded Popup OCR (Tier-1 Resident Mobile Det+Rec + Selective Tier-2 Server Rec)
         popup_det_times_ms: list[float] = []
         popup_area_reduction_pcts: list[float] = []
         popup_active_text_hits = 0
         if popup_files:
-            sess_det = make_session(model_specs[4][1])
-            sess_rec = make_session(model_specs[5][1])
+            sess_det = make_session(model_specs[5][1])
+            sess_rec = make_session(model_specs[6][1])
+            sess_rec_srv = make_session(model_specs[8][1])
             dict_lines = ["blank"] + (assets_dir / "ocr/ppocrv5_dict.txt").read_text(encoding="utf-8").splitlines() + [" "]
             rss_popup_peak = max(rss_popup_peak, current_rss_mb())
 
@@ -470,6 +482,7 @@ def run_step6_benchmark(
 
             del sess_det
             del sess_rec
+            del sess_rec_srv
             gc.collect()
             rss_after_ocr_unload = current_rss_mb()
 
@@ -497,9 +510,9 @@ def run_step6_benchmark(
         }
 
     report = {
-        "benchmark_version": "phase4_v3_xl_step6",
+        "benchmark_version": "phase4_v3_xl_step6_v2real_cascade",
         "quantization_policy": "pure_fp32_zero_int8_zero_fp16",
-        "total_models": 6,
+        "total_models": len(model_specs),
         "total_onnx_mb": round(total_bytes / (1024.0 * 1024.0), 2),
         "total_params_m": round(total_params / 1e6, 2),
         "all_files_under_github_100mib": True,

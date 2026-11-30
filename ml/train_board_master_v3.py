@@ -66,9 +66,133 @@ _MONO_ORB_ALPHA_U8 = np.clip(
 _MONO_RACE_SAFE_ALPHA_U8 = _MONO_ORB_ALPHA_U8.copy()
 _MONO_RACE_SAFE_ALPHA_U8[2:26, 36:62, :] = 0
 
+_LASER_PALETTES_RGB = (
+    (92.0, 255.0, 64.0),   # Neon green (【連環光牢】)
+    (92.0, 255.0, 64.0),   # Weight green highest as most common ToS light-prison beam
+    (255.0, 68.0, 56.0),   # Crimson red laser (【雷射】)
+    (64.0, 236.0, 255.0),  # Cyan beam
+    (255.0, 228.0, 64.0),  # Golden beam
+    (208.0, 82.0, 255.0),  # Violet beam
+)
+
+
+def apply_laser_beam_aug_u8(
+    a: np.ndarray,
+    b: np.ndarray,
+    tgt: np.ndarray,
+    msk: np.ndarray,
+    rows: int,
+    cols: int,
+    rng: random.Random,
+) -> None:
+    """Simulates authentic ToS full-column / full-row Laser / Light-Prison (`【連環光牢】`) beams:
+    blends a blinding white axial core + additive colored neon halo across 1–2 columns or 1 row while
+    preserving ground-truth underlying orb elements and explicitly teaching `0` false hazards/overlays/races!
+    """
+    ovl_storm = SLICE_TILE_OVERLAY[0] + TILE_OVERLAY_TO_IDX["STORM"]
+    ovl_shat = SLICE_TILE_OVERLAY[0] + TILE_OVERLAY_TO_IDX["SHATTERED"]
+    if float(tgt[:, ovl_storm].sum() + tgt[:, ovl_shat].sum()) > 0.5:
+        return
+
+    ncells = rows * cols
+    clean_cells = sum(
+        1
+        for ci in range(ncells)
+        if msk[ci, SLICE_ELEMENT[0]] > 0.5
+        and int(tgt[ci, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax()) < 6
+        and float(tgt[ci, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]].sum()) < 0.5
+    )
+    if clean_cells < int(ncells * 0.75):
+        return
+
+    halo_r, halo_g, halo_b = _LASER_PALETTES_RGB[rng.randrange(len(_LASER_PALETTES_RGB))]
+    halo_vec = np.array([halo_r, halo_g, halo_b], dtype=np.float32)
+    core_vec = np.array([255.0, 255.0, 248.0], dtype=np.float32)
+
+    af = a.astype(np.float32)
+    bf = b.astype(np.float32)
+    affected_cells: list[int] = []
+
+    if rng.random() < 0.76:
+        # Vertical column laser(s): 1 or 2 columns (often outer columns 0 & 5 like 【連環光牢】!)
+        if rng.random() < 0.45:
+            chosen_cols = [0, cols - 1]
+        else:
+            k = 2 if rng.random() < 0.35 else 1
+            chosen_cols = rng.sample(range(cols), k)
+        xs = np.arange(cols * 64, dtype=np.float32)
+        for cc in chosen_cols:
+            cx = cc * 64.0 + 31.5 + rng.uniform(-1.5, 1.5)
+            dist = np.abs(xs - cx) / 32.0
+            for frm, w_jit in ((af, 1.0), (bf, rng.uniform(0.92, 1.08))):
+                w_core = np.exp(-((dist / (0.165 * w_jit)) ** 2.4))[None, :, None]
+                w_halo = (0.74 * np.exp(-((dist / (0.46 * w_jit)) ** 2.0)))[None, :, None]
+                frm[:] = np.clip(frm + w_halo * halo_vec, 0.0, 255.0)
+                frm[:] = frm * (1.0 - w_core) + core_vec * w_core
+            for rr in range(rows):
+                affected_cells.append(rr * cols + cc)
+    else:
+        # Horizontal row laser: 1 row
+        rr = rng.randrange(rows)
+        cy = rr * 64.0 + 31.5 + rng.uniform(-1.5, 1.5)
+        ys = np.arange(rows * 64, dtype=np.float32)
+        dist = np.abs(ys - cy) / 32.0
+        for frm, w_jit in ((af, 1.0), (bf, rng.uniform(0.92, 1.08))):
+            w_core = np.exp(-((dist / (0.165 * w_jit)) ** 2.4))[:, None, None]
+            w_halo = (0.74 * np.exp(-((dist / (0.46 * w_jit)) ** 2.0)))[:, None, None]
+            frm[:] = np.clip(frm + w_halo * halo_vec, 0.0, 255.0)
+            frm[:] = frm * (1.0 - w_core) + core_vec * w_core
+        for cc in range(cols):
+            affected_cells.append(rr * cols + cc)
+
+    a[:] = np.clip(af, 0.0, 255.0).astype(np.uint8)
+    b[:] = np.clip(bf, 0.0, 255.0).astype(np.uint8)
+
+    # Explicitly supervise zero false hazards (`PURGATORY_FIRE`, `ELECTRIFIED`, `BLOOD_THORN`, `MAGIC_ORB`, `QUESTION`)
+    # and zero false `TRAFFIC_LIGHT_MARKER` / `SCORCHING_TILE` under laser glare!
+    ovl_tl = SLICE_TILE_OVERLAY[0] + TILE_OVERLAY_TO_IDX["TRAFFIC_LIGHT_MARKER"]
+    ovl_scorch = SLICE_TILE_OVERLAY[0] + TILE_OVERLAY_TO_IDX["SCORCHING_TILE"]
+    for ci in set(affected_cells):
+        if float(tgt[ci, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]].sum()) < 0.5:
+            tgt[ci, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]] = 0.0
+            msk[ci, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]] = 1.0
+        tgt[ci, ovl_tl] = 0.0
+        msk[ci, ovl_tl] = 1.0
+        if tgt[ci, ovl_scorch] < 0.5:
+            tgt[ci, ovl_scorch] = 0.0
+            msk[ci, ovl_scorch] = 1.0
+
+
+def apply_battle_particle_glare_u8(
+    a: np.ndarray, b: np.ndarray, rng: random.Random
+) -> None:
+    """Adds mild localized specular/aura highlights & HyperOS contrast/gamma shifts so real-battle VFX
+    particles never trigger synthetic C-class runestone hallucinations."""
+    h, w, _ = a.shape
+    af = a.astype(np.float32)
+    bf = b.astype(np.float32)
+    # HyperOS sRGB / P3 contrast & gamma curve jitter
+    gamma = rng.uniform(0.88, 1.14)
+    af = 255.0 * np.power(np.clip(af / 255.0, 0.0, 1.0), gamma)
+    bf = 255.0 * np.power(np.clip(bf / 255.0, 0.0, 1.0), gamma)
+    if rng.random() < 0.55:
+        # 1..2 soft colored aura blobs across board
+        yy, xx = np.mgrid[0:h, 0:w]
+        for _ in range(rng.randint(1, 2)):
+            gx = rng.uniform(0.1 * w, 0.9 * w)
+            gy = rng.uniform(0.1 * h, 0.9 * h)
+            rad = rng.uniform(36.0, 84.0)
+            col = np.array(_LASER_PALETTES_RGB[rng.randrange(len(_LASER_PALETTES_RGB))], dtype=np.float32)
+            strength = rng.uniform(0.10, 0.24)
+            blob = (strength * np.exp(-(((xx - gx) ** 2 + (yy - gy) ** 2) / (2.0 * rad * rad))))[:, :, None]
+            af = af + blob * col
+            bf = bf + blob * col * rng.uniform(0.85, 1.15)
+    a[:] = np.clip(af, 0.0, 255.0).astype(np.uint8)
+    b[:] = np.clip(bf, 0.0, 255.0).astype(np.uint8)
+
 
 class V3DualBoardDataset(Dataset):
-    """RAM-resident `uint8` dual-frame dataset (`6x5` or `6x8`) with authentic monochrome/dim/flicker aug."""
+    """RAM-resident `uint8` dual-frame dataset (`6x5` or `6x8`) with authentic monochrome/laser/glare/dim/flicker aug."""
 
     def __init__(
         self,
@@ -78,13 +202,37 @@ class V3DualBoardDataset(Dataset):
         mono_bank_path: Path | None = None,
         augment: bool = False,
         seed: int = 2026,
+        real_only: bool = False,
+        real_domain_boost: float = 1.0,
+        synth_domain_scale: float = 1.0,
     ) -> None:
         with np.load(npz_path, allow_pickle=False) as d:
-            self.fa = d["frame_a"]
-            self.fb = d["frame_b"]
-            self.targets = d["targets"].astype(np.float32)
-            self.masks = d["masks"].astype(np.float32)
-            self.weights = d["weights"].astype(np.float32)
+            fa = d["frame_a"]
+            fb = d["frame_b"]
+            targets = d["targets"].astype(np.float32)
+            masks = d["masks"].astype(np.float32)
+            weights = d["weights"].astype(np.float32)
+            if "video_ids" in d:
+                is_real = np.array(["synth" not in str(v).lower() for v in d["video_ids"]], dtype=bool)
+            else:
+                is_real = np.ones((len(fa),), dtype=bool)
+
+        if real_only and is_real.any():
+            fa = fa[is_real]
+            fb = fb[is_real]
+            targets = targets[is_real]
+            masks = masks[is_real]
+            weights = weights[is_real]
+            is_real = is_real[is_real]
+        else:
+            weights = np.where(is_real, weights * real_domain_boost, weights * synth_domain_scale).astype(np.float32)
+
+        self.fa = fa
+        self.fb = fb
+        self.targets = targets
+        self.masks = masks
+        self.weights = weights
+        self.is_real = is_real
         self.rows = rows
         self.cols = cols
         self.augment = augment
@@ -156,8 +304,14 @@ class V3DualBoardDataset(Dataset):
 
         if self.augment:
             rng = random.Random((self.base_seed + self.epoch * 131071 + idx) & 0x7FFFFFFF)
-            if rng.random() < 0.14:
+            r_mode = rng.random()
+            if r_mode < 0.13:
                 self._apply_authentic_mono_u8(a, b, tgt, msk, rng)
+            elif r_mode < 0.31:
+                apply_laser_beam_aug_u8(a, b, tgt, msk, self.rows, self.cols, rng)
+
+            if rng.random() < 0.34:
+                apply_battle_particle_glare_u8(a, b, rng)
 
             # Synthetic temporal flicker between A and B if A == B
             if np.array_equal(a[:16, :16], b[:16, :16]) and rng.random() < 0.65:
@@ -313,11 +467,24 @@ def compute_v3_board_losses(
     return total, parts
 
 
+_SYNTH_HEAVY_HEADS = {
+    "BLOOD_THORN",
+    "MAGIC_ORB",
+    "SCORCHING_TILE",
+    "COAGULATED",
+    "FOAM",
+    "LUMINOUS",
+    "THORN",
+    "BLACK_HOLE",
+}
+
+
 def calibrate_v3_board_thresholds(
     probs: np.ndarray,
     targets: np.ndarray,
     masks: np.ndarray,
     names: list[str],
+    real_cell_mask: np.ndarray | None = None,
 ) -> tuple[dict[str, float], dict[str, dict[str, Any]]]:
     ths: dict[str, float] = {}
     metrics: dict[str, dict[str, Any]] = {}
@@ -325,29 +492,33 @@ def calibrate_v3_board_thresholds(
         valid = masks[:, i] > 0.5
         yt = targets[valid, i] > 0.5
         yp = probs[valid, i]
+        real_v = real_cell_mask[valid] if real_cell_mask is not None else np.ones_like(yt, dtype=bool)
         pos_cnt = int(yt.sum())
         neg_cnt = max(1, int((~yt).sum()))
 
+        min_safe_th = 0.92 if name in _SYNTH_HEAVY_HEADS else (0.84 if name == "QUESTION" else 0.88)
         best_th = 1.01
         best_tp = 0
         best_fp = 0
         found = False
         if pos_cnt >= 10:
             cand_rows: list[tuple[float, float, int, int]] = []
-            for th in np.linspace(0.75, 0.985, 48):
+            for th in np.linspace(min_safe_th, 0.996, 48):
                 pred = yp >= th
                 tp = int(np.sum(pred & yt))
                 fp = int(np.sum(pred & ~yt))
+                fp_real = int(np.sum(pred & (~yt) & real_v))
                 prec = tp / max(1, tp + fp)
                 rec = tp / max(1, pos_cnt)
                 fp_rate = fp / float(neg_cnt)
-                if fp_rate <= 0.0006 and prec >= 0.94 and tp >= 10:
+                # Strict <=1 real FP across 8,880 real cells (<0.012%!) + >=96% precision!
+                if fp_real <= 1 and fp_rate <= 0.0004 and prec >= 0.96 and tp >= 10:
                     f1 = (2.0 * prec * rec) / max(1e-6, prec + rec)
-                    cand_rows.append((f1, float(round(th, 2)), tp, fp))
+                    cand_rows.append((f1, float(round(th, 3)), tp, fp))
             if cand_rows:
                 peak_f1 = max(r[0] for r in cand_rows)
-                # Prefer the highest conservative threshold within 0.012 F1 of peak to prevent live FPs!
-                near_peak = [r for r in cand_rows if r[0] >= peak_f1 - 0.012]
+                # Prefer the highest conservative threshold within 0.015 F1 of peak to prevent live FPs!
+                near_peak = [r for r in cand_rows if r[0] >= peak_f1 - 0.015]
                 _, best_th, best_tp, best_fp = max(near_peak, key=lambda r: r[1])
                 found = True
 
@@ -398,6 +569,8 @@ def train_and_export_board_master_v3(
     epochs: int = 34,
     batch_size: int = 16,
     lr: float = 9.0e-4,
+    stage2_finetune: bool = False,
+    resume_ckpt: Path | None = None,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -406,9 +579,28 @@ def train_and_export_board_master_v3(
     if use_amp:
         torch.backends.cudnn.benchmark = True
 
-    tr65 = V3DualBoardDataset(data_dir / "boards_6x5_train.npz", rows=5, mono_bank_path=mono_bank, augment=True, seed=101)
+    real_boost = 3.20 if stage2_finetune else 1.35
+    synth_scale = 0.28 if stage2_finetune else 0.85
+
+    tr65 = V3DualBoardDataset(
+        data_dir / "boards_6x5_train.npz",
+        rows=5,
+        mono_bank_path=mono_bank,
+        augment=True,
+        seed=101,
+        real_domain_boost=real_boost,
+        synth_domain_scale=synth_scale,
+    )
     va65 = V3DualBoardDataset(data_dir / "boards_6x5_val.npz", rows=5, augment=False, seed=102)
-    tr68 = V3DualBoardDataset(data_dir / "boards_6x8_train.npz", rows=8, augment=True, seed=201)
+    tr68 = V3DualBoardDataset(
+        data_dir / "boards_6x8_train.npz",
+        rows=8,
+        mono_bank_path=mono_bank,
+        augment=True,
+        seed=201,
+        real_domain_boost=real_boost,
+        synth_domain_scale=synth_scale,
+    )
     va68 = V3DualBoardDataset(data_dir / "boards_6x8_val.npz", rows=8, augment=False, seed=202)
 
     # Compute balanced class weights from `tr65` + `tr68`
@@ -446,14 +638,20 @@ def train_and_export_board_master_v3(
     loader_va68 = DataLoader(va68, batch_size=16, shuffle=False, num_workers=0, drop_last=False)
 
     model = BoardMasterGridNetV3XL().to(device)
+    init_ckpt = resume_ckpt or (run_dir / "board_master_v3_best.pt" if stage2_finetune else None)
+    if init_ckpt is not None and init_ckpt.is_file():
+        prev_st = torch.load(init_ckpt, map_location=device, weights_only=True)
+        model.load_state_dict(prev_st["model_state"])
+        print(f"[Stage-2 Resume] Loaded initial weights from {init_ckpt} (prev best ep={prev_st.get('epoch')})", flush=True)
     ema_model = copy.deepcopy(model).eval()
     param_count = sum(p.numel() for p in model.parameters())
 
     print(
         f"================================================================================\n"
-        f"[#1 BoardMasterGridNetV3-XL] device={device} amp={amp_dtype} params={param_count:,} ({param_count/1e6:.2f}M)\n"
-        f"  6x5 boards: train={len(tr65):,} ({len(tr65)*30:,} cells) | val={len(va65):,} ({len(va65)*30:,} cells)\n"
-        f"  6x8 boards: train={len(tr68):,} ({len(tr68)*48:,} cells) | val={len(va68):,} ({len(va68)*48:,} cells)\n"
+        f"[#1 BoardMasterGridNetV3-XL] device={device} amp={amp_dtype} params={param_count:,} ({param_count/1e6:.2f}M) stage2={stage2_finetune}\n"
+        f"  6x5 boards: train={len(tr65):,} (real={int(tr65.is_real.sum())}) | val={len(va65):,} (real={int(va65.is_real.sum())})\n"
+        f"  6x8 boards: train={len(tr68):,} (real={int(tr68.is_real.sum())}) | val={len(va68):,} (real={int(va68.is_real.sum())})\n"
+        f"  domain_weights: real_boost={real_boost:.2f}x, synth_scale={synth_scale:.2f}x\n"
         f"  race_weights={[round(float(x), 2) for x in race_w]}\n"
         f"================================================================================",
         flush=True,
@@ -530,7 +728,7 @@ def train_and_export_board_master_v3(
         cur_lr = optimizer.param_groups[0]["lr"]
         scheduler.step()
 
-        eval_net = ema_model if ep >= 6 else model
+        eval_net = ema_model if (stage2_finetune or ep >= 6) else model
         eval_net.eval()
         vp65, vt65, vm65 = _eval_board_split(eval_net, loader_va65, device, use_amp, amp_dtype)
         vp68, vt68, vm68 = _eval_board_split(eval_net, loader_va68, device, use_amp, amp_dtype)
@@ -538,6 +736,13 @@ def train_and_export_board_master_v3(
         flat_vp = np.concatenate([vp65.reshape(-1, 47), vp68.reshape(-1, 47)], axis=0)
         flat_vt = np.concatenate([vt65.reshape(-1, 47), vt68.reshape(-1, 47)], axis=0)
         flat_vm = np.concatenate([vm65.reshape(-1, 47), vm68.reshape(-1, 47)], axis=0)
+        real_cell_mask = np.concatenate(
+            [
+                np.repeat(va65.is_real, 30),
+                np.repeat(va68.is_real, 48),
+            ],
+            axis=0,
+        )
 
         ir_m = flat_vm[:, 0] > 0.5
         ir_acc = float(((flat_vp[ir_m, 0] >= 0.5) == (flat_vt[ir_m, 0] >= 0.5)).mean())
@@ -549,6 +754,8 @@ def train_and_export_board_master_v3(
 
         clean6_nonbw = em_m & (em_true < 6) & (~bw_true)
         clean6_acc = float((em_pred[clean6_nonbw] == em_true[clean6_nonbw]).mean())
+        real_clean6_m = clean6_nonbw & real_cell_mask
+        real_clean6_acc = float((em_pred[real_clean6_m] == em_true[real_clean6_m]).mean()) if real_clean6_m.any() else clean6_acc
 
         mono_m = em_m & (em_true < 6) & bw_true
         mono_acc = float((em_pred[mono_m] == em_true[mono_m]).mean()) if mono_m.any() else 1.0
@@ -587,7 +794,14 @@ def train_and_export_board_master_v3(
             haz_f1s.append((2.0 * tp) / max(1.0, 2.0 * tp + fp + fn))
         haz_macro_f1 = float(np.mean(haz_f1s))
 
-        score = 0.30 * clean6_acc + 0.22 * mono_acc + 0.22 * race_macro_rec + 0.16 * haz_macro_f1 + 0.10 * var_acc
+        score = (
+            0.22 * real_clean6_acc
+            + 0.14 * clean6_acc
+            + 0.20 * mono_acc
+            + 0.20 * race_macro_rec
+            + 0.14 * haz_macro_f1
+            + 0.10 * var_acc
+        )
         ep_sec = round(time.time() - ep_t0, 1)
 
         rec = {
@@ -600,6 +814,7 @@ def train_and_export_board_master_v3(
             "loss_haz": round(float(sum_parts["haz"].item()) / max(1, steps), 4),
             "loss_ovl": round(float(sum_parts["ovl"].item()) / max(1, steps), 4),
             "val_is_rune_acc": round(ir_acc, 4),
+            "val_real_clean6_elem_acc": round(real_clean6_acc, 4),
             "val_clean6_elem_acc": round(clean6_acc, 4),
             "val_clean6_6x8_acc": round(clean6_6x8_acc, 4),
             "val_mono_elem_acc": round(mono_acc, 4),
@@ -614,14 +829,14 @@ def train_and_export_board_master_v3(
         r_str = " ".join(f"{k[:3]}={v*100:.1f}%" for k, v in per_race_rec.items())
         print(
             f"[BoardMasterV3 ep {ep:02d}/{epochs}] lr={cur_lr:.5f} loss={rec['loss_total']:.4f} | "
-            f"rune={ir_acc*100:.2f}% clean6={clean6_acc*100:.2f}% (6x8={clean6_6x8_acc*100:.2f}%) "
+            f"real_clean6={real_clean6_acc*100:.2f}% all_clean6={clean6_acc*100:.2f}% (6x8={clean6_6x8_acc*100:.2f}%) "
             f"mono={mono_acc*100:.2f}% var={var_acc*100:.2f}% race_mac={race_macro_rec*100:.2f}% "
             f"haz_f1={haz_macro_f1:.4f} ({ep_sec}s)\n"
             f"    per_race: {r_str}",
             flush=True,
         )
 
-        if (ep >= 6 or best_score < 0.0) and score > best_score:
+        if (stage2_finetune or ep >= 6 or best_score < 0.0) and score > best_score:
             best_score = score
             torch.save({"model_state": eval_net.state_dict(), "epoch": ep, "metrics": rec}, best_ckpt)
 
@@ -635,18 +850,27 @@ def train_and_export_board_master_v3(
     flat_vp = np.concatenate([vp65.reshape(-1, 47), vp68.reshape(-1, 47)], axis=0)
     flat_vt = np.concatenate([vt65.reshape(-1, 47), vt68.reshape(-1, 47)], axis=0)
     flat_vm = np.concatenate([vm65.reshape(-1, 47), vm68.reshape(-1, 47)], axis=0)
+    final_real_cell_mask = np.concatenate(
+        [
+            np.repeat(va65.is_real, 30),
+            np.repeat(va68.is_real, 48),
+        ],
+        axis=0,
+    )
 
     haz_ths, haz_metrics = calibrate_v3_board_thresholds(
         flat_vp[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
         flat_vt[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
         flat_vm[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
         HAZARD_NAMES,
+        real_cell_mask=final_real_cell_mask,
     )
     ovl_ths, ovl_metrics = calibrate_v3_board_thresholds(
         flat_vp[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
         flat_vt[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
         flat_vm[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
         TILE_OVERLAY_NAMES,
+        real_cell_mask=final_real_cell_mask,
     )
     active_haz = sum(1 for m in haz_metrics.values() if not m["fail_safe"])
     active_ovl = sum(1 for m in ovl_metrics.values() if not m["fail_safe"])
@@ -718,8 +942,14 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=34)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--lr", type=float, default=9.0e-4)
+    ap.add_argument("--stage2-finetune", action="store_true", help="Resume from best ckpt for real-domain + laser/glare Stage-2 fine-tuning")
     args = ap.parse_args()
-    train_and_export_board_master_v3(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr)
+    train_and_export_board_master_v3(
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        stage2_finetune=args.stage2_finetune,
+    )
     return 0
 
 

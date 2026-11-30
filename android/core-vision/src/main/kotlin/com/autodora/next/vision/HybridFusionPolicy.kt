@@ -214,12 +214,41 @@ data class HybridFusionConfig(
  */
 object HybridFusionPolicy {
 
+    private val REAL_DOMAIN_SHARED_HAZ_INDICES = setOf(0, 1, 2, 3, 4, 5, 6, 8)
+
+    private fun blendPredictions(
+        v3: CellModelPrediction,
+        v2: CellModelPrediction?
+    ): CellModelPrediction {
+        if (v2 == null) return v3
+        val el = FloatArray(OrbNetSchema.NUM_ELEMENTS) { i -> 0.58f * v3.elementProbs[i] + 0.42f * v2.elementProbs[i] }
+        val va = FloatArray(OrbNetSchema.NUM_VARIANTS) { i -> 0.58f * v3.variantProbs[i] + 0.42f * v2.variantProbs[i] }
+        val rc = FloatArray(OrbNetSchema.NUM_RACES) { i -> 0.68f * v3.raceProbs[i] + 0.32f * v2.raceProbs[i] }
+        val hz = FloatArray(OrbNetSchema.NUM_HAZARDS) { i ->
+            if (i in REAL_DOMAIN_SHARED_HAZ_INDICES) {
+                0.68f * v3.hazardProbs[i] + 0.32f * v2.hazardProbs[i]
+            } else {
+                v3.hazardProbs[i]
+            }
+        }
+        val ov = v3.tileOverlayProbs.copyOf()
+        return CellModelPrediction(
+            isRune = 0.60f * v3.isRune + 0.40f * v2.isRune,
+            elementProbs = el,
+            variantProbs = va,
+            raceProbs = rc,
+            hazardProbs = hz,
+            tileOverlayProbs = ov
+        )
+    }
+
     fun fuse(
         cvResult: RecognitionResult,
         predictions: List<CellModelPrediction>,
         totalElapsedMs: Double = cvResult.elapsedMs,
         config: HybridFusionConfig = HybridFusionConfig(),
-        visualHints: BoardVisualHints = BoardVisualHints()
+        visualHints: BoardVisualHints = BoardVisualHints(),
+        v2RealPredictions: List<CellModelPrediction>? = null
     ): RecognitionResult {
         val board = cvResult.board
         val total = board.cols * board.rows
@@ -235,10 +264,13 @@ object HybridFusionPolicy {
         for (idx in 0 until total) {
             val cvCell = board.cells[idx]
             val cvFlag = outFlags[idx]
-            val pred = predictions[idx]
+            val v3Pred = predictions[idx]
+            val v2Pred = v2RealPredictions?.getOrNull(idx)
+            val pred = blendPredictions(v3Pred, v2Pred)
 
             val isStormCv = (cvFlag and TileFlagBits.STORM) != 0
             val isShatteredCv = (cvFlag and TileFlagBits.SHATTERED) != 0
+            val isLaserStickyCv = (cvFlag and TileFlagBits.STICKY_TILE) != 0
 
             // Skip CNN fusion when CV already locked Storm/Shattered or CNN says non-board pixel
             if (isStormCv || isShatteredCv || pred.isRune < config.minIsRuneProb) {
@@ -277,6 +309,7 @@ object HybridFusionPolicy {
             for (oi in 0 until OrbNetSchema.NUM_TILE_OVERLAYS) {
                 val bit = OrbNetSchema.TILE_OVERLAY_BITS_MAP[oi]
                 if (bit == TileFlagBits.NONE) continue
+                if (isLaserStickyCv && (bit == TileFlagBits.BURNING_TILE || bit == TileFlagBits.SCORCHING_TILE || bit == TileFlagBits.STORM)) continue
                 val baseTh = config.overlayThresholds[oi].coerceIn(0.74f, 1.05f)
                 val priorDelta = when (oi) {
                     OrbNetSchema.IDX_OV_BURNING -> if (visualHints.hasBurning) -0.08f else 0f
@@ -316,6 +349,12 @@ object HybridFusionPolicy {
             for (hi in 0 until OrbNetSchema.NUM_HAZARDS) {
                 val bit = OrbNetSchema.HAZARD_BITS_MAP[hi]
                 if (bit == HazardBits.NONE) continue
+                if (isLaserStickyCv && (bit == HazardBits.PURGATORY_FIRE ||
+                        (bit == HazardBits.ELECTRIFIED && !visualHints.hasElectrified) ||
+                        ((bit == HazardBits.FROZEN || bit == HazardBits.ICE_SEALED) && !visualHints.hasFrozenOrPetrified))
+                ) {
+                    continue
+                }
                 val baseTh = config.hazardThresholds[hi].coerceIn(0.74f, 1.05f)
                 val priorDelta = when (bit) {
                     HazardBits.ELECTRIFIED -> if (visualHints.hasElectrified) -0.10f else 0f
@@ -393,8 +432,9 @@ object HybridFusionPolicy {
                 cvCell.element.isMatchable &&
                     cnnEl.isMatchable &&
                     cnnEl != cvCell.element &&
-                    cvCell.confidence < 0.90f &&
-                    cnnElProb >= config.overrideNormalElementProb -> {
+                    (v2Pred == null || v3Pred.bestElement().first == v2Pred.bestElement().first) &&
+                    ((!isLaserStickyCv && cvCell.confidence < 0.90f && cnnElProb >= config.overrideNormalElementProb) ||
+                        (isLaserStickyCv && cnnElProb >= 0.95f)) -> {
                     fusedElement = cnnEl
                     fusedConf = cnnElProb
                 }
@@ -456,7 +496,7 @@ object HybridFusionPolicy {
             val fusedVariant = when {
                 cvCell.variant == Variant.WEAKENED || pWeakened >= config.acceptWeakenedProb -> Variant.WEAKENED
                 cvCell.variant == Variant.ENCHANTED -> Variant.ENCHANTED
-                pEnchanted >= config.acceptEnchantedProb && (fusedHazards and flashHazardMask) == 0 -> Variant.ENCHANTED
+                !isLaserStickyCv && pEnchanted >= config.acceptEnchantedProb && (fusedHazards and flashHazardMask) == 0 -> Variant.ENCHANTED
                 fusedRace != RaceType.NONE || cvCell.variant == Variant.RACE -> Variant.RACE
                 else -> Variant.NORMAL
             }

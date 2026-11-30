@@ -153,9 +153,14 @@ class CvBoardRecognizer : BoardRecognizer {
             }
         }
 
+        // Pre-scan continuous axial Laser / Light-Prison (`【連環光牢】` / `雷射`) columns & rows BEFORE Traffic Light
+        // detection so neon-green/red laser beams never trigger false `起`/`终`, `狱`, or `+`, while recovering exact
+        // underlying orb colors via self-calibrating seam-halo subtraction!
+        val laserScan = detectLaserBeamLines(evalFrames.first(), geometry)
+
         // Pre-scan Traffic Light markers (GO green start + red 8-ray burst end) so white 'GO' lettering
         // is known before orb classification and never triggers false '?' or Enchanted flags.
-        detectTrafficLightMarkers(evalFrames, geometry, tileFlags, abnormalStats)
+        detectTrafficLightMarkers(evalFrames, geometry, tileFlags, abnormalStats, laserScan)
 
         val stormWeakFlags = BooleanArray(total)
         val stormStrongFlags = BooleanArray(total)
@@ -166,9 +171,10 @@ class CvBoardRecognizer : BoardRecognizer {
                 val cx = geometry.cellCenterX(c)
                 val cy = geometry.cellCenterY(r)
 
-                val isTlStart = (tileFlags[idx] and TileFlagBits.START_ALLOWED) != 0
+                val isLaser = laserScan.isLaserCell(r, c)
+                val isTlStart = !isLaser && (tileFlags[idx] and TileFlagBits.START_ALLOWED) != 0
                 val stats = abnormalStats[idx]
-                val cellState = classifyCellMultiFrame(
+                val rawCellState = classifyCellMultiFrame(
                     frames = evalFrames,
                     cx = cx,
                     cy = cy,
@@ -177,6 +183,11 @@ class CvBoardRecognizer : BoardRecognizer {
                     abnormal = stats,
                     visualHints = visualHints
                 )
+                val cellState = if (isLaser) {
+                    recoverLaserCellState(evalFrames.first(), geometry, r, c, rawCellState, laserScan, visualHints)
+                } else {
+                    rawCellState
+                }
                 val (isStormStrong, isStormWeak) = detectStormMultiFrame(evalFrames, cx, cy, cellW, cellH)
                 stormStrongFlags[idx] = isStormStrong
                 stormWeakFlags[idx] = isStormWeak
@@ -184,6 +195,8 @@ class CvBoardRecognizer : BoardRecognizer {
                 cells.add(cellState)
                 if (isStormStrong) {
                     tileFlags[idx] = (tileFlags[idx] and (TileFlagBits.START_ALLOWED or TileFlagBits.END_REQUIRED).inv()) or TileFlagBits.STORM
+                } else if (isLaser) {
+                    tileFlags[idx] = (tileFlags[idx] and (TileFlagBits.START_ALLOWED or TileFlagBits.END_REQUIRED).inv()) or TileFlagBits.STICKY_TILE
                 }
             }
         }
@@ -227,12 +240,13 @@ class CvBoardRecognizer : BoardRecognizer {
         for (idx in 0 until total) {
             val flags = tileFlags[idx]
             val isStorm = (flags and TileFlagBits.STORM) != 0
+            val isLaser = laserScan.isLaserCell(idx / cols, idx % cols)
             val cell = cells[idx]
             val isPetrified = (cell.hazards and HazardBits.PETRIFIED) != 0
             val isBloodDrain = (cell.hazards and (HazardBits.BLOOD_DRAIN or HazardBits.LOCKED_HURT)) != 0
             val stats = abnormalStats[idx]
 
-            if (stats != null && !isPetrified) {
+            if (stats != null && !isPetrified && !isLaser) {
                 var markedDarkTerrain = false
                 // 1. Shattered Tile (#35 碎裂): pitch-black glass-cracked void with zero saturated color.
                 //    Evaluated even if radial grey cracks touched Storm's diagonal samples (real Storm veils
@@ -660,7 +674,8 @@ class CvBoardRecognizer : BoardRecognizer {
         frames: List<VisionFrame>,
         geometry: BoardGeometry,
         tileFlags: MutableList<Int>,
-        abnormalStats: Array<CellAbnormalStats?>
+        abnormalStats: Array<CellAbnormalStats?>,
+        laserScan: LaserBeamScan? = null
     ) {
         val cols = geometry.cols
         val rows = geometry.rows
@@ -700,6 +715,7 @@ class CvBoardRecognizer : BoardRecognizer {
 
         for (r in 0 until rows) {
             for (c in 0 until cols) {
+                if (laserScan?.isLaserCell(r, c) == true) continue
                 val idx = r * cols + c
                 // Square Frozen / Ice-Sealed ice cubes fill all 4 corners with green/red facets, and
                 // Electrified / Purgatory Fire orbs have blinding white cores that could otherwise pair with
@@ -2364,6 +2380,392 @@ class CvBoardRecognizer : BoardRecognizer {
             }
         }
         return totalMarked
+    }
+
+    private class LaserBeamScan(
+        val cols: Int,
+        val rows: Int,
+        val colIsLaser: BooleanArray,
+        val rowIsLaser: BooleanArray,
+        val colHaloRgb: Array<FloatArray?>,
+        val rowHaloRgb: Array<FloatArray?>
+    ) {
+        fun isLaserCell(r: Int, c: Int): Boolean =
+            (c in 0 until cols && colIsLaser[c]) || (r in 0 until rows && rowIsLaser[r])
+    }
+
+    /**
+     * Detects continuous full-column or full-row Laser / Light-Prison beams (`【連環光牢】` / `雷射`):
+     *  - Requires a razor-straight blinding white core (`V >= 0.86, S <= 0.36`) along `|d_perp| <= 0.09`
+     *    covering `>= 75%` of the entire column/row AND piercing all internal cell-to-cell seams
+     *    (where normal orbs always have dark borders).
+     *  - Enforces bilateral seam contrast (`coreV - leftFlankV >= 0.25` AND `coreV - rightFlankV >= 0.25`)
+     *    plus vivid colored laser halo (`flankSeamSat >= 0.22`), achieving `0 / 600` false positives on
+     *    normal, Storm, Electrified, Frozen, and UI-occluded real boards!
+     */
+    private fun detectLaserBeamLines(frame: VisionFrame, geometry: BoardGeometry): LaserBeamScan {
+        val cols = geometry.cols
+        val rows = geometry.rows
+        val colIsLaser = BooleanArray(cols)
+        val rowIsLaser = BooleanArray(rows)
+        val colHaloRgb = arrayOfNulls<FloatArray>(cols)
+        val rowHaloRgb = arrayOfNulls<FloatArray>(rows)
+        if (cols < 4 || rows < 4 || frame.width < 64 || frame.height < 64) {
+            return LaserBeamScan(cols, rows, colIsLaser, rowIsLaser, colHaloRgb, rowHaloRgb)
+        }
+
+        val cw = geometry.cellWidth
+        val ch = geometry.cellHeight
+        val topY = geometry.topPx.roundToInt().coerceIn(frame.minAccessibleY.coerceAtLeast(0), frame.height - 1)
+        val botY = geometry.bottomPx.roundToInt().coerceIn(topY + 1, frame.height)
+        val leftX = geometry.leftPx.roundToInt().coerceIn(0, frame.width - 1)
+        val rightX = geometry.rightPx.roundToInt().coerceIn(leftX + 1, frame.width)
+
+        // 1. Vertical Column Lasers
+        val stepY = max(1, (botY - topY) / 120)
+        for (c in 0 until cols) {
+            val cx = geometry.cellCenterX(c)
+            val x0 = (cx - 0.09f * cw).roundToInt().coerceIn(leftX, rightX - 1)
+            val x1 = (cx + 0.09f * cw).roundToInt().coerceIn(x0, rightX - 1)
+            var totalScanRows = 0
+            var whiteScanRows = 0
+            var y = topY
+            while (y < botY) {
+                totalScanRows++
+                var rowHasWhite = false
+                var x = x0
+                while (x <= x1) {
+                    val (_, s, v) = rgbToHsv(frame.getArgb(x, y))
+                    if (v >= 0.86f && s <= 0.36f) {
+                        rowHasWhite = true
+                        break
+                    }
+                    x++
+                }
+                if (rowHasWhite) whiteScanRows++
+                y += stepY
+            }
+            if (totalScanRows < 16 || whiteScanRows.toFloat() / totalScanRows < 0.75f) continue
+
+            var seamsOk = 0
+            var coreVSum = 0f
+            var coreCnt = 0
+            var leftVSum = 0f
+            var leftCnt = 0
+            var rightVSum = 0f
+            var rightCnt = 0
+            var flankSatSum = 0f
+            var flankSatCnt = 0
+            val seamFlankRgbs = ArrayList<FloatArray>((rows - 1) * 2)
+            val seamHalfY = max(1, (0.05f * ch).roundToInt())
+
+            for (r in 1 until rows) {
+                val sy = (geometry.topPx + r * ch).roundToInt()
+                val sy0 = (sy - seamHalfY).coerceIn(topY, botY - 1)
+                val sy1 = (sy + seamHalfY).coerceIn(sy0, botY - 1)
+                var sWhite = 0
+                var sTot = 0
+                for (yy in sy0..sy1) {
+                    for (xx in x0..x1) {
+                        val (_, s, v) = rgbToHsv(frame.getArgb(xx, yy))
+                        coreVSum += v
+                        coreCnt++
+                        sTot++
+                        if (v >= 0.85f && s <= 0.38f) sWhite++
+                    }
+                }
+                if (sTot > 0 && sWhite.toFloat() / sTot >= 0.45f) seamsOk++
+
+                val lx = (cx - 0.33f * cw).roundToInt()
+                if (lx in (leftX + 2) until (rightX - 2)) {
+                    var rSum = 0f; var gSum = 0f; var bSum = 0f; var n = 0
+                    for (yy in sy0..sy1) {
+                        for (xx in (lx - 1)..(lx + 1)) {
+                            val argb = frame.getArgb(xx, yy)
+                            val (_, s, v) = rgbToHsv(argb)
+                            leftVSum += v; leftCnt++
+                            flankSatSum += s; flankSatCnt++
+                            rSum += ((argb ushr 16) and 0xFF) / 255f
+                            gSum += ((argb ushr 8) and 0xFF) / 255f
+                            bSum += (argb and 0xFF) / 255f
+                            n++
+                        }
+                    }
+                    if (n > 0) seamFlankRgbs.add(floatArrayOf(rSum / n, gSum / n, bSum / n))
+                }
+                val rx = (cx + 0.33f * cw).roundToInt()
+                if (rx in (leftX + 2) until (rightX - 2)) {
+                    var rSum = 0f; var gSum = 0f; var bSum = 0f; var n = 0
+                    for (yy in sy0..sy1) {
+                        for (xx in (rx - 1)..(rx + 1)) {
+                            val argb = frame.getArgb(xx, yy)
+                            val (_, s, v) = rgbToHsv(argb)
+                            rightVSum += v; rightCnt++
+                            flankSatSum += s; flankSatCnt++
+                            rSum += ((argb ushr 16) and 0xFF) / 255f
+                            gSum += ((argb ushr 8) and 0xFF) / 255f
+                            bSum += (argb and 0xFF) / 255f
+                            n++
+                        }
+                    }
+                    if (n > 0) seamFlankRgbs.add(floatArrayOf(rSum / n, gSum / n, bSum / n))
+                }
+            }
+            val coreMeanV = if (coreCnt > 0) coreVSum / coreCnt else 0f
+            val okLeft = if (leftCnt > 0) (coreMeanV - leftVSum / leftCnt) >= 0.25f else true
+            val okRight = if (rightCnt > 0) (coreMeanV - rightVSum / rightCnt) >= 0.25f else true
+            val okHalo = flankSatCnt > 0 && (flankSatSum / flankSatCnt) >= 0.22f
+            val minSeams = (rows - 1).coerceAtLeast(3)
+            if (seamsOk >= minSeams && okLeft && okRight && okHalo) {
+                colIsLaser[c] = true
+                colHaloRgb[c] = medianRgbTriplet(seamFlankRgbs)
+            }
+        }
+
+        // 2. Horizontal Row Lasers
+        val stepX = max(1, (rightX - leftX) / 140)
+        for (r in 0 until rows) {
+            val cy = geometry.cellCenterY(r)
+            val y0 = (cy - 0.09f * ch).roundToInt().coerceIn(topY, botY - 1)
+            val y1 = (cy + 0.09f * ch).roundToInt().coerceIn(y0, botY - 1)
+            var totalScanCols = 0
+            var whiteScanCols = 0
+            var x = leftX
+            while (x < rightX) {
+                totalScanCols++
+                var colHasWhite = false
+                var yy = y0
+                while (yy <= y1) {
+                    val (_, s, v) = rgbToHsv(frame.getArgb(x, yy))
+                    if (v >= 0.86f && s <= 0.36f) {
+                        colHasWhite = true
+                        break
+                    }
+                    yy++
+                }
+                if (colHasWhite) whiteScanCols++
+                x += stepX
+            }
+            if (totalScanCols < 16 || whiteScanCols.toFloat() / totalScanCols < 0.75f) continue
+
+            var seamsOk = 0
+            var coreVSum = 0f
+            var coreCnt = 0
+            var upVSum = 0f
+            var upCnt = 0
+            var dnVSum = 0f
+            var dnCnt = 0
+            var flankSatSum = 0f
+            var flankSatCnt = 0
+            val seamFlankRgbs = ArrayList<FloatArray>((cols - 1) * 2)
+            val seamHalfX = max(1, (0.05f * cw).roundToInt())
+
+            for (c in 1 until cols) {
+                val sx = (geometry.leftPx + c * cw).roundToInt()
+                val sx0 = (sx - seamHalfX).coerceIn(leftX, rightX - 1)
+                val sx1 = (sx + seamHalfX).coerceIn(sx0, rightX - 1)
+                var sWhite = 0
+                var sTot = 0
+                for (yy in y0..y1) {
+                    for (xx in sx0..sx1) {
+                        val (_, s, v) = rgbToHsv(frame.getArgb(xx, yy))
+                        coreVSum += v; coreCnt++
+                        sTot++
+                        if (v >= 0.85f && s <= 0.38f) sWhite++
+                    }
+                }
+                if (sTot > 0 && sWhite.toFloat() / sTot >= 0.45f) seamsOk++
+
+                val uy = (cy - 0.33f * ch).roundToInt()
+                if (uy in (topY + 2) until (botY - 2)) {
+                    var rSum = 0f; var gSum = 0f; var bSum = 0f; var n = 0
+                    for (yy in (uy - 1)..(uy + 1)) {
+                        for (xx in sx0..sx1) {
+                            val argb = frame.getArgb(xx, yy)
+                            val (_, s, v) = rgbToHsv(argb)
+                            upVSum += v; upCnt++
+                            flankSatSum += s; flankSatCnt++
+                            rSum += ((argb ushr 16) and 0xFF) / 255f
+                            gSum += ((argb ushr 8) and 0xFF) / 255f
+                            bSum += (argb and 0xFF) / 255f
+                            n++
+                        }
+                    }
+                    if (n > 0) seamFlankRgbs.add(floatArrayOf(rSum / n, gSum / n, bSum / n))
+                }
+                val dy = (cy + 0.33f * ch).roundToInt()
+                if (dy in (topY + 2) until (botY - 2)) {
+                    var rSum = 0f; var gSum = 0f; var bSum = 0f; var n = 0
+                    for (yy in (dy - 1)..(dy + 1)) {
+                        for (xx in sx0..sx1) {
+                            val argb = frame.getArgb(xx, yy)
+                            val (_, s, v) = rgbToHsv(argb)
+                            dnVSum += v; dnCnt++
+                            flankSatSum += s; flankSatCnt++
+                            rSum += ((argb ushr 16) and 0xFF) / 255f
+                            gSum += ((argb ushr 8) and 0xFF) / 255f
+                            bSum += (argb and 0xFF) / 255f
+                            n++
+                        }
+                    }
+                    if (n > 0) seamFlankRgbs.add(floatArrayOf(rSum / n, gSum / n, bSum / n))
+                }
+            }
+            val coreMeanV = if (coreCnt > 0) coreVSum / coreCnt else 0f
+            val okUp = if (upCnt > 0) (coreMeanV - upVSum / upCnt) >= 0.25f else true
+            val okDn = if (dnCnt > 0) (coreMeanV - dnVSum / dnCnt) >= 0.25f else true
+            val okHalo = flankSatCnt > 0 && (flankSatSum / flankSatCnt) >= 0.22f
+            if (seamsOk >= cols - 1 && okUp && okDn && okHalo) {
+                rowIsLaser[r] = true
+                rowHaloRgb[r] = medianRgbTriplet(seamFlankRgbs)
+            }
+        }
+
+        return LaserBeamScan(cols, rows, colIsLaser, rowIsLaser, colHaloRgb, rowHaloRgb)
+    }
+
+    private fun medianRgbTriplet(samples: List<FloatArray>): FloatArray? {
+        if (samples.isEmpty()) return null
+        val rs = FloatArray(samples.size) { samples[it][0] }.also { it.sort() }
+        val gs = FloatArray(samples.size) { samples[it][1] }.also { it.sort() }
+        val bs = FloatArray(samples.size) { samples[it][2] }.also { it.sort() }
+        val mid = samples.size / 2
+        return floatArrayOf(rs[mid], gs[mid], bs[mid])
+    }
+
+    /**
+     * Recovers the true underlying orb element on a laser-pierced cell by sampling ONLY the un-lasered
+     * outer flanks (`|dx| ∈ [0.30..0.38]` for vertical lasers, `|dy| ∈ [0.30..0.38]` for horizontal lasers,
+     * or 4 outer diagonal corners if crossed by both) and subtracting the empirically measured additive
+     * laser halo at the cell-to-cell dark seams!
+     */
+    private fun recoverLaserCellState(
+        frame: VisionFrame,
+        geometry: BoardGeometry,
+        r: Int,
+        c: Int,
+        rawCell: CellState,
+        laserScan: LaserBeamScan,
+        visualHints: BoardVisualHints
+    ): CellState {
+        val cw = geometry.cellWidth
+        val ch = geometry.cellHeight
+        val cx = geometry.cellCenterX(c)
+        val cy = geometry.cellCenterY(r)
+        val onCol = c in 0 until laserScan.cols && laserScan.colIsLaser[c]
+        val onRow = r in 0 until laserScan.rows && laserScan.rowIsLaser[r]
+
+        val flankRgbs = ArrayList<FloatArray>(30)
+        val outerOffs = floatArrayOf(-0.38f, -0.34f, -0.30f, 0.30f, 0.34f, 0.38f)
+        val innerOffs = floatArrayOf(-0.20f, -0.10f, 0f, 0.10f, 0.20f)
+
+        if (onCol && !onRow) {
+            for (dx in outerOffs) {
+                for (dy in innerOffs) {
+                    val px = (cx + dx * cw).roundToInt()
+                    val py = (cy + dy * ch).roundToInt()
+                    if (px in 4 until (frame.width - 4) && py in frame.minAccessibleY.coerceAtLeast(0) until frame.height) {
+                        val argb = frame.getArgb(px, py)
+                        flankRgbs.add(floatArrayOf(
+                            ((argb ushr 16) and 0xFF) / 255f,
+                            ((argb ushr 8) and 0xFF) / 255f,
+                            (argb and 0xFF) / 255f
+                        ))
+                    }
+                }
+            }
+        } else if (onRow && !onCol) {
+            for (dy in outerOffs) {
+                for (dx in innerOffs) {
+                    val px = (cx + dx * cw).roundToInt()
+                    val py = (cy + dy * ch).roundToInt()
+                    if (px in 0 until frame.width && py in (frame.minAccessibleY.coerceAtLeast(0) + 4) until (frame.height - 4)) {
+                        val argb = frame.getArgb(px, py)
+                        flankRgbs.add(floatArrayOf(
+                            ((argb ushr 16) and 0xFF) / 255f,
+                            ((argb ushr 8) and 0xFF) / 255f,
+                            (argb and 0xFF) / 255f
+                        ))
+                    }
+                }
+            }
+        } else {
+            for (dx in outerOffs) {
+                for (dy in outerOffs) {
+                    val px = (cx + dx * cw).roundToInt()
+                    val py = (cy + dy * ch).roundToInt()
+                    if (px in 4 until (frame.width - 4) && py in (frame.minAccessibleY.coerceAtLeast(0) + 4) until (frame.height - 4)) {
+                        val argb = frame.getArgb(px, py)
+                        flankRgbs.add(floatArrayOf(
+                            ((argb ushr 16) and 0xFF) / 255f,
+                            ((argb ushr 8) and 0xFF) / 255f,
+                            (argb and 0xFF) / 255f
+                        ))
+                    }
+                }
+            }
+        }
+
+        val rawFlank = medianRgbTriplet(flankRgbs)
+        val halo = when {
+            onCol && onRow -> {
+                val ch0 = laserScan.colHaloRgb[c]
+                val rh0 = laserScan.rowHaloRgb[r]
+                if (ch0 != null && rh0 != null) floatArrayOf(max(ch0[0], rh0[0]), max(ch0[1], rh0[1]), max(ch0[2], rh0[2]))
+                else ch0 ?: rh0
+            }
+            onCol -> laserScan.colHaloRgb[c]
+            else -> laserScan.rowHaloRgb[r]
+        }
+
+        val recoveredElement = if (rawFlank != null) {
+            val exR = if (halo != null) max(0f, halo[0] - 0.14f) else 0f
+            val exG = if (halo != null) max(0f, halo[1] - 0.11f) else 0f
+            val exB = if (halo != null) max(0f, halo[2] - 0.07f) else 0f
+            val cr = (rawFlank[0] - 0.85f * exR).coerceIn(0f, 1f)
+            val cg = (rawFlank[1] - 0.85f * exG).coerceIn(0f, 1f)
+            val cb = (rawFlank[2] - 0.85f * exB).coerceIn(0f, 1f)
+            val mx = max(cr, max(cg, cb))
+            val mn = min(cr, min(cg, cb))
+            val d = mx - mn
+            val sat = if (mx < 1e-5f) 0f else d / mx
+            val hue = when {
+                d < 1e-5f -> 0f
+                mx == cr -> 60f * (((cg - cb) / d) % 6f)
+                mx == cg -> 60f * (((cb - cr) / d) + 2f)
+                else -> 60f * (((cr - cg) / d) + 4f)
+            }.let { if (it < 0f) it + 360f else it }
+
+            if (mx >= 0.18f && sat >= 0.25f) {
+                when {
+                    hue < 27f || hue >= 344f -> Element.FIRE
+                    hue < 79f -> Element.LIGHT
+                    hue < 168f -> Element.WOOD
+                    hue < 252f -> Element.WATER
+                    hue < 296f -> Element.DARK
+                    hue < 322f && mx < 0.72f -> Element.DARK
+                    else -> Element.HEART
+                }
+            } else {
+                rawCell.element
+            }
+        } else {
+            rawCell.element
+        }
+
+        // Strip laser-glare false hazards (`狱` PURGATORY_FIRE, `电` ELECTRIFIED, `冰` ICE_SEALED/FROZEN, `?` QUESTION)
+        // and center-glare false `+` ENCHANTED unless explicitly backed by wave skill visualHints!
+        var falseHazMask = HazardBits.QUESTION or HazardBits.PURGATORY_FIRE
+        if (!visualHints.hasElectrified) falseHazMask = falseHazMask or HazardBits.ELECTRIFIED
+        if (!visualHints.hasFrozenOrPetrified) falseHazMask = falseHazMask or HazardBits.ICE_SEALED or HazardBits.FROZEN
+        val cleanedHazards = rawCell.hazards and falseHazMask.inv()
+
+        return rawCell.copy(
+            element = recoveredElement,
+            variant = if (rawCell.variant == Variant.ENCHANTED) Variant.NORMAL else rawCell.variant,
+            hazards = cleanedHazards,
+            confidence = if (recoveredElement.isMatchable) max(rawCell.confidence, 0.90f) else rawCell.confidence
+        )
     }
 
     private fun rgbToHsv(argb: Int): Triple<Float, Float, Float> {

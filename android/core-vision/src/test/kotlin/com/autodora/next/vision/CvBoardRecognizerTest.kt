@@ -2146,4 +2146,77 @@ class CvBoardRecognizerTest {
             FlashRevealMemoryTracker.classifyDarkModalForCapture(stageInfo)
         )
     }
+
+    @Test
+    fun `detects vertical neon-green laser columns, marks STICKY_TILE, suppresses false Start Purgatory Enchanted, and recovers Fire Dark flanks`() {
+        val cell = 80
+        val cols = 6
+        val rows = 5
+        val frame = SyntheticBoardFrame(cols * cell, rows * cell)
+        val palette = mapOf(
+            Element.WATER to 0xFF2896F2.toInt(),
+            Element.FIRE  to 0xFFE62814.toInt(),
+            Element.WOOD  to 0xFF22BE38.toInt(),
+            Element.LIGHT to 0xFFF2D21E.toInt(),
+            Element.DARK  to 0xFF8824DC.toInt(),
+            Element.HEART to 0xFFF864B0.toInt()
+        )
+        val gtGrid = arrayOf(
+            arrayOf(Element.WOOD, Element.WATER, Element.WOOD, Element.WATER, Element.HEART, Element.LIGHT),
+            arrayOf(Element.WATER, Element.DARK, Element.FIRE, Element.DARK, Element.WATER, Element.LIGHT),
+            arrayOf(Element.HEART, Element.HEART, Element.WATER, Element.WOOD, Element.LIGHT, Element.HEART),
+            arrayOf(Element.LIGHT, Element.HEART, Element.LIGHT, Element.DARK, Element.WOOD, Element.FIRE),
+            arrayOf(Element.HEART, Element.FIRE, Element.DARK, Element.WOOD, Element.FIRE, Element.DARK)
+        )
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                frame.drawCell(c * cell, r * cell, cell, palette.getValue(gtGrid[r][c]))
+            }
+        }
+        // Shoot vertical neon-green white-core laser beams down columns 0 and 5 (matching 【連環光牢】!)
+        for (lc in intArrayOf(0, 5)) {
+            val cx = lc * cell + cell * 0.5f
+            for (y in 0 until frame.height) {
+                for (x in (lc * cell) until ((lc + 1) * cell)) {
+                    val dist = kotlin.math.abs(x - cx) / (cell * 0.5f)
+                    val wCore = kotlin.math.exp(-Math.pow((dist / 0.16f).toDouble(), 2.4)).toFloat()
+                    val wHalo = (0.72f * kotlin.math.exp(-Math.pow((dist / 0.45f).toDouble(), 2.0))).toFloat()
+                    val argb = frame.pixels[y * frame.width + x]
+                    var r0 = ((argb ushr 16) and 0xFF) / 255f
+                    var g0 = ((argb ushr 8) and 0xFF) / 255f
+                    var b0 = (argb and 0xFF) / 255f
+                    r0 = (r0 + wHalo * 0.36f).coerceIn(0f, 1f)
+                    g0 = (g0 + wHalo * 1.00f).coerceIn(0f, 1f)
+                    b0 = (b0 + wHalo * 0.25f).coerceIn(0f, 1f)
+                    r0 = r0 * (1f - wCore) + 1.0f * wCore
+                    g0 = g0 * (1f - wCore) + 1.0f * wCore
+                    b0 = b0 * (1f - wCore) + 0.97f * wCore
+                    val ir = (r0 * 255f).toInt().coerceIn(0, 255)
+                    val ig = (g0 * 255f).toInt().coerceIn(0, 255)
+                    val ib = (b0 * 255f).toInt().coerceIn(0, 255)
+                    frame.pixels[y * frame.width + x] = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
+                }
+            }
+        }
+
+        val geom = BoardGeometry(0f, 0f, (cols * cell).toFloat(), (rows * cell).toFloat(), cols, rows)
+        val rec = CvBoardRecognizer().recognizeFrames(listOf(frame), geom)
+
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val idx = r * cols + c
+                val cellState = rec.board.cells[idx]
+                assertEquals("Laser/board cell ($r,$c) element mismatch", gtGrid[r][c], cellState.element)
+                assertEquals("Laser glare must NOT trigger false ENCHANTED on ($r,$c)", Variant.NORMAL, cellState.variant)
+                assertEquals("Laser core must NOT trigger false PURGATORY_FIRE on ($r,$c)", 0, cellState.hazards and HazardBits.PURGATORY_FIRE)
+                val flags = rec.board.tileFlags[idx]
+                assertEquals("Green laser must NOT trigger false START_ALLOWED on ($r,$c)", 0, flags and TileFlagBits.START_ALLOWED)
+                if (c == 0 || c == 5) {
+                    assertTrue("Laser column $c row $r must set STICKY_TILE", (flags and TileFlagBits.STICKY_TILE) != 0)
+                } else {
+                    assertEquals("Non-laser column $c row $r must NOT set STICKY_TILE", 0, flags and TileFlagBits.STICKY_TILE)
+                }
+            }
+        }
+    }
 }

@@ -985,7 +985,9 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
         hasBurning = norm.contains("燃烧"),
         hasScorching = norm.contains("灼热地") || norm.contains("灼热地形"),
         hasElectrified = norm.contains("电击") && (norm.contains("符石") || norm.contains("电击之") || norm.contains("触碰") || norm.contains("电击水") || norm.contains("电击火") || norm.contains("电击木") || norm.contains("电击光") || norm.contains("电击暗")),
-        hasSticky = norm.contains("黏腐") || norm.contains("粘腐") || norm.contains("连环光牢") || norm.contains("黏附") || norm.contains("粘附"),
+        hasSticky = norm.contains("黏腐") || norm.contains("粘腐") || norm.contains("连环光牢") ||
+            norm.contains("光牢") || (norm.contains("射击") && norm.contains("停止移动符石")) ||
+            norm.contains("黏附") || norm.contains("粘附"),
         hasStorm = norm.contains("暴风"),
         hasShattered = norm.contains("碎裂"),
         hasBlackHole = norm.contains("黑洞"),
@@ -1073,6 +1075,8 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
         private val NOISE_CONTAINS_PATTERNS = listOf(
             Regex("已归档.*(?:敌技|知识库)"),
             Regex("已自动装配.*解版"),
+            Regex("开始识别敌技|敌技文字识别中|敌技识别完成|已开始录屏|已编排版面"),
+            Regex("starting enemy ocr|recognizing enemy skills|ocr complete", RegexOption.IGNORE_CASE),
             Regex("悬浮助手"),
             Regex("知识库"),
             Regex("^<?\\s*w\\d+/\\d+\\s*>?\\s*×?$", RegexOption.IGNORE_CASE),

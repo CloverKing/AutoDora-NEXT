@@ -660,7 +660,7 @@
     <string name="ov_toast_wave_auto_cleared">已进入下一波，已清除上一波 ✦AI 临时策略</string>
     <string name="policy_burn">避燃</string>
     <string name="policy_scorch">避灼</string>
-    <string name="policy_sticky">避黏</string>
+    <string name="policy_sticky">避光牢/黏腐</string>
     <string name="policy_purgatory">避炼狱</string>
     <string name="policy_bomb">避炸</string>
     <string name="policy_weathered">避风化</string>
@@ -828,6 +828,8 @@
     <string name="ov_ocr_stage_running">⏳ 敌技文字识别中…</string>
     <string name="ov_ocr_stage_done_fmt">✓ 敌技识别完成：%1$s</string>
     <string name="ov_ocr_stage_unchanged">✓ 敌技识别完成（当前策略已就绪）</string>
+    <string name="ov_ocr_stage_no_skill">✓ 敌技识别完成（无附加技能）</string>
+    <string name="ov_hint_sticky_pill">✦AI 光牢/黏腐禁碰</string>
     <string name="ov_drag_resize_hint">══ 拖拽调整高度 ══</string>
     <string name="diag_move_strategy_label">斜转路径策略覆盖</string>
     <string name="diag_follow_system">斜转随系统</string>

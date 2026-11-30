@@ -15,14 +15,15 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Pure-offline server-grade Traditional/Simplified Chinese OCR engine (Phase 4 V3-XL `#5` + `#6`)
+ * Pure-offline Two-Tier Cascaded Traditional/Simplified Chinese OCR engine
  * backed by ONNX Runtime `1.32.0` (ARM64 NEON MLAS `4T FP32` + zero-heap `MappedByteBuffer` `mmap`):
- *  - `#5`: `ch_PP-OCRv5_det_server.onnx` (`FP32` DBNet++ server detector) accelerated by
- *    [PaddleOcrPostprocess.findTightDarkCardBounds] (`~0.3 ms` dark-card projection pre-crop).
- *  - `#6`: `ch_PP-OCRv5_rec_server.onnx` (`FP32` SVTR server recognizer, `18,383` char dictionary)
- *    with pre-recognition same-state line merging and 16px SIMD-aligned width bucketing.
- *  - Lazy independent `det` / `rec` loading + automatic **60-second idle Session release**
- *    ([maybeReleaseIfIdle]) so `~165 MB` server OCR weights occupy zero steady-state battle RAM!
+ *  - **Tier-1 Resident Fast Engine** (`~200–350 ms` on mobile CPU):
+ *    `ch_PP-OCRv5_det_mobile.onnx` (`4.6 MB FP32`) + `ch_PP-OCRv5_rec_mobile.onnx` (`16.2 MB FP32`),
+ *    kept permanently resident via `mmap` with tight dark-card pre-cropping (`~0.3 ms`).
+ *  - **Tier-2 Selective Precision Verifier**:
+ *    `ch_PP-OCRv5_rec_server.onnx` (`80.7 MB FP32` SVTRv2 server recognizer), invoked on-demand
+ *    ONLY for uncertain text crops (`mobileConf < 0.84`, capped at `2` lines/popup) so full popups
+ *    never stall on multi-second unaccelerated Transformer passes during live 60fps screen recording.
  */
 class PaddleOcrOnnxEngine(private val context: Context) {
 
@@ -38,6 +39,9 @@ class PaddleOcrOnnxEngine(private val context: Context) {
     private var recMapped: MappedOrtSession? = null
 
     @Volatile
+    private var recServerMapped: MappedOrtSession? = null
+
+    @Volatile
     private var vocab: List<String> = emptyList()
 
     @Volatile
@@ -51,6 +55,9 @@ class PaddleOcrOnnxEngine(private val context: Context) {
 
     @Volatile
     private var recInputName: String = "x"
+
+    @Volatile
+    private var recServerInputName: String = "x"
 
     @Volatile
     private var lastUsedElapsedMs: Long = 0L
@@ -104,6 +111,23 @@ class PaddleOcrOnnxEngine(private val context: Context) {
         }.getOrElse { false }
     }
 
+    private fun ensureServerRecVerifierInitialized(): OrtSession? = synchronized(sessionLock) {
+        recServerMapped?.session?.let { return it }
+        return runCatching {
+            val ortEnv = env ?: OrtEnvironment.getEnvironment().also { env = it }
+            val sOpened = OrtSessionHelper.openAssetSessionZeroCopy(
+                context = context,
+                ortEnv = ortEnv,
+                assetPath = REC_SERVER_ASSET_PATH,
+                numThreads = 4,
+                dynamicShapes = true
+            )
+            recServerInputName = sOpened.session.inputNames.firstOrNull() ?: "x"
+            recServerMapped = sOpened
+            sOpened.session
+        }.getOrNull()
+    }
+
     private fun extractCharacters(rSess: OrtSession): List<String> {
         val metaVal = runCatching { rSess.metadata.customMetadata["character"] }.getOrNull()
         val rawText = if (!metaVal.isNullOrBlank()) {
@@ -153,10 +177,10 @@ class PaddleOcrOnnxEngine(private val context: Context) {
             val h = screenBitmap.height
             val (coarseX0, coarseY0, coarseX1, coarseY1) = when (modalKind) {
                 DarkModalKind.ENEMY_LONG_PRESS_POPUP -> intArrayOf(
-                    (w * 0.05f).toInt(), (h * 0.36f).toInt(), (w * 0.95f).toInt(), (h * 0.83f).toInt()
+                    (w * 0.05f).toInt(), (h * 0.405f).toInt(), (w * 0.95f).toInt(), (h * 0.89f).toInt()
                 )
                 DarkModalKind.STAGE_INFO_MODAL -> intArrayOf(
-                    (w * 0.04f).toInt(), (h * 0.14f).toInt(), (w * 0.96f).toInt(), (h * 0.85f).toInt()
+                    (w * 0.04f).toInt(), (h * 0.14f).toInt(), (w * 0.96f).toInt(), (h * 0.86f).toInt()
                 )
                 DarkModalKind.NONE -> intArrayOf(0, 0, w, h)
             }
@@ -250,6 +274,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
             recMaxW = REC_MAX_W
         )
         val recognized = ArrayList<OcrTextLine>(min(boxes.size, MAX_BOXES_PER_FRAME))
+        var serverFallbacksUsed = 0
 
         for (box in boxes.take(MAX_BOXES_PER_FRAME)) {
             val bw = (box.right - box.left).coerceAtLeast(1)
@@ -272,7 +297,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
                         bgr = false
                     )
                     recTensor.use { inp ->
-                        rSess.run(Collections.singletonMap(recInputName, inp)).use { results ->
+                        var bestPair = rSess.run(Collections.singletonMap(recInputName, inp)).use { results ->
                             val outTensor = results[0] as OnnxTensor
                             val shape = outTensor.info.shape
                             val seqLen = shape.getOrElse(1) { 0L }.toInt()
@@ -288,6 +313,37 @@ class PaddleOcrOnnxEngine(private val context: Context) {
                                 blankIndex = 0
                             )
                         }
+                        // Tier-2 Selective Precision Verifier: invoke SVTRv2 server recognizer ONLY on uncertain crops!
+                        if ((bestPair.first.isBlank() || bestPair.second < SERVER_FALLBACK_CONF_THRESH) &&
+                            serverFallbacksUsed < MAX_SERVER_FALLBACK_LINES
+                        ) {
+                            serverFallbacksUsed++
+                            val sSess = ensureServerRecVerifierInitialized()
+                            if (sSess != null) {
+                                val serverPair = runCatching {
+                                    sSess.run(Collections.singletonMap(recServerInputName, inp)).use { sRes ->
+                                        val sOut = sRes[0] as OnnxTensor
+                                        val sShape = sOut.info.shape
+                                        val sSeq = sShape.getOrElse(1) { 0L }.toInt()
+                                        val sVocab = sShape.getOrElse(2) { curVocab.size.toLong() }.toInt()
+                                        val sBuf = sOut.floatBuffer
+                                        val sProbs = FloatArray(sBuf.remaining())
+                                        sBuf.get(sProbs)
+                                        PaddleOcrPostprocess.ctcGreedyDecode(
+                                            output = sProbs,
+                                            seqLen = sSeq,
+                                            vocabSize = sVocab,
+                                            vocab = curVocab,
+                                            blankIndex = 0
+                                        )
+                                    }
+                                }.getOrNull()
+                                if (serverPair != null && serverPair.first.isNotBlank() && serverPair.second > bestPair.second) {
+                                    bestPair = serverPair
+                                }
+                            }
+                        }
+                        bestPair
                     }
                 }
                 if (text.isBlank() || conf < MIN_LINE_CONFIDENCE) continue
@@ -461,20 +517,26 @@ class PaddleOcrOnnxEngine(private val context: Context) {
     fun release() = synchronized(sessionLock) {
         detMapped?.close()
         recMapped?.close()
+        recServerMapped?.close()
         detMapped = null
         recMapped = null
+        recServerMapped = null
         vocab = emptyList()
     }
 
     companion object {
-        const val DET_ASSET_PATH = "ocr/ch_PP-OCRv5_det_server.onnx"
-        const val REC_ASSET_PATH = "ocr/ch_PP-OCRv5_rec_server.onnx"
+        const val DET_ASSET_PATH = "ocr/ch_PP-OCRv5_det_mobile.onnx"
+        const val REC_ASSET_PATH = "ocr/ch_PP-OCRv5_rec_mobile.onnx"
+        const val DET_SERVER_ASSET_PATH = "ocr/ch_PP-OCRv5_det_server.onnx"
+        const val REC_SERVER_ASSET_PATH = "ocr/ch_PP-OCRv5_rec_server.onnx"
         const val DICT_ASSET_PATH = "ocr/ppocrv5_dict.txt"
         const val DEFAULT_IDLE_UNLOAD_MS = 60_000L
-        private const val DET_MAX_SIDE = 960
+        private const val DET_MAX_SIDE = 736
         private const val REC_IMG_H = 48
         private const val REC_MAX_W = 640
         private const val MAX_BOXES_PER_FRAME = 64
         private const val MIN_LINE_CONFIDENCE = 0.45f
+        private const val SERVER_FALLBACK_CONF_THRESH = 0.84f
+        private const val MAX_SERVER_FALLBACK_LINES = 2
     }
 }

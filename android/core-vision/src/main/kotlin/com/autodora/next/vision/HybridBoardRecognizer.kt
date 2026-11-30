@@ -47,6 +47,8 @@ class HybridBoardRecognizer(
         !hasAiModel() -> "CV Fallback (No ONNX model asset)"
         !useAiModel -> "Pure CV Mode (AI Paused)"
         customModelFile != null -> "Hybrid Custom ONNX (ORT 4T FP32) + CV Active"
+        boardMasterClassifier.hasV2Complement() && badgeMicroVerifier.hasModel() ->
+            "Hybrid BoardMaster (V3-XL + V2-Real) + BadgeMicro + CV Active"
         badgeMicroVerifier.hasModel() -> "Hybrid BoardMasterV3 + BadgeMicro (ORT 4T FP32) + CV Active"
         else -> "Hybrid BoardMaster ONNX (ORT 4T FP32) + CV Active"
     }
@@ -74,7 +76,7 @@ class HybridBoardRecognizer(
                 1.0f
             }
 
-            val basePreds = boardMasterClassifier.classifyFrames(
+            val ensemble = boardMasterClassifier.classifyFramesEnsemble(
                 frames = frames,
                 geometry = geometry,
                 brightnessGain = gain,
@@ -85,7 +87,7 @@ class HybridBoardRecognizer(
                 frame = visionFrames.first(),
                 geometry = geometry,
                 cvResult = cvResult,
-                predictions = basePreds,
+                predictions = ensemble.primaryPreds,
                 visualHints = hints,
                 brightnessGain = gain
             )
@@ -96,7 +98,8 @@ class HybridBoardRecognizer(
                 predictions = refinedPreds,
                 totalElapsedMs = totalMs,
                 config = boardMasterClassifier.fusionConfig.copy(requireCvRaceGateOnCleanBrightOrbs = true),
-                visualHints = hints
+                visualHints = hints,
+                v2RealPredictions = ensemble.v2RealPreds
             ).copy(engineName = name)
         }
 
@@ -121,7 +124,7 @@ class HybridBoardRecognizer(
         } else {
             1.0f
         }
-        val basePreds = boardMasterClassifier.classifyVisionFrames(
+        val ensemble = boardMasterClassifier.classifyVisionFramesEnsemble(
             frameA = vf,
             frameB = vf,
             geometry = geometry,
@@ -133,7 +136,7 @@ class HybridBoardRecognizer(
             frame = vf,
             geometry = geometry,
             cvResult = cvResult,
-            predictions = basePreds,
+            predictions = ensemble.primaryPreds,
             visualHints = hints,
             brightnessGain = gain
         )
@@ -143,8 +146,9 @@ class HybridBoardRecognizer(
             cvResult = cvResult,
             predictions = refinedPreds,
             totalElapsedMs = totalMs,
-            config = boardMasterClassifier.fusionConfig,
-            visualHints = hints
+            config = boardMasterClassifier.fusionConfig.copy(requireCvRaceGateOnCleanBrightOrbs = true),
+            visualHints = hints,
+            v2RealPredictions = ensemble.v2RealPreds
         ).copy(engineName = name)
     }
 }

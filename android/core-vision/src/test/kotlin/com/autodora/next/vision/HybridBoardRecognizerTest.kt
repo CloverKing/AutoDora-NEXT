@@ -371,4 +371,60 @@ class HybridBoardRecognizerTest {
         assertEquals(Element.FIRE, fused.board.cells[2].element)
         assertTrue((fused.board.cells[2].hazards and HazardBits.ELECTRIFIED) != 0)
     }
+
+    @Test
+    fun `HybridFusionPolicy enforces V3 plus V2-Real consensus before overriding clean CV orbs and protects laser sticky cells`() {
+        val total = 30
+        val cvCells = List(total) { i ->
+            when (i) {
+                // Cell 0: Confident CV Fire orb (0.86), V3 synthetic-biased says Light (0.91), but V2-Real agrees with CV Fire (0.94)!
+                0 -> CellState(Element.FIRE, Variant.NORMAL, HazardBits.NONE, confidence = 0.86f)
+                // Cell 1: Slightly uncertain CV Light orb (0.82), BOTH V3 and V2-Real agree it is Fire (0.95 & 0.92)!
+                1 -> CellState(Element.LIGHT, Variant.NORMAL, HazardBits.NONE, confidence = 0.82f)
+                // Cell 2: Laser-pierced STICKY_TILE cell recovered as Dark by CV flank de-haloing -> single glare CNN must NOT flip to Light+ or Purgatory!
+                2 -> CellState(Element.DARK, Variant.NORMAL, HazardBits.NONE, confidence = 0.90f)
+                else -> CellState(Element.MATCHABLE[i % 6], Variant.NORMAL, HazardBits.NONE, confidence = 0.94f)
+            }
+        }
+        val cvFlags = List(total) { i -> if (i == 2) TileFlagBits.STICKY_TILE else TileFlagBits.NONE }
+        val cvRes = RecognitionResult(
+            board = BoardState(cols = 6, rows = 5, cells = cvCells, tileFlags = cvFlags),
+            averageConfidence = 0.91f,
+            lowConfidenceIndices = emptyList(),
+            puzzleCellsDetected = 0,
+            engineName = "CV-Rule-v2.8",
+            elapsedMs = 2.0
+        )
+        val v3Preds = List(total) { i ->
+            when (i) {
+                0 -> buildPredictionRow(element = Element.LIGHT, elProb = 0.91f)
+                1 -> buildPredictionRow(element = Element.FIRE, elProb = 0.95f)
+                2 -> buildPredictionRow(element = Element.LIGHT, elProb = 0.92f, variant = Variant.ENCHANTED, varProb = 0.93f, hazards = mapOf(9 to 0.96f))
+                else -> buildPredictionRow(element = Element.MATCHABLE[i % 6], elProb = 0.96f)
+            }
+        }
+        val v2RealPreds = List(total) { i ->
+            when (i) {
+                0 -> buildPredictionRow(element = Element.FIRE, elProb = 0.94f)
+                1 -> buildPredictionRow(element = Element.FIRE, elProb = 0.92f)
+                2 -> buildPredictionRow(element = Element.DARK, elProb = 0.88f, variant = Variant.NORMAL, varProb = 0.95f)
+                else -> buildPredictionRow(element = Element.MATCHABLE[i % 6], elProb = 0.95f)
+            }
+        }
+
+        val fused = HybridFusionPolicy.fuse(
+            cvResult = cvRes,
+            predictions = v3Preds,
+            v2RealPredictions = v2RealPreds
+        )
+        // Cell 0: V2-Real + CV block V3's synthetic Light override -> stays FIRE!
+        assertEquals(Element.FIRE, fused.board.cells[0].element)
+        // Cell 1: V3 + V2-Real consensus cleanly upgrades uncertain CV -> FIRE!
+        assertEquals(Element.FIRE, fused.board.cells[1].element)
+        // Cell 2: Laser STICKY_TILE keeps CV de-haloed DARK, Variant.NORMAL, and 0 false PURGATORY_FIRE!
+        assertEquals(Element.DARK, fused.board.cells[2].element)
+        assertEquals(Variant.NORMAL, fused.board.cells[2].variant)
+        assertEquals(0, fused.board.cells[2].hazards and HazardBits.PURGATORY_FIRE)
+        assertTrue((fused.board.tileFlags[2] and TileFlagBits.STICKY_TILE) != 0)
+    }
 }

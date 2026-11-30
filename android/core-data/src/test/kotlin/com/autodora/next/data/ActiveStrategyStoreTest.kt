@@ -214,4 +214,47 @@ class ActiveStrategyStoreTest {
         // Re-applying the exact same chip (e.g. during Calculate or repeated OCR/icon pass) must report 0 changes!
         assertEquals(0, ActiveStrategyStore.applyAutoDetectedChips(listOf(woodAnti)))
     }
+
+    @Test
+    fun `reconcileWithEditedBoard enforces Tier-0 priority by stripping stale auto board chips removed by user`() {
+        // Suppose live board noise previously injected auto traffic_light + starting_buoy_shield + monochrome
+        val noisyFlags = MutableList(30) { TileFlagBits.NONE }.apply {
+            this[12] = TileFlagBits.START_ALLOWED
+            this[29] = TileFlagBits.END_REQUIRED
+        }
+        val noisyBoard = BoardState(
+            cols = 6,
+            rows = 5,
+            cells = List(30) { CellState(Element.LIGHT, hazards = HazardBits.BLACK_WHITE) },
+            tileFlags = noisyFlags,
+            startingBuoyCol = 0,
+            startingBuoyElement = Element.WATER
+        )
+        ActiveStrategyStore.mergeBoardDerivedSignals(noisyBoard, allowPuzzleFallback = true)
+        // Also mount a genuine OCR chip (anti_first_wave) that is NOT a board-structural noise chip
+        ActiveStrategyStore.applyAutoDetectedChips(
+            listOf(WaveShieldChip("anti_first_wave", "反首消木", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = Element.WOOD.bitMask))
+        )
+        assertTrue(ActiveStrategyStore.activeChips.value.any { it.id == "traffic_light" })
+        assertTrue(ActiveStrategyStore.activeChips.value.any { it.id == "starting_buoy_shield" })
+        assertTrue(ActiveStrategyStore.activeVisualHints.value.hasMonochrome)
+
+        // User edits board in 盘面编排: clears false traffic_light, buoy, and monochrome, and paints a 4-cell puzzle
+        val editedFlags = MutableList(30) { idx -> if (idx in 0..3) TileFlagBits.PUZZLE_1 else TileFlagBits.NONE }
+        val editedBoard = BoardState(
+            cols = 6,
+            rows = 5,
+            cells = List(30) { i -> CellState(Element.MATCHABLE[i % 6]) },
+            tileFlags = editedFlags,
+            startingBuoyCol = -1
+        )
+        ActiveStrategyStore.reconcileWithEditedBoard(editedBoard)
+
+        val ids = ActiveStrategyStore.activeChips.value.map { it.id }.toSet()
+        assertFalse("False traffic_light must be stripped after user edits board", "traffic_light" in ids)
+        assertFalse("False starting_buoy_shield must be stripped after user edits board", "starting_buoy_shield" in ids)
+        assertFalse("False monochrome hint must be cleared after user edits board", ActiveStrategyStore.activeVisualHints.value.hasMonochrome)
+        assertTrue("Genuine OCR anti_first_wave chip must remain intact", "anti_first_wave" in ids)
+        assertTrue("User-painted puzzle_shield on editedBoard must be mounted", "puzzle_shield" in ids)
+    }
 }

@@ -223,6 +223,7 @@ class OverlayControllerService : Service() {
     private var consecutiveEnemyModalTicks = 0
     private var lastWatchModalHash: Long = 0L
     private var consecutiveStableModalTicks = 0
+    private var unauthenticModalRetries = 0
     private var lastOcrModalHash: Long = 0L
     private var lastOcrModalTimeMs: Long = 0L
     @Volatile private var isEnemyOcrRunning = false
@@ -577,6 +578,31 @@ class OverlayControllerService : Service() {
             }
         }
         return board.copy(tileFlags = updatedFlags)
+    }
+
+    private fun applyDismissedAutoPoliciesToBoard(board: BoardState): BoardState {
+        val dismissed = ActiveStrategyStore.dismissedAutoPolicyCodes.value
+        if (dismissed.isEmpty()) return board
+        var hazStrip = 0
+        if ("purgatory" in dismissed) hazStrip = hazStrip or HazardBits.PURGATORY_FIRE
+        if ("electrified" in dismissed) hazStrip = hazStrip or HazardBits.ELECTRIFIED
+        if ("weathered" in dismissed) hazStrip = hazStrip or HazardBits.WEATHERED
+        if ("thorn" in dismissed) hazStrip = hazStrip or HazardBits.THORN
+        if ("evil" in dismissed) hazStrip = hazStrip or HazardBits.EVIL_ENERGY
+
+        var flagStrip = 0
+        if ("sticky" in dismissed) flagStrip = flagStrip or TileFlagBits.STICKY_TILE
+        if ("burn" in dismissed) flagStrip = flagStrip or TileFlagBits.BURNING_TILE
+        if ("scorch" in dismissed) flagStrip = flagStrip or TileFlagBits.SCORCHING_TILE
+        if ("black_hole" in dismissed) flagStrip = flagStrip or TileFlagBits.BLACK_HOLE
+        if ("bloodbath" in dismissed) flagStrip = flagStrip or TileFlagBits.END_FORBIDDEN
+        if ("miasma" in dismissed) flagStrip = flagStrip or TileFlagBits.MIASMA
+
+        if (hazStrip == 0 && flagStrip == 0) return board
+        return board.copy(
+            cells = if (hazStrip != 0) board.cells.map { it.copy(hazards = it.hazards and hazStrip.inv()) } else board.cells,
+            tileFlags = if (flagStrip != 0) board.tileFlags.map { it and flagStrip.inv() } else board.tileFlags
+        )
     }
 
     private fun composeEffectiveRuleConfig(
@@ -1046,6 +1072,7 @@ class OverlayControllerService : Service() {
             onSaveEditedBoard = {
                 val cur = editedBoard ?: return@OverlayBoardEditorController
                 savedEditedBoard = cur
+                ActiveStrategyStore.reconcileWithEditedBoard(cur)
                 if (OverlayBoardEditorController.hasCustomOps(cur)) {
                     lockedCustomOpsTemplate = cur
                 } else if (!settings.lockCustomBoardOpsAcrossTurns) {
@@ -1084,13 +1111,15 @@ class OverlayControllerService : Service() {
             onClearAllMarkers = {
                 val cur = editedBoard
                 if (cur != null) {
-                    editedBoard = cur.copy(
+                    val cleared = cur.copy(
                         cells = cur.cells.map { it.copy(variant = Variant.NORMAL, race = RaceType.NONE, hazards = HazardBits.NONE) },
                         tileFlags = List(cur.cols * cur.rows) { TileFlagBits.NONE },
                         orderedCheckpoints = emptyList(),
                         startingBuoyCol = -1,
                         startingBuoyElement = Element.UNKNOWN
                     )
+                    editedBoard = cleared
+                    ActiveStrategyStore.reconcileWithEditedBoard(cleared)
                 }
                 savedEditedBoard = null
                 lockedCustomOpsTemplate = null
@@ -1331,6 +1360,7 @@ class OverlayControllerService : Service() {
             val dirty = editedBoard
             if (dirty != null && !boardEditor.isSavedState) {
                 savedEditedBoard = dirty
+                ActiveStrategyStore.reconcileWithEditedBoard(dirty)
                 if (OverlayBoardEditorController.hasCustomOps(dirty)) {
                     lockedCustomOpsTemplate = dirty
                 }
@@ -1668,10 +1698,11 @@ class OverlayControllerService : Service() {
                         toast(lctx.getString(R.string.ov_toast_traffic_light_partial, partLabel))
                     }
                 }
+                val solverBoard = applyDismissedAutoPoliciesToBoard(effectiveBoard)
                 val token = NativeSolver.createCancelToken()
                 activeCancelToken = token
                 val solveOut = try {
-                    NativeSolver.solve(effectiveBoard, ruleConfig, token)
+                    NativeSolver.solve(solverBoard, ruleConfig, token)
                 } finally {
                     activeCancelToken = null
                     token.close()
@@ -1718,6 +1749,7 @@ class OverlayControllerService : Service() {
                 val effectiveBoard = applyPuzzleShapeTemplateIfNeeded(board)
                 savedEditedBoard = effectiveBoard
                 editedBoard = effectiveBoard
+                ActiveStrategyStore.reconcileWithEditedBoard(effectiveBoard)
                 val ruleConfig = composeEffectiveRuleConfig(effectiveBoard)
                 val puzzleMaskMissing = ruleConfig.puzzle1.enabled &&
                     effectiveBoard.tileFlags.none { (it and TileFlagBits.PUZZLE_1) != 0 }
@@ -1737,10 +1769,11 @@ class OverlayControllerService : Service() {
                         toast(lctx.getString(R.string.ov_toast_traffic_light_partial, partLabel))
                     }
                 }
+                val solverBoard = applyDismissedAutoPoliciesToBoard(effectiveBoard)
                 val token = NativeSolver.createCancelToken()
                 activeCancelToken = token
                 val solveOut = try {
-                    NativeSolver.solve(effectiveBoard, ruleConfig, token)
+                    NativeSolver.solve(solverBoard, ruleConfig, token)
                 } finally {
                     activeCancelToken = null
                     token.close()
@@ -1793,6 +1826,7 @@ class OverlayControllerService : Service() {
             val dirty = editedBoard
             if (dirty != null && !boardEditor.isSavedState) {
                 savedEditedBoard = dirty
+                ActiveStrategyStore.reconcileWithEditedBoard(dirty)
                 if (OverlayBoardEditorController.hasCustomOps(dirty)) {
                     lockedCustomOpsTemplate = dirty
                 }
@@ -2334,7 +2368,8 @@ class OverlayControllerService : Service() {
                 currentGeometry = geom
                 lastRecognition = liveRec.copy(board = resolvedBoard)
                 editedBoard = resolvedBoard
-                ActiveStrategyStore.mergeBoardDerivedSignals(resolvedBoard)
+                // Do NOT mutate ActiveStrategyStore with raw board derivations while user is opening Board Editor;
+                // ActiveStrategyStore.reconcileWithEditedBoard() will apply strictly what the user saves!
                 cacheLastBoardSnapshot(
                     frameA = frames.first(),
                     frameB = frames.getOrNull(1),
@@ -2519,6 +2554,14 @@ class OverlayControllerService : Service() {
                     resetIdleBoardStabilityCache()
                     continue
                 }
+                // Yield 100% of CPU cores while in-battle enemy popup OCR is actively running!
+                if (isEnemyOcrRunning) {
+                    if (System.currentTimeMillis() - lastOcrModalTimeMs < 10_000L) {
+                        continue
+                    } else {
+                        isEnemyOcrRunning = false
+                    }
+                }
                 val capturer = activeCapturer() ?: continue
                 if (!capturer.isReady.value) continue
 
@@ -2603,6 +2646,7 @@ class OverlayControllerService : Service() {
                             if (lastWatchModalHash == 0L || modalHash != lastWatchModalHash) {
                                 lastWatchModalHash = modalHash
                                 consecutiveStableModalTicks = 1
+                                unauthenticModalRetries = 0
                             } else {
                                 consecutiveStableModalTicks++
                             }
@@ -2660,11 +2704,23 @@ class OverlayControllerService : Service() {
                                                     parseRes = parseRes
                                                 )
                                                 if (!authentic) {
-                                                    // Mid-fade partial frame: unlock hash so the next settled tick retries cleanly!
-                                                    lastOcrModalHash = 0L
-                                                    lastOcrModalTimeMs = 0L
+                                                    unauthenticModalRetries++
+                                                    if (unauthenticModalRetries <= 1) {
+                                                        // Mid-fade partial frame: unlock hash once so the next settled tick retries cleanly!
+                                                        lastOcrModalHash = 0L
+                                                        lastOcrModalTimeMs = 0L
+                                                    } else {
+                                                        withContext(Dispatchers.Main) {
+                                                            if (parseRes.hasNoSkillBanner) {
+                                                                toast(lctx.getString(R.string.ov_ocr_stage_no_skill), durationMs = 1700L)
+                                                            } else {
+                                                                hidePersistentHudIfActive()
+                                                            }
+                                                        }
+                                                    }
                                                     return@launch
                                                 }
+                                                unauthenticModalRetries = 0
                                                 if (captureSamplesNow) {
                                                     trainingDataRepository.recordEnemyModalSample(
                                                         rawFrame = bmpCopy,
@@ -2735,9 +2791,14 @@ class OverlayControllerService : Service() {
                                                     lastAnnouncedAutoStrategySig = nextSig
                                                     withContext(Dispatchers.Main) {
                                                         // If user already started Calculate/Move, do not emit a late duplicate toast!
+                                                        val summaryTitles = parseRes.allBlocks
+                                                            .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
+                                                            .distinct()
+                                                            .take(3)
+                                                            .joinToString(" / ")
                                                         if (currentPhase != OverlayPhase.IDLE) {
                                                             hidePersistentHudIfActive()
-                                                        } else if ((applied > 0 || bypassedInputs.isNotEmpty() || parseRes.combinedHints.hasMonochrome) && sigChanged) {
+                                                        } else if ((applied > 0 || bypassedInputs.isNotEmpty() || parseRes.combinedHints.hasMonochrome || parseRes.combinedHints.hasSticky) && sigChanged) {
                                                             val detail = buildString {
                                                                 if (applied > 0) {
                                                                     append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
@@ -2749,21 +2810,18 @@ class OverlayControllerService : Service() {
                                                                     if (isNotEmpty()) append(' ')
                                                                     append(lctx.getString(R.string.ov_toast_monochrome_ai_boost))
                                                                 }
+                                                                if (applied == 0 && parseRes.combinedHints.hasSticky) {
+                                                                    if (isNotEmpty()) append(' ')
+                                                                    append(summaryTitles.ifBlank { lctx.getString(R.string.ov_hint_sticky_pill) })
+                                                                }
                                                             }.trim()
                                                             toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, detail), durationMs = 2600L)
-                                                        } else if (!sigChanged && parseRes.activeChips.isNotEmpty()) {
+                                                        } else if (!sigChanged && (parseRes.activeChips.isNotEmpty() || parseRes.combinedHints.hasSticky || parseRes.combinedHints.hasMonochrome)) {
                                                             toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1700L)
-                                                        } else if (parseRes.allBlocks.isNotEmpty()) {
-                                                            val summaryTitles = parseRes.allBlocks
-                                                                .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
-                                                                .distinct()
-                                                                .take(3)
-                                                                .joinToString(" / ")
-                                                            if (summaryTitles.isNotBlank()) {
-                                                                toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, summaryTitles), durationMs = 2400L)
-                                                            } else {
-                                                                hidePersistentHudIfActive()
-                                                            }
+                                                        } else if (summaryTitles.isNotBlank()) {
+                                                            toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, summaryTitles), durationMs = 2400L)
+                                                        } else if (parseRes.hasNoSkillBanner) {
+                                                            toast(lctx.getString(R.string.ov_ocr_stage_no_skill), durationMs = 1700L)
                                                         } else {
                                                             hidePersistentHudIfActive()
                                                         }
@@ -2923,8 +2981,10 @@ class OverlayControllerService : Service() {
                                     }
                                 }
 
-                                // Collaborative Stage 2B EnemyIconNetV2 + Keypoint Badge OCR runs ONLY on settled clean static battle boards!
+                                // Collaborative Stage 2B EnemyIconNet + Keypoint Badge OCR runs ONLY on settled clean static battle boards
+                                // when no user-saved edited board (`savedEditedBoard == null`) is overriding the current turn!
                                 if (settings.autoEnemyIconDetectEnabled &&
+                                    savedEditedBoard == null &&
                                     !boardEditorMode &&
                                     !calibrationMode &&
                                     qEval.isCleanStaticPlayable &&
@@ -2964,8 +3024,8 @@ class OverlayControllerService : Service() {
                                         }
                                     }
                                 }
-                                // S2 -> S1 continuous board-to-strategy feedback ONLY on >=2 settled static battle ticks!
-                                if (!boardEditorMode && !calibrationMode && qEval.isCleanStaticPlayable && settledPlayableBoardTicks >= 2) {
+                                // S2 -> S1 continuous board-to-strategy feedback ONLY when no user-saved edited board is active!
+                                if (savedEditedBoard == null && !boardEditorMode && !calibrationMode && qEval.isCleanStaticPlayable && settledPlayableBoardTicks >= 2) {
                                     ActiveStrategyStore.mergeBoardDerivedSignals(
                                         board = rec.board,
                                         allowPuzzleFallback = confirmedStaticPuzzleTicks >= 2
@@ -3463,7 +3523,7 @@ class OverlayControllerService : Service() {
         val hasSaved = savedEditedBoard != null || (settings.lockCustomBoardOpsAcrossTurns && lockedCustomOpsTemplate != null)
         val hasBypassed = bypassedGreySkills.isNotEmpty()
         val hasScript = activeStageScript != null
-        val hasVisualBadges = activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise
+        val hasVisualBadges = activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise || activeVisualHints.hasSticky
         if ((activeWaveChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
             activeShieldScroll.visibility = View.GONE
             clampControlWindowToScreen(anchorRight)
@@ -3538,6 +3598,15 @@ class OverlayControllerService : Service() {
                 if (p.isDark) Color.rgb(206, 147, 216) else Color.rgb(74, 20, 140),
                 Color.rgb(156, 39, 176),
                 "monochrome"
+            )
+        }
+        if (activeVisualHints.hasSticky) {
+            addDismissibleHintPill(
+                lctx.getString(R.string.ov_hint_sticky_pill),
+                if (p.isDark) Color.rgb(18, 56, 46) else Color.rgb(224, 242, 241),
+                if (p.isDark) Color.rgb(128, 222, 234) else Color.rgb(0, 105, 92),
+                Color.rgb(0, 150, 136),
+                "sticky"
             )
         }
         if (activeVisualHints.hasDisguise) {
@@ -3877,7 +3946,8 @@ class OverlayControllerService : Service() {
                 }
                 append(" · 🚦").append(tlTag)
             }
-            val stormCnt = lastRecognition?.stormCellsDetected ?: 0
+            val stormCnt = activeBoard?.tileFlags?.count { (it and TileFlagBits.STORM) != 0 }
+                ?: (lastRecognition?.stormCellsDetected ?: 0)
             if (stormCnt > 0) append(" · 🌀").append(stormCnt)
             if (sol.usedCharacterOrb) {
                 val buoyEl = activeBoard?.startingBuoyElement?.takeIf {
@@ -3948,6 +4018,7 @@ class OverlayControllerService : Service() {
                 ).apply { marginEnd = dp(3) }
                 setOnClickListener {
                     ActiveStrategyStore.dismissAutoPolicyCode(policy.code)
+                    updateSummaryStrip()
                 }
             }
             shieldStatusRow.addView(policyPill)

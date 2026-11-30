@@ -156,6 +156,36 @@ class BadgeMicroDataset(Dataset):
         arr = self.imgs[idx]
         if self.augment:
             rng = random.Random((self.base_seed + self.epoch * 99991 + idx) & 0x7FFFFFFF)
+            arr = arr.copy()
+            # On clean NONE orbs, inject vertical/horizontal laser glare (p=0.22) so laser beams NEVER trigger false Race/Traffic!
+            if (
+                int(self.race[idx]) == 0
+                and int(self.mark[idx]) == 0
+                and int(self.traf[idx]) == 0
+                and int(self.mono[idx]) < 0
+                and rng.random() < 0.22
+            ):
+                palettes = (
+                    (92.0, 255.0, 64.0),
+                    (255.0, 68.0, 56.0),
+                    (64.0, 236.0, 255.0),
+                    (255.0, 228.0, 64.0),
+                    (208.0, 82.0, 255.0),
+                )
+                halo = np.array(palettes[rng.randrange(len(palettes))], dtype=np.float32)
+                core = np.array([255.0, 255.0, 248.0], dtype=np.float32)
+                af = arr.astype(np.float32)
+                coord = np.arange(64, dtype=np.float32)
+                dist = np.abs(coord - (31.5 + rng.uniform(-2.0, 2.0))) / 32.0
+                if rng.random() < 0.75:
+                    wc = np.exp(-((dist / 0.165) ** 2.4))[None, :, None]
+                    wh = (0.74 * np.exp(-((dist / 0.46) ** 2.0)))[None, :, None]
+                else:
+                    wc = np.exp(-((dist / 0.165) ** 2.4))[:, None, None]
+                    wh = (0.74 * np.exp(-((dist / 0.46) ** 2.0)))[:, None, None]
+                af = np.clip(af + wh * halo, 0.0, 255.0)
+                af = af * (1.0 - wc) + core * wc
+                arr = np.clip(af, 0.0, 255.0).astype(np.uint8)
             # Slight sub-cell translation (+/- 2px) + brightness/contrast jitter
             dx = rng.randint(-2, 2)
             dy = rng.randint(-2, 2)
@@ -202,6 +232,7 @@ def train_and_export_badge_micro(
     epochs: int = 26,
     batch_size: int = 128,
     lr: float = 1.6e-3,
+    stage2_finetune: bool = False,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -238,6 +269,11 @@ def train_and_export_badge_micro(
     va_loader = DataLoader(va_ds, batch_size=256, shuffle=False, num_workers=0, drop_last=False)
 
     model = BadgeMicroNetXL().to(device)
+    best_ckpt = run_dir / "badge_micro_v3_best.pt"
+    if stage2_finetune and best_ckpt.is_file():
+        prev_st = torch.load(best_ckpt, map_location=device, weights_only=True)
+        model.load_state_dict(prev_st["model_state"])
+        print(f"[BadgeMicro Stage-2] Resumed from {best_ckpt} (prev ep={prev_st.get('epoch')})", flush=True)
     ema_model = copy.deepcopy(model).eval()
     param_count = sum(p.numel() for p in model.parameters())
 
@@ -466,8 +502,14 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=26)
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--lr", type=float, default=1.6e-3)
+    ap.add_argument("--stage2-finetune", action="store_true")
     args = ap.parse_args()
-    train_and_export_badge_micro(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr)
+    train_and_export_badge_micro(
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        stage2_finetune=args.stage2_finetune,
+    )
     return 0
 
 
