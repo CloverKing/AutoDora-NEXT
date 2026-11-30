@@ -149,9 +149,12 @@ class OverlayControllerService : Service() {
     private lateinit var closeIconBtn: ImageView
     private var currentRecordingState: ScreenRecordingState = ScreenRecordingState.Idle
 
-    // Top Non-Occluding Floating HUD Status Capsule (replaces bottom system Toast that covered board rows 4–5!)
+    // Independent Zero-Shift Floating HUD Status Capsule (own click-through WindowManager window — NEVER shifts panelsColumn!)
     private lateinit var hudBannerPill: TextView
+    private lateinit var hudWindowParams: WindowManager.LayoutParams
     private var hudBannerHideJob: Job? = null
+    @Volatile private var hudPersistentActive: Boolean = false
+    @Volatile private var lastAnnouncedAutoStrategySig: String = ""
 
     // Active wave shields strip
     private lateinit var activeShieldScroll: HorizontalScrollView
@@ -220,6 +223,7 @@ class OverlayControllerService : Service() {
     private var consecutiveEnemyModalTicks = 0
     private var lastWatchModalHash: Long = 0L
     private var consecutiveStableModalTicks = 0
+    private var unauthenticModalRetries = 0
     private var lastOcrModalHash: Long = 0L
     private var lastOcrModalTimeMs: Long = 0L
     @Volatile private var isEnemyOcrRunning = false
@@ -248,6 +252,11 @@ class OverlayControllerService : Service() {
         setupOverlayViews()
         applyOverlayTheme()
         OverlayServiceState.setRunning(true)
+
+        // Pre-warm pure-offline PP-OCRv5 server sessions on background IO so the first enemy popup recognizes with 0ms cold start!
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching { paddleOcrOnnxEngine.warmup() }
+        }
 
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { latest ->
@@ -327,6 +336,9 @@ class OverlayControllerService : Service() {
             ActiveStrategyStore.activeChips.collectLatest { chips ->
                 val changed = chips != activeWaveChips
                 activeWaveChips = chips
+                if (chips.none { it.autoDetected }) {
+                    lastAnnouncedAutoStrategySig = ""
+                }
                 if (changed && lastSolveOutput != null) {
                     invalidateLastSolution()
                 }
@@ -394,7 +406,9 @@ class OverlayControllerService : Service() {
         }
         serviceScope.launch {
             ActiveStrategyStore.dismissedAutoPolicyCodes.collectLatest {
-                if (::summaryStrip.isInitialized && lastSolveOutput != null) {
+                if (lastSolveOutput != null) {
+                    invalidateLastSolution()
+                } else if (::summaryStrip.isInitialized) {
                     updateSummaryStrip()
                 }
             }
@@ -566,6 +580,31 @@ class OverlayControllerService : Service() {
         return board.copy(tileFlags = updatedFlags)
     }
 
+    private fun applyDismissedAutoPoliciesToBoard(board: BoardState): BoardState {
+        val dismissed = ActiveStrategyStore.dismissedAutoPolicyCodes.value
+        if (dismissed.isEmpty()) return board
+        var hazStrip = 0
+        if ("purgatory" in dismissed) hazStrip = hazStrip or HazardBits.PURGATORY_FIRE
+        if ("electrified" in dismissed) hazStrip = hazStrip or HazardBits.ELECTRIFIED
+        if ("weathered" in dismissed) hazStrip = hazStrip or HazardBits.WEATHERED
+        if ("thorn" in dismissed) hazStrip = hazStrip or HazardBits.THORN
+        if ("evil" in dismissed) hazStrip = hazStrip or HazardBits.EVIL_ENERGY
+
+        var flagStrip = 0
+        if ("sticky" in dismissed) flagStrip = flagStrip or TileFlagBits.STICKY_TILE
+        if ("burn" in dismissed) flagStrip = flagStrip or TileFlagBits.BURNING_TILE
+        if ("scorch" in dismissed) flagStrip = flagStrip or TileFlagBits.SCORCHING_TILE
+        if ("black_hole" in dismissed) flagStrip = flagStrip or TileFlagBits.BLACK_HOLE
+        if ("bloodbath" in dismissed) flagStrip = flagStrip or TileFlagBits.END_FORBIDDEN
+        if ("miasma" in dismissed) flagStrip = flagStrip or TileFlagBits.MIASMA
+
+        if (hazStrip == 0 && flagStrip == 0) return board
+        return board.copy(
+            cells = if (hazStrip != 0) board.cells.map { it.copy(hazards = it.hazards and hazStrip.inv()) } else board.cells,
+            tileFlags = if (flagStrip != 0) board.tileFlags.map { it and flagStrip.inv() } else board.tileFlags
+        )
+    }
+
     private fun composeEffectiveRuleConfig(
         board: BoardState,
         fixedStartCell: Int = -1,
@@ -610,11 +649,24 @@ class OverlayControllerService : Service() {
             characterOrbElement = resolvedManualCharEl
         )
         val canonicalChips = activeWaveChips.map { WaveShieldCatalog.canonicalizeForComposer(it) }
-        val composed = RuleComposer.compose(
+        val rawComposed = RuleComposer.compose(
             base = preset.copy(baseConfig = mergedBase),
             activeChips = canonicalChips,
             board = board
         )
+        val dismissedPolicies = ActiveStrategyStore.dismissedAutoPolicyCodes.value
+        val composed = if (dismissedPolicies.isEmpty()) {
+            rawComposed
+        } else {
+            rawComposed.copy(
+                mustClearElectrified = rawComposed.mustClearElectrified && "electrified" !in dismissedPolicies,
+                mustClearBloodDrain = rawComposed.mustClearBloodDrain && "blood_drain" !in dismissedPolicies,
+                mustClearBurning = rawComposed.mustClearBurning && "burn" !in dismissedPolicies && "purgatory" !in dismissedPolicies,
+                mustClearBomb = rawComposed.mustClearBomb && "bomb" !in dismissedPolicies,
+                prioritizeFrozen = rawComposed.prioritizeFrozen && "frozen" !in dismissedPolicies && "ice" !in dismissedPolicies,
+                prioritizePetrifiedClear = rawComposed.prioritizePetrifiedClear && "petrified" !in dismissedPolicies
+            )
+        }
         if (!fastMode) return composed
 
         // Hold-and-Replan real-time budget driven by user-configurable holdReplanSolveTimeMs (150..3500ms):
@@ -834,25 +886,32 @@ class OverlayControllerService : Service() {
         controlRoot.addView(barRow)
         controlRoot.addView(panelsColumn)
 
-        // Top Non-Occluding Floating HUD Status Capsule (never covers rows 4–5 of the runestone board!)
+        // Independent Zero-Shift Floating HUD Capsule (added to WindowManager directly, NEVER inside panelsColumn!)
         hudBannerPill = TextView(this).apply {
-            textSize = 10f
+            textSize = 10.5f
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             typeface = Typeface.DEFAULT_BOLD
-            elevation = dp(3).toFloat()
+            gravity = Gravity.CENTER
+            elevation = dp(6).toFloat()
             visibility = View.GONE
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            maxWidth = (screenW * 0.80f).toInt()
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(2)
-                marginStart = dp(4)
-            }
+            alpha = 0f
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            maxWidth = (screenW * 0.86f).toInt()
         }
-        panelsColumn.addView(hudBannerPill)
+        hudWindowParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = computeHudFloatingY()
+        }
 
         // Active Wave Shield Pills Strip (auto-visible when >=1 shield is active)
         activeShieldScroll = HorizontalScrollView(this).apply {
@@ -1013,6 +1072,7 @@ class OverlayControllerService : Service() {
             onSaveEditedBoard = {
                 val cur = editedBoard ?: return@OverlayBoardEditorController
                 savedEditedBoard = cur
+                ActiveStrategyStore.reconcileWithEditedBoard(cur)
                 if (OverlayBoardEditorController.hasCustomOps(cur)) {
                     lockedCustomOpsTemplate = cur
                 } else if (!settings.lockCustomBoardOpsAcrossTurns) {
@@ -1051,13 +1111,15 @@ class OverlayControllerService : Service() {
             onClearAllMarkers = {
                 val cur = editedBoard
                 if (cur != null) {
-                    editedBoard = cur.copy(
+                    val cleared = cur.copy(
                         cells = cur.cells.map { it.copy(variant = Variant.NORMAL, race = RaceType.NONE, hazards = HazardBits.NONE) },
                         tileFlags = List(cur.cols * cur.rows) { TileFlagBits.NONE },
                         orderedCheckpoints = emptyList(),
                         startingBuoyCol = -1,
                         startingBuoyElement = Element.UNKNOWN
                     )
+                    editedBoard = cleared
+                    ActiveStrategyStore.reconcileWithEditedBoard(cleared)
                 }
                 savedEditedBoard = null
                 lockedCustomOpsTemplate = null
@@ -1096,7 +1158,8 @@ class OverlayControllerService : Service() {
             onRescanLiveBoard = { scanLiveBoardForEditor(clearSavedFirst = true, explicitTrigger = true) },
             onCloseEditor = { setBoardEditorMode(false) },
             onShowDrawerHelp = { hTitle, hBody -> showOverlayHelpPopup(hTitle, hBody) },
-            onPanelHeightChanged = { clampControlWindowToScreen(currentRightAnchorIfPinned()) }
+            onPanelHeightChanged = { clampControlWindowToScreen(currentRightAnchorIfPinned()) },
+            onManualHeightDrag = { totalPx, finished -> handleManualPanelHeightDrag(totalPx, finished) }
         )
         boardEditor.setLockCustomOpsState(settings.lockCustomBoardOpsAcrossTurns)
         panelsColumn.addView(boardEditor.rootView)
@@ -1153,6 +1216,7 @@ class OverlayControllerService : Service() {
             },
             onShowDrawerHelp = { hTitle, hBody -> showOverlayHelpPopup(hTitle, hBody) },
             onPanelHeightChanged = { clampControlWindowToScreen(currentRightAnchorIfPinned()) },
+            onManualHeightDrag = { totalPx, finished -> handleManualPanelHeightDrag(totalPx, finished) },
             onClose = { setTuningDrawerOpen(false) }
         )
         panelsColumn.addView(tuningDrawer.rootView)
@@ -1195,7 +1259,7 @@ class OverlayControllerService : Service() {
                             prePanelParkedY = null
                         }
                         val maxX = (screenW - controlRoot.width.coerceAtLeast(dp(40))).coerceAtLeast(0)
-                        val maxY = if (hasAnyExpandedSubPanel()) {
+                        val maxY = if (hasAnyExpandedSubPanel() && settings.floatingPanelHeightDp <= 0) {
                             val ceilingY = computeTeamAvatarSafeCeilingPx()
                             val panelsBottomH = currentPanelsBottomInRoot()
                             minOf((screenH - controlRoot.height.coerceAtLeast(dp(48))).coerceAtLeast(0), (ceilingY - panelsBottomH).coerceAtLeast(getTopSafeInsetPx()))
@@ -1261,6 +1325,7 @@ class OverlayControllerService : Service() {
             }
         }
         windowManager.addView(controlRoot, controlParams)
+        runCatching { windowManager.addView(hudBannerPill, hudWindowParams) }
     }
 
     // ==================== Unified Execution ('行') ====================
@@ -1295,6 +1360,7 @@ class OverlayControllerService : Service() {
             val dirty = editedBoard
             if (dirty != null && !boardEditor.isSavedState) {
                 savedEditedBoard = dirty
+                ActiveStrategyStore.reconcileWithEditedBoard(dirty)
                 if (OverlayBoardEditorController.hasCustomOps(dirty)) {
                     lockedCustomOpsTemplate = dirty
                 }
@@ -1325,8 +1391,7 @@ class OverlayControllerService : Service() {
             // VirtualDisplay (e.g., HyperOS screen recorder takeover or wave transition) can NEVER silently
             // return a previous wave's board and swipe the wrong solution on the live screen!
             val hadVisibleOverlay = pathOverlayView.visibility == View.VISIBLE && pathOverlayView.hasVisibleDrawing()
-            hudBannerHideJob?.cancel()
-            if (::hudBannerPill.isInitialized) hudBannerPill.visibility = View.GONE
+            if (!hudPersistentActive) hideHudBannerImmediate()
             capturer.clearCachedFrame()
             setPhase(OverlayPhase.CALCULATING)
             pathOverlayView.updateState(null, null, emptyList(), null, false, false, false)
@@ -1633,10 +1698,11 @@ class OverlayControllerService : Service() {
                         toast(lctx.getString(R.string.ov_toast_traffic_light_partial, partLabel))
                     }
                 }
+                val solverBoard = applyDismissedAutoPoliciesToBoard(effectiveBoard)
                 val token = NativeSolver.createCancelToken()
                 activeCancelToken = token
                 val solveOut = try {
-                    NativeSolver.solve(effectiveBoard, ruleConfig, token)
+                    NativeSolver.solve(solverBoard, ruleConfig, token)
                 } finally {
                     activeCancelToken = null
                     token.close()
@@ -1683,6 +1749,7 @@ class OverlayControllerService : Service() {
                 val effectiveBoard = applyPuzzleShapeTemplateIfNeeded(board)
                 savedEditedBoard = effectiveBoard
                 editedBoard = effectiveBoard
+                ActiveStrategyStore.reconcileWithEditedBoard(effectiveBoard)
                 val ruleConfig = composeEffectiveRuleConfig(effectiveBoard)
                 val puzzleMaskMissing = ruleConfig.puzzle1.enabled &&
                     effectiveBoard.tileFlags.none { (it and TileFlagBits.PUZZLE_1) != 0 }
@@ -1702,10 +1769,11 @@ class OverlayControllerService : Service() {
                         toast(lctx.getString(R.string.ov_toast_traffic_light_partial, partLabel))
                     }
                 }
+                val solverBoard = applyDismissedAutoPoliciesToBoard(effectiveBoard)
                 val token = NativeSolver.createCancelToken()
                 activeCancelToken = token
                 val solveOut = try {
-                    NativeSolver.solve(effectiveBoard, ruleConfig, token)
+                    NativeSolver.solve(solverBoard, ruleConfig, token)
                 } finally {
                     activeCancelToken = null
                     token.close()
@@ -1758,6 +1826,7 @@ class OverlayControllerService : Service() {
             val dirty = editedBoard
             if (dirty != null && !boardEditor.isSavedState) {
                 savedEditedBoard = dirty
+                ActiveStrategyStore.reconcileWithEditedBoard(dirty)
                 if (OverlayBoardEditorController.hasCustomOps(dirty)) {
                     lockedCustomOpsTemplate = dirty
                 }
@@ -1772,8 +1841,7 @@ class OverlayControllerService : Service() {
         activeJob = serviceScope.launch {
             // ALWAYS flush stale cached frame BEFORE capturing preBmp so Hold-and-Replan never acts on an old wave!
             val hadVisibleOverlay = pathOverlayView.visibility == View.VISIBLE && pathOverlayView.hasVisibleDrawing()
-            hudBannerHideJob?.cancel()
-            if (::hudBannerPill.isInitialized) hudBannerPill.visibility = View.GONE
+            if (!hudPersistentActive) hideHudBannerImmediate()
             capturer.clearCachedFrame()
             setPhase(OverlayPhase.MOVING)
             flashMemoryTracker.clearLock()
@@ -2300,7 +2368,8 @@ class OverlayControllerService : Service() {
                 currentGeometry = geom
                 lastRecognition = liveRec.copy(board = resolvedBoard)
                 editedBoard = resolvedBoard
-                ActiveStrategyStore.mergeBoardDerivedSignals(resolvedBoard)
+                // Do NOT mutate ActiveStrategyStore with raw board derivations while user is opening Board Editor;
+                // ActiveStrategyStore.reconcileWithEditedBoard() will apply strictly what the user saves!
                 cacheLastBoardSnapshot(
                     frameA = frames.first(),
                     frameB = frames.getOrNull(1),
@@ -2474,15 +2543,24 @@ class OverlayControllerService : Service() {
             var consecutiveBlankTicks = 0
             while (isActive) {
                 val loopDelayMs = when {
-                    CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.ACCESSIBILITY -> 900L
+                    CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.ACCESSIBILITY ->
+                        if (consecutiveEnemyModalTicks >= 1) 420L else 560L
                     consecutiveEnemyModalTicks >= 1 -> 130L
-                    else -> 340L
+                    else -> 290L
                 }
                 delay(loopDelayMs)
                 if (currentPhase != OverlayPhase.IDLE || calibrationMode || boardEditorMode || tuningDrawerOpen) {
                     consecutiveNonBattleTicks = 0
                     resetIdleBoardStabilityCache()
                     continue
+                }
+                // Yield 100% of CPU cores while in-battle enemy popup OCR is actively running!
+                if (isEnemyOcrRunning) {
+                    if (System.currentTimeMillis() - lastOcrModalTimeMs < 10_000L) {
+                        continue
+                    } else {
+                        isEnemyOcrRunning = false
+                    }
                 }
                 val capturer = activeCapturer() ?: continue
                 if (!capturer.isReady.value) continue
@@ -2565,35 +2643,44 @@ class OverlayControllerService : Service() {
                                 refreshPathCanvas()
                             }
                             val modalHash = withContext(Dispatchers.Default) { computePopupInteriorDHash(bmp) }
-                            if (lastWatchModalHash == 0L ||
-                                TrainingSampleHasher.hammingDistance(modalHash, lastWatchModalHash) > 2
-                            ) {
+                            if (lastWatchModalHash == 0L || modalHash != lastWatchModalHash) {
                                 lastWatchModalHash = modalHash
                                 consecutiveStableModalTicks = 1
+                                unauthenticModalRetries = 0
                             } else {
                                 consecutiveStableModalTicks++
                             }
 
-                            if (consecutiveEnemyModalTicks >= 2 &&
-                                consecutiveStableModalTicks >= 2 &&
-                                !isEnemyOcrRunning &&
-                                (settings.trainingDataCollectionEnabled || settings.autoEnemySkillOcrEnabled)
-                            ) {
+                            val ocrFeatureEnabled = settings.trainingDataCollectionEnabled || settings.autoEnemySkillOcrEnabled
+                            val sameAlreadyRecognized = lastOcrModalHash != 0L && modalHash == lastOcrModalHash
+                            // Show immediate Stage-1 persistent status ("开始识别敌技…") on Tick 1 as soon as a new dark modal appears!
+                            if (ocrFeatureEnabled && !isEnemyOcrRunning && !sameAlreadyRecognized && consecutiveEnemyModalTicks == 1) {
+                                val quickKind = withContext(Dispatchers.Default) {
+                                    FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
+                                }
+                                if (quickKind != DarkModalKind.NONE) {
+                                    showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
+                                }
+                            }
+
+                            val readyForOcr = if (capturer.isAccessibilityBased) {
+                                consecutiveEnemyModalTicks >= 1
+                            } else {
+                                consecutiveEnemyModalTicks >= 2 && consecutiveStableModalTicks >= 1
+                            }
+                            if (readyForOcr && !isEnemyOcrRunning && ocrFeatureEnabled && !sameAlreadyRecognized) {
                                 val modalKind = withContext(Dispatchers.Default) {
                                     FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
                                 }
-                                val nowMs = System.currentTimeMillis()
-                                val sameRecent = lastOcrModalTimeMs > 0L &&
-                                    (nowMs - lastOcrModalTimeMs) < 10_000L &&
-                                    TrainingSampleHasher.hammingDistance(modalHash, lastOcrModalHash) <= 5
-                                if (modalKind != DarkModalKind.NONE && !sameRecent) {
-                                    lastOcrModalHash = modalHash
-                                    lastOcrModalTimeMs = nowMs
+                                if (modalKind != DarkModalKind.NONE) {
                                     val bmpCopy = runCatching {
                                         bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
                                     }.getOrNull()
                                     if (bmpCopy != null) {
                                         isEnemyOcrRunning = true
+                                        lastOcrModalHash = modalHash
+                                        lastOcrModalTimeMs = System.currentTimeMillis()
+                                        showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
                                         val captureSamplesNow = settings.trainingDataCollectionEnabled
                                         val allowPreBattleStageOcr = settings.autoCapturePreBattleStageInfo
                                         val allowInBattleEnemyOcr = settings.autoCaptureInBattleEnemyInfo
@@ -2602,7 +2689,13 @@ class OverlayControllerService : Service() {
                                         serviceScope.launch(Dispatchers.Default) {
                                             try {
                                                 val parser = enemySkillParserHolder.current()
-                                                val ocrRes = paddleOcrOnnxEngine.recognize(bmpCopy, modalKind)
+                                                val ocrRes = paddleOcrOnnxEngine.recognize(
+                                                    screenBitmap = bmpCopy,
+                                                    modalKind = modalKind,
+                                                    onStageRecognizing = {
+                                                        showPersistentHud(lctx.getString(R.string.ov_ocr_stage_running))
+                                                    }
+                                                )
                                                 val rawParseRes = parser.parseLines(ocrRes.lines)
                                                 val parseRes = knowledgeMatcher.enrichParseResult(rawParseRes, parser)
                                                 val authentic = TosEnemySkillParserV2.isAuthenticEnemySkillScreen(
@@ -2611,8 +2704,23 @@ class OverlayControllerService : Service() {
                                                     parseRes = parseRes
                                                 )
                                                 if (!authentic) {
+                                                    unauthenticModalRetries++
+                                                    if (unauthenticModalRetries <= 1) {
+                                                        // Mid-fade partial frame: unlock hash once so the next settled tick retries cleanly!
+                                                        lastOcrModalHash = 0L
+                                                        lastOcrModalTimeMs = 0L
+                                                    } else {
+                                                        withContext(Dispatchers.Main) {
+                                                            if (parseRes.hasNoSkillBanner) {
+                                                                toast(lctx.getString(R.string.ov_ocr_stage_no_skill), durationMs = 1700L)
+                                                            } else {
+                                                                hidePersistentHudIfActive()
+                                                            }
+                                                        }
+                                                    }
                                                     return@launch
                                                 }
+                                                unauthenticModalRetries = 0
                                                 if (captureSamplesNow) {
                                                     trainingDataRepository.recordEnemyModalSample(
                                                         rawFrame = bmpCopy,
@@ -2651,19 +2759,24 @@ class OverlayControllerService : Service() {
                                                         stageParsed.detectedCurrentWave ?: 1
                                                     )
                                                     waveTransitionDetector.reset()
+                                                    lastAnnouncedAutoStrategySig = currentAutoStrategySignature()
                                                     withContext(Dispatchers.Main) {
                                                         toast(
                                                             lctx.getString(
                                                                 R.string.ov_toast_stage_script_loaded_fmt,
                                                                 stageParsed.script.waves.size,
                                                                 entry?.waveIndex ?: 1
-                                                            )
+                                                            ),
+                                                            durationMs = 2600L
                                                         )
                                                     }
                                                 } else if (modalKind == DarkModalKind.ENEMY_LONG_PRESS_POPUP ||
                                                     (allowInBattleEnemyOcr && (parseRes.activeChips.isNotEmpty() || parseRes.bypassedBlocks.isNotEmpty() || parseRes.combinedHints.hasAny()))
                                                 ) {
-                                                    if (!allowInBattleEnemyOcr) return@launch
+                                                    if (!allowInBattleEnemyOcr) {
+                                                        hidePersistentHudIfActive()
+                                                        return@launch
+                                                    }
                                                     val bypassedInputs = parseRes.bypassedBlocks
                                                         .filter { it.chips.isNotEmpty() }
                                                         .map { BypassedEnemySkill(it.titleZhTw, it.chips) }
@@ -2673,9 +2786,20 @@ class OverlayControllerService : Service() {
                                                     )
                                                     ActiveStrategyStore.setActiveVisualHints(parseRes.combinedHints)
                                                     waveTransitionDetector.reset()
-                                                    if (applied > 0 || bypassedInputs.isNotEmpty() || parseRes.combinedHints.hasMonochrome) {
-                                                        withContext(Dispatchers.Main) {
-                                                            val msg = buildString {
+                                                    val nextSig = currentAutoStrategySignature()
+                                                    val sigChanged = nextSig != lastAnnouncedAutoStrategySig
+                                                    lastAnnouncedAutoStrategySig = nextSig
+                                                    withContext(Dispatchers.Main) {
+                                                        // If user already started Calculate/Move, do not emit a late duplicate toast!
+                                                        val summaryTitles = parseRes.allBlocks
+                                                            .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
+                                                            .distinct()
+                                                            .take(3)
+                                                            .joinToString(" / ")
+                                                        if (currentPhase != OverlayPhase.IDLE) {
+                                                            hidePersistentHudIfActive()
+                                                        } else if ((applied > 0 || bypassedInputs.isNotEmpty() || parseRes.combinedHints.hasMonochrome || parseRes.combinedHints.hasSticky) && sigChanged) {
+                                                            val detail = buildString {
                                                                 if (applied > 0) {
                                                                     append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
                                                                 }
@@ -2686,27 +2810,31 @@ class OverlayControllerService : Service() {
                                                                     if (isNotEmpty()) append(' ')
                                                                     append(lctx.getString(R.string.ov_toast_monochrome_ai_boost))
                                                                 }
+                                                                if (applied == 0 && parseRes.combinedHints.hasSticky) {
+                                                                    if (isNotEmpty()) append(' ')
+                                                                    append(summaryTitles.ifBlank { lctx.getString(R.string.ov_hint_sticky_pill) })
+                                                                }
                                                             }.trim()
-                                                            if (msg.isNotEmpty()) toast(msg)
-                                                        }
-                                                    } else if (parseRes.allBlocks.isNotEmpty()) {
-                                                        val summaryTitles = parseRes.allBlocks
-                                                            .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
-                                                            .distinct()
-                                                            .take(3)
-                                                            .joinToString(" / ")
-                                                        if (summaryTitles.isNotBlank()) {
-                                                            withContext(Dispatchers.Main) {
-                                                                toast(lctx.getString(R.string.ov_toast_ocr_recognized_info_fmt, summaryTitles))
-                                                            }
+                                                            toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, detail), durationMs = 2600L)
+                                                        } else if (!sigChanged && (parseRes.activeChips.isNotEmpty() || parseRes.combinedHints.hasSticky || parseRes.combinedHints.hasMonochrome)) {
+                                                            toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1700L)
+                                                        } else if (summaryTitles.isNotBlank()) {
+                                                            toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, summaryTitles), durationMs = 2400L)
+                                                        } else if (parseRes.hasNoSkillBanner) {
+                                                            toast(lctx.getString(R.string.ov_ocr_stage_no_skill), durationMs = 1700L)
+                                                        } else {
+                                                            hidePersistentHudIfActive()
                                                         }
                                                     }
                                                 } else if (allowPreBattleStageOcr && parseRes.allBlocks.isNotEmpty()) {
                                                     withContext(Dispatchers.Main) {
-                                                        toast(lctx.getString(R.string.ov_toast_ocr_stage_archived_fmt, parseRes.allBlocks.size))
+                                                        toast(lctx.getString(R.string.ov_toast_ocr_stage_archived_fmt, parseRes.allBlocks.size), durationMs = 2400L)
                                                     }
+                                                } else {
+                                                    hidePersistentHudIfActive()
                                                 }
                                             } catch (_: Throwable) {
+                                                hidePersistentHudIfActive()
                                             } finally {
                                                 if (!bmpCopy.isRecycled) bmpCopy.recycle()
                                                 isEnemyOcrRunning = false
@@ -2720,10 +2848,10 @@ class OverlayControllerService : Service() {
                             consecutiveMassQuestionTicks = 0
                             consecutiveEnemyModalTicks = 0
                             lastWatchModalHash = 0L
+                            lastOcrModalHash = 0L
+                            lastOcrModalTimeMs = 0L
                             consecutiveStableModalTicks = 0
-                            if (!isEnemyOcrRunning) {
-                                withContext(Dispatchers.Default) { paddleOcrOnnxEngine.maybeReleaseIfIdle() }
-                            }
+                            if (!isEnemyOcrRunning) hidePersistentHudIfActive()
                             consecutiveNonBattleTicks++
                             // On a dimmed VICTORY / wave transition frame, immediately hide any memorized '?' overlay
                             // on tick 1 so the translucent orb badges never linger over VICTORY or stage transitions!
@@ -2766,11 +2894,11 @@ class OverlayControllerService : Service() {
                             consecutiveNonBattleTicks = 0
                             consecutiveEnemyModalTicks = 0
                             lastWatchModalHash = 0L
+                            lastOcrModalHash = 0L
+                            lastOcrModalTimeMs = 0L
                             consecutiveStableModalTicks = 0
                             waveAutoClearedForTransition = false
-                            if (!isEnemyOcrRunning) {
-                                withContext(Dispatchers.Default) { paddleOcrOnnxEngine.maybeReleaseIfIdle() }
-                            }
+                            if (!isEnemyOcrRunning) hidePersistentHudIfActive()
                             if (geom != null && rec != null) {
                                 if (enemyPopupCoveringBoard) {
                                     enemyPopupCoveringBoard = false
@@ -2853,8 +2981,10 @@ class OverlayControllerService : Service() {
                                     }
                                 }
 
-                                // Collaborative Stage 2B EnemyIconNetV2 + Keypoint Badge OCR runs ONLY on settled clean static battle boards!
+                                // Collaborative Stage 2B EnemyIconNet + Keypoint Badge OCR runs ONLY on settled clean static battle boards
+                                // when no user-saved edited board (`savedEditedBoard == null`) is overriding the current turn!
                                 if (settings.autoEnemyIconDetectEnabled &&
+                                    savedEditedBoard == null &&
                                     !boardEditorMode &&
                                     !calibrationMode &&
                                     qEval.isCleanStaticPlayable &&
@@ -2894,8 +3024,8 @@ class OverlayControllerService : Service() {
                                         }
                                     }
                                 }
-                                // S2 -> S1 continuous board-to-strategy feedback ONLY on >=2 settled static battle ticks!
-                                if (!boardEditorMode && !calibrationMode && qEval.isCleanStaticPlayable && settledPlayableBoardTicks >= 2) {
+                                // S2 -> S1 continuous board-to-strategy feedback ONLY when no user-saved edited board is active!
+                                if (savedEditedBoard == null && !boardEditorMode && !calibrationMode && qEval.isCleanStaticPlayable && settledPlayableBoardTicks >= 2) {
                                     ActiveStrategyStore.mergeBoardDerivedSignals(
                                         board = rec.board,
                                         allowPuzzleFallback = confirmedStaticPuzzleTicks >= 2
@@ -2978,10 +3108,19 @@ class OverlayControllerService : Service() {
         }
     }
 
+    private fun currentAutoStrategySignature(): String {
+        val chipPart = ActiveStrategyStore.activeChips.value
+            .filter { it.autoDetected }
+            .sortedBy { it.id }
+            .joinToString("|") { "${it.id}:${it.paramInt}:${it.paramElementMask}" }
+        return "$chipPart#${ActiveStrategyStore.activeVisualHints.value}"
+    }
+
     private fun handleWaveAdvanced() {
         lastOcrModalHash = 0L
         lastOcrModalTimeMs = 0L
         lastWatchModalHash = 0L
+        lastAnnouncedAutoStrategySig = ""
         consecutiveStableModalTicks = 0
         lastIconScanTimeMs = 0L
         pendingIconClassKey = ""
@@ -3028,28 +3167,42 @@ class OverlayControllerService : Service() {
         return TrainingSampleHasher.computeDHashFromLumaGrid(luma)
     }
 
+    /**
+     * High-sensitivity 64-bit FNV-1a text-contrast signature over the popup's title + skill body
+     * (`[0.12..0.88] × [0.36..0.76]`, `18 × 14` sub-patches). Two visually similar enemy cards
+     * (`密林蜥蜴騎士` vs `岩焰蜥蜴騎士`) produce completely distinct 64-bit signatures even though
+     * 85% of their card background is black!
+     */
     private fun computePopupInteriorDHash(bmp: android.graphics.Bitmap): Long {
         val w = bmp.width
         val h = bmp.height
-        val x0 = (w * 0.08f).toInt().coerceIn(0, w - 2)
-        val y0 = (h * 0.25f).toInt().coerceIn(0, h - 2)
-        val x1 = (w * 0.92f).toInt().coerceIn(x0 + 1, w - 1)
-        val y1 = (h * 0.78f).toInt().coerceIn(y0 + 1, h - 1)
-        val rw = (x1 - x0).coerceAtLeast(9)
-        val rh = (y1 - y0).coerceAtLeast(8)
-        val luma = IntArray(9 * 8)
-        for (gy in 0 until 8) {
-            val py = (y0 + ((gy + 0.5f) / 8f * rh)).toInt().coerceIn(0, h - 1)
-            for (gx in 0 until 9) {
-                val px = (x0 + ((gx + 0.5f) / 9f * rw)).toInt().coerceIn(0, w - 1)
-                val argb = bmp.getPixel(px, py)
-                val r = (argb ushr 16) and 0xFF
-                val g = (argb ushr 8) and 0xFF
-                val b = argb and 0xFF
-                luma[gy * 9 + gx] = (r * 30 + g * 59 + b * 11) / 100
+        val x0 = (w * 0.12f).toInt().coerceIn(0, w - 2)
+        val y0 = (h * 0.36f).toInt().coerceIn(0, h - 2)
+        val x1 = (w * 0.88f).toInt().coerceIn(x0 + 1, w - 1)
+        val y1 = (h * 0.76f).toInt().coerceIn(y0 + 1, h - 1)
+        val rw = (x1 - x0).coerceAtLeast(18)
+        val rh = (y1 - y0).coerceAtLeast(14)
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        for (gy in 0 until 14) {
+            for (gx in 0 until 18) {
+                var maxC = 0
+                for (sy in 0..1) {
+                    val py = (y0 + ((gy + (sy + 0.5f) * 0.5f) / 14f * rh)).toInt().coerceIn(0, h - 1)
+                    for (sx in 0..1) {
+                        val px = (x0 + ((gx + (sx + 0.5f) * 0.5f) / 18f * rw)).toInt().coerceIn(0, w - 1)
+                        val argb = bmp.getPixel(px, py)
+                        val r = (argb ushr 16) and 0xFF
+                        val g = (argb ushr 8) and 0xFF
+                        val b = argb and 0xFF
+                        val c = maxOf(r, maxOf(g, b))
+                        if (c > maxC) maxC = c
+                    }
+                }
+                val bucket = if (maxC >= 96) (maxC ushr 4) else 0
+                hash = (hash xor bucket.toLong()) * 1099511628211L
             }
         }
-        return TrainingSampleHasher.computeDHashFromLumaGrid(luma)
+        return if (hash == 0L) 1L else hash
     }
 
     // ==================== System Material 3 Theme & Unified Icon Styling ====================
@@ -3170,23 +3323,9 @@ class OverlayControllerService : Service() {
         panelsColumn.gravity = if (dockRight) Gravity.END else Gravity.START
 
         if (::hudBannerPill.isInitialized) {
-            hudBannerPill.maxWidth = if (vertical) {
-                (screenW - dp(62)).coerceAtLeast(dp(180))
-            } else {
-                (screenW * 0.80f).toInt()
-            }
-            (hudBannerPill.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                lp.topMargin = if (vertical) dp(2) else dp(3)
-                lp.marginStart = if (!vertical && !dockRight) dp(4) else 0
-                lp.marginEnd = if (horizRight) dp(4) else 0
-                hudBannerPill.layoutParams = lp
-            }
-            if (::palette.isInitialized) {
-                val p = palette
-                val bg = Color.argb(242, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
-                hudBannerPill.setTextColor(p.onSurface)
-                hudBannerPill.background = roundedBg(bg, dp(8).toFloat(), p.primary)
-            }
+            hudBannerPill.maxWidth = (screenW * 0.86f).toInt().coerceAtLeast(dp(190))
+            styleHudPill()
+            updateHudFloatingPosition()
         }
 
         (activeShieldScroll.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
@@ -3384,7 +3523,7 @@ class OverlayControllerService : Service() {
         val hasSaved = savedEditedBoard != null || (settings.lockCustomBoardOpsAcrossTurns && lockedCustomOpsTemplate != null)
         val hasBypassed = bypassedGreySkills.isNotEmpty()
         val hasScript = activeStageScript != null
-        val hasVisualBadges = activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise
+        val hasVisualBadges = activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise || activeVisualHints.hasSticky
         if ((activeWaveChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
             activeShieldScroll.visibility = View.GONE
             clampControlWindowToScreen(anchorRight)
@@ -3459,6 +3598,15 @@ class OverlayControllerService : Service() {
                 if (p.isDark) Color.rgb(206, 147, 216) else Color.rgb(74, 20, 140),
                 Color.rgb(156, 39, 176),
                 "monochrome"
+            )
+        }
+        if (activeVisualHints.hasSticky) {
+            addDismissibleHintPill(
+                lctx.getString(R.string.ov_hint_sticky_pill),
+                if (p.isDark) Color.rgb(18, 56, 46) else Color.rgb(224, 242, 241),
+                if (p.isDark) Color.rgb(128, 222, 234) else Color.rgb(0, 105, 92),
+                Color.rgb(0, 150, 136),
+                "sticky"
             )
         }
         if (activeVisualHints.hasDisguise) {
@@ -3630,12 +3778,21 @@ class OverlayControllerService : Service() {
                 FlashRevealMemoryTracker.isDarkModalCoveringBoard(DirectBitmapVisionFrame(bmp))
             }
             if (isDarkModal) {
+                showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
                 val modalKind = withContext(Dispatchers.Default) {
                     val k = FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
                     if (k == DarkModalKind.NONE) DarkModalKind.ENEMY_LONG_PRESS_POPUP else k
                 }
                 val parser = enemySkillParserHolder.current()
-                val ocrRes = withContext(Dispatchers.Default) { paddleOcrOnnxEngine.recognize(bmp, modalKind) }
+                val ocrRes = withContext(Dispatchers.Default) {
+                    paddleOcrOnnxEngine.recognize(
+                        screenBitmap = bmp,
+                        modalKind = modalKind,
+                        onStageRecognizing = {
+                            showPersistentHud(lctx.getString(R.string.ov_ocr_stage_running))
+                        }
+                    )
+                }
                 val parseRes = withContext(Dispatchers.Default) {
                     knowledgeMatcher.enrichParseResult(parser.parseLines(ocrRes.lines), parser)
                 }
@@ -3664,12 +3821,14 @@ class OverlayControllerService : Service() {
                             stageParsed.detectedCurrentWave ?: 1
                         )
                         waveTransitionDetector.reset()
+                        lastAnnouncedAutoStrategySig = currentAutoStrategySignature()
                         toast(
                             lctx.getString(
                                 R.string.ov_toast_stage_script_loaded_fmt,
                                 stageParsed.script.waves.size,
                                 entry?.waveIndex ?: 1
-                            )
+                            ),
+                            durationMs = 2600L
                         )
                         return@launch
                     }
@@ -3680,17 +3839,23 @@ class OverlayControllerService : Service() {
                 val applied = ActiveStrategyStore.applyAutoDetectedChips(parseRes.activeChips, bypassedInputs)
                 ActiveStrategyStore.setActiveVisualHints(parseRes.combinedHints)
                 waveTransitionDetector.reset()
+                lastAnnouncedAutoStrategySig = currentAutoStrategySignature()
                 when {
                     applied > 0 || bypassedInputs.isNotEmpty() -> {
                         val msg = buildString {
                             if (applied > 0) append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
                             if (bypassedInputs.isNotEmpty()) append(lctx.getString(R.string.ov_toast_ocr_bypassed_fmt, bypassedInputs.size))
                         }.trim()
-                        if (msg.isNotEmpty()) toast(msg)
+                        if (msg.isNotEmpty()) toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, msg), durationMs = 2600L)
+                        else toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1800L)
+                    }
+                    parseRes.activeChips.isNotEmpty() -> {
+                        toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1800L)
                     }
                     parseRes.allBlocks.isNotEmpty() -> {
                         val titles = parseRes.allBlocks.mapNotNull { it.titleZhTw.takeIf(String::isNotBlank) }.distinct().take(3).joinToString(" / ")
-                        if (titles.isNotBlank()) toast(lctx.getString(R.string.ov_toast_ocr_recognized_info_fmt, titles))
+                        if (titles.isNotBlank()) toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, titles), durationMs = 2400L)
+                        else hidePersistentHudIfActive()
                     }
                     else -> toast(lctx.getString(R.string.ov_toast_manual_scan_none))
                 }
@@ -3781,7 +3946,8 @@ class OverlayControllerService : Service() {
                 }
                 append(" · 🚦").append(tlTag)
             }
-            val stormCnt = lastRecognition?.stormCellsDetected ?: 0
+            val stormCnt = activeBoard?.tileFlags?.count { (it and TileFlagBits.STORM) != 0 }
+                ?: (lastRecognition?.stormCellsDetected ?: 0)
             if (stormCnt > 0) append(" · 🌀").append(stormCnt)
             if (sol.usedCharacterOrb) {
                 val buoyEl = activeBoard?.startingBuoyElement?.takeIf {
@@ -3852,6 +4018,7 @@ class OverlayControllerService : Service() {
                 ).apply { marginEnd = dp(3) }
                 setOnClickListener {
                     ActiveStrategyStore.dismissAutoPolicyCode(policy.code)
+                    updateSummaryStrip()
                 }
             }
             shieldStatusRow.addView(policyPill)
@@ -4099,11 +4266,41 @@ class OverlayControllerService : Service() {
         return if (pcH > 0) panelsColumn.top + pcH else dp(48)
     }
 
+    private fun handleManualPanelHeightDrag(totalHeightPx: Int, finished: Boolean) {
+        val barOverhead = if (settings.floatingBarVertical) 0 else (barRow.height.takeIf { it > 0 } ?: dp(36))
+        val screenCapPx = (screenH - controlParams.y.coerceAtLeast(getTopSafeInsetPx()) - barOverhead - dp(10))
+            .coerceAtLeast(dp(145))
+        if (totalHeightPx <= 0 && finished) {
+            settings = settings.copy(floatingPanelHeightDp = 0)
+            if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(dp(240), manualPinned = false)
+            if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(dp(240), manualPinned = false)
+            clampControlWindowToScreen(currentRightAnchorIfPinned())
+            serviceScope.launch {
+                settingsRepository.update { it.copy(floatingPanelHeightDp = 0) }
+            }
+            return
+        }
+        val clampedPx = totalHeightPx.coerceIn(dp(145), screenCapPx)
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val nextDp = ((clampedPx / density) + 0.5f).toInt().coerceIn(140, 760)
+        settings = settings.copy(floatingPanelHeightDp = nextDp)
+        if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(clampedPx, manualPinned = true)
+        if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(clampedPx, manualPinned = true)
+        if (finished) {
+            clampControlWindowToScreen(currentRightAnchorIfPinned())
+            serviceScope.launch {
+                settingsRepository.update { it.copy(floatingPanelHeightDp = nextDp) }
+            }
+        }
+    }
+
     private fun clampControlWindowToScreen(anchorRightEdgePx: Int? = null) {
         val topSafe = getTopSafeInsetPx()
         val ceilingY = computeTeamAvatarSafeCeilingPx()
         val majorPanelOpen = toolbarExpanded && (tuningDrawerOpen || boardEditorMode)
         val anySubPanelOpen = hasAnyExpandedSubPanel()
+        val manualHeightDp = settings.floatingPanelHeightDp
+        val hasManualHeight = manualHeightDp > 0
 
         if (majorPanelOpen) {
             if (prePanelParkedY == null) {
@@ -4114,20 +4311,28 @@ class OverlayControllerService : Service() {
             } else {
                 barRow.height.takeIf { it > 0 } ?: dp(36)
             }
-            val bannerOverhead = if (::hudBannerPill.isInitialized && hudBannerPill.visibility == View.VISIBLE) {
-                (hudBannerPill.height.takeIf { it > 0 } ?: dp(24)) + dp(3)
+            if (hasManualHeight) {
+                val desiredPx = dp(manualHeightDp)
+                val maxFitFromTop = (screenH - topSafe - barOverhead - dp(12)).coerceAtLeast(dp(145))
+                val appliedPx = desiredPx.coerceIn(dp(145), maxFitFromTop)
+                val maxStartTopY = (screenH - barOverhead - appliedPx - dp(12)).coerceAtLeast(topSafe)
+                val targetTopY = controlParams.y.coerceIn(topSafe, maxStartTopY)
+                if (controlParams.y != targetTopY) {
+                    controlParams.y = targetTopY
+                }
+                if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(appliedPx, manualPinned = true)
+                if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(appliedPx, manualPinned = true)
             } else {
-                0
+                val preferredMinPanelH = dp(248).coerceAtMost((ceilingY - topSafe - barOverhead - dp(4)).coerceAtLeast(dp(104)))
+                val maxStartTopY = (ceilingY - barOverhead - preferredMinPanelH - dp(4)).coerceAtLeast(topSafe)
+                val targetTopY = controlParams.y.coerceIn(topSafe, maxStartTopY)
+                if (controlParams.y != targetTopY) {
+                    controlParams.y = targetTopY
+                }
+                val maxPanelTotalH = (ceilingY - targetTopY - barOverhead - dp(4)).coerceAtLeast(dp(104))
+                if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(maxPanelTotalH, manualPinned = false)
+                if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(maxPanelTotalH, manualPinned = false)
             }
-            val preferredMinPanelH = dp(248).coerceAtMost((ceilingY - topSafe - barOverhead - bannerOverhead - dp(4)).coerceAtLeast(dp(104)))
-            val maxStartTopY = (ceilingY - barOverhead - bannerOverhead - preferredMinPanelH - dp(4)).coerceAtLeast(topSafe)
-            val targetTopY = controlParams.y.coerceIn(topSafe, maxStartTopY)
-            if (controlParams.y != targetTopY) {
-                controlParams.y = targetTopY
-            }
-            val maxPanelTotalH = (ceilingY - targetTopY - barOverhead - bannerOverhead - dp(4)).coerceAtLeast(dp(104))
-            if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(maxPanelTotalH)
-            if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(maxPanelTotalH)
         } else if (!anySubPanelOpen && prePanelParkedY != null) {
             val restoredY = prePanelParkedY!!
             prePanelParkedY = null
@@ -4141,23 +4346,23 @@ class OverlayControllerService : Service() {
             val postCeilingY = computeTeamAvatarSafeCeilingPx()
             val postSubOpen = hasAnyExpandedSubPanel()
             val panelsBottomInRoot = currentPanelsBottomInRoot()
+            val manualActive = settings.floatingPanelHeightDp > 0 && (tuningDrawerOpen || boardEditorMode)
 
-            // Closed-loop guarantee: if measured panel bottom still exceeds postCeilingY even at topSafe,
-            // shrink the active drawer/editor height by the exact overshoot!
-            if (toolbarExpanded && (tuningDrawerOpen || boardEditorMode)) {
+            // Closed-loop guarantee when using automatic height (before manual drag override):
+            if (!manualActive && toolbarExpanded && (tuningDrawerOpen || boardEditorMode)) {
                 val minPossibleBottom = topSafe + panelsBottomInRoot
                 if (minPossibleBottom > postCeilingY) {
                     val overshoot = minPossibleBottom - postCeilingY + dp(2)
                     val curDrawerH = if (tuningDrawerOpen) tuningDrawer.rootView.height else boardEditor.rootView.height
                     val shrunkH = (curDrawerH - overshoot).coerceAtLeast(dp(96))
-                    if (tuningDrawerOpen) tuningDrawer.setMaxPanelHeight(shrunkH)
-                    if (boardEditorMode) boardEditor.setMaxPanelHeight(shrunkH)
+                    if (tuningDrawerOpen) tuningDrawer.setMaxPanelHeight(shrunkH, manualPinned = false)
+                    if (boardEditorMode) boardEditor.setMaxPanelHeight(shrunkH, manualPinned = false)
                 }
             }
 
             val maxX = (screenW - w).coerceAtLeast(0)
             val screenMaxY = (screenH - h).coerceAtLeast(0)
-            val maxY = if (postSubOpen) {
+            val maxY = if (postSubOpen && !manualActive) {
                 minOf(screenMaxY, (postCeilingY - panelsBottomInRoot).coerceAtLeast(topSafe))
             } else {
                 screenMaxY
@@ -4295,7 +4500,12 @@ class OverlayControllerService : Service() {
 
     private fun removeOverlayViews() {
         dismissOverlayHelpPopup()
-        listOf(pathOverlayView, controlRoot).forEach { v ->
+        val views = buildList {
+            add(pathOverlayView)
+            add(controlRoot)
+            if (::hudBannerPill.isInitialized) add(hudBannerPill)
+        }
+        views.forEach { v ->
             try {
                 windowManager.removeView(v)
             } catch (_: Exception) {
@@ -4343,25 +4553,132 @@ class OverlayControllerService : Service() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun toast(msg: String) {
+    private fun computeHudFloatingY(): Int {
+        // Sit calmly in the neutral open strip right above the Team Avatar / Enemy Skill Popup top rim (~37% screenH):
+        //  - 100% decoupled from controlRoot / panelsColumn (activeShieldScroll & summaryStrip NEVER move 1px!)
+        //  - Above the Enemy Skill Popup card (never covers skill text) & above the 6x5 board
+        //  - Below Enemy CD/Status icons & top floating bar
+        val ceiling = computeTeamAvatarSafeCeilingPx()
+        val minBelowTopUi = getTopSafeInsetPx() + dp(96)
+        return (ceiling - dp(34)).coerceAtLeast(minBelowTopUi)
+    }
+
+    private fun updateHudFloatingPosition() {
+        if (!::hudBannerPill.isInitialized || !::hudWindowParams.isInitialized || !hudBannerPill.isAttachedToWindow) return
+        val nextY = computeHudFloatingY()
+        if (hudWindowParams.y != nextY) {
+            hudWindowParams.y = nextY
+            runCatching { windowManager.updateViewLayout(hudBannerPill, hudWindowParams) }
+        }
+    }
+
+    private fun styleHudPill(accentOverride: Int? = null) {
+        if (!::hudBannerPill.isInitialized || !::palette.isInitialized) return
+        val p = palette
+        val bg = Color.argb(244, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
+        hudBannerPill.setTextColor(p.onSurface)
+        hudBannerPill.background = roundedBg(bg, dp(12).toFloat(), accentOverride ?: p.primary)
+    }
+
+    private fun hideHudBannerImmediate() {
+        hudBannerHideJob?.cancel()
+        hudBannerHideJob = null
+        hudPersistentActive = false
+        val hideOnMain: () -> Unit = {
+            if (::hudBannerPill.isInitialized) {
+                hudBannerPill.animate().cancel()
+                hudBannerPill.alpha = 0f
+                hudBannerPill.visibility = View.GONE
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            hideOnMain()
+        } else {
+            serviceScope.launch(Dispatchers.Main) { hideOnMain() }
+        }
+    }
+
+    private fun showPersistentHud(msg: String) {
+        if (msg.isBlank()) return
+        val render: () -> Unit = {
+            if (::hudBannerPill.isInitialized && hudBannerPill.isAttachedToWindow) {
+                hudBannerHideJob?.cancel()
+                hudBannerHideJob = null
+                hudPersistentActive = true
+                styleHudPill(if (::palette.isInitialized) palette.tertiary else null)
+                updateHudFloatingPosition()
+                hudBannerPill.animate().cancel()
+                hudBannerPill.text = msg
+                if (hudBannerPill.visibility != View.VISIBLE) {
+                    hudBannerPill.alpha = 0f
+                    hudBannerPill.visibility = View.VISIBLE
+                    hudBannerPill.animate().alpha(1f).setDuration(100L).start()
+                } else {
+                    hudBannerPill.alpha = 1f
+                }
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            render()
+        } else {
+            serviceScope.launch(Dispatchers.Main) { render() }
+        }
+    }
+
+    private fun hidePersistentHudIfActive() {
+        if (!hudPersistentActive) return
+        hudPersistentActive = false
+        val fadeOut: () -> Unit = {
+            if (::hudBannerPill.isInitialized && hudBannerPill.visibility == View.VISIBLE) {
+                hudBannerPill.animate().cancel()
+                hudBannerPill.animate()
+                    .alpha(0f)
+                    .setDuration(150L)
+                    .withEndAction {
+                        if (!hudPersistentActive && ::hudBannerPill.isInitialized) {
+                            hudBannerPill.visibility = View.GONE
+                        }
+                    }
+                    .start()
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            fadeOut()
+        } else {
+            serviceScope.launch(Dispatchers.Main) { fadeOut() }
+        }
+    }
+
+    private fun toast(msg: String, durationMs: Long = 2200L) {
         if (msg.isBlank()) return
         val showInHud: () -> Unit = {
-            if (::hudBannerPill.isInitialized && ::controlRoot.isInitialized && controlRoot.isAttachedToWindow) {
+            if (::hudBannerPill.isInitialized && hudBannerPill.isAttachedToWindow) {
                 hudBannerHideJob?.cancel()
-                if (::palette.isInitialized) {
-                    val p = palette
-                    val bg = Color.argb(242, Color.red(p.containerBg), Color.green(p.containerBg), Color.blue(p.containerBg))
-                    hudBannerPill.setTextColor(p.onSurface)
-                    hudBannerPill.background = roundedBg(bg, dp(8).toFloat(), p.primary)
-                }
+                hudPersistentActive = false
+                styleHudPill()
+                updateHudFloatingPosition()
+                hudBannerPill.animate().cancel()
                 hudBannerPill.text = msg
-                hudBannerPill.visibility = View.VISIBLE
-                clampControlWindowToScreen(currentRightAnchorIfPinned())
+                if (hudBannerPill.visibility != View.VISIBLE) {
+                    hudBannerPill.alpha = 0f
+                    hudBannerPill.visibility = View.VISIBLE
+                    hudBannerPill.animate().alpha(1f).setDuration(110L).start()
+                } else {
+                    hudBannerPill.alpha = 1f
+                }
                 hudBannerHideJob = serviceScope.launch {
-                    delay(2300L)
-                    if (::hudBannerPill.isInitialized) {
-                        hudBannerPill.visibility = View.GONE
-                        clampControlWindowToScreen(currentRightAnchorIfPinned())
+                    delay(durationMs)
+                    if (!hudPersistentActive && ::hudBannerPill.isInitialized) {
+                        hudBannerPill.animate().cancel()
+                        hudBannerPill.animate()
+                            .alpha(0f)
+                            .setDuration(180L)
+                            .withEndAction {
+                                if (!hudPersistentActive && ::hudBannerPill.isInitialized) {
+                                    hudBannerPill.visibility = View.GONE
+                                }
+                            }
+                            .start()
                     }
                 }
             } else {

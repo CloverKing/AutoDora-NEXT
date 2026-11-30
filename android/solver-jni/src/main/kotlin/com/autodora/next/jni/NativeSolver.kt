@@ -146,6 +146,7 @@ object NativeSolver {
         ruleInts[103] = rules.shapeShield.sq2x2ElementsMask
         ruleInts[104] = rules.shapeShield.sq3x3ElementsMask
         ruleInts[105] = if (rules.crossShield.forbidCross) 1 else 0
+        ruleInts[106] = if (rules.mustClearBurning) 1 else 0
 
         val ruleDoubles = doubleArrayOf(rules.stepPenaltyWeight, rules.diagonalPenaltyWeight)
 

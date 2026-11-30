@@ -224,6 +224,7 @@ struct RuleConfig {
     uint8_t maxMiasmaHits = 0;             // 允许经过瘴气/毒雾格次数
     bool mustClearElectrified = true;      // 电击珠必消
     bool mustClearBloodDrain = true;       // 化血珠必首消
+    bool mustClearBurning = false;         // 燃烧/炼狱符石必消 (含炼狱之火/附着燃烧/燃烧地形格符石)
     bool mustClearBomb = true;             // 炸弹珠必首消
     bool mustClearFoam = true;             // 泡沫珠需消四邻破裂
     bool mustClearLockedHurt = true;       // 受伤锁定必首消

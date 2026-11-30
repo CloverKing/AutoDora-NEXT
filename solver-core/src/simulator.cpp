@@ -225,6 +225,8 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
 
     uint64_t initialElectrifiedMask = 0;
     uint64_t initialBloodDrainMask = 0;
+    uint64_t initialBurningOrbMask = 0;
+    uint64_t initialBurningTileMask = 0;
     uint64_t initialBombMask = 0;
     uint64_t initialFrozenMask = 0;
     uint64_t initialFoamMask = 0;
@@ -238,12 +240,15 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
     for (uint8_t i = 0; i < totalCells; ++i) {
         const uint64_t b = bitOf(i);
         const Cell& c = cur.cells[i];
-        if (canCellEliminate(cur, i, rules, 1)) {
+        const bool canElim = canCellEliminate(cur, i, rules, 1);
+        if (canElim) {
             res.matchableCellsAtStart++;
             res.initialElementCounts[static_cast<uint8_t>(c.element)]++;
         }
         if (c.hazards & HazardBits::Electrified)   initialElectrifiedMask |= b;
         if (c.hazards & HazardBits::BloodDrain)    initialBloodDrainMask |= b;
+        if (c.hazards & (HazardBits::PurgatoryFire | HazardBits::BurningOrb)) initialBurningOrbMask |= b;
+        if ((b & cur.burningTileMask) != 0 && canElim) initialBurningTileMask |= b;
         if (c.hazards & HazardBits::Bomb)          initialBombMask |= b;
         if (c.hazards & HazardBits::Frozen)        initialFrozenMask |= b;
         if (c.hazards & HazardBits::Foam)          initialFoamMask |= b;
@@ -258,6 +263,8 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
 
     uint64_t clearedElectrified = 0;
     uint64_t clearedBloodFirst = 0;
+    uint64_t clearedBurningOrb = 0;
+    uint64_t clearedBurningTile = 0;
     uint64_t clearedBombFirst = 0;
     uint64_t clearedFrozen = 0;
     uint64_t clearedFoam = 0;
@@ -460,12 +467,14 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
         }
 
         // 3. Record cleared hazard orbs and clear matched cells
+        clearedBurningTile |= (matchedMask & initialBurningTileMask);
         for (uint8_t i = 0; i < totalCells; ++i) {
             if ((matchedMask & bitOf(i)) == 0) continue;
             const uint64_t origBit = bitOf(origSlot[i]);
             const uint32_t hz = cur.cells[i].hazards;
             if (hz & HazardBits::Electrified)   clearedElectrified |= origBit;
             if (hz & HazardBits::BloodDrain)    clearedBloodFirst |= origBit; // #8 化血: all-wave clear
+            if (hz & (HazardBits::PurgatoryFire | HazardBits::BurningOrb)) clearedBurningOrb |= origBit;
             if (hz & HazardBits::Bomb)          clearedBombFirst |= origBit;  // #9 爆破炸彈: all-wave clear
             if (hz & HazardBits::Frozen)        clearedFrozen |= origBit;
             if (hz & HazardBits::LockedAtkDown) clearedLockedAtkDown |= origBit;
@@ -546,6 +555,9 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
 
     res.electrifiedRemaining = static_cast<uint8_t>(std::popcount(initialElectrifiedMask & ~clearedElectrified));
     res.bloodDrainRemainingFirstWave = static_cast<uint8_t>(std::popcount(initialBloodDrainMask & ~clearedBloodFirst));
+    const uint64_t remBurnOrbs = initialBurningOrbMask & ~clearedBurningOrb;
+    const uint64_t remBurnTiles = (initialBurningTileMask & ~clearedBurningTile) & ~initialBurningOrbMask;
+    res.burningRemaining = static_cast<uint8_t>(std::popcount(remBurnOrbs) + std::popcount(remBurnTiles));
     res.bombRemainingFirstWave = static_cast<uint8_t>(std::popcount(initialBombMask & ~clearedBombFirst));
     res.frozenRemaining = static_cast<uint8_t>(std::popcount(initialFrozenMask & ~clearedFrozen));
     res.foamRemaining = static_cast<uint8_t>(std::popcount(initialFoamMask & ~clearedFoam));

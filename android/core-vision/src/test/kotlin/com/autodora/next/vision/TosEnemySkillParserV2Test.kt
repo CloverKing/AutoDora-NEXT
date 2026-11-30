@@ -447,4 +447,23 @@ class TosEnemySkillParserV2Test {
             )
         }
     }
+
+    @Test
+    fun `parses Chained Light-Prison laser skill into hasSticky and filters self-HUD overlay banners`() {
+        val parser = loadParser()
+        val ocrLines = listOf(
+            OcrTextLine("⏳ 敵技文字辨識中…", 120, 10, 420, 34, 0.96f),
+            OcrTextLine("部件·機翼", 200, 64, 360, 99, 0.94f),
+            OcrTextLine("11,685 88,000", 180, 112, 416, 130, 0.99f),
+            OcrTextLine("▼【連環光牢】", 61, 163, 234, 185, 0.94f),
+            OcrTextLine("敵人會射擊1直行的位置，被射擊的位置", 94, 199, 449, 216, 0.98f),
+            OcrTextLine("一經觸碰，即時停止移動符石", 95, 229, 351, 245, 0.98f)
+        )
+        val parseRes = parser.parseLines(ocrLines)
+        assertTrue(TosEnemySkillParserV2.isAuthenticEnemySkillScreen(ocrLines, DarkModalKind.ENEMY_LONG_PRESS_POPUP, parseRes))
+        assertTrue("【連環光牢】 must activate combinedHints.hasSticky", parseRes.combinedHints.hasSticky)
+        assertEquals(1, parseRes.allBlocks.size)
+        assertEquals("連環光牢", parseRes.allBlocks.single().titleZhTw)
+        assertEquals(EnemySkillParseStatus.PARSED, parseRes.allBlocks.single().parseStatus)
+    }
 }

@@ -2187,6 +2187,70 @@ void testKeepAtLeastOneAndMaxElementOrbs() {
             "Water orbs eliminated must be <= 3");
 }
 
+// ============================================================================
+// 56. Must-Clear Burning (燃烧/炼狱符石必消) + Multi-Electrified Focus Shield
+// ============================================================================
+void testMustClearBurningAndMultiElectrifiedFocus() {
+    // Part A: Two distant Electrified orbs surrounded by tempting ready combos
+    BoardState bElec = BoardState::fromString(
+        "WFFGGL"
+        "DDHHFL"
+        "GGLDDH"
+        "FFGWLH"
+        "LDDHHW",
+        6, 5
+    );
+    bElec.at(0, 0).hazards |= HazardBits::Electrified; // Water at top-left
+    bElec.at(4, 5).hazards |= HazardBits::Electrified; // Water at bottom-right (Wait: total 3 W orbs!)
+    // Add 3 more Water orbs so both Electrified corners can be cleared independently!
+    bElec.at(1, 0).element = Element::Water;
+    bElec.at(2, 4).element = Element::Water;
+    bElec.at(3, 5).element = Element::Water;
+    bElec.rebuildMasks();
+
+    RuleConfig rElec;
+    rElec.mustClearElectrified = true;
+    rElec.maxSteps = 28;
+    rElec.beamWidth = 200;
+    rElec.maxTimeMs = 500;
+
+    PuzzleSolver solver;
+    SolveOutput outElec = solver.solve(bElec, rElec);
+    require(!outElec.solutions.empty(), "multi-electrified board must return solutions");
+    const auto& bestElec = outElec.solutions[0];
+    verifyPathReplay(bElec, rElec, bestElec);
+    require(bestElec.evaluation.allHardConstraintsMet, "both Electrified orbs must satisfy hard constraints");
+    require(bestElec.simulation.electrifiedRemaining == 0, "both Electrified orbs must be cleared");
+
+    // Part B: Must-Clear Burning on BOTH PurgatoryFire orb and BurningTile with 0 touch hurts!
+    BoardState bBurn = BoardState::fromString(
+        "FLGDHW"
+        "GLDHWF"
+        "DHWFLG"
+        "HWFLGD"
+        "WFLGDH",
+        6, 5
+    );
+    bBurn.at(0, 0).hazards |= HazardBits::PurgatoryFire; // Fire Purgatory orb (untouchable!)
+    bBurn.setTileFlag(2, 5, TileFlagBits::BurningTile);  // Wood orb on BurningTile (0 touch hurts!)
+    bBurn.rebuildMasks();
+
+    RuleConfig rBurn;
+    rBurn.mustClearBurning = true;
+    rBurn.maxBurningTileHurts = 0;
+    rBurn.maxSteps = 28;
+    rBurn.beamWidth = 220;
+    rBurn.maxTimeMs = 500;
+
+    SolveOutput outBurn = solver.solve(bBurn, rBurn);
+    require(!outBurn.solutions.empty(), "mustClearBurning board must return solutions");
+    const auto& bestBurn = outBurn.solutions[0];
+    verifyPathReplay(bBurn, rBurn, bestBurn);
+    require(bestBurn.evaluation.allHardConstraintsMet, "mustClearBurning must pass hard constraints with 0 touches");
+    require(bestBurn.simulation.burningRemaining == 0, "both PurgatoryFire and BurningTile orbs must be cleared");
+    require(bestBurn.metrics.burningTileHits == 0, "mustClearBurning must preserve 0 burning tile touch hurts");
+}
+
 } // namespace
 
 int main() {
@@ -2247,6 +2311,7 @@ int main() {
     runTest("53. Hard Custom Priority (必消此珠) & Reserve (保留不消) Orbs", testHardCustomPriorityAndReserveOrbs);
     runTest("54. Square 3x3 Shield (正方3x3) & Forbid Cross (十之詛咒)", testSquare3x3AndForbidCrossShields);
     runTest("55. KeepAtLeastOne (符石加護留底>=1) & MaxTotalOrbs (<=N粒)", testKeepAtLeastOneAndMaxElementOrbs);
+    runTest("56. Must-Clear Burning (燃烧/炼狱必消) & Multi-Electrified Focus", testMustClearBurningAndMultiElectrifiedFocus);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

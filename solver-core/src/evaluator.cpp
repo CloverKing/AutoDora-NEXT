@@ -407,41 +407,74 @@ double computeSquareShaping(
 
 double computeAnchorOrbShaping(const BoardState& board, uint8_t anchorIdx, uint8_t cursorIdx, double scale) noexcept {
     const Cell& anchor = board.cells[anchorIdx];
-    if (!anchor.isMatchable()) return 0.0;
+    if (!anchor.isMatchable() || anchor.isUnmatchableHazard()) return 0.0;
+    const uint64_t noElimMask = board.stormMask | board.shatteredMask | board.sealedStoneMask | board.charOrbPassMask;
+    if ((noElimMask & bitOf(anchorIdx)) != 0) return 0.0;
     const Element el = anchor.element;
     const uint8_t cols = board.cols;
     const uint8_t n = board.cellCount();
     const int ar = anchorIdx / cols;
     const int ac = anchorIdx % cols;
 
-    int bestLineDist = 20;
-    int bestCursorDist = 12;
+    auto canSlotAccept = [&](uint8_t s) noexcept -> bool {
+        const uint64_t sb = bitOf(s);
+        if ((board.validMask & sb) == 0 || (noElimMask & sb) != 0) return false;
+        const Cell& sc = board.cells[s];
+        if (sc.isUnmatchableHazard()) return false;
+        if (sc.element == el) return true;
+        if (sc.isImmovable()) return false;
+        if ((sc.hazards & (HazardBits::Electrified | HazardBits::PurgatoryFire)) != 0) return false;
+        if ((board.noPassMask & sb) != 0) return false;
+        return true;
+    };
+
+    auto canUseOrbForSlot = [&](uint8_t i, uint8_t slot) noexcept -> bool {
+        if (i == anchorIdx) return false;
+        const Cell& ic = board.cells[i];
+        if (ic.element != el || ic.isUnmatchableHazard()) return false;
+        if (i == slot) return true;
+        const uint64_t ib = bitOf(i);
+        if (ic.isImmovable()) return false;
+        if ((ic.hazards & (HazardBits::Electrified | HazardBits::PurgatoryFire)) != 0) return false;
+        if ((ib & (board.stormMask | board.noPassMask)) != 0) return false;
+        return true;
+    };
+
+    double bestVal = -1e9;
 
     auto checkPairSlots = [&](int r1, int c1, int r2, int c2) {
         if (!board.inBounds(r1, c1) || !board.inBounds(r2, c2)) return;
         const uint8_t s1 = cellIndex(static_cast<uint8_t>(r1), static_cast<uint8_t>(c1), cols);
         const uint8_t s2 = cellIndex(static_cast<uint8_t>(r2), static_cast<uint8_t>(c2), cols);
-        if ((board.validMask & bitOf(s1)) == 0 || (board.validMask & bitOf(s2)) == 0) return;
+        if (!canSlotAccept(s1) || !canSlotAccept(s2)) return;
 
-        int d1 = 10, d2 = 10;
+        int d1 = 12, d2 = 12;
         uint8_t used1 = 255, used2 = 255;
         for (uint8_t i = 0; i < n; ++i) {
-            if (i == anchorIdx || board.cells[i].element != el || board.cells[i].isUnmatchableHazard()) continue;
+            if (!canUseOrbForSlot(i, s1)) continue;
             const int d = manhattanIdx(s1, i, cols);
             if (d < d1) { d1 = d; used1 = i; }
         }
         for (uint8_t i = 0; i < n; ++i) {
-            if (i == anchorIdx || i == used1 || board.cells[i].element != el || board.cells[i].isUnmatchableHazard()) continue;
+            if (i == used1 || !canUseOrbForSlot(i, s2)) continue;
             const int d = manhattanIdx(s2, i, cols);
             if (d < d2) { d2 = d; used2 = i; }
         }
-        if (d1 + d2 < bestLineDist) {
-            bestLineDist = d1 + d2;
-            int cd = 12;
-            if (d1 > 0 && used1 != 255) cd = std::min(cd, manhattanIdx(cursorIdx, used1, cols));
-            if (d2 > 0 && used2 != 255) cd = std::min(cd, manhattanIdx(cursorIdx, used2, cols));
-            bestCursorDist = cd;
-        }
+        if (used1 == 255 || used2 == 255) return;
+
+        int cd = 12;
+        if (d1 > 0) cd = std::min(cd, manhattanIdx(cursorIdx, used1, cols));
+        if (d2 > 0) cd = std::min(cd, manhattanIdx(cursorIdx, used2, cols));
+        if (d1 == 0 && d2 == 0) cd = 0;
+
+        const bool anchorFixed = anchor.isImmovable() ||
+                                 (anchor.hazards & (HazardBits::Electrified | HazardBits::PurgatoryFire)) != 0 ||
+                                 (board.burningTileMask & bitOf(anchorIdx)) != 0;
+        const int alignedCnt = anchorFixed ? ((d1 == 0 ? 1 : 0) + (d2 == 0 ? 1 : 0)) : 0;
+        const double val = (14.0 - static_cast<double>(std::min(d1 + d2, 14))) * scale +
+                           static_cast<double>(alignedCnt) * (scale * 0.45) -
+                           static_cast<double>(cd) * (scale * 0.25);
+        if (val > bestVal) bestVal = val;
     };
 
     checkPairSlots(ar, ac + 1, ar, ac + 2);
@@ -451,8 +484,7 @@ double computeAnchorOrbShaping(const BoardState& board, uint8_t anchorIdx, uint8
     checkPairSlots(ar - 1, ac, ar + 1, ac);
     checkPairSlots(ar - 2, ac, ar - 1, ac);
 
-    return (14.0 - static_cast<double>(std::min(bestLineDist, 14))) * scale -
-           static_cast<double>(bestCursorDist) * (scale * 0.25);
+    return (bestVal > -1e8) ? bestVal : 0.0;
 }
 
 // Universal high-combo shaping: adjacent pairs + compactness of remaining 3+-orb color clusters!
@@ -678,51 +710,96 @@ EvalResult evaluateCandidate(
     // =========================================================================
     // 2. HAZARD CLEARANCE
     // =========================================================================
+    auto hasEnoughColorToMatch = [&](uint8_t idx) noexcept -> bool {
+        const Cell& c = boardAfterMoves.cells[idx];
+        if (!c.isMatchable() || c.isUnmatchableHazard()) return false;
+        const uint8_t e = static_cast<uint8_t>(c.element);
+        const uint8_t req = std::clamp<uint8_t>(rules.elementRules[e].minMatchCount, 1, 6);
+        return sim.initialElementCounts[e] >= req;
+    };
+
     bool hazardFail = false;
     if (rules.mustClearElectrified && sim.electrifiedRemaining > 0) {
         hazardFail = true;
         markFail(ShieldStatusBits::HazardsClear, static_cast<double>(sim.electrifiedRemaining) * 1.5);
+        uint8_t feasibleCnt = 0;
         for (uint8_t i = 0; i < totalCells; ++i) {
             if ((boardAfterMoves.cells[i].hazards & HazardBits::Electrified) != 0 &&
                 (sim.allWavesClearedMask & bitOf(i)) == 0) {
-                shaping += computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 140.0);
+                const double s = computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 220.0);
+                shaping += s;
+                if (s > 0.0 && hasEnoughColorToMatch(i)) feasibleCnt++;
             }
         }
+        if (feasibleCnt > 0 && feasibleCnt <= 8) unmetFocusShield = true;
     }
     if (rules.mustClearBloodDrain && sim.bloodDrainRemainingFirstWave > 0) {
         hazardFail = true;
         markFail(ShieldStatusBits::HazardsClear, static_cast<double>(sim.bloodDrainRemainingFirstWave));
+        uint8_t totalBlood = 0;
+        for (uint8_t i = 0; i < totalCells; ++i) {
+            if ((boardAfterMoves.cells[i].hazards & HazardBits::BloodDrain) != 0) totalBlood++;
+        }
+        uint8_t feasibleCnt = 0;
         for (uint8_t i = 0; i < totalCells; ++i) {
             if ((boardAfterMoves.cells[i].hazards & HazardBits::BloodDrain) != 0 &&
                 (sim.allWavesClearedMask & bitOf(i)) == 0) {
-                shaping += computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 120.0);
+                const double s = computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, totalBlood <= 10 ? 200.0 : 90.0);
+                shaping += s;
+                if (s > 0.0 && hasEnoughColorToMatch(i)) feasibleCnt++;
             }
         }
+        if (totalBlood <= 10 && feasibleCnt > 0) unmetFocusShield = true;
+    }
+    if (rules.mustClearBurning && sim.burningRemaining > 0) {
+        hazardFail = true;
+        markFail(ShieldStatusBits::HazardsClear, static_cast<double>(sim.burningRemaining) * 1.5);
+        uint8_t feasibleCnt = 0;
+        for (uint8_t i = 0; i < totalCells; ++i) {
+            const uint64_t b = bitOf(i);
+            const bool isBurnOrb = (boardAfterMoves.cells[i].hazards & (HazardBits::PurgatoryFire | HazardBits::BurningOrb)) != 0;
+            const bool isBurnTile = (boardAfterMoves.burningTileMask & b) != 0;
+            if ((isBurnOrb || isBurnTile) && (sim.allWavesClearedMask & b) == 0) {
+                const double s = computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 220.0);
+                shaping += s;
+                if (s > 0.0 && hasEnoughColorToMatch(i)) feasibleCnt++;
+            }
+        }
+        if (feasibleCnt > 0 && feasibleCnt <= 10) unmetFocusShield = true;
     }
     if (rules.mustClearBomb && sim.bombRemainingFirstWave > 0) {
         hazardFail = true;
         markFail(ShieldStatusBits::HazardsClear, static_cast<double>(sim.bombRemainingFirstWave) * 1.5);
+        uint8_t feasibleCnt = 0;
         for (uint8_t i = 0; i < totalCells; ++i) {
             if ((boardAfterMoves.cells[i].hazards & HazardBits::Bomb) != 0 &&
                 (sim.allWavesClearedMask & bitOf(i)) == 0) {
-                shaping += computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 140.0);
+                const double s = computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 210.0);
+                shaping += s;
+                if (s > 0.0 && hasEnoughColorToMatch(i)) feasibleCnt++;
             }
         }
+        if (feasibleCnt > 0 && feasibleCnt <= 8) unmetFocusShield = true;
     }
     if (rules.mustClearLockedHurt && sim.lockedHurtRemainingFirstWave > 0) {
         hazardFail = true;
         markFail(ShieldStatusBits::HazardsClear, static_cast<double>(sim.lockedHurtRemainingFirstWave) * 1.2);
+        uint8_t feasibleCnt = 0;
         for (uint8_t i = 0; i < totalCells; ++i) {
             if ((boardAfterMoves.cells[i].hazards & HazardBits::LockedHurt) != 0 &&
                 (sim.firstWaveClearedMask & bitOf(i)) == 0) {
-                shaping += computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 125.0);
+                const double s = computeAnchorOrbShaping(boardAfterMoves, i, path.endIdx, 190.0);
+                shaping += s;
+                if (s > 0.0 && hasEnoughColorToMatch(i)) feasibleCnt++;
             }
         }
+        if (feasibleCnt > 0 && feasibleCnt <= 8) unmetFocusShield = true;
     }
     if (rules.mustClearFoam && sim.foamRemaining > 0) {
         hazardFail = true;
+        unmetFocusShield = true;
         markFail(ShieldStatusBits::HazardsClear, static_cast<double>(sim.foamRemaining) * 1.2);
-        shaping += static_cast<double>(sim.foamAdjacentHits) * 320.0;
+        shaping += static_cast<double>(sim.foamAdjacentHits) * 360.0;
         // Guide matches adjacent to unpopped foam cells
         for (uint8_t i = 0; i < totalCells; ++i) {
             if ((boardAfterMoves.cells[i].hazards & HazardBits::Foam) == 0) continue;
@@ -730,7 +807,7 @@ EvalResult evaluateCandidate(
             if ((adj & sim.allWavesClearedMask) == 0) {
                 for (uint8_t j = 0; j < totalCells; ++j) {
                     if ((adj & bitOf(j)) != 0 && boardAfterMoves.cells[j].isMatchable()) {
-                        shaping += computeAnchorOrbShaping(boardAfterMoves, j, path.endIdx, 40.0);
+                        shaping += computeAnchorOrbShaping(boardAfterMoves, j, path.endIdx, 60.0);
                     }
                 }
             }

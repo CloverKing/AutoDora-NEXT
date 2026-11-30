@@ -7,6 +7,7 @@ import com.autodora.next.model.BoardGeometry
 import com.autodora.next.model.BoardVisualHints
 import com.autodora.next.model.HazardBits
 import com.autodora.next.model.RaceType
+import com.autodora.next.model.TileFlagBits
 import com.autodora.next.model.Variant
 import java.nio.FloatBuffer
 import java.util.Collections
@@ -154,21 +155,24 @@ class BadgeMicroOnnxVerifier(
             maxCandidates: Int = MAX_MICRO_CANDIDATES
         ): List<Int> {
             val cells = cvResult.board.cells
+            val flags = cvResult.board.tileFlags
             val total = minOf(cells.size, predictions.size)
             val scored = ArrayList<Pair<Int, Float>>()
 
             for (idx in 0 until total) {
+                val fl = flags.getOrElse(idx) { 0 }
+                if ((fl and (TileFlagBits.STORM or TileFlagBits.SHATTERED)) != 0) continue
                 val pred = predictions[idx]
                 if (pred.isRune < 0.35f) continue
                 val cvCell = cells[idx]
 
-                // 1) Non-NONE race probability in uncertain band [0.16..0.92] or CV/CNN race disagreement
+                // 1) Non-NONE race probability in uncertain band [0.22..0.94] or CV/CNN race disagreement
                 var maxNonNoneRace = 0f
                 for (r in 1 until OrbNetSchema.NUM_RACES) {
                     if (pred.raceProbs[r] > maxNonNoneRace) maxNonNoneRace = pred.raceProbs[r]
                 }
                 val cvSeesRace = cvCell.variant == Variant.RACE || cvCell.race != RaceType.NONE
-                val raceUncertain = (maxNonNoneRace in 0.16f..0.92f) || (cvSeesRace && maxNonNoneRace < 0.85f)
+                val raceUncertain = (maxNonNoneRace in 0.22f..0.94f) || (cvSeesRace && maxNonNoneRace < 0.88f)
 
                 // 2) Monochrome cell with matchable element confidence < 0.90
                 val bwProb = pred.hazardProbs.getOrElse(OrbNetSchema.IDX_HAZ_BLACK_WHITE) { 0f }

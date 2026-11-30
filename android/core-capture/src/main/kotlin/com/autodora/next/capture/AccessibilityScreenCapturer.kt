@@ -173,7 +173,7 @@ class AccessibilityScreenCapturer(
 
     companion object {
         const val DEFAULT_MIN_INTERVAL_MS = 370L
-        const val DEFAULT_BACKGROUND_INTERVAL_MS = 850L
+        const val DEFAULT_BACKGROUND_INTERVAL_MS = 520L
         const val DEFAULT_RETRY_DELAY_MS = 220L
         const val MAX_ACCESSIBILITY_BURST_FRAMES = 2
     }

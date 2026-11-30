@@ -77,6 +77,47 @@ DEFAULT_DB = REPO_ROOT / "ml" / "datasets" / "v3_annotator_workspace" / "annotat
 DEFAULT_OUT = REPO_ROOT / "ml" / "datasets" / "phase4_v3"
 
 
+def _has_real_race_badge_64(patch64: np.ndarray) -> bool:
+    """
+    1:1 port of `CvBoardRecognizer.detectTopRightRaceBadge` on a `64x64` cell (`cx=32, cy=32, r=32`):
+    filters out legacy `phase4_v2` / weak-title cells where a YouTube video title (e.g. '人族隊')
+    stamped `Variant.RACE` onto plain normal orbs that lack an actual top-right circular medallion.
+    """
+    f = patch64.astype(np.float32) / 255.0
+    v = f.max(axis=-1)
+    s = (v - f.min(axis=-1)) / np.maximum(v, 1e-5)
+    r = 32.0
+    min_off, max_off = r * 0.28, r * 0.78
+    steps = 7
+    white_hits = outer_white = dark_hits = core_dark = vivid_hits = tot = 0
+    for iy in range(steps):
+        dy = -(min_off + (max_off - min_off) * iy / (steps - 1))
+        py = min(63, max(0, int(round(32.0 + dy))))
+        for ix in range(steps):
+            dx = min_off + (max_off - min_off) * ix / (steps - 1)
+            px = min(63, max(0, int(round(32.0 + dx))))
+            sv, vv = float(s[py, px]), float(v[py, px])
+            tot += 1
+            if vv >= 0.68 and sv <= 0.30:
+                white_hits += 1
+                if ix >= 4 or iy >= 4:
+                    outer_white += 1
+            if vv <= 0.30:
+                dark_hits += 1
+                if 1 <= ix <= 4 and 1 <= iy <= 4:
+                    core_dark += 1
+            if sv >= 0.50 and vv >= 0.45:
+                vivid_hits += 1
+    return (
+        tot > 0
+        and (white_hits / tot) >= 0.10
+        and outer_white >= 2
+        and (dark_hits / tot) >= 0.12
+        and core_dark >= 2
+        and (vivid_hits / tot) <= 0.30
+    )
+
+
 def _expand_v2_masks_to_47(
     is_rune_mask: np.ndarray,
     element_mask: np.ndarray,
@@ -206,8 +247,7 @@ def compile_phase4_v3_dataset(
                         or "MUSIC_ORB" in hazs
                         or ("BLACK_WHITE" in hazs and c.get("element") in ELEMENT_TO_IDX and ELEMENT_TO_IDX[c["element"]] < 6)
                     ):
-                        has_full = ("BLESSED_SHIELD" in hazs) or ("MUSIC_ORB" in hazs) or ("TRAFFIC_LIGHT_MARKER" in ovls) or ("BLACK_WHITE" in hazs) or ("QUESTION" in hazs)
-                        cmode = "FULL" if has_full else "TOP_RIGHT"
+                        cmode = "FULL"
                         p64 = np.asarray(crop_cell_patch_64(native_im, cols, rows_n, c_idx, mode=cmode), dtype=np.uint8)
                         micro_splits[sp]["img"].append(p64)
                         micro_splits[sp]["race"].append(RACE_TO_IDX.get(race, 0))
@@ -279,16 +319,33 @@ def compile_phase4_v3_dataset(
             )
             sw = d["sample_weights"]
             grps = d["groups"]
+            purged_v2_race = 0
             for i in range(len(ba)):
                 vid = f"v2_{sp}_{grps[i]}"
                 (val_vids if sp == "val" else train_vids).add(vid)
+                y_i = tg[i].astype(np.float32).copy()
+                m_i = m47[i].copy()
+                # Sanitize legacy `phase4_v2` title-stamped weak Race labels: if a cell claims
+                # `Variant.RACE` or `race > 0` without a verified top-right circular medallion,
+                # mask out its `variant` and `race` supervision so normal orbs are NEVER poisoned!
+                for c_idx in range(30):
+                    rc_cls = int(y_i[c_idx, SLICE_RACE[0] : SLICE_RACE[1]].argmax())
+                    va_cls = int(y_i[c_idx, SLICE_VARIANT[0] : SLICE_VARIANT[1]].argmax())
+                    if rc_cls > 0 or va_cls == 2:
+                        rr, cc = divmod(c_idx, 6)
+                        p64_a = ba[i, rr * 64 : (rr + 1) * 64, cc * 64 : (cc + 1) * 64]
+                        p64_b = bb[i, rr * 64 : (rr + 1) * 64, cc * 64 : (cc + 1) * 64]
+                        if not (_has_real_race_badge_64(p64_a) or _has_real_race_badge_64(p64_b)):
+                            m_i[c_idx, SLICE_VARIANT[0] : SLICE_RACE[1]] = 0.0
+                            purged_v2_race += 1
                 b65[sp]["a"].append(ba[i])
                 b65[sp]["b"].append(bb[i])
-                b65[sp]["y"].append(tg[i].astype(np.float32))
-                b65[sp]["m"].append(m47[i])
+                b65[sp]["y"].append(y_i)
+                b65[sp]["m"].append(m_i)
                 b65[sp]["w"].append(np.float32(min(3.5, float(sw[i]) * 0.85)))
                 b65[sp]["vid"].append(vid)
                 source_breakdown[f"phase4_v2_{sp}_boards"] += 1
+            source_breakdown[f"phase4_v2_{sp}_purged_weak_race_cells"] = purged_v2_race
 
     # ------------------------------------------------------------------
     # 3) Newly downloaded `1080p60` Long-Tail YouTube Corpus (high-agreement pairs)
@@ -321,10 +378,23 @@ def compile_phase4_v3_dataset(
                     )
                     if tier_lt == "GREEN":
                         ym = [cell_dict_to_47_vec_and_mask(c, is_valid_board=True) for c in ann_lt["cells"]]
-                        b65[sp]["a"].append(np.asarray(ima, dtype=np.uint8))
-                        b65[sp]["b"].append(np.asarray(imb, dtype=np.uint8))
-                        b65[sp]["y"].append(np.asarray([p[0] for p in ym], dtype=np.float32))
-                        b65[sp]["m"].append(np.asarray([p[1] for p in ym], dtype=np.float32))
+                        arr_a = np.asarray(ima, dtype=np.uint8)
+                        arr_b = np.asarray(imb, dtype=np.uint8)
+                        y_lt = np.asarray([p[0] for p in ym], dtype=np.float32)
+                        m_lt = np.asarray([p[1] for p in ym], dtype=np.float32)
+                        for c_idx in range(30):
+                            rc_cls = int(y_lt[c_idx, SLICE_RACE[0] : SLICE_RACE[1]].argmax())
+                            va_cls = int(y_lt[c_idx, SLICE_VARIANT[0] : SLICE_VARIANT[1]].argmax())
+                            if rc_cls > 0 or va_cls == 2:
+                                rr, cc = divmod(c_idx, 6)
+                                p_a = arr_a[rr * 64 : (rr + 1) * 64, cc * 64 : (cc + 1) * 64]
+                                p_b = arr_b[rr * 64 : (rr + 1) * 64, cc * 64 : (cc + 1) * 64]
+                                if not (_has_real_race_badge_64(p_a) or _has_real_race_badge_64(p_b)):
+                                    m_lt[c_idx, SLICE_VARIANT[0] : SLICE_RACE[1]] = 0.0
+                        b65[sp]["a"].append(arr_a)
+                        b65[sp]["b"].append(arr_b)
+                        b65[sp]["y"].append(y_lt)
+                        b65[sp]["m"].append(m_lt)
                         b65[sp]["w"].append(np.float32(1.35))
                         b65[sp]["vid"].append(vid)
                         source_breakdown[f"longtail_1080p60_green_{sp}"] += 1
@@ -334,14 +404,16 @@ def compile_phase4_v3_dataset(
                         if race_hint in RACE_TO_IDX and p_nat.is_file():
                             nat_im = Image.open(p_nat).convert("RGB")
                             for c_idx, c in enumerate(ann_lt["cells"]):
-                                if c.get("race") == race_hint:
-                                    p64 = np.asarray(crop_cell_patch_64(nat_im, 6, 5, c_idx, mode="TOP_RIGHT"), dtype=np.uint8)
+                                if c.get("race") == race_hint and m_lt[c_idx, SLICE_RACE[0]] > 0.5:
+                                    p64 = np.asarray(crop_cell_patch_64(nat_im, 6, 5, c_idx, mode="FULL"), dtype=np.uint8)
                                     micro_splits[sp]["img"].append(p64)
                                     micro_splits[sp]["race"].append(RACE_TO_IDX[race_hint])
                                     micro_splits[sp]["mark"].append(0)
                                     micro_splits[sp]["traf"].append(0)
                                     micro_splits[sp]["mono"].append(-1)
                                     micro_splits[sp]["q"].append(0.0)
+                                    micro_splits[sp]["blessed"].append(0.0)
+                                    micro_splits[sp]["music"].append(0.0)
         del pre
 
     # ------------------------------------------------------------------

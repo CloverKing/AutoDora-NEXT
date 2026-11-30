@@ -660,7 +660,7 @@
     <string name="ov_toast_wave_auto_cleared">已進入下一波，已清除上一波 ✦AI 臨時策略</string>
     <string name="policy_burn">避燃</string>
     <string name="policy_scorch">避灼</string>
-    <string name="policy_sticky">避黏</string>
+    <string name="policy_sticky">避光牢/黏腐</string>
     <string name="policy_purgatory">避煉獄</string>
     <string name="policy_bomb">避炸</string>
     <string name="policy_weathered">避風化</string>
@@ -819,10 +819,18 @@
     <string name="hazard_policy_section">障礙符石自動解版開關</string>
     <string name="switch_must_clear_elec">電擊符石必消</string>
     <string name="switch_must_clear_blood">化血符石必消</string>
+    <string name="switch_must_clear_burning">燃燒/煉獄符石必消</string>
     <string name="switch_must_clear_bomb">炸彈符石必消</string>
     <string name="switch_must_clear_foam">泡沫符石必消</string>
     <string name="switch_prio_frozen">凍結/冰封優先破除</string>
     <string name="switch_prio_petrified">石化符石優先破除</string>
+    <string name="ov_ocr_stage_starting">🔍 開始辨識敵技…</string>
+    <string name="ov_ocr_stage_running">⏳ 敵技文字辨識中…</string>
+    <string name="ov_ocr_stage_done_fmt">✓ 敵技辨識完成：%1$s</string>
+    <string name="ov_ocr_stage_unchanged">✓ 敵技辨識完成（目前策略已就緒）</string>
+    <string name="ov_ocr_stage_no_skill">✓ 敵技辨識完成（無附加技能）</string>
+    <string name="ov_hint_sticky_pill">✦AI 光牢/黏腐禁碰</string>
+    <string name="ov_drag_resize_hint">══ 拖曳調整高度 ══</string>
     <string name="diag_move_strategy_label">斜轉路徑策略覆蓋</string>
     <string name="diag_follow_system">斜轉隨系統</string>
     <string name="diag_force_on">強制八向斜轉</string>

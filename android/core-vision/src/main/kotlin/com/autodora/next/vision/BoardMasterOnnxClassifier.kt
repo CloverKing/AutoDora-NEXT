@@ -69,6 +69,39 @@ object DualBoardPreprocessor {
         val rOff = planeOffset
         val gOff = planeOffset + planeSize
         val bOff = planeOffset + 2 * planeSize
+        val stepX = totalBoardW / outW
+        val stepY = totalBoardH / outH
+
+        if (stepX > 1.35f && stepY > 1.35f) {
+            // 2x2 sub-cell box-area anti-aliased downsampling for 1080p/1200p/1440p screens (~3x decimation),
+            // eliminating specular Moire aliasing that otherwise mimics corner medallions on normal orbs!
+            val qx = stepX * 0.25f
+            val qy = stepY * 0.25f
+            val inv4 = 0.25f * inv255 * gain
+            for (py in 0 until outH) {
+                val cy = geometry.topPx + (py + 0.5f) * stepY - 0.5f
+                val ya = (cy - qy).toInt().coerceIn(0, maxY)
+                val yb = (cy + qy).toInt().coerceIn(0, maxY)
+                val rowBase = py * outW
+                for (px in 0 until outW) {
+                    val cx = geometry.leftPx + (px + 0.5f) * stepX - 0.5f
+                    val xa = (cx - qx).toInt().coerceIn(0, maxX)
+                    val xb = (cx + qx).toInt().coerceIn(0, maxX)
+                    val p00 = frame.getArgb(xa, ya)
+                    val p10 = frame.getArgb(xb, ya)
+                    val p01 = frame.getArgb(xa, yb)
+                    val p11 = frame.getArgb(xb, yb)
+                    val rr = ((p00 ushr 16) and 0xFF) + ((p10 ushr 16) and 0xFF) + ((p01 ushr 16) and 0xFF) + ((p11 ushr 16) and 0xFF)
+                    val gg = ((p00 ushr 8) and 0xFF) + ((p10 ushr 8) and 0xFF) + ((p01 ushr 8) and 0xFF) + ((p11 ushr 8) and 0xFF)
+                    val bb = (p00 and 0xFF) + (p10 and 0xFF) + (p01 and 0xFF) + (p11 and 0xFF)
+                    val pixIdx = rowBase + px
+                    dst[rOff + pixIdx] = (rr * inv4).coerceIn(0f, 1f)
+                    dst[gOff + pixIdx] = (gg * inv4).coerceIn(0f, 1f)
+                    dst[bOff + pixIdx] = (bb * inv4).coerceIn(0f, 1f)
+                }
+            }
+            return
+        }
 
         for (py in 0 until outH) {
             val sy = (geometry.topPx + ((py + 0.5f) / outH) * totalBoardH - 0.5f).coerceIn(0f, maxY.toFloat())
@@ -139,11 +172,17 @@ object DualBoardPreprocessor {
     }
 }
 
+data class BoardMasterEnsembleOutput(
+    val primaryPreds: List<CellModelPrediction>,
+    val v2RealPreds: List<CellModelPrediction>? = null
+)
+
 /**
- * On-device ONNX Runtime (ARM64 NEON MLAS 4T FP32) inference engine for `#1 BoardMasterGridNetV3-XL`
- * (`board_master_v3.onnx`, `25.00M` params), dynamically supporting both `6x5` (30 cells) and `6x8` Weijian
- * (48 cells) boards with 9-channel dual-frame flicker encoding, 3-stream decoupled spatial features, and
- * 6-layer `d=512` global Grid Transformer context.
+ * On-device ONNX Runtime (ARM64 NEON MLAS 4T FP32) dual-model inference engine combining:
+ *  - `#1A BoardMasterGridNetV3-XL` (`board_master_v3.onnx`, `25.00M` params, 6-layer Grid Transformer)
+ *  - `#1B BoardMasterGridNetV2-Real` (`board_master_v2.onnx`, `0.54M` params, pure real-domain specialist)
+ * Dynamically supports both `6x5` (30 cells) and `6x8` Weijian (48 cells) boards from a single shared
+ * `DualBoardPreprocessor` pass.
  */
 class BoardMasterOnnxClassifier(
     private val context: Context,
@@ -159,16 +198,25 @@ class BoardMasterOnnxClassifier(
     private var mappedSession: MappedOrtSession? = null
 
     @Volatile
+    private var mappedV2Session: MappedOrtSession? = null
+
+    @Volatile
     private var loadedSourceKey: String? = null
 
     @Volatile
     private var inputName: String = "dual_board"
 
     @Volatile
+    private var v2InputName: String = "dual_board"
+
+    @Volatile
     private var checkedAvailability: Boolean = false
 
     @Volatile
     private var assetAvailable: Boolean = false
+
+    @Volatile
+    private var v2ComplementAvailable: Boolean = false
 
     @Volatile
     private var resolvedAssetPath: String? = null
@@ -194,9 +242,16 @@ class BoardMasterOnnxClassifier(
                 "board_master_v2.onnx" in list -> "models/board_master_v2.onnx"
                 else -> null
             }
+            v2ComplementAvailable = "board_master_v2.onnx" in list && resolvedAssetPath != "models/board_master_v2.onnx"
             assetAvailable = resolvedAssetPath != null
         }
         return assetAvailable
+    }
+
+    fun hasV2Complement(customModelFile: File? = null): Boolean {
+        if (customModelFile != null && customModelFile.exists() && customModelFile.length() > 0L) return false
+        hasModel(null)
+        return v2ComplementAvailable
     }
 
     private fun ensureLoaded(customModelFile: File? = null): Boolean = synchronized(sessionLock) {
@@ -216,9 +271,79 @@ class BoardMasterOnnxClassifier(
             }
             inputName = opened.session.inputNames.firstOrNull() ?: "dual_board"
             mappedSession = opened
+            if (validCustom == null && v2ComplementAvailable) {
+                runCatching {
+                    val openedV2 = OrtSessionHelper.openAssetSessionZeroCopy(
+                        context, ortEnv, V2_COMPLEMENT_ASSET_PATH, numThreads = 4, dynamicShapes = true
+                    )
+                    v2InputName = openedV2.session.inputNames.firstOrNull() ?: "dual_board"
+                    mappedV2Session = openedV2
+                }
+            }
             loadedSourceKey = targetKey
             true
         }.getOrElse { false }
+    }
+
+    fun classifyFramesEnsemble(
+        frames: List<Bitmap>,
+        geometry: BoardGeometry,
+        brightnessGain: Float = 1.0f,
+        customModelFile: File? = null
+    ): BoardMasterEnsembleOutput? {
+        if (frames.isEmpty()) return null
+        val bmpA = frames.first()
+        val bmpB = frames.last()
+        val vfA = DirectBitmapVisionFrame(bmpA)
+        val vfB = if (bmpB === bmpA) vfA else DirectBitmapVisionFrame(bmpB)
+        return classifyVisionFramesEnsemble(vfA, vfB, geometry, brightnessGain, customModelFile)
+    }
+
+    fun classifyVisionFramesEnsemble(
+        frameA: VisionFrame,
+        frameB: VisionFrame,
+        geometry: BoardGeometry,
+        brightnessGain: Float = 1.0f,
+        customModelFile: File? = null
+    ): BoardMasterEnsembleOutput? {
+        if (!ensureLoaded(customModelFile)) return null
+        val cols = geometry.cols.coerceIn(3, 8)
+        val rows = geometry.rows.coerceIn(3, 8)
+        val outH = rows * OrbNetSchema.INPUT_SIZE
+        val outW = cols * OrbNetSchema.INPUT_SIZE
+        val totalCells = cols * rows
+
+        return runCatching {
+            val nchw = DualBoardPreprocessor.fillDualBoardNchw(frameA, frameB, geometry, brightnessGain)
+            val shape = longArrayOf(1L, 6L, outH.toLong(), outW.toLong())
+            synchronized(sessionLock) {
+                val sess = mappedSession?.session ?: return null
+                val ortEnv = env ?: return null
+                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
+                    val primaryPreds = sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
+                        @Suppress("UNCHECKED_CAST")
+                        val rawOut = result[0].value as Array<Array<FloatArray>>
+                        val gridRows = rawOut.firstOrNull() ?: return null
+                        if (gridRows.size != totalCells) return null
+                        List(totalCells) { idx -> CellModelPrediction.fromOutputRow(gridRows[idx]) }
+                    }
+                    val v2Sess = mappedV2Session?.session
+                    val v2Preds = if (v2Sess != null && customModelFile == null) {
+                        runCatching {
+                            v2Sess.run(Collections.singletonMap(v2InputName, tensor)).use { v2Res ->
+                                @Suppress("UNCHECKED_CAST")
+                                val rawV2 = v2Res[0].value as Array<Array<FloatArray>>
+                                val rowsV2 = rawV2.firstOrNull()
+                                if (rowsV2 != null && rowsV2.size == totalCells) {
+                                    List(totalCells) { idx -> CellModelPrediction.fromOutputRow(rowsV2[idx]) }
+                                } else null
+                            }
+                        }.getOrNull()
+                    } else null
+                    BoardMasterEnsembleOutput(primaryPreds = primaryPreds, v2RealPreds = v2Preds)
+                }
+            }
+        }.getOrNull()
     }
 
     fun classifyFrames(
@@ -241,41 +366,20 @@ class BoardMasterOnnxClassifier(
         geometry: BoardGeometry,
         brightnessGain: Float = 1.0f,
         customModelFile: File? = null
-    ): List<CellModelPrediction>? {
-        if (!ensureLoaded(customModelFile)) return null
-        val cols = geometry.cols.coerceIn(3, 8)
-        val rows = geometry.rows.coerceIn(3, 8)
-        val outH = rows * OrbNetSchema.INPUT_SIZE
-        val outW = cols * OrbNetSchema.INPUT_SIZE
-        val totalCells = cols * rows
-
-        return runCatching {
-            val nchw = DualBoardPreprocessor.fillDualBoardNchw(frameA, frameB, geometry, brightnessGain)
-            val shape = longArrayOf(1L, 6L, outH.toLong(), outW.toLong())
-            synchronized(sessionLock) {
-                val sess = mappedSession?.session ?: return null
-                val ortEnv = env ?: return null
-                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
-                    sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
-                        @Suppress("UNCHECKED_CAST")
-                        val rawOut = result[0].value as Array<Array<FloatArray>>
-                        val gridRows = rawOut.firstOrNull() ?: return null
-                        if (gridRows.size != totalCells) return null
-                        List(totalCells) { idx -> CellModelPrediction.fromOutputRow(gridRows[idx]) }
-                    }
-                }
-            }
-        }.getOrNull()
-    }
+    ): List<CellModelPrediction>? =
+        classifyVisionFramesEnsemble(frameA, frameB, geometry, brightnessGain, customModelFile)?.primaryPreds
 
     fun close() = synchronized(sessionLock) {
         mappedSession?.close()
+        mappedV2Session?.close()
         mappedSession = null
+        mappedV2Session = null
         loadedSourceKey = null
     }
 
     companion object {
         const val DEFAULT_MODEL_ASSET_PATH = "models/board_master_v3.onnx"
+        const val V2_COMPLEMENT_ASSET_PATH = "models/board_master_v2.onnx"
         const val DEFAULT_META_ASSET_PATH = "models/board_master_meta.json"
     }
 }

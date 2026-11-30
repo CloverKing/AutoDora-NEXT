@@ -1,0 +1,284 @@
+{
+  "model_name": "BoardMasterGridNetV2_RealSpecialist",
+  "schema_version": 3,
+  "input_name": "dual_board",
+  "output_name": "cell_probs",
+  "quantization": "fp32",
+  "param_count": 536719,
+  "onnx_bytes": 2176175,
+  "onnx_mb": 2.08,
+  "onnx_parity_max_abs_diff": 1.73e-06,
+  "cpu_ms_6x5_desktop_4t": 6.6,
+  "best_epoch": 12,
+  "val_summary": {
+    "epoch": 12,
+    "lr": 1.6e-05,
+    "loss_total": 0.754,
+    "loss_elem": 0.1501,
+    "val_real_clean6_elem_acc": 0.9699,
+    "val_real_mono_elem_acc": 0.5167,
+    "val_real_variant_acc": 0.9016,
+    "val_real_none_race_spec": 0.9678,
+    "ep_sec": 12.4
+  },
+  "hazard_thresholds": {
+    "WEATHERED": 1.01,
+    "ELECTRIFIED": 1.01,
+    "FROZEN": 1.01,
+    "ICE_SEALED": 0.885,
+    "BLOOD_DRAIN_LOCKED": 1.01,
+    "PETRIFIED": 1.01,
+    "BOMB": 0.905,
+    "QUESTION": 1.01,
+    "BLACK_WHITE": 0.984,
+    "PURGATORY_FIRE": 1.01,
+    "EVIL_ENERGY": 1.01,
+    "THORN": 1.01,
+    "COAGULATED": 1.01,
+    "FOAM": 1.01,
+    "LUMINOUS": 1.01,
+    "MAGIC_ORB": 1.01,
+    "BLOOD_THORN": 1.01
+  },
+  "tile_overlay_thresholds": {
+    "PUZZLE": 1.01,
+    "STORM": 1.01,
+    "SHATTERED": 1.01,
+    "BURNING_TILE": 1.01,
+    "SCORCHING_TILE": 1.01,
+    "END_FORBIDDEN_BLOODBATH": 1.01,
+    "BLACK_HOLE": 1.01,
+    "TRAFFIC_LIGHT_MARKER": 0.882
+  },
+  "production_safety_metrics": {
+    "hazards": {
+      "WEATHERED": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 11,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "ELECTRIFIED": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 7,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "FROZEN": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 10,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "ICE_SEALED": {
+        "threshold": 0.885,
+        "fail_safe": false,
+        "pos_val": 42,
+        "tp": 12,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.2857
+      },
+      "BLOOD_DRAIN_LOCKED": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 9,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "PETRIFIED": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 8,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "BOMB": {
+        "threshold": 0.905,
+        "fail_safe": false,
+        "pos_val": 28,
+        "tp": 17,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.6071
+      },
+      "QUESTION": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 0,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "BLACK_WHITE": {
+        "threshold": 0.984,
+        "fail_safe": false,
+        "pos_val": 60,
+        "tp": 31,
+        "fp": 1,
+        "precision": 0.9688,
+        "recall": 0.5167
+      },
+      "PURGATORY_FIRE": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 14,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "EVIL_ENERGY": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 30,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "THORN": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 2,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "COAGULATED": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 16,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "FOAM": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 7,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "LUMINOUS": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 13,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "MAGIC_ORB": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 18,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "BLOOD_THORN": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 28,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      }
+    },
+    "tile_overlay": {
+      "PUZZLE": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 13,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "STORM": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 0,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "SHATTERED": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 15,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "BURNING_TILE": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 5,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "SCORCHING_TILE": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 20,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "END_FORBIDDEN_BLOODBATH": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 12,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "BLACK_HOLE": {
+        "threshold": 1.01,
+        "fail_safe": true,
+        "pos_val": 7,
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
+      },
+      "TRAFFIC_LIGHT_MARKER": {
+        "threshold": 0.882,
+        "fail_safe": false,
+        "pos_val": 146,
+        "tp": 34,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.2329
+      }
+    }
+  }
+}

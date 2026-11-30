@@ -1,7 +1,7 @@
 # 《神魔之塔》13 年全机制、敌技、特殊符石与盘面规则全景调研手册（2013–2026）
 
 > **调研与核验渠道**：游戏内官方 **《神魔百科》全量 98 项敵人技能 + 22 项符石狀態（官方百科 20 项 + 百科外经典锁定/荆棘 2 项）**（详表见 [enemy_skill_audit.md](./enemy_skill_audit.md) 与 [runestone_status_audit.md](./runestone_status_audit.md)）、Tower of Saviors Fandom 繁中维基（`tos.fandom.com/zh`）、官方版本更新公告与实战录像标定。  
-> **同步基线**：状态栏已按 **`AutoDora-NEXT v0.10.0`**（`55` 项 C++20 引擎单测 + `134` 项 Android JVM 单测 + `17` 项 Python ML 单测共 `206` 项全通过，覆盖 `Phase 4 V3-XL` 全栈 6 模型纯 `FP32` `87.16M` 架构：`#1 BoardMasterGridNetV3-XL` `25/25` 全异常/地形零误报 + `#2 BadgeMicroNet-XL` 原生 `1080p` 微复核 + `#3 EnemyIconNetV3-XL` `42/42` 全类零误报 + `#4 IconDigitRoIHead-XL` 专职读数 + `#5/#6 PP-OCRv5_server` 离线弹窗识字、非瀑布多得分 CV + `MonochromeOrbMatcher`、499 权威敌技闭环、6×5 双向同步单属性矩阵与跨分辨率防遮挡悬浮编排）的真实落地情况全面刷新。
+> **同步基线**：状态栏已按 **`AutoDora-NEXT v0.10.2`**（`56` 项 C++20 引擎单测 + `141` 项 Android JVM 单测 + `17` 项 Python ML 单测共 `214` 项全通过，覆盖 `Phase 4 V3-XL + V2-Real` 全栈 9 颗纯 `FP32` 模型 `92.99M` 四路共识架构：`#1 BoardMasterGridNetV3-XL` + `#1B BoardMasterGridNetV2-Real` 纯实机双主干 `25/25` 类高安全门控 + `#2 BadgeMicroNet-XL` 原生 `1080p` 微复核 + `#3 EnemyIconNetV3-XL` `42/42` 零误报 + `#4 IconDigitRoIHead-XL` 专职读数 + 两级级联常驻 `PP-OCRv5 Mobile/Server` 秒级弹窗识字、双侧跨缝【連環光牢】激光去光晕识盘、499 权威敌技闭环、燃烧/电击/化血必消波束聚焦与 1:1 已编排版面 Tier-0 最高优先级锁定）的真实落地情况全面刷新。
 
 ---
 
@@ -46,7 +46,7 @@
 | **魔力符石（#17）** | **每消除 1 粒额外 `+3 Combo`**、2 倍攻/满血 | `simulator.cpp` 精确按 `magicOrbsCleared * 3` 累加至 `totalCombo`（联动全部 Combo 盾）+ 编排画笔 | **已实装** |
 | **加护（#6）、音乐（#10）、四类印记（#14/#15/#18/#19）** | 消除消除敌方阳/阴/炎/雷之气或配合技限制 | `HazardBits::Priority`（印记必消画笔）；右上角印记已由 CV 象限避让不干扰珠色 | **已实装（引擎 + 编排）** |
 | **虚之印记（#16）** | 每消叠层，满 10 层回合末即死 | `HazardBits::Reserve`（保留不消画笔） | **已实装** |
-| **炼狱之火（敌技 #59）** | 触碰即死（无视一切减伤与意志） | 全 6 色白核+洋红火环 CV 自动识别（豁免红绿灯）+ `HazardBits::PurgatoryFire` 绝对禁入硬墙 + 编排画笔 | **已实装（CV + 引擎 + 编排）** |
+| **炼狱之火（敌技 #59）& 燃烧符石必消** | 触碰即死/扣血（轨迹绝对禁入或按护盾容忍避碰），但可通过拨动周围同色符石配对消除 | 全 6 色白核+洋红火环 CV 自动识别并补全底层可消色 + `HazardBits::PurgatoryFire` / `BurningOrb` 移动硬避障 + **双端策略新增「燃烧/炼狱符石必消（`mustClearBurning`）」** + 编排画笔 | **已实装（CV + 引擎 + 策略 + 编排）** |
 | **锁定（A 未消罚 / B 消减攻）、腐蚀、枯藤、睡眠** | 扣血/扩散/缩时/惊醒等经典特殊符石 | `HazardBits` 全位建模（`LockedHurt` / `LockedAtkDown` / `Corroded` / `WitheredVine` / `Sleep`） | **已实装** |
 
 ---
@@ -62,6 +62,7 @@
 | **黑洞（#32）& 血浴地形（#31）** | 官方核实：**路径可安全穿过，仅停手终点落在该格触发惩罚/即死** | `血浴` 深红暗池 CV 自动识别 + 统一映射至 `endForbiddenMask`（`BlackHole` / `EndForbidden`），不再误设为不可穿墙 + 双画笔 | **已实装（血浴 CV + 引擎 + 编排）** |
 | **结界地形（#44）** | 结界区域内仅限首批消除（第 2 波及以后天降不可消） | `TileFlagBits::BarrierFirstWaveOnly` 模拟屏蔽 + `v0.4.0` CV 结界暗化滤镜兼容 | **已实装（CV + 引擎）** |
 | **碎裂（#35）& 暴风（#36）& 封界石阵** | 碎裂可穿不可消；暴风禁穿禁消；石阵区域禁消 | `碎裂` 漆黑蛛网空洞 CV 自动识别（优先区分于暴风雾气）+ `Shattered` / `Storm`（CV 多帧自动识暴风）/ `SealedStone` + 编排画笔 | **已实装（碎裂/暴风 CV + 引擎 + 编排）** |
+| **连环光牢 / 射击激光 / 黏腐地形（一经触碰即停止移动）** | 敌人射击指定直行/横行或施加黏腐位置，转珠一经触碰立即停止移动 | 双侧跨暗缝白核+彩光晕自动识别（`detectLaserBeamLines`）+ 格缝光晕剥离还原 6 属底色（`recoverLaserCellState`）+ `TileFlagBits::StickyTile` 精确触碰即停模拟 + `🛡 避光牢/黏腐` 可点 `×` 胶囊 | **已实装（全自动 CV + 双模型抗激光 + 引擎）** |
 | **轨迹燃烧 / 轨迹腐蚀 / 瘴气（#27）/ 泥沼（#80）** | 重走轨迹扣血或即停、经过瘴气/泥沼累积负面状态 | 环形轨迹窗自回避（`trailBurningEnabled` / `trailCorrosionEnabled`）、`Miasma` 计数上限 | **已实装** |
 | **步数盾（#60）/ 步数限制（#61）/ 一步一伤（#52）** | 步数区间 `[min, max]`、精确步数、最大步数上限或每步扣血 | `minSteps` / `maxSteps` / `exactSteps` + `stepPenaltyWeight = 5.0` 极短路径模式 | **已实装** |
 

@@ -286,8 +286,13 @@ object ActiveStrategyStore {
             if (sameIdx >= 0) {
                 val prev = current[sameIdx]
                 val merged = if (prev.autoDetected) mergeSameWaveAutoChip(prev, chip, preferIncoming = true) else prev
+                val ruleChanged = merged.id != prev.id ||
+                    merged.paramInt != prev.paramInt ||
+                    merged.paramElementMask != prev.paramElementMask
                 if (merged != prev) {
                     current[sameIdx] = merged
+                }
+                if (ruleChanged) {
                     appliedCount++
                 }
             } else {
@@ -532,6 +537,49 @@ object ActiveStrategyStore {
         }
 
         return mergeCollaborativeIconDetections(derivedChips, boardHints)
+    }
+
+    /**
+     * Tier-0 Authoritative Reconciliation for User-Edited Boards (`1:1 盘面编排`):
+     * Edited boards hold the highest priority in AutoDora-NEXT. Whenever the user saves an edited
+     * board (or clears all markers), strip any stale auto-detected board-structural chips/hints
+     * (`traffic_light`, `starting_buoy_shield`, board-derived `puzzle_shield`, `hasMonochrome`)
+     * that are absent on [editedBoard], then derive structural signals strictly from [editedBoard].
+     */
+    @Synchronized
+    fun reconcileWithEditedBoard(editedBoard: BoardState): Int {
+        var bwCount = 0
+        var puzzle1Count = 0
+        var hasTlStart = false
+        var hasTlEnd = false
+        for (i in editedBoard.cells.indices) {
+            val h = editedBoard.cells[i].hazards
+            val f = editedBoard.tileFlags.getOrElse(i) { TileFlagBits.NONE }
+            if ((h and HazardBits.BLACK_WHITE) != 0) bwCount++
+            if ((f and TileFlagBits.PUZZLE_1) != 0) puzzle1Count++
+            if ((f and TileFlagBits.START_ALLOWED) != 0) hasTlStart = true
+            if ((f and TileFlagBits.END_REQUIRED) != 0) hasTlEnd = true
+        }
+        val hasValidBuoy = editedBoard.startingBuoyCol in 0 until editedBoard.cols
+        val hasValidTl = hasTlStart && hasTlEnd
+        val hasValidBoardPuzzle = puzzle1Count >= 3
+        val hasMonochromeNow = bwCount >= maxOf(12, (editedBoard.cells.size * 0.42f).toInt())
+
+        val filtered = _activeChips.value.filterNot { chip ->
+            chip.autoDetected && when (chip.id) {
+                "traffic_light" -> !hasValidTl
+                "starting_buoy_shield" -> !hasValidBuoy
+                "puzzle_shield" -> !hasValidBoardPuzzle && chip.label.contains("(盘面)")
+                else -> false
+            }
+        }
+        if (filtered != _activeChips.value) {
+            _activeChips.value = filtered
+        }
+        if (!hasMonochromeNow && _activeVisualHints.value.hasMonochrome) {
+            _activeVisualHints.value = _activeVisualHints.value.copy(hasMonochrome = false)
+        }
+        return mergeBoardDerivedSignals(editedBoard, allowPuzzleFallback = true)
     }
 
     private fun iconConflictFamilyFor(chipId: String): Set<String> = when (chipId) {

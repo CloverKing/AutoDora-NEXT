@@ -2015,6 +2015,7 @@ internal fun UnifiedStrategyTab(
             Text(stringResource(R.string.hazard_policy_section), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             CompactSwitchLine(stringResource(R.string.switch_must_clear_elec), cfg.mustClearElectrified) { v -> updateCfg { it.copy(mustClearElectrified = v) } }
             CompactSwitchLine(stringResource(R.string.switch_must_clear_blood), cfg.mustClearBloodDrain) { v -> updateCfg { it.copy(mustClearBloodDrain = v) } }
+            CompactSwitchLine(stringResource(R.string.switch_must_clear_burning), cfg.mustClearBurning) { v -> updateCfg { it.copy(mustClearBurning = v) } }
             CompactSwitchLine(stringResource(R.string.switch_must_clear_bomb), cfg.mustClearBomb) { v -> updateCfg { it.copy(mustClearBomb = v) } }
             CompactSwitchLine(stringResource(R.string.switch_must_clear_foam), cfg.mustClearFoam) { v -> updateCfg { it.copy(mustClearFoam = v) } }
             CompactSwitchLine(stringResource(R.string.switch_prio_frozen), cfg.prioritizeFrozen) { v -> updateCfg { it.copy(prioritizeFrozen = v) } }

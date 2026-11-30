@@ -1857,30 +1857,35 @@ private fun SettingsTab(
                 )
             }
         ) {
-            Text(stringResource(R.string.speed_desc), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(stringResource(R.string.speed_desc), fontSize = 10.5.sp, lineHeight = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.5.dp)) {
                 for (rowPresets in SwipeSpeedPreset.entries.chunked(3)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (preset in rowPresets) {
                             val selected = activeSpeed == preset
                             val style = overlayPalette.speedStyle(preset)
+                            val cardShape = RoundedCornerShape(8.dp)
                             Surface(
-                                onClick = { onUpdateSettings { it.copy(stepDurationMs = preset.stepDurationMs) } },
-                                shape = RoundedCornerShape(9.dp),
+                                shape = cardShape,
                                 color = if (selected) Color(style.bg) else MaterialTheme.colorScheme.surfaceContainerLow,
                                 border = BorderStroke(
                                     width = if (selected) 1.4.dp else 1.dp,
                                     color = if (selected) Color(style.stroke) else MaterialTheme.colorScheme.outlineVariant
                                 ),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(cardShape)
+                                    .clickable { onUpdateSettings { it.copy(stepDurationMs = preset.stepDurationMs) } }
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    modifier = Modifier.padding(vertical = 3.5.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(0.5.dp)
                                 ) {
                                     Text(
                                         text = LocaleHelper.speedLabel(context, preset),
                                         fontSize = 11.5.sp,
+                                        lineHeight = 13.5.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (selected) Color(style.fg) else MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
@@ -1888,7 +1893,9 @@ private fun SettingsTab(
                                     Text(
                                         text = "${preset.stepDurationMs} $msUnit",
                                         fontSize = 10.sp,
-                                        color = if (selected) Color(style.fg) else MaterialTheme.colorScheme.onSurfaceVariant
+                                        lineHeight = 11.5.sp,
+                                        color = if (selected) Color(style.fg) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }

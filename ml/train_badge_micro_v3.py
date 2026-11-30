@@ -103,7 +103,7 @@ def _extract_board_cell_micro_samples(
 
                 interesting = (r_cls > 0) or (mono_el >= 0) or (is_q > 0.5) or (is_tr > 0)
                 if not interesting:
-                    if none_kept >= max_none_cells or rng.random() > 0.08:
+                    if none_kept >= max_none_cells or rng.random() > 0.16:
                         continue
                     none_kept += 1
 
@@ -156,6 +156,36 @@ class BadgeMicroDataset(Dataset):
         arr = self.imgs[idx]
         if self.augment:
             rng = random.Random((self.base_seed + self.epoch * 99991 + idx) & 0x7FFFFFFF)
+            arr = arr.copy()
+            # On clean NONE orbs, inject vertical/horizontal laser glare (p=0.22) so laser beams NEVER trigger false Race/Traffic!
+            if (
+                int(self.race[idx]) == 0
+                and int(self.mark[idx]) == 0
+                and int(self.traf[idx]) == 0
+                and int(self.mono[idx]) < 0
+                and rng.random() < 0.22
+            ):
+                palettes = (
+                    (92.0, 255.0, 64.0),
+                    (255.0, 68.0, 56.0),
+                    (64.0, 236.0, 255.0),
+                    (255.0, 228.0, 64.0),
+                    (208.0, 82.0, 255.0),
+                )
+                halo = np.array(palettes[rng.randrange(len(palettes))], dtype=np.float32)
+                core = np.array([255.0, 255.0, 248.0], dtype=np.float32)
+                af = arr.astype(np.float32)
+                coord = np.arange(64, dtype=np.float32)
+                dist = np.abs(coord - (31.5 + rng.uniform(-2.0, 2.0))) / 32.0
+                if rng.random() < 0.75:
+                    wc = np.exp(-((dist / 0.165) ** 2.4))[None, :, None]
+                    wh = (0.74 * np.exp(-((dist / 0.46) ** 2.0)))[None, :, None]
+                else:
+                    wc = np.exp(-((dist / 0.165) ** 2.4))[:, None, None]
+                    wh = (0.74 * np.exp(-((dist / 0.46) ** 2.0)))[:, None, None]
+                af = np.clip(af + wh * halo, 0.0, 255.0)
+                af = af * (1.0 - wc) + core * wc
+                arr = np.clip(af, 0.0, 255.0).astype(np.uint8)
             # Slight sub-cell translation (+/- 2px) + brightness/contrast jitter
             dx = rng.randint(-2, 2)
             dy = rng.randint(-2, 2)
@@ -202,6 +232,7 @@ def train_and_export_badge_micro(
     epochs: int = 26,
     batch_size: int = 128,
     lr: float = 1.6e-3,
+    stage2_finetune: bool = False,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -213,21 +244,23 @@ def train_and_export_badge_micro(
     tr_base = dict(np.load(data_dir / "badge_micro_train.npz", allow_pickle=False))
     va_base = dict(np.load(data_dir / "badge_micro_val.npz", allow_pickle=False))
 
-    tr_b65 = _extract_board_cell_micro_samples(data_dir / "boards_6x5_train.npz", rows=5, max_none_cells=2200, seed=11)
-    tr_b68 = _extract_board_cell_micro_samples(data_dir / "boards_6x8_train.npz", rows=8, max_none_cells=400, seed=12)
-    va_b65 = _extract_board_cell_micro_samples(data_dir / "boards_6x5_val.npz", rows=5, max_none_cells=900, seed=21)
-    va_b68 = _extract_board_cell_micro_samples(data_dir / "boards_6x8_val.npz", rows=8, max_none_cells=200, seed=22)
+    tr_b65 = _extract_board_cell_micro_samples(data_dir / "boards_6x5_train.npz", rows=5, max_none_cells=4500, seed=11)
+    tr_b68 = _extract_board_cell_micro_samples(data_dir / "boards_6x8_train.npz", rows=8, max_none_cells=800, seed=12)
+    va_b65 = _extract_board_cell_micro_samples(data_dir / "boards_6x5_val.npz", rows=5, max_none_cells=1800, seed=21)
+    va_b68 = _extract_board_cell_micro_samples(data_dir / "boards_6x8_val.npz", rows=8, max_none_cells=350, seed=22)
 
     tr_all = _merge_micro_dicts(_merge_micro_dicts(tr_base, tr_b65), tr_b68)
     va_all = _merge_micro_dicts(_merge_micro_dicts(va_base, va_b65), va_b68)
 
-    # Inverse-frequency class weights for 8 Races & 7 Corner Marks
+    # Gentle inverse-frequency class weights for 8 Races & 7 Corner Marks (`NONE` kept >= 0.75 for zero normal-orb FP!)
     race_counts = np.bincount(tr_all["race_idx"], minlength=NUM_MICRO_RACES).astype(np.float32)
-    race_w = np.clip((race_counts.sum() / (NUM_MICRO_RACES * np.maximum(1.0, race_counts))) ** 0.55, 0.35, 6.0)
+    race_w = np.clip((race_counts.sum() / (NUM_MICRO_RACES * np.maximum(1.0, race_counts))) ** 0.42, 0.65, 3.6)
+    race_w[0] = max(float(race_w[0]), 0.78)
     race_w_t = torch.tensor(race_w, dtype=torch.float32, device=device)
 
     mark_counts = np.bincount(tr_all["mark_idx"], minlength=NUM_MICRO_MARKS).astype(np.float32)
-    mark_w = np.clip((mark_counts.sum() / (NUM_MICRO_MARKS * np.maximum(1.0, mark_counts))) ** 0.55, 0.35, 6.0)
+    mark_w = np.clip((mark_counts.sum() / (NUM_MICRO_MARKS * np.maximum(1.0, mark_counts))) ** 0.42, 0.65, 3.6)
+    mark_w[0] = max(float(mark_w[0]), 0.78)
     mark_w_t = torch.tensor(mark_w, dtype=torch.float32, device=device)
 
     tr_ds = BadgeMicroDataset(tr_all, augment=True)
@@ -236,6 +269,11 @@ def train_and_export_badge_micro(
     va_loader = DataLoader(va_ds, batch_size=256, shuffle=False, num_workers=0, drop_last=False)
 
     model = BadgeMicroNetXL().to(device)
+    best_ckpt = run_dir / "badge_micro_v3_best.pt"
+    if stage2_finetune and best_ckpt.is_file():
+        prev_st = torch.load(best_ckpt, map_location=device, weights_only=True)
+        model.load_state_dict(prev_st["model_state"])
+        print(f"[BadgeMicro Stage-2] Resumed from {best_ckpt} (prev ep={prev_st.get('epoch')})", flush=True)
     ema_model = copy.deepcopy(model).eval()
     param_count = sum(p.numel() for p in model.parameters())
 
@@ -464,8 +502,14 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=26)
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--lr", type=float, default=1.6e-3)
+    ap.add_argument("--stage2-finetune", action="store_true")
     args = ap.parse_args()
-    train_and_export_badge_micro(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr)
+    train_and_export_badge_micro(
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        stage2_finetune=args.stage2_finetune,
+    )
     return 0
 
 

@@ -34,8 +34,9 @@ def assign_video_split(video_id: str, val_ratio: float = 0.20) -> str:
 def crop_cell_patch_64(board_img: Image.Image, cols: int, rows: int, cell_idx: int, mode: str = "FULL") -> Image.Image:
     """
     Slices a high-res `64x64` patch from native (or `384x320`) board image:
-      - `TOP_RIGHT`: zooms into the top-right `[x: 0.35..1.0, y: 0.0..0.65]` quadrant when native res >= 600px!
-      - `FULL`: full single cell resized cleanly to `64x64`.
+      - `FULL`: canonical full single cell resized cleanly with box-area anti-aliasing to `64x64`
+        (matching Android `BadgeMicroOnnxVerifier.cropCellPatch64Nchw` 1:1).
+      - `TOP_RIGHT`: optional diagnostic zoom into top-right quadrant when explicitly requested.
     """
     w, h = board_img.size
     cw, ch = w / cols, h / rows
@@ -44,8 +45,9 @@ def crop_cell_patch_64(board_img: Image.Image, cols: int, rows: int, cell_idx: i
     if mode == "TOP_RIGHT" and cw >= 96:
         sub = board_img.crop((int(x0 + cw * 0.32), int(max(0, y0 - ch * 0.04)), int(min(w, x0 + cw * 1.02)), int(y0 + ch * 0.66)))
         return sub.resize((64, 64), Image.Resampling.LANCZOS)
-    cell = board_img.crop((int(x0), int(y0), int(x0 + cw), int(y0 + ch)))
-    return cell.resize((64, 64), Image.Resampling.BILINEAR)
+    cell = board_img.crop((int(round(x0)), int(round(y0)), int(round(x0 + cw)), int(round(y0 + ch))))
+    resample = Image.Resampling.BOX if cw >= 80 else Image.Resampling.BILINEAR
+    return cell.resize((64, 64), resample)
 
 
 def export_v3_golden_dataset(
@@ -164,14 +166,7 @@ def export_v3_golden_dataset(
                         or "QUESTION" in hazs
                     )
                     if needs_micro and len(micro_records) < 25000:
-                        has_full_status = (
-                            "BLESSED_SHIELD" in hazs
-                            or "MUSIC_ORB" in hazs
-                            or "TRAFFIC_LIGHT_MARKER" in ovls
-                            or "BLACK_WHITE" in hazs
-                            or "QUESTION" in hazs
-                        )
-                        mode = "FULL" if has_full_status else "TOP_RIGHT"
+                        mode = "FULL"
                         patch_pil = crop_cell_patch_64(native_img, cols, rows_n, c_idx, mode=mode)
                         rel_p = f"badge_micro_patches/{sid}_c{c_idx:02d}.webp"
                         patch_pil.save(out_dir / rel_p, format="WEBP", quality=94)
