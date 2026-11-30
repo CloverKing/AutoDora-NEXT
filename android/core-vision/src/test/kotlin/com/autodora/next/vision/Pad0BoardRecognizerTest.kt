@@ -93,4 +93,46 @@ class Pad0BoardRecognizerTest {
         assertTrue("topPx=${geom.topPx}", geom.topPx in 796f..812f)
         assertTrue("bottomPx=${geom.bottomPx}", geom.bottomPx in 1266f..1276f)
     }
+
+    @Test
+    fun onnxCellVectorDecodingAndThresholdParsing() {
+        val raw = FloatArray(Pad0OrbNetSchema.OUTPUT_DIM) { 0.01f }
+        raw[Pad0OrbNetSchema.OFFSET_IS_BOARD] = 0.99f
+        // Element index 9 = BOMB
+        raw[Pad0OrbNetSchema.OFFSET_ELEMENT + 9] = 0.94f
+        // Flags: LOCKED (2) + THORN (4) + ROULETTE (7)
+        raw[Pad0OrbNetSchema.OFFSET_FLAGS + Pad0OrbNetSchema.FLAG_IDX_LOCKED] = 0.88f
+        raw[Pad0OrbNetSchema.OFFSET_FLAGS + Pad0OrbNetSchema.FLAG_IDX_THORN] = 0.85f
+        raw[Pad0OrbNetSchema.OFFSET_FLAGS + Pad0OrbNetSchema.FLAG_IDX_ROULETTE] = 0.91f
+
+        val pred = Pad0BoardOnnxClassifier.decodeCellVector(raw)
+        assertEquals(Element.BOMB, pred.element)
+        assertEquals(0.94f, pred.elementConfidence, 1e-4f)
+
+        val metaJson = """
+            {
+              "is_board_threshold": 0.55,
+              "flag_thresholds": {
+                "ENHANCED": 0.70,
+                "MINUS": 0.75,
+                "LOCKED": 0.72,
+                "BLIND": 0.68,
+                "THORN": 0.78,
+                "CLOUD": 0.70,
+                "TAPE": 0.65,
+                "ROULETTE": 0.74
+              }
+            }
+        """.trimIndent()
+        val th = Pad0BoardOnnxClassifier.parseThresholdsJson(metaJson)
+        assertEquals(0.55f, th.isBoardMinProb, 1e-4f)
+        assertEquals(Variant.NORMAL, pred.toVariant(th))
+        val haz = pred.toHazardBits(th)
+        assertTrue((haz and HazardBits.PAD_LOCKED) != 0)
+        assertTrue((haz and HazardBits.THORN) != 0)
+        assertEquals(0, haz and HazardBits.PAD_MINUS)
+        val tf = pred.toTileFlags(th)
+        assertTrue((tf and TileFlagBits.PAD_ROULETTE) != 0)
+        assertEquals(0, tf and TileFlagBits.PAD_TAPE)
+    }
 }

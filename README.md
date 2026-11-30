@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.10.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-60%20C%2B%2B%20%2B%20149%20JVM%20%2B%2017%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-60%20C%2B%2B%20%2B%20150%20JVM%20%2B%2020%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -185,6 +185,10 @@ AutoDora-NEXT/
   - **Step 4（`#3 EnemyIconNetV3-XL` `10.36M` + `#4 IconDigitRoIHead-XL` `3.38M` 协同敌技与专职读数上线）**：[`EnemyIconOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/EnemyIconOnnxClassifier.kt) 升级为 `512×288` 超清输入 + `/4` (`128×72`) BiFPN + `/16` 3 层全局自注意力 + 图内 `3×3 MaxPool` Top-8 多实例与 13 维复合属性头（`enemy_icon_v3.onnx`，`39.62 MB FP32`，ORT parity `2.15e-06`），在 `1,105` 张独立验证顶栏实现 **`42/42` 全类别零误报激活**、宏 F1 **`0.9425`**、**`neg_fp = 0/520`**，复合严格位 `100%` / 强化位 `98.44%` / 数字位 `99.86%` 并原生支持多怪同盾属性掩码并集；新增专职图标读数 [`IconDigitOnnxRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/IconDigitOnnxRecognizer.kt)（`icon_digit_v3.onnx`，`12.91 MB FP32`，标准读数准确率 **`99.91%`**、符号 **`99.88%`**、单位 **`99.94%`**、`CD` 倒计时干扰拦截 **`100%`**），彻底剥离战中汉字 OCR 唤醒开销。
   - **Step 5（`#1 BoardMasterGridNetV3-XL` `25.00M` + `#2 BadgeMicroNet-XL` `5.39M` 净化重训与原生 `1080p` 二阶段盘面主干上线）**：剔除历史弱标题伪种族污染样本（`2,469` 格）并统一 `BadgeMicro` 全格 `64×64` 盒式抗混叠裁切与 `DualBoardPreprocessor` `2×2` 亚像素抗混叠下采样；[`BoardMasterOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/BoardMasterOnnxClassifier.kt) 采用 9 通道时序差分 + 三流空间解耦 + 6 层 `d=512` 2D Grid Transformer（`board_master_v3.onnx`，`95.46 MB FP32`，ORT parity `1.49e-06`），在 `819` 张独立验证双帧盘面达成 **`is_rune = 99.88%`**、**`clean6_6x8 = 99.75%` / `clean6_6x5 = 99.09%`**、**`mono_elem = 99.19%`**、**`race_macro_recall = 93.97%`（`NONE = 99.58%`）**、**`haz_macro_f1 = 0.9559`** 及 **`25/25` 全异常与地形零误报激活**；联动 [`BadgeMicroOnnxVerifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/BadgeMicroOnnxVerifier.kt)（`badge_micro_v3.onnx`，`20.57 MB FP32`，原生高清验证集 **`race_macro_recall = 93.82%` [`NONE = 99.40%`]**、**角标印记宏召回 `100.00%`**、**黑白复色 `99.95%`**、**红绿灯子态 `99.82%`**）与暴风/碎裂列状态净化门控，根除真机普通珠伪种族与暴风伪异常幻觉。
   - **Step 6 & 真机实战精修（全栈 9 颗纯 `FP32` 模型 `92.99M` 四路共识集成 + 两级级联秒级敌技 OCR + 光牢激光去光晕识盘 + 编排版面最高优先级锁定）**：恢复并在 **100% 纯真机战斗盘面（`0` 合成贴图）** 上重训 [`BoardMasterGridNetV2-Real`](./ml/train_board_master_v2_real.py)（`board_master_v2.onnx`, `2.08 MB FP32`），同时对 `BoardMasterGridNetV3-XL` 与 `BadgeMicroNet-XL` 完成真机域 `3.2×` 加权与激光/实战粒子抗光晕增量精调（`25/25` 类高安全阈值 `0.92–0.996` 校准，实机绿色【連環光牢】激光盘双主干与融合均达 **`30/30 = 100%`** 且 0 伪特殊珠误报，13 段小米 15 实录 `990` 格 0 幻觉误报）；敌技弹窗升级为 `PP-OCRv5 Mobile + 选择性 Server` 两级级联常驻引擎並隔离后台抓帧抢核（单弹窗延迟从多秒级骤降至 **`~55–180 ms`**）；新增双侧跨暗缝激光列/行检测与侧翼去光晕底色还原（自动标记 `避光牢/黏腐` 触碰即停）；并通过 `ActiveStrategyStore.reconcileWithEditedBoard` 严格锁定 **1:1 已编排版面为最高优先级**（保存编排立即清洗残留误检策略并冻结后台自动识盘覆盖）。
+- [x] **双游戏引擎拓展 — 《智龙迷城 0》（Puzzle & Dragons 0 / `jp.gungho.hangerss` · `feat/pad0-support`）**：
+  - **独立双游戏架构与 100% 同款 UI 风格**：单 APK 支持启动页/悬浮栏手动热切与无障碍前台包名自动切换（`com.madhead.tos.* ↔ jp.gungho.hangerss`），竖屏/横屏校准槽、4 套 P&D 0 内置预设、5 槽主动技自动化、高阶转盘取珠、`training_inbox/pad0/` 端侧采集域均与神魔严格隔离。
+  - **C++20 完整 P&D 0 机制（`60/60` 单测）**：向后兼容 10 消珠种（水火木光暗心 + 邪魔/毒/猛毒/爆弹）、`PadLocked/PadBlind/PadMinus/Thorn` 与 `PadTape`（禁穿可消）/`PadCloud`/`PadRoulette`、全套 P&D 觉醒形态（TPA 4 消、L 形+解锁、十字、3×3 贯通、心纵追打 FUA、心 3×3 超追打 SFUA、横排、10/12 连消）及爆弹必清/避毒/邪魔三态策略。
+  - **专属 `Pad0BoardNetV1` 纯 `FP32` ONNX 端侧模型（`pad0_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：基于 `20` 部正版 `パズドラゼロ / 龍族拼圖0 / Puzzle & Dragons 0` 实况高清视频（跨经典/史莱姆/扑克牌三种珠皮、暗/亮双主题棋盘与横竖屏，`zero_video_leakage == True`）构建双帧数据集并完成 RTX 4050 多规格动态训练（单模型动态支持 **`5×4` `7.88 ms` / `6×5` `11.55 ms` / `7×6` `17.04 ms`**，ORT parity **`5.96e-07`**）；未见过视频独立纯实机验证 **`basic6 = 98.42%`**、真实锯齿邪魔珠 **`P=97.11% / R=94.92%`**、全 10 珠准确率 **`97.98%`**、8 妨碍宏 F1 **`95.10%`**，未见过的小米 15 真机盲测 **`30/30 = 100%` 且 0 误报角标**；通过 [`Pad0BoardOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardOnnxClassifier.kt) 零拷贝 `mmap` 接入 [`Pad0BoardRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardRecognizer.kt) 并与神魔 ONNX 完全隔离。
 
 ---
 
@@ -197,13 +201,13 @@ AutoDora-NEXT/
 2. 若在 Android 13+ / HyperOS / One UI / ColorOS 遇到无障碍开关受限，按概览页「无障碍受限设置指引」点击「应用详情 → 右上角 `⋮` → 允许受限设置」后即可开启；
 3. 后续版本可直接在 App 内「设置 → 关于与版本 → 检查更新 → 下载并安装」一键原地升级。
 
-### 2. C++20 解盘引擎单元测试（56/56）
+### 2. C++20 解盘引擎单元测试（60/60）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（141/141）与 APK 构建
+### 3. Android 全模块 JVM 单测（150/150）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK
@@ -213,7 +217,7 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、半自动标定工作台与 ML 管线单测（17/17）
+### 4. PC 端权威库清洗、半自动标定工作台与双游戏 ML 管线单测（20/20）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
@@ -222,6 +226,11 @@ ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
 powershell -ExecutionPolicy Bypass -File ml/start-annotator.ps1 -OpenBrowser
 # 或直接双击运行 ml\start-annotator.bat
 
-# 编译零泄漏 Phase 4 V3 全栈训练集与审计报告 (只读读取 SQLite，与标定台并行不冲突)
+# 编译零泄漏 Phase 4 V3 神魔全栈训练集与审计报告 (只读读取 SQLite，与标定台并行不冲突)
 ml\.venv\Scripts\python.exe ml/tools/build_phase4_v3_dataset.py
+
+# P&D 0 专属高清素材采集、零泄漏数据集构建与 Pad0BoardNetV1 ONNX 训练导出
+ml\.venv\Scripts\python.exe ml/tools/download_pad0_corpus.py
+ml\.venv\Scripts\python.exe ml/tools/build_pad0_dataset.py
+ml\.venv\Scripts\python.exe -m ml.train_pad0_board --epochs 40
 ```

@@ -13,15 +13,35 @@ import kotlin.math.min
  * so TOS artwork priors can NEVER corrupt P&D 0 boards.
  *
  * Capabilities:
- *  - Dynamic 6x5 / 7x6 / 5x4 portrait & landscape cell sampling
+ *  - Primary: Dedicated `Pad0BoardNetV1` ONNX Runtime (`4T ARM64 NEON FP32 + mmap`, `models/pad0_board_v1.onnx`)
+ *    supporting dynamic 6x5 / 7x6 / 5x4 portrait & landscape dual-frame inference
+ *  - Fallback & Temporal Partner: Calibrated P&D 0 CV recognizer + multi-frame Roulette phase/period estimator
  *  - 10-orb classification: Water, Fire, Wood, Light, Dark, Heart, Jammer, Poison, Mortal Poison, Bomb
- *  - P&D 0 hazard & terrain detectors: PadLocked, PadBlind, PadCloud, PadTape (full row/col), Enhanced (+), Minus (-)
- *  - Multi-frame Roulette (转盘) cell detector & cycle period estimator
- *  - 6-slot Monster Active Skill readiness glow detector for Pad0SkillAutomator
+ *  - P&D 0 hazard & terrain detectors: PadLocked (top-left padlock), PadBlind, PadCloud, PadTape (full row/col),
+ *    Thorn (diagonal barbed X-strap), Enhanced (+), Minus (-)
+ *  - 5-slot Monster Active Skill readiness glow detector for Pad0SkillAutomator
  */
-class Pad0BoardRecognizer : BoardRecognizer {
+class Pad0BoardRecognizer(
+    private val onnxClassifier: Pad0BoardOnnxClassifier? = null
+) : BoardRecognizer {
 
-    override val name: String = "P&D 0 Dedicated CV-v1.0"
+    @Volatile
+    var useAiModel: Boolean = true
+
+    fun hasAiModel(): Boolean = onnxClassifier?.hasModel() == true
+
+    fun modelDisplayStatus(): String = when {
+        useAiModel && hasAiModel() -> "Pad0BoardNet-v1 ONNX + CV"
+        hasAiModel() -> "P&D 0 CV (ONNX 已关闭)"
+        else -> "P&D 0 Dedicated CV-v1.1"
+    }
+
+    fun close() {
+        runCatching { onnxClassifier?.close() }
+    }
+
+    override val name: String
+        get() = if (useAiModel && hasAiModel()) "Pad0BoardNet-v1 ONNX + CV" else "P&D 0 Dedicated CV-v1.1"
 
     override suspend fun recognize(frames: List<Bitmap>, geometry: BoardGeometry): RecognitionResult {
         val visionFrames = frames.map { DirectBitmapVisionFrame(it) }
@@ -48,16 +68,14 @@ class Pad0BoardRecognizer : BoardRecognizer {
             return RecognitionResult(emptyBoard, 0f, (0 until total).toList(), 0, name, 0.0)
         }
 
-        val primary = frames.last()
         val cellStates = ArrayList<CellState>(total)
         val tileFlags = IntArray(total) { TileFlagBits.NONE }
         val lowConf = ArrayList<Int>()
         var confSum = 0f
 
-        // Per-frame hue & element history for multi-frame Roulette detection
+        // Per-frame hue & element history for multi-frame Roulette phase/period tracking
         val perFrameElements = Array(frames.size) { Array(total) { Element.UNKNOWN } }
         val perFrameHues = Array(frames.size) { FloatArray(total) }
-        val cellBrightWhiteRatio = FloatArray(total)
         val cellTapeYellowRatio = FloatArray(total)
 
         for (fi in frames.indices) {
@@ -78,7 +96,6 @@ class Pad0BoardRecognizer : BoardRecognizer {
                         if (sample.hasMinusBadge) hazards = hazards or HazardBits.PAD_MINUS
                         if (sample.isCloud) tileFlags[idx] = tileFlags[idx] or TileFlagBits.PAD_CLOUD
 
-                        cellBrightWhiteRatio[idx] = sample.brightWhiteRatio
                         cellTapeYellowRatio[idx] = sample.tapeBandRatio
                         cellStates.add(
                             CellState(
@@ -95,10 +112,56 @@ class Pad0BoardRecognizer : BoardRecognizer {
             }
         }
 
-        // Full-row / full-column Tape (操作不可胶带) consensus check
-        detectTapeRowsAndCols(rows, cols, cellTapeYellowRatio, tileFlags)
+        // Attempt dedicated Pad0BoardNetV1 ONNX dual-frame inference when enabled & available
+        val onnxPreds = if (useAiModel && onnxClassifier != null && onnxClassifier.hasModel()) {
+            onnxClassifier.predictDualBoard(frames.first(), frames.last(), geometry)
+        } else {
+            null
+        }
+        var activeEngine = "P&D 0 Dedicated CV-v1.1"
+        if (onnxPreds != null && onnxPreds.size == total) {
+            val th = onnxClassifier!!.thresholds
+            val meanIsBoard = onnxPreds.sumOf { it.isBoardProb.toDouble() }.toFloat() / total.coerceAtLeast(1)
+            if (meanIsBoard >= th.isBoardMinProb * 0.70f) {
+                activeEngine = "Pad0BoardNet-v1 ONNX + CV"
+                confSum = 0f
+                lowConf.clear()
+                val onnxTapeFlags = IntArray(total)
+                for (idx in 0 until total) {
+                    val pred = onnxPreds[idx]
+                    val cvCell = cellStates[idx]
+                    val useOnnxEl = pred.element != Element.UNKNOWN || pred.elementConfidence >= 0.65f
+                    val el = if (useOnnxEl) pred.element else cvCell.element
+                    val conf = if (useOnnxEl) pred.elementConfidence else cvCell.confidence
+                    val variant = pred.toVariant(th)
+                    val hazards = pred.toHazardBits(th)
+                    val tf = pred.toTileFlags(th)
+                    if ((tf and TileFlagBits.PAD_TAPE) != 0) {
+                        onnxTapeFlags[idx] = 1
+                    }
+                    tileFlags[idx] = tf and TileFlagBits.PAD_TAPE.inv()
+                    cellStates[idx] = CellState(
+                        element = el,
+                        variant = variant,
+                        hazards = hazards,
+                        confidence = conf
+                    )
+                    perFrameElements[frames.lastIndex][idx] = el
+                    confSum += conf
+                    if (conf < 0.62f) lowConf.add(idx)
+                }
+                // Apply P&D 0 full-row / full-column Tape consensus over ONNX tape predictions (prevents stray single-cell FPs)
+                applyTapeConsensusFromBinary(rows, cols, onnxTapeFlags, tileFlags)
+            } else {
+                // Full-row / full-column Tape (操作不可胶带) CV consensus check
+                detectTapeRowsAndCols(rows, cols, cellTapeYellowRatio, tileFlags)
+            }
+        } else {
+            // Full-row / full-column Tape (操作不可胶带) CV consensus check
+            detectTapeRowsAndCols(rows, cols, cellTapeYellowRatio, tileFlags)
+        }
 
-        // Multi-frame Roulette (转盘) detection & period estimation
+        // Multi-frame Roulette (转盘) detection & period estimation (merges ONNX Roulette flags with temporal cycle)
         val rouletteSpecs = detectRouletteCells(
             framesCount = frames.size,
             rows = rows,
@@ -122,7 +185,7 @@ class Pad0BoardRecognizer : BoardRecognizer {
             averageConfidence = if (total > 0) confSum / total else 0f,
             lowConfidenceIndices = lowConf,
             puzzleCellsDetected = 0,
-            engineName = name,
+            engineName = activeEngine,
             elapsedMs = elapsedMs
         )
     }
@@ -169,8 +232,8 @@ class Pad0BoardRecognizer : BoardRecognizer {
             rowGrad[y] = if (cnt > 0) sum / cnt else 0f
         }
 
-        // 1. Bottom outer frame line (in bottom 16% of viewport)
-        val botLo = (h * 0.84f).toInt().coerceIn(yMin, h - 2)
+        // 1. Bottom outer frame line (portrait: bottom 16%; landscape: 68%..99%)
+        val botLo = (h * if (isLand) 0.68f else 0.84f).toInt().coerceIn(yMin, h - 2)
         val botHi = (h - 2).coerceAtLeast(botLo + 1)
         var bottomY = botLo
         var bestBotGrad = -1f
@@ -372,8 +435,29 @@ class Pad0BoardRecognizer : BoardRecognizer {
         val redSparkRatio = if (n > 0) redSpark.toFloat() / n else 0f
         val darkShellRatio = if (n > 0) darkShell.toFloat() / n else 0f
 
-        // Bottom-right badge region for Lock / + / -
+        // Top-left padlock region (verified on real P&D 0 EX7 frames: golden lock sits at top-left!)
         var goldPixels = 0
+        var lockN = 0
+        val tlLeft = (cx - geometry.cellWidth * 0.44f).toInt().coerceIn(0, frame.width - 1)
+        val tlRight = (cx - geometry.cellWidth * 0.10f).toInt().coerceIn(tlLeft + 1, frame.width)
+        val tlTop = (cy - geometry.cellHeight * 0.44f).toInt().coerceIn(0, frame.height - 1)
+        val tlBot = (cy - geometry.cellHeight * 0.08f).toInt().coerceIn(tlTop + 1, frame.height)
+        val lStepX = max(1, (tlRight - tlLeft) / 4)
+        val lStepY = max(1, (tlBot - tlTop) / 4)
+        var ly = tlTop
+        while (ly < tlBot) {
+            var lx = tlLeft
+            while (lx < tlRight) {
+                val argb = frame.getArgb(lx, ly)
+                rgbToHsv((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF, hsv)
+                if (hsv[0] in 36f..58f && hsv[1] > 0.56f && hsv[2] > 0.70f) goldPixels++
+                lockN++
+                lx += lStepX
+            }
+            ly += lStepY
+        }
+
+        // Bottom-right badge region for + / -
         var whitePlusPixels = 0
         var blueMinusPixels = 0
         var badgeN = 0
@@ -389,7 +473,6 @@ class Pad0BoardRecognizer : BoardRecognizer {
             while (x < brRight) {
                 val argb = frame.getArgb(x, y)
                 rgbToHsv((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF, hsv)
-                if (hsv[0] in 34f..58f && hsv[1] > 0.55f && hsv[2] > 0.68f) goldPixels++
                 if (hsv[2] > 0.90f && hsv[1] < 0.25f) whitePlusPixels++
                 if (hsv[0] in 195f..235f && hsv[1] > 0.55f && hsv[2] > 0.65f) blueMinusPixels++
                 badgeN++
@@ -415,7 +498,7 @@ class Pad0BoardRecognizer : BoardRecognizer {
         val isCloud = brightWhiteRatio >= 0.72f && meanVal > 0.84f && meanSat < 0.14f
         val isBlind = !isCloud && meanVal < 0.16f && meanSat < 0.22f
         // Calibrated against real P&D 0 glossy spheres (where normal orbs reach ~0.20 specular white/blue/gold)
-        val hasGoldenLock = badgeN > 0 && (goldPixels.toFloat() / badgeN) >= 0.46f && !(meanHue in 34f..68f)
+        val hasGoldenLock = lockN > 0 && (goldPixels.toFloat() / lockN) >= 0.46f && !(meanHue in 34f..68f)
         val hasPlusSparkle = badgeN > 0 && (whitePlusPixels.toFloat() / badgeN) >= 0.44f && !isCloud
         val hasMinusBadge = badgeN > 0 && (blueMinusPixels.toFloat() / badgeN) >= 0.48f && !(meanHue in 182f..238f)
 
@@ -470,6 +553,30 @@ class Pad0BoardRecognizer : BoardRecognizer {
         }
     }
 
+    private fun applyTapeConsensusFromBinary(
+        rows: Int,
+        cols: Int,
+        tapeHits: IntArray,
+        tileFlags: IntArray
+    ) {
+        val minRowHits = (cols - 1).coerceAtLeast(3)
+        for (r in 0 until rows) {
+            var hits = 0
+            for (c in 0 until cols) if (tapeHits[r * cols + c] != 0) hits++
+            if (hits >= minRowHits) {
+                for (c in 0 until cols) tileFlags[r * cols + c] = tileFlags[r * cols + c] or TileFlagBits.PAD_TAPE
+            }
+        }
+        val minColHits = (rows - 1).coerceAtLeast(3)
+        for (c in 0 until cols) {
+            var hits = 0
+            for (r in 0 until rows) if (tapeHits[r * cols + c] != 0) hits++
+            if (hits >= minColHits) {
+                for (r in 0 until rows) tileFlags[r * cols + c] = tileFlags[r * cols + c] or TileFlagBits.PAD_TAPE
+            }
+        }
+    }
+
     private fun detectTapeRowsAndCols(
         rows: Int,
         cols: Int,
@@ -510,26 +617,36 @@ class Pad0BoardRecognizer : BoardRecognizer {
         timestampsMs: List<Long>,
         tileFlags: IntArray
     ): List<RouletteCellSpec> {
-        if (framesCount < 2) return emptyList()
         val total = rows * cols
-        val changedCells = ArrayList<Int>()
+        val changedCells = LinkedHashSet<Int>()
+        // Include cells already flagged as Roulette by Pad0BoardNetV1 ONNX dual-frame stem
         for (idx in 0 until total) {
-            val firstEl = perFrameElements[0][idx]
-            val lastEl = perFrameElements[framesCount - 1][idx]
-            var distinctEls = HashSet<Element>()
-            var maxHueDiff = 0f
-            for (fi in 0 until framesCount) {
-                val el = perFrameElements[fi][idx]
-                if (el.isBasicElement) distinctEls.add(el)
-                val diff = hueDistance(perFrameHues[0][idx], perFrameHues[fi][idx])
-                if (diff > maxHueDiff) maxHueDiff = diff
-            }
-            if (distinctEls.size >= 2 && (firstEl != lastEl || maxHueDiff >= 38f)) {
+            if ((tileFlags[idx] and TileFlagBits.PAD_ROULETTE) != 0) {
                 changedCells.add(idx)
+            }
+        }
+        if (framesCount >= 2) {
+            for (idx in 0 until total) {
+                val firstEl = perFrameElements[0][idx]
+                val lastEl = perFrameElements[framesCount - 1][idx]
+                val distinctEls = HashSet<Element>()
+                var maxHueDiff = 0f
+                for (fi in 0 until framesCount) {
+                    val el = perFrameElements[fi][idx]
+                    if (el.isBasicElement) distinctEls.add(el)
+                    val diff = hueDistance(perFrameHues[0][idx], perFrameHues[fi][idx])
+                    if (diff > maxHueDiff) maxHueDiff = diff
+                }
+                if (distinctEls.size >= 2 && (firstEl != lastEl || maxHueDiff >= 38f)) {
+                    changedCells.add(idx)
+                }
             }
         }
         // If almost the entire board changed, it's a board transition/animation, NOT a roulette cell!
         if (changedCells.isEmpty() || changedCells.size > (total / 3).coerceAtLeast(4)) {
+            for (idx in changedCells) {
+                tileFlags[idx] = tileFlags[idx] and TileFlagBits.PAD_ROULETTE.inv()
+            }
             return emptyList()
         }
 

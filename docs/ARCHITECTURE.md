@@ -228,19 +228,19 @@ flowchart TD
     PathSmooth -.-> ShizukuExec
 ```
 
-### 仓库模块与测试矩阵（当前 `214` 项自动化测试全通过）
+### 仓库模块与测试矩阵（当前 `230` 项自动化测试全通过）
 
 | 模块 | 职责说明 | 自动化测试覆盖 |
 | :--- | :--- | :--- |
-| `solver-core/` | 纯 C++20 求解引擎（CMake，零 Android 依赖） | `test_main.cpp`：**56 / 56** 通过（含独立路径回放核验、硬必消/硬保留、燃烧/多电击必消聚焦、正方 3×3 & 避消十字、符石加护留底≥1 & 限消≤N粒） |
-| `android/core-model/` | 不可变棋盘/规则模型（含 `StageHierarchyHelper` 三级入口 / 18 维 `BoardVisualHints` / `mustClearBurning`）、`RuleComposer`、`ShieldVerdictEvaluator` | `RuleComposerTest`：**15 / 15** 通过 |
-| `android/core-capture/` | `AccessibilityScreenCapturer`（Android 11+ 兼容系统录屏）+ `MediaProjectionCapturer` + `EglCaptureRelay` + `BuiltInScreenRecorder`、`AutoGridDetector`（含跨分辨率 `computeTeamAvatarTopPx` 队伍头像安全边界计算） | `AutoGridDetectorTest` (15) + `ScreenCaptureSessionTest` (3) + `AccessibilityScreenCapturerTest` (3) + `BuiltInScreenRecorderTest` (3)：**24 / 24** 通过 |
-| `android/core-vision/` | 非瀑布多得分 `CvBoardRecognizer`（含双侧跨缝光牢/激光检测与侧翼去光晕还原）+ `MonochromeOrbMatcher` + `SkillPriorVisionFilter`、`FlashRevealMemoryTracker`、`BoardCaptureQualityGate`、`OrtSessionHelper` + `BoardMasterOnnxClassifier` (`V3-XL + V2-Real` 双主干) + `BadgeMicroOnnxVerifier` + `HybridBoardRecognizer`、42 类 BiFPN `EnemyIconOnnxClassifier` (`V3-XL`) + `IconDigitOnnxRecognizer` + `EnemyBadgeDigitExtractor`、两级级联常驻 `PaddleOcrOnnxEngine` (`PP-OCRv5 Mobile + Server`)、`TosEnemySkillParserV2` + `EnemySkillKnowledgeMatcher`、`StageWaveScriptParser`、`WaveTransitionDetector`、`BoardAutoPolicySummary` | `CvBoardRecognizerTest` (25) + `HybridBoardRecognizerTest` (7) + `BoardMasterOnnxClassifierTest` (2) + `OrtSessionHelperTest` (2) + `EnemyIconOnnxClassifierTest` (4) + `EnemyBadgeDigitExtractorTest` (3) + `MonochromeOrbMatcherTest` (2) + `PaddleOcrPostprocessTest` (6) + `TosEnemySkillParserV2Test` (7) + `EnemySkillKnowledgeMatcherTest` (3) + `StageWaveScriptParserTest` (4) + `WaveTransitionDetectorTest` (1) + `BoardCaptureQualityGateTest` (2)：**68 / 68** 通过 |
-| `android/core-touch/` | `AccessibilityTouchExecutor`、`PathInterpolator`、`SwipeSpeedPreset` | `PathInterpolatorTest`：**9 / 9** 通过 |
-| `android/core-data/` | DataStore 设置（含 `floatingPanelHeightDp` 拖拽高度记忆）、`AutoDoraDatabase v4`（`MIGRATION_3_4` 三级分类关卡波次剧本 + 敌技库 + 训练样本）、`ActiveStrategyStore`（含 `reconcileWithEditedBoard` 已编排版面最高优先级锁定、语义变更去重、`S2→S1` 盘面闭环反哺、双向矩阵同步与协同图标合并）、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (9) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1)：**13 / 13** 通过 |
-| `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`） | 随 Release/Debug APK 与真机/模拟器测速验证 |
-| `android/app/` | 4-Tab 高密度低留白启动台（`概览 / 策略 / 内嵌敌技中枢 / 设置` + 全抽屉 `(?)` 帮助）、4 态悬浮服务 + 独立零抖动 `WindowManager` 提示胶囊、可手动拖拽调高的 3-Tab 调参抽屉与 6 抽屉盘面编排、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **866 / 866** |
-| `ml/` | `BoardMasterGridNetV3XL` (`24.99M`) + 纯实机 `BoardMasterGridNetV2-Real` (`0.54M`)、`BadgeMicroNetXL` (`5.38M`)、`EnemyIconNetV3XL` (`10.34M`)、`IconDigitRoIHeadXL` (`3.37M`)、`v3_annotator`、零泄漏 V3 数据集编译器、全栈 9 模型纯 `FP32` 基准回归套件、权威库清洗与三级关卡百科编译器 | `test_ml_pipeline.py` (4) + `test_enemy_skill_cleaner.py` (4) + `test_v3_annotator.py` (2) + `test_phase4_v3_step2.py` (1) + `test_phase4_v3_step4.py` (2) + `test_phase4_v3_step5.py` (2) + `test_phase4_v3_step6.py` (1) + `test_stage_wiki_compiler.py` (1)：**17 / 17** 通过 |
+| `solver-core/` | 纯 C++20 双游戏求解引擎（CMake，零 Android 依赖；完整支持神魔之塔 + P&D 0 10 珠种/胶带/爆弹/毒/觉醒形态） | `test_main.cpp`：**60 / 60** 通过（神魔 56 项 + P&D 0 爆弹避毒/胶带禁穿可消/心纵 FUA+L 解锁/7×6 12连消与邪魔必清 4 项） |
+| `android/core-model/` | 不可变双游戏棋盘/规则模型（含 `GameProfile`、`Pad0RoulettePlanner`、`StageHierarchyHelper` 三级入口 / 18 维 `BoardVisualHints`）、`RuleComposer`、`ShieldVerdictEvaluator` | `RuleComposerTest` (15) + `Pad0ModelAndRouletteTest` (3)：**18 / 18** 通过 |
+| `android/core-capture/` | `AccessibilityScreenCapturer`（Android 11+ 兼容系统录屏）+ `MediaProjectionCapturer` + `EglCaptureRelay` + `BuiltInScreenRecorder`、`AutoGridDetector` | `AutoGridDetectorTest` (15) + `ScreenCaptureSessionTest` (3) + `AccessibilityScreenCapturerTest` (3) + `BuiltInScreenRecorderTest` (3)：**24 / 24** 通过 |
+| `android/core-vision/` | 神魔全栈 `CvBoardRecognizer` + `BoardMasterOnnxClassifier` (`V3-XL + V2-Real`) + `BadgeMicroOnnxVerifier` + `EnemyIconOnnxClassifier` + `IconDigitOnnxRecognizer` + `PaddleOcrOnnxEngine`；**严格隔离的 P&D 0 专属 `Pad0BoardOnnxClassifier` (`Pad0BoardNetV1`, `pad0_board_v1.onnx`, `7.50 MB FP32`, 动态支持 `5×4 / 6×5 / 7×6`) + `Pad0BoardRecognizer` + `GameRecognizerRouter`** | 神魔视觉 68 项 + `Pad0BoardRecognizerTest` (4)：**72 / 72** 通过 |
+| `android/core-touch/` | `AccessibilityTouchExecutor`、`PathInterpolator`、`SwipeSpeedPreset` + P&D 0 专属 `Pad0RouletteExecutor` & 5 槽 `Pad0SkillAutomator` | `PathInterpolatorTest` (9) + `Pad0AutomationTest` (2)：**11 / 11** 通过 |
+| `android/core-data/` | DataStore 双游戏独立设置（竖/横屏实测校准槽）、`AutoDoraDatabase v5`（`MIGRATION_4_5` 隔离 P&D 0 预设与 `training_inbox/pad0/` 训练域）、`ActiveStrategyStore`、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (9) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1)：**13 / 13** 通过 |
+| `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`ruleInts[118]` 双游戏协议） | 随 Release/Debug APK 与真机/模拟器测速验证 |
+| `android/app/` | 4-Tab 紧凑双游戏启动台（神魔 `敌技` / P&D 0 `主动技` 同风格切换 + 全抽屉 `(?)` 帮助）、4 态悬浮服务 + 独立零抖动提示胶囊、可拖拽调高 3-Tab 调参抽屉、6/5 抽屉 1:1 盘面编排、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **950 / 950** |
+| `ml/` | 神魔全栈 9 模型训练管线 + **P&D 0 专属管线（`pad0_schema.py` / `pad0_board_arch.py` / `download_pad0_corpus.py` / `build_pad0_dataset.py` / `train_pad0_board.py` → `pad0_board_v1.onnx` `7.50 MB FP32`）** | 神魔 ML 17 项 + `test_pad0_ml_pipeline.py` (3)：**20 / 20** 通过 |
 
 ---
 

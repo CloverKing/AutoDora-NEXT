@@ -109,6 +109,7 @@ class OverlayControllerService : Service() {
     @Inject lateinit var enemySkillParserHolder: HotReloadEnemySkillParser
     @Inject lateinit var knowledgeMatcher: EnemySkillKnowledgeMatcher
     @Inject lateinit var stageWaveScriptRepository: StageWaveScriptRepository
+    @Inject lateinit var pad0Recognizer: Pad0BoardRecognizer
 
     private lateinit var windowManager: WindowManager
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -125,7 +126,6 @@ class OverlayControllerService : Service() {
     private var activeStageWaveIndex: Int = 1
     private var savedStageScripts: List<StageWaveScript> = emptyList()
     private var totalCollectedTrainingSamples: Int = 0
-    private val pad0Recognizer = Pad0BoardRecognizer()
     private var lastRoulettePlan: RouletteExtractionPlan? = null
     private lateinit var palette: OverlayPalette
 
@@ -306,6 +306,7 @@ class OverlayControllerService : Service() {
                     lockedCustomOpsTemplate = null
                 }
                 (boardRecognizer as? com.autodora.next.vision.HybridBoardRecognizer)?.useAiModel = latest.useAiRecognizer
+                pad0Recognizer.useAiModel = latest.useAiRecognizer
                 if (CaptureRouter.effectiveMode(latest.captureMode) == CaptureMode.ACCESSIBILITY &&
                     ScreenCaptureSession.capturer.value != null
                 ) {
@@ -545,6 +546,7 @@ class OverlayControllerService : Service() {
         clearLastBoardSnapshot()
         resetIdleBoardStabilityCache()
         runCatching { (boardRecognizer as? com.autodora.next.vision.HybridBoardRecognizer)?.close() }
+        runCatching { pad0Recognizer.close() }
         runCatching { enemyIconOnnxClassifier.close() }
         runCatching { paddleOcrOnnxEngine.release() }
         dismissOverlayHelpPopup()
@@ -4081,8 +4083,11 @@ class OverlayControllerService : Service() {
 
     private fun syncDrawerData() {
         if (!::tuningDrawer.isInitialized || !::palette.isInitialized) return
-        val engineStatus = (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
-            ?: boardRecognizer.name
+        val engineStatus = if (settings.activeGameProfile == GameProfile.PAD0) {
+            pad0Recognizer.modelDisplayStatus()
+        } else {
+            (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus() ?: boardRecognizer.name
+        }
         tuningDrawer.updateData(
             palette = palette,
             settings = settings,

@@ -52,6 +52,7 @@ import com.autodora.next.vision.EnemySkillParseStatus
 import com.autodora.next.vision.HotReloadEnemySkillParser
 import com.autodora.next.vision.HybridBoardRecognizer
 import com.autodora.next.vision.LocalCapturedSkillRecord
+import com.autodora.next.vision.Pad0BoardRecognizer
 import com.autodora.next.vision.PaddleOcrOnnxEngine
 import com.autodora.next.vision.StageWaveScriptParser
 import com.autodora.next.vision.TosEnemySkillParserV2
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var enemySkillParserHolder: HotReloadEnemySkillParser
     @Inject lateinit var stageWaveScriptRepository: StageWaveScriptRepository
     @Inject lateinit var boardRecognizer: BoardRecognizer
+    @Inject lateinit var pad0BoardRecognizer: Pad0BoardRecognizer
     @Inject lateinit var enemyIconOnnxClassifier: EnemyIconOnnxClassifier
     @Inject lateinit var knowledgeMatcher: EnemySkillKnowledgeMatcher
 
@@ -227,17 +229,26 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         autoSeedBuiltInStageScriptsOnce()
                     }
-                    val aiModelsStatus = remember(settings.useAiRecognizer) {
-                        val hasBm = (boardRecognizer as? HybridBoardRecognizer)?.hasAiModel() ?: runCatching {
-                            assets.list("models")?.contains("board_master_v3.onnx") == true
-                        }.getOrDefault(false)
+                    val aiModelsStatus = remember(settings.useAiRecognizer, settings.activeGameProfile) {
+                        pad0BoardRecognizer.useAiModel = settings.useAiRecognizer
+                        val hasBm = if (settings.activeGameProfile == GameProfile.PAD0) {
+                            pad0BoardRecognizer.hasAiModel()
+                        } else {
+                            (boardRecognizer as? HybridBoardRecognizer)?.hasAiModel() ?: runCatching {
+                                assets.list("models")?.contains("board_master_v3.onnx") == true
+                            }.getOrDefault(false)
+                        }
                         val hasIcon = enemyIconOnnxClassifier.hasModel()
                         val hasOcr = runCatching {
                             val ocrList = assets.list("ocr")?.toSet() ?: emptySet()
                             "ch_PP-OCRv5_rec_server.onnx" in ocrList || "ch_PP-OCRv5_rec_mobile.onnx" in ocrList
                         }.getOrDefault(false)
-                        val engineLbl = (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
-                            ?: boardRecognizer.name
+                        val engineLbl = if (settings.activeGameProfile == GameProfile.PAD0) {
+                            pad0BoardRecognizer.modelDisplayStatus()
+                        } else {
+                            (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
+                                ?: boardRecognizer.name
+                        }
                         AiModelsStatus(
                             boardEngineLabel = engineLbl,
                             hasBoardMasterOnnx = hasBm,

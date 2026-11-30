@@ -99,10 +99,10 @@ data class AppSettings(
         autoDetectArbitraryGrid = false
     ),
     val pad0LandscapeCalibration: BoardCalibration = BoardCalibration(
-        leftRatio = 0.36f,
-        rightRatio = 0.94f,
-        bottomRatio = 0.96f,
-        heightScale = 1.0f,
+        leftRatio = 0.535f,
+        rightRatio = 0.945f,
+        bottomRatio = 0.880f,
+        heightScale = 1.010f,
         autoDetectWeijian = false,
         autoDetectArbitraryGrid = false
     ),
@@ -206,10 +206,10 @@ class SettingsRepository(private val context: Context) {
         val PAD0_PORT_RIGHT = floatPreferencesKey("pad0_port_right_v2")
         val PAD0_PORT_BOTTOM = floatPreferencesKey("pad0_port_bottom_v2")
         val PAD0_PORT_HSCALE = floatPreferencesKey("pad0_port_hscale_v2")
-        val PAD0_LAND_LEFT = floatPreferencesKey("pad0_land_left")
-        val PAD0_LAND_RIGHT = floatPreferencesKey("pad0_land_right")
-        val PAD0_LAND_BOTTOM = floatPreferencesKey("pad0_land_bottom")
-        val PAD0_LAND_HSCALE = floatPreferencesKey("pad0_land_hscale")
+        val PAD0_LAND_LEFT = floatPreferencesKey("pad0_land_left_v2")
+        val PAD0_LAND_RIGHT = floatPreferencesKey("pad0_land_right_v2")
+        val PAD0_LAND_BOTTOM = floatPreferencesKey("pad0_land_bottom_v2")
+        val PAD0_LAND_HSCALE = floatPreferencesKey("pad0_land_hscale_v2")
         val PAD0_BOARD_SPEC = intPreferencesKey("pad0_board_spec")
         val PAD0_ACTIVE_PRESET_ID = stringPreferencesKey("pad0_active_preset_id")
         val PAD0_SKILL_CONFIG_JSON = stringPreferencesKey("pad0_skill_config_json")
@@ -269,10 +269,10 @@ class SettingsRepository(private val context: Context) {
             autoDetectArbitraryGrid = false
         ),
         pad0LandscapeCalibration = BoardCalibration(
-            leftRatio = p[Keys.PAD0_LAND_LEFT] ?: 0.36f,
-            rightRatio = p[Keys.PAD0_LAND_RIGHT] ?: 0.94f,
-            bottomRatio = p[Keys.PAD0_LAND_BOTTOM] ?: 0.96f,
-            heightScale = p[Keys.PAD0_LAND_HSCALE] ?: 1.0f,
+            leftRatio = p[Keys.PAD0_LAND_LEFT] ?: 0.535f,
+            rightRatio = p[Keys.PAD0_LAND_RIGHT] ?: 0.945f,
+            bottomRatio = p[Keys.PAD0_LAND_BOTTOM] ?: 0.880f,
+            heightScale = p[Keys.PAD0_LAND_HSCALE] ?: 1.010f,
             autoDetectWeijian = false,
             autoDetectArbitraryGrid = false
         ),
