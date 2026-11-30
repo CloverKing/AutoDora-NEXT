@@ -107,6 +107,7 @@ data class AppSettings(
         autoDetectArbitraryGrid = false
     ),
     val pad0BoardSpec: Pad0BoardSpec = Pad0BoardSpec.AUTO,
+    val pad0AllowDiagonal: Boolean = false,
     val pad0ActivePresetId: String = TeamPresetRepository.ID_PAD0_GENERAL,
     val pad0SkillConfig: Pad0ActiveSkillConfig = Pad0ActiveSkillConfig()
 ) {
@@ -151,6 +152,36 @@ data class AppSettings(
         invertX = invertDragX,
         invertY = invertDragY
     )
+
+    /**
+     * Game-aware swipe configuration:
+     *  - TOS: preserves classic chained multi-segment swipe & user speed tier verbatim.
+     *  - PAD0 (`jp.gungho.hangerss` Unity New Input System):
+     *      1) `singleAtomicStroke = true` (1 atomic `willContinue=false` stroke, zero `continueStroke()` drops/stuck pointers!)
+     *      2) `primeStartTapBeforeSwipe = true` (42ms in-cell focus+pointer prime tap at `起`, fixes first-run ignore & stale cursor!)
+     *      3) Unity 60Hz-safe speed floor (`>= 52ms/step`, i.e., >= 3.1 frames/cell so fast 24ms Turbo tier never drops swaps!)
+     */
+    fun toSwipeConfigFor(profile: GameProfile): SwipeConfig {
+        if (profile != GameProfile.PAD0) return toSwipeConfig()
+        val pad0StepMs = when {
+            stepDurationMs <= 28L -> 52L
+            stepDurationMs <= 42L -> 58L
+            stepDurationMs <= 58L -> 64L
+            stepDurationMs <= 74L -> 74L
+            stepDurationMs <= 88L -> 86L
+            else -> stepDurationMs.coerceIn(52L, 140L)
+        }
+        return SwipeConfig(
+            stepDurationMs = pad0StepMs,
+            startHoldMs = 75L,
+            endHoldMs = 65L,
+            humanMode = false,
+            invertX = invertDragX,
+            invertY = invertDragY,
+            singleAtomicStroke = true,
+            primeStartTapBeforeSwipe = true
+        )
+    }
 }
 
 class SettingsRepository(private val context: Context) {
@@ -211,6 +242,7 @@ class SettingsRepository(private val context: Context) {
         val PAD0_LAND_BOTTOM = floatPreferencesKey("pad0_land_bottom_v2")
         val PAD0_LAND_HSCALE = floatPreferencesKey("pad0_land_hscale_v2")
         val PAD0_BOARD_SPEC = intPreferencesKey("pad0_board_spec")
+        val PAD0_ALLOW_DIAGONAL = booleanPreferencesKey("pad0_allow_diagonal")
         val PAD0_ACTIVE_PRESET_ID = stringPreferencesKey("pad0_active_preset_id")
         val PAD0_SKILL_CONFIG_JSON = stringPreferencesKey("pad0_skill_config_json")
     }
@@ -277,6 +309,7 @@ class SettingsRepository(private val context: Context) {
             autoDetectArbitraryGrid = false
         ),
         pad0BoardSpec = Pad0BoardSpec.fromOrdinalSafe(p[Keys.PAD0_BOARD_SPEC]),
+        pad0AllowDiagonal = p[Keys.PAD0_ALLOW_DIAGONAL] ?: false,
         pad0ActivePresetId = p[Keys.PAD0_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD0_GENERAL,
         pad0SkillConfig = p[Keys.PAD0_SKILL_CONFIG_JSON]?.let { raw ->
             runCatching { pad0Json.decodeFromString<Pad0ActiveSkillConfig>(raw) }.getOrNull()
@@ -343,6 +376,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.PAD0_LAND_BOTTOM] = next.pad0LandscapeCalibration.bottomRatio.coerceIn(0.45f, 1f)
             p[Keys.PAD0_LAND_HSCALE] = next.pad0LandscapeCalibration.heightScale.coerceIn(0.65f, 1.35f)
             p[Keys.PAD0_BOARD_SPEC] = next.pad0BoardSpec.ordinal
+            p[Keys.PAD0_ALLOW_DIAGONAL] = next.pad0AllowDiagonal
             p[Keys.PAD0_ACTIVE_PRESET_ID] = next.pad0ActivePresetId
             p[Keys.PAD0_SKILL_CONFIG_JSON] = pad0Json.encodeToString(next.pad0SkillConfig)
         }

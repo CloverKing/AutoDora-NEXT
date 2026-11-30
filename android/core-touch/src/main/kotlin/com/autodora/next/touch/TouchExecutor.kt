@@ -38,7 +38,9 @@ data class SwipeConfig(
     val humanMode: Boolean = false,        // Subtle humanized micro-jitter & speed variance
     val maxStepsPerSegment: Int = 14,      // Safe StrokeDescription chaining chunk size
     val invertX: Boolean = false,          // 颠倒操控: 左右镜像划屏
-    val invertY: Boolean = false           // 颠倒操控: 上下镜像划屏
+    val invertY: Boolean = false,          // 颠倒操控: 上下镜像划屏
+    val singleAtomicStroke: Boolean = false,       // P&D 0 Unity InputSystem: 1 atomic willContinue=false stroke (zero continueStroke IPC drops/stuck pointers!)
+    val primeStartTapBeforeSwipe: Boolean = false  // P&D 0 Unity focus+cursor alignment tap at start orb (zero orb swap, fixes first-run ignore & stale cursor!)
 ) {
     companion object {
         val TURBO_2S_STEP_MS = SwipeSpeedPreset.TURBO_2S.stepDurationMs

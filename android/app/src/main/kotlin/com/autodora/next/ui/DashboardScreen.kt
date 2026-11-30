@@ -1712,11 +1712,12 @@ private fun SettingsTab(
     val msUnit = stringResource(R.string.unit_ms)
     val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
     val invertActive = settings.invertDragX || settings.invertDragY
+    val activeDiagAllowed = if (settings.activeGameProfile == GameProfile.PAD0) settings.pad0AllowDiagonal else settings.allowDiagonalMove
     val enabledModesCount = listOf(
         settings.testModeOnlyDraw,
         settings.holdReplanEnabled,
         invertActive,
-        settings.allowDiagonalMove,
+        activeDiagAllowed,
         settings.humanMode,
         settings.showEmergencyStop,
         settings.showFloatingRecordButton
@@ -2160,8 +2161,13 @@ private fun SettingsTab(
                 SwitchSettingRow(
                     title = stringResource(R.string.mode_diag_title),
                     subtitle = stringResource(R.string.mode_diag_sub),
-                    checked = settings.allowDiagonalMove,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(allowDiagonalMove = v) } }
+                    checked = activeDiagAllowed,
+                    onCheckedChange = { v ->
+                        onUpdateSettings {
+                            if (it.activeGameProfile == GameProfile.PAD0) it.copy(pad0AllowDiagonal = v)
+                            else it.copy(allowDiagonalMove = v)
+                        }
+                    }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Column(modifier = Modifier.padding(vertical = 3.dp)) {

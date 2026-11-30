@@ -2334,7 +2334,7 @@ class OverlayControllerService : Service() {
                 val baseCfg = preset.baseConfig
                 val effMaxSteps = if (baseCfg.useSystemSteps) settings.maxSteps else baseCfg.maxSteps
                 val effBeam = if (baseCfg.useSystemBeam) settings.beamWidth else baseCfg.beamWidth
-                val effDiag = if (baseCfg.useSystemDiagonal) settings.allowDiagonalMove else baseCfg.allowDiagonalMove
+                val effDiag = if (baseCfg.useSystemDiagonal) settings.pad0AllowDiagonal else baseCfg.allowDiagonalMove
                 val effectiveRules = RuleComposer.compose(preset, emptyList(), effectiveBoard).copy(
                     pad0Mode = true,
                     maxSteps = effMaxSteps.coerceIn(8, 300),
@@ -2410,11 +2410,17 @@ class OverlayControllerService : Service() {
             setControlBarTouchable(!overlapsBoard(geom))
             try {
                 delay(35)
+                val swipeCfg = settings.toSwipeConfigFor(settings.activeGameProfile)
+                Log.i(
+                    TAG,
+                    "Executing ${settings.activeGameProfile.code} path: start=${sol.start} steps=${sol.stepCount} " +
+                        "stepMs=${swipeCfg.stepDurationMs} atomic=${swipeCfg.singleAtomicStroke} prime=${swipeCfg.primeStartTapBeforeSwipe}"
+                )
                 val rPlan = lastRoulettePlan
                 val result = if (settings.activeGameProfile == GameProfile.PAD0 && rPlan != null && rPlan.steps.isNotEmpty()) {
-                    Pad0RouletteExecutor.executePlanAndSolution(rPlan, sol, geom, settings.toSwipeConfig())
+                    Pad0RouletteExecutor.executePlanAndSolution(rPlan, sol, geom, swipeCfg)
                 } else {
-                    touchExecutor.executePath(sol, geom, settings.toSwipeConfig())
+                    touchExecutor.executePath(sol, geom, swipeCfg)
                 }
                 lastRoulettePlan = null
                 when (result) {
@@ -2432,7 +2438,10 @@ class OverlayControllerService : Service() {
                         hidePathOverlay()
                         toast(lctx.getString(R.string.ov_toast_stopped))
                     }
-                    is TouchExecutionResult.Failed -> Log.w(TAG, "Auto-swipe failed: ${result.reason}")
+                    is TouchExecutionResult.Failed -> {
+                        Log.w(TAG, "Auto-swipe failed: ${result.reason}")
+                        toast("自动转珠中断：${result.reason}")
+                    }
                 }
             } finally {
                 setControlBarTouchable(true)
@@ -4261,7 +4270,7 @@ class OverlayControllerService : Service() {
             else -> "!"
         }
         val solveSecText = String.format(java.util.Locale.US, "%.2f", out.elapsedMs / 1000.0)
-        val estSwipeMs = PathInterpolator.estimateSwipeDurationMs(sol, geom, settings.toSwipeConfig())
+        val estSwipeMs = PathInterpolator.estimateSwipeDurationMs(sol, geom, settings.toSwipeConfigFor(settings.activeGameProfile))
         val swipeSecText = String.format(java.util.Locale.US, "%.2f", estSwipeMs / 1000.0)
         val coreSummary = lctx.getString(
             R.string.ov_summary_fmt,

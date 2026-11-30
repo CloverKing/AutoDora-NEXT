@@ -2515,16 +2515,21 @@ class OverlayTuningDrawerController(
                 add("${s(R.string.ov_hold)}($trig)")
             }
             if (sInvLabel != null) add(sInvLabel)
-            if (settings.allowDiagonalMove) add(s(R.string.ov_diag_move))
+            val activeDiag = if (settings.activeGameProfile == GameProfile.PAD0) settings.pad0AllowDiagonal else settings.allowDiagonalMove
+            if (activeDiag) add(s(R.string.ov_diag_move))
             if (settings.humanMode) add(s(R.string.mode_human_title).take(4))
         }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
-        addAccordionGroupCard(3, s(R.string.section_modes), s1Summary, settings.testModeOnlyDraw || settings.holdReplanEnabled || sInvLabel != null || settings.allowDiagonalMove, ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { swBody ->
+        val activeDiagForCard = if (settings.activeGameProfile == GameProfile.PAD0) settings.pad0AllowDiagonal else settings.allowDiagonalMove
+        addAccordionGroupCard(3, s(R.string.section_modes), s1Summary, settings.testModeOnlyDraw || settings.holdReplanEnabled || sInvLabel != null || activeDiagForCard, ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { swBody ->
             val swRow1 = hRow(bottomMarginDp = 4)
             swRow1.addView(makeToggle(s(R.string.ov_preview_confirm), settings.testModeOnlyDraw, p, weight = 1f) {
                 onUpdateSettings { it.copy(testModeOnlyDraw = !it.testModeOnlyDraw) }
             })
-            swRow1.addView(makeToggle(s(R.string.ov_diag_move), settings.allowDiagonalMove, p, weight = 1f) {
-                onUpdateSettings { it.copy(allowDiagonalMove = !it.allowDiagonalMove) }
+            swRow1.addView(makeToggle(s(R.string.ov_diag_move), activeDiagForCard, p, weight = 1f) {
+                onUpdateSettings {
+                    if (it.activeGameProfile == GameProfile.PAD0) it.copy(pad0AllowDiagonal = !it.pad0AllowDiagonal)
+                    else it.copy(allowDiagonalMove = !it.allowDiagonalMove)
+                }
             })
             swRow1.addView(makeToggle(s(R.string.mode_human_title), settings.humanMode, p, weight = 1f, marginEndDp = 0) {
                 onUpdateSettings { it.copy(humanMode = !it.humanMode) }

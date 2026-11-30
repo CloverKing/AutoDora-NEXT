@@ -228,7 +228,7 @@ flowchart TD
     PathSmooth -.-> ShizukuExec
 ```
 
-### 仓库模块与测试矩阵（当前 `230` 项自动化测试全通过）
+### 仓库模块与测试矩阵（当前 `231` 项自动化测试全通过）
 
 | 模块 | 职责说明 | 自动化测试覆盖 |
 | :--- | :--- | :--- |
@@ -236,7 +236,7 @@ flowchart TD
 | `android/core-model/` | 不可变双游戏棋盘/规则模型（含 `GameProfile`、`Pad0RoulettePlanner`、`StageHierarchyHelper` 三级入口 / 18 维 `BoardVisualHints`）、`RuleComposer`、`ShieldVerdictEvaluator` | `RuleComposerTest` (15) + `Pad0ModelAndRouletteTest` (3)：**18 / 18** 通过 |
 | `android/core-capture/` | `AccessibilityScreenCapturer`（Android 11+ 兼容系统录屏）+ `MediaProjectionCapturer` + `EglCaptureRelay` + `BuiltInScreenRecorder`、`AutoGridDetector` | `AutoGridDetectorTest` (15) + `ScreenCaptureSessionTest` (3) + `AccessibilityScreenCapturerTest` (3) + `BuiltInScreenRecorderTest` (3)：**24 / 24** 通过 |
 | `android/core-vision/` | 神魔全栈 `CvBoardRecognizer` + `BoardMasterOnnxClassifier` (`V3-XL + V2-Real`) + `BadgeMicroOnnxVerifier` + `EnemyIconOnnxClassifier` + `IconDigitOnnxRecognizer` + `PaddleOcrOnnxEngine`；**严格隔离的 P&D 0 专属 `Pad0BoardOnnxClassifier` (`Pad0BoardNetV1`, `pad0_board_v1.onnx`, `7.50 MB FP32`, 动态支持 `5×4 / 6×5 / 7×6`) + `Pad0BoardRecognizer` + `GameRecognizerRouter`** | 神魔视觉 68 项 + `Pad0BoardRecognizerTest` (4)：**72 / 72** 通过 |
-| `android/core-touch/` | `AccessibilityTouchExecutor`、`PathInterpolator`、`SwipeSpeedPreset` + P&D 0 专属 `Pad0RouletteExecutor` & 5 槽 `Pad0SkillAutomator` | `PathInterpolatorTest` (9) + `Pad0AutomationTest` (2)：**11 / 11** 通过 |
+| `android/core-touch/` | `AccessibilityTouchExecutor`、`PathInterpolator`（含 P&D 0 Unity 单笔原子划动 + 起点焦点预对齐点按）、`SwipeSpeedPreset` + P&D 0 专属 `Pad0RouletteExecutor` & 5 槽 `Pad0SkillAutomator` | `PathInterpolatorTest` (9) + `Pad0AutomationTest` (3)：**12 / 12** 通过 |
 | `android/core-data/` | DataStore 双游戏独立设置（竖/横屏实测校准槽）、`AutoDoraDatabase v5`（`MIGRATION_4_5` 隔离 P&D 0 预设与 `training_inbox/pad0/` 训练域）、`ActiveStrategyStore`、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (9) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1)：**13 / 13** 通过 |
 | `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`ruleInts[118]` 双游戏协议） | 随 Release/Debug APK 与真机/模拟器测速验证 |
 | `android/app/` | 4-Tab 紧凑双游戏启动台（神魔 `敌技` / P&D 0 `主动技` 同风格切换 + 全抽屉 `(?)` 帮助）、4 态悬浮服务 + 独立零抖动提示胶囊、可拖拽调高 3-Tab 调参抽屉、6/5 抽屉 1:1 盘面编排、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **950 / 950** |

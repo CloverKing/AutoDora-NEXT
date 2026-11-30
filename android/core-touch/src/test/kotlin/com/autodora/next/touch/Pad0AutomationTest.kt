@@ -70,4 +70,51 @@ class Pad0AutomationTest {
         }
         assertFalse("Final segment must release finger (willContinue=false)", segs.last().willContinue)
     }
+
+    @Test
+    fun pad0SingleAtomicStrokeEmitsOneContinuousNonContinuedSegmentWithTightInCellDwells() {
+        val geom = BoardGeometry(20f, 1680f, 1180f, 2654f, cols = 6, rows = 5)
+        val sol = SolutionPath(
+            start = CellCoord(2, 1),
+            usedCharacterOrb = false,
+            characterOrbCol = 0,
+            moves = listOf(Direction.RIGHT, Direction.RIGHT, Direction.UP, Direction.LEFT),
+            waypoints = listOf(
+                CellCoord(2, 1),
+                CellCoord(2, 2),
+                CellCoord(2, 3),
+                CellCoord(1, 3),
+                CellCoord(1, 2)
+            ),
+            stepCount = 4,
+            firstWaveCombo = 5,
+            totalCombo = 5,
+            firstWaveOrbs = 15,
+            totalOrbs = 15,
+            allHardConstraintsMet = true,
+            satisfiedFlags = 0,
+            failedFlags = 0,
+            score = 1500.0,
+            tag = "Pad0Atomic",
+            groups = emptyList()
+        )
+        val cfg = SwipeConfig(
+            stepDurationMs = 52L,
+            startHoldMs = 75L,
+            endHoldMs = 65L,
+            singleAtomicStroke = true,
+            primeStartTapBeforeSwipe = true
+        )
+        val segs = PathInterpolator.buildSegments(sol, geom, cfg)
+        assertEquals("P&D 0 atomic mode must emit exactly 1 stroke segment", 1, segs.size)
+        assertFalse("Atomic stroke must NOT use willContinue=true", segs[0].willContinue)
+        assertEquals(geom.cellCenterX(1), segs[0].points.first().x, 0.5f)
+        assertEquals(geom.cellCenterY(2), segs[0].points.first().y, 0.5f)
+        assertEquals(geom.cellCenterX(2), segs[0].points.last().x, 0.5f)
+        assertEquals(geom.cellCenterY(1), segs[0].points.last().y, 0.5f)
+        // Total duration should cover start dwell (~75ms) + 4 steps (~208ms) + end dwell (~65ms)
+        assertTrue("durationMs=${segs[0].durationMs}", segs[0].durationMs in 260L..460L)
+        val estMs = PathInterpolator.estimateSwipeDurationMs(sol, geom, cfg)
+        assertEquals(segs[0].durationMs + PathInterpolator.PRIME_TAP_HOLD_MS + PathInterpolator.PRIME_TAP_SETTLE_MS, estMs)
+    }
 }

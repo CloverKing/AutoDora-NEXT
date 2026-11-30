@@ -1,6 +1,7 @@
 package com.autodora.next.touch
 
 import com.autodora.next.model.*
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -70,7 +71,11 @@ object Pad0RouletteExecutor {
         }
 
         // 3. Bridge from final stash cell to mainSolution.start and append main path segments
-        val mainSegs = PathInterpolator.buildSegments(mainSolution, geometry, config)
+        val mainSegs = PathInterpolator.buildSegments(
+            mainSolution,
+            geometry,
+            config.copy(singleAtomicStroke = false, primeStartTapBeforeSwipe = false)
+        )
         if (mainSegs.isNotEmpty()) {
             if (currentCell != mainSolution.start) {
                 appendBridgeSegments(out, currentCell, mainSolution.start, geometry, config)
@@ -99,6 +104,11 @@ object Pad0RouletteExecutor {
         val service = AccessibilityServiceBridge.current()
             ?: return TouchExecutionResult.Failed("无障碍服务未连接")
         val segments = buildExtractionAndSolveSegments(plan, mainSolution, geometry, config)
+        if (config.primeStartTapBeforeSwipe && segments.isNotEmpty()) {
+            val startPt = segments.first().points.first()
+            service.dispatchTap(startPt.x, startPt.y, holdMs = PathInterpolator.PRIME_TAP_HOLD_MS)
+            delay(PathInterpolator.PRIME_TAP_SETTLE_MS)
+        }
         return service.dispatchChainedSegments(segments)
     }
 

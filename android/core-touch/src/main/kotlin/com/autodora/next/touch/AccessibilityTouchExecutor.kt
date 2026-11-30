@@ -3,6 +3,7 @@ package com.autodora.next.touch
 import com.autodora.next.model.BoardGeometry
 import com.autodora.next.model.CellCoord
 import com.autodora.next.model.SolutionPath
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -18,6 +19,13 @@ class AccessibilityTouchExecutor : TouchExecutor {
         val service = AccessibilityServiceBridge.current()
             ?: return TouchExecutionResult.Failed("无障碍服务未连接，请在系统设置中启用 AutoDora-NEXT 无障碍服务")
         val segments = PathInterpolator.buildSegments(solution, geometry, config)
+        if (config.primeStartTapBeforeSwipe && segments.isNotEmpty()) {
+            val startPt = segments.first().points.first()
+            // Clean atomic tap strictly inside the start orb center: transfers focus to UnityPlayerActivity
+            // and synchronizes Unity InputSystem's pointer position onto `起` without moving any orb or consuming a turn!
+            service.dispatchTap(startPt.x, startPt.y, holdMs = PathInterpolator.PRIME_TAP_HOLD_MS)
+            delay(PathInterpolator.PRIME_TAP_SETTLE_MS)
+        }
         return service.dispatchChainedSegments(segments)
     }
 

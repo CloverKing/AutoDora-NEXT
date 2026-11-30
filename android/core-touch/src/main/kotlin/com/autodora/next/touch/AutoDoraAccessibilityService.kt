@@ -256,6 +256,19 @@ class AutoDoraAccessibilityService : AccessibilityService() {
 
             val ok = dispatchSingleStroke(stroke, seg.willContinue, seg.points.last())
             if (!ok) {
+                // Guarantee clean finger lift whenever a chained continuation segment is rejected/cancelled
+                // so Unity / InputSystem is NEVER left with a stuck virtual pointer pressed down!
+                if (activeStroke != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val lastPt = seg.points.first()
+                    runCatching {
+                        val liftPath = Path().apply {
+                            moveTo(lastPt.x, lastPt.y)
+                            lineTo(lastPt.x + 1.0f, lastPt.y)
+                        }
+                        val liftStroke = GestureDescription.StrokeDescription(liftPath, 0L, 16L, false)
+                        dispatchSingleStroke(liftStroke, false, lastPt)
+                    }
+                }
                 return if (cancelRequested.get()) {
                     TouchExecutionResult.Cancelled
                 } else {

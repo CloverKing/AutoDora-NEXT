@@ -29,6 +29,8 @@ object PathInterpolator {
      * Android AccessibilityService `continueStroke()` dispatches.
      */
     const val ESTIMATED_SEGMENT_IPC_HANDOFF_MS = 16L
+    const val PRIME_TAP_HOLD_MS = 42L
+    const val PRIME_TAP_SETTLE_MS = 95L
 
     /**
      * Deterministically estimates the real-world finger-swipe execution time (in milliseconds)
@@ -46,7 +48,8 @@ object PathInterpolator {
         if (segments.isEmpty()) return 0L
         val strokeSumMs = segments.sumOf { it.durationMs }
         val handoffMs = (segments.size - 1).coerceAtLeast(0) * ESTIMATED_SEGMENT_IPC_HANDOFF_MS
-        return strokeSumMs + handoffMs
+        val primeMs = if (config.primeStartTapBeforeSwipe) (PRIME_TAP_HOLD_MS + PRIME_TAP_SETTLE_MS) else 0L
+        return strokeSumMs + handoffMs + primeMs
     }
 
     fun buildSegments(
@@ -88,6 +91,12 @@ object PathInterpolator {
         rng: Random
     ): List<StrokeSegment> {
         if (solution.waypoints.isEmpty()) return emptyList()
+
+        // P&D 0 Unity New Input System atomic single-stroke path:
+        // Zero `willContinue=true` / `continueStroke()` IPC breaks -> impossible to drop strokes or leave a stuck pointer!
+        if (config.singleAtomicStroke && continuationOrigin == null && !solution.usedCharacterOrb) {
+            return buildSingleAtomicStroke(solution, geometry, config)
+        }
 
         // Android's GestureDescription.StrokeDescription interpolates a Path at CONSTANT PIXEL VELOCITY
         // along total arc length (PathMeasure). Mixing a 0.5px grab/settle hold OR a 1.414L diagonal step
@@ -241,5 +250,96 @@ object PathInterpolator {
                 willContinue = idx < draftSegments.lastIndex
             )
         }
+    }
+
+    /**
+     * Builds ONE single atomic `willContinue = false` continuous [StrokeSegment] for Unity-based
+     * games (Puzzle & Dragons 0 / `UnityPlayerActivity`), avoiding `continueStroke()` Binder IPC gaps
+     * and Android 14–16 HyperOS `MotionEventInjector` stuck-pointer/stale-position glitches!
+     *
+     * Because Android's `PathMeasure` interpolates a single `Path` at constant pixel velocity,
+     * we synthesize exact-duration in-cell micro-dwells (`<= 4.5%` of cell width, strictly inside the
+     * orb center, far below the 50% swap boundary) at both Start (`起`) and End (`终`) so Unity
+     * reliably grabs the exact start orb and finishes the final swap cleanly before `ACTION_UP`.
+     */
+    private fun buildSingleAtomicStroke(
+        solution: SolutionPath,
+        geometry: BoardGeometry,
+        config: SwipeConfig
+    ): List<StrokeSegment> {
+        val firstCell = solution.waypoints.first()
+        val firstCellPt = ScreenPoint(
+            geometry.cellCenterX(firstCell.col),
+            geometry.cellCenterY(firstCell.row)
+        )
+
+        fun mapInverted(pt: ScreenPoint): ScreenPoint {
+            if (!config.invertX && !config.invertY) return pt
+            val fx = if (config.invertX) (firstCellPt.x - (pt.x - firstCellPt.x)).coerceAtLeast(4f) else pt.x
+            val fy = if (config.invertY) (firstCellPt.y - (pt.y - firstCellPt.y)).coerceAtLeast(4f) else pt.y
+            return ScreenPoint(fx, fy)
+        }
+
+        val cellSpan = ((geometry.cellWidth + geometry.cellHeight) * 0.5f).coerceAtLeast(48f)
+        val stepMs = config.stepDurationMs.coerceIn(40L, 160L)
+        val velocityPxPerMs = cellSpan / stepMs.toFloat()
+
+        val pts = ArrayList<ScreenPoint>(solution.moves.size + 40)
+        pts.add(firstCellPt)
+
+        fun appendInCellDwell(center: ScreenPoint, holdMs: Long, radiusPx: Float) {
+            if (holdMs <= 0L) return
+            val targetArc = (velocityPxPerMs * holdMs.toFloat()).coerceAtLeast(radiusPx * 4f)
+            val r = radiusPx.coerceIn(2f, (cellSpan * 0.045f).coerceAtLeast(2.5f))
+            val legLen = r * 2f
+            val legs = (targetArc / legLen).toInt().coerceIn(2, 20)
+            var dir = 1f
+            for (k in 0 until legs) {
+                pts.add(ScreenPoint(center.x + dir * r, center.y + if (k % 2 == 0) r * 0.35f else -r * 0.35f))
+                dir = -dir
+            }
+            pts.add(center)
+        }
+
+        // 1. In-cell grab dwell dead-center inside start orb (exceeds touchSlop while staying <=4.5% of cell width!)
+        appendInCellDwell(firstCellPt, config.startHoldMs.coerceIn(55L, 120L), radiusPx = 7f)
+
+        // 2. Exact cell-center waypoints (with exact 4-corner midpoint anchor on any diagonal move)
+        var prevPt = firstCellPt
+        for (i in solution.moves.indices) {
+            val move = solution.moves[i]
+            val targetCell = solution.waypoints[i + 1]
+            val targetPt = mapInverted(
+                ScreenPoint(
+                    geometry.cellCenterX(targetCell.col),
+                    geometry.cellCenterY(targetCell.row)
+                )
+            )
+            if (move.isDiagonal) {
+                pts.add(ScreenPoint((prevPt.x + targetPt.x) * 0.5f, (prevPt.y + targetPt.y) * 0.5f))
+            }
+            pts.add(targetPt)
+            prevPt = targetPt
+        }
+
+        // 3. In-cell final settle dwell at destination orb before clean atomic ACTION_UP
+        appendInCellDwell(prevPt, config.endHoldMs.coerceIn(45L, 110L), radiusPx = 5.5f)
+
+        // Compute exact total path arc length -> exact constant-velocity durationMs
+        var totalArcPx = 0.0
+        for (i in 1 until pts.size) {
+            val dx = (pts[i].x - pts[i - 1].x).toDouble()
+            val dy = (pts[i].y - pts[i - 1].y).toDouble()
+            totalArcPx += kotlin.math.hypot(dx, dy)
+        }
+        val totalDurationMs = (totalArcPx / velocityPxPerMs).roundToLong().coerceIn(120L, 58_000L)
+
+        return listOf(
+            StrokeSegment(
+                points = pts,
+                durationMs = totalDurationMs,
+                willContinue = false
+            )
+        )
     }
 }

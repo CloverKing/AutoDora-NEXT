@@ -144,9 +144,9 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD0_GENERAL,
                 name = "P&D 0 通用高连击",
-                description = "高连击优先 · 必消爆弹 · 避毒/猛毒 · L字自动解锁",
+                description = "高连击优先 · 4向稳健防卡角 · 必消爆弹 · 避毒/猛毒 · L字自动解锁",
                 baseConfig = RuleConfig(
-                    allowDiagonalMove = true,
+                    allowDiagonalMove = false,
                     preferEnchanted = true,
                     fourPlusPolicy = FourPlusPolicy.MAX_COMBO,
                     pad0Mode = true,
@@ -163,12 +163,12 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD0_MULTICOLOR,
                 name = "P&D 0 多色觉醒队",
-                description = "5色全消触发多色倍率 · L字解锁 · 必消爆弹 · 避毒",
+                description = "5色全消触发多色倍率 · 4向稳健防卡角 · L字解锁 · 必消爆弹 · 避毒",
                 baseConfig = RuleConfig(
                     goalMode = StrategyGoalMode.N_COLOR_BALANCE,
                     goalParamN = 5,
                     minDistinctElements = 5,
-                    allowDiagonalMove = true,
+                    allowDiagonalMove = false,
                     preferEnchanted = true,
                     pad0Mode = true,
                     pad0MustClearBombs = true,
@@ -183,9 +183,9 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD0_VDP_3X3,
                 name = "P&D 0 3×3贯通+心追打",
-                description = "主色 3×3 无效贯通方块 + 心直排追打 · 必消爆弹 · 避毒",
+                description = "主色 3×3 无效贯通方块 + 心直排追打 · 4向稳健 · 必消爆弹 · 避毒",
                 baseConfig = RuleConfig(
-                    allowDiagonalMove = true,
+                    allowDiagonalMove = false,
                     preferEnchanted = true,
                     shapeShield = ShapeShieldRule(requireSquare3x3Count = 1),
                     pad0Mode = true,
@@ -201,9 +201,9 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD0_ROW_CONNECT,
                 name = "P&D 0 横排/12连速刷",
-                description = "主色 12+ 超连结/豆枝 · 必消爆弹 · 避毒",
+                description = "主色 12+ 超连结/豆枝 · 4向稳健 · 必消爆弹 · 避毒",
                 baseConfig = RuleConfig(
-                    allowDiagonalMove = true,
+                    allowDiagonalMove = false,
                     preferEnchanted = true,
                     elementRules = List(6) { idx ->
                         if (idx == 1) ElementRule(targetShape = TargetShape.CONNECT_12, priority = ElementPriority.HIGH)
