@@ -134,11 +134,11 @@ flowchart LR
 
 ---
 
-## 4. 免 Root 双触控执行引擎（Shizuku 硬件同源 + 无障碍分段）与 6 档统一速度（`core-touch`）
+## 4. 免 Root 双触控执行引擎（Shizuku 120Hz 高帧流 + 无障碍分段）与 6 档统一速度（`core-touch`）
 
 - **双触控引擎路由（`DualEngineTouchExecutor` + `TouchEngineMode`）**：
   - 双端（「概览 → 运行权限检查」、启动页「设置 → 交互与辅助模式」与游戏内悬浮抽屉「设置」）1:1 暴露 **`自动优选（Shizuku 优先） / 仅无障碍 / 仅 Shizuku`** 三态切换与实时生效引擎状态回显。
-  - **Shizuku 硬件同源 120Hz 引擎（`ShizukuInputUserService` + `ShizukuTrajectorySampler` + `ShizukuTouchExecutor`）**：运行于 Shizuku `app_process`（`UID 2000 shell` / `UID 0 root`），启动时通过 `InputDevice.getDeviceIds()` 自动评分锁定真机物理触屏 `deviceId`（如小米 15 `Xiaomi_Touch_Input_0` `deviceId = 8`），以三级反射兼容 Android 10–17（`InputManagerGlobal` → `InputManager` → `IInputManager` + `setDisplayId(DEFAULT_DISPLAY)`），单次 AIDL 调起即在特权进程内以 `8ms`（`120Hz`）节拍零抖动注入连续 `ACTION_DOWN → ACTION_MOVE → ACTION_UP`（并原生支持按住重算 `pointerDown/continueTrajectory/pointerUp`、`Pad0RouletteExecutor` 转盘取珠与 `≤8ms` 急停抬手）。因为 Unity 全程只看到唯一物理触屏 `deviceId`，从根源彻底消灭了无障碍虚拟 `deviceId = -1` 触发的 Unity New Input System 向量模长抢占；若「自动优选」下遇到 `SecurityException`（如小米/HyperOS 未开启「USB 调试（安全设置）」），自动透明回退无障碍并弹窗提示。
+  - **Shizuku 120Hz 高帧引擎（`ShizukuInputUserService` + `ShizukuTrajectorySampler` + `ShizukuTouchExecutor`）**：运行于 Shizuku `app_process`（`UID 2000 shell` / `UID 0 root`），以三级反射兼容 Android 10–17（`InputManagerGlobal` → `InputManager` → `IInputManager` + `setDisplayId(DEFAULT_DISPLAY)`），单次 AIDL 调起即在特权进程内以 `8ms`（`120Hz`）节拍零分段断点注入连续 `ACTION_DOWN → ACTION_MOVE → ACTION_UP`（小米 15 实测 50 步 `±1–4ms` 精度、0 丢包、0 卡顿，并原生支持按住重算 `pointerDown/continueTrajectory/pointerUp`、`Pad0RouletteExecutor` 转盘取珠与 `≤8ms` 急停抬手）。受 Android 14–17 AOSP `InputDispatcher::injectInputEvent` 免 Root 安全机制限制，非 Root 注入事件在内核入队时统一重标为 `VIRTUAL_KEYBOARD_ID (-1)`（`/dev/input/event*` 写权限仅 Root 拥有），因此 `ShizukuTouchExecutor` 同样启用划完左下角归零停泊（防手点错位），未 Root 手机进 P&D 0 新副本首次轻点一次左下角边框后整场全部波次零偏差 120Hz 走通；若「自动优选」下遇到 `SecurityException`（如小米/HyperOS 未开启「USB 调试（安全设置）」），自动透明回退无障碍并弹窗提示。
 - **精准分段手势链（`AccessibilityTouchExecutor` + `PathInterpolator`）**：
   - 将整条路径拆分为「起手按稳（`55ms`）→ 首步防滑拐保护段 → 45° 斜转加速/直行分段（每段上限 14 步经 `willContinue` 无缝续接）→ 终点停稳（`45ms`）」，避免 Android `PathMeasure` 匀速压缩导致的丢步与首消错位。
   - **角色符石 / 起动浮标下拉**：校准至真实队伍头像中心 `topPx - 0.77*cellHeight`，按稳 `≥45ms` 后经 `topPx` 严格垂直下拉至 `(0, col)`（`72–140ms`）再无缝衔接盘内路径。

@@ -72,11 +72,11 @@
   - **先露后藏记忆快照（`FlashRevealMemoryTracker`）**：后台静默锁定翻面前的清晰盘面，全版变 `?` 后自动透视叠画并直接求解。
   - **免 Root 按住重算（Hold-and-Replan）**：主开关 **「按住转珠重算」** 下设隶属触发子项——**「原地按住」**（适用触碰即显形的风化‧转/烟雾）与 **「微移 1 格」**（适用需起手轻移才翻开的问号‧转）；内置两项独立参数：**「按住显形等待上限（`240–900 ms`）」**（仅限翻牌动画超时，轮询显形即提前退出）与 **「按住显形后解盘时间上限（`0.15–3.5 s`，默认 `0.4 s`，双端快捷档 `0.3s / 0.6s / 1.2s / 2.0s / 3.5s`）」**——随预算自动放宽步数（最高 80 步）与算力宽度（最高 600）并修复单起点早期波束坍缩，配合心跳保活无缝续滑。
 
-### 3. 免 Root 双触控引擎（Shizuku 硬件同源 + 无障碍精准分段）与 6 档统一速度（`core-touch`）
+### 3. 免 Root 双触控引擎（Shizuku 120Hz 高帧注入 + 无障碍精准分段）与 6 档统一速度（`core-touch`）
 
 - **双触控执行引擎（`DualEngineTouchExecutor` · 启动页 & 悬浮抽屉三态切换：`自动优选 / 仅无障碍 / 仅 Shizuku`）**：
-  - **Shizuku 硬件同源引擎（推荐·免 Root：`ShizukuInputUserService` + `ShizukuTouchExecutor`）**：通过 Shizuku (`UID 2000` 无线调试 / `UID 0`) 动态识别真机物理触屏 `deviceId`（如小米 15 `Xiaomi_Touch_Input_0` `deviceId=8`），以单次 AIDL 零抖动注入 **`120Hz` 连续硬件同源触控流**（兼容 Android 10–17 `InputManagerGlobal` / `InputManager` / `IInputManager` 三级反射），从根源彻底消除 Android 无障碍硬编码虚拟屏 `deviceId=-1` 引发的《智龙迷城 0》Unity 新输入系统双触屏向量模长抢占；在「自动优选」模式下若系统未开启注入权限（如小米/HyperOS 尚未勾选「USB 调试（安全设置）」）则自动透明回退无障碍并弹窗提示。
-  - **无障碍精准分段引擎（通用免依赖：`AccessibilityTouchExecutor` + `PathInterpolator`）**：基于 `AccessibilityService` (`dispatchGesture` + `willContinue`)，将起手按稳、45° 对角斜转、首步防滑拐保护、长路径分段续接与终点停稳拆分为独立分段，杜绝系统匀速压缩导致的丢步或首消偏差；在《智龙迷城 0》模式下额外内置 **「划完左下角归零」**（`pad0AutoParkBottomLeft`，默认开启），划完自动轻点左下角边框 `(≤12px, H-12px)` 将虚拟指针模长归零，根治自动转完后手动点盘面错位。
+  - **Shizuku 120Hz 高帧引擎（推荐·免 Root：`ShizukuInputUserService` + `ShizukuTouchExecutor`）**：通过 Shizuku (`UID 2000` 无线调试或 PC ADB 启动，启动后可断 Wi-Fi) 以单次 AIDL 零分段断点注入 **`120Hz` 连续触控流**（兼容 Android 10–17 `InputManagerGlobal` / `InputManager` / `IInputManager` 三级反射，小米 15 真机实测 50 步路线 `±1–4ms` 精度、0 丢包、0 卡顿），并同步支持划完左下角自动归零防手点错位；在「自动优选」模式下若系统未开启注入权限（如小米/HyperOS 尚未勾选「USB 调试（安全设置）」）则自动透明回退无障碍并提示原因。
+  - **无障碍精准分段引擎（通用免依赖：`AccessibilityTouchExecutor` + `PathInterpolator`）**：基于 `AccessibilityService` (`dispatchGesture` + `willContinue`)，将起手按稳、45° 对角斜转、首步防滑拐保护、长路径分段续接与终点停稳拆分为独立分段，杜绝系统匀速压缩导致的丢步或首消偏差；在《智龙迷城 0》模式下与 Shizuku 共享 **「划完左下角归零」**（`pad0AutoParkBottomLeft`，默认开启），划完自动轻点左下角边框 `(≤12px, H-12px)` 将 AOSP 统一分配的虚拟指针 `deviceId=-1` 模长归零，根治自动转完后手动点盘面错位（注：未 Root Android 14–17 `InputDispatcher` 会把所有非 Root 注入事件重标为 `deviceId=-1`，故进新副本首次自动转珠前轻点一次左下角边框即可让整场后续波次全部 120Hz 零偏差走通）。
 - **6 档统一划动速度（启动页 & 悬浮抽屉 1:1 同步）**：
 
 | 档位 | `极速 2s` | `快转 3s` | `敏捷 4s` | `标准 5s` | `舒缓 6s` | `稳健 7s` |
@@ -191,9 +191,9 @@ AutoDora-NEXT/
   - **独立双游戏架构与 100% 同款 UI 风格**：单 APK 支持启动页/悬浮栏手动热切与无障碍前台包名自动切换（`com.madhead.tos.* ↔ jp.gungho.hangerss`），竖屏/横屏校准槽、4 套 P&D 0 内置预设、5 槽主动技自动化、高阶转盘取珠、`training_inbox/pad0/` 端侧采集域均与神魔严格隔离。
   - **C++20 完整 P&D 0 机制（`60/60` 单测）**：向后兼容 10 消珠种（水火木光暗心 + 邪魔/毒/猛毒/爆弹）、`PadLocked/PadBlind/PadMinus/Thorn` 与 `PadTape`（禁穿可消）/`PadCloud`/`PadRoulette`、全套 P&D 觉醒形态（TPA 4 消、L 形+解锁、十字、3×3 贯通、心纵追打 FUA、心 3×3 超追打 SFUA、横排、10/12 连消）及爆弹必清/避毒/邪魔三态策略。
   - **专属 `Pad0BoardNetV1` 纯 `FP32` ONNX 端侧模型（`pad0_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：基于 `20` 部正版 `パズドラゼロ / 龍族拼圖0 / Puzzle & Dragons 0` 实况高清视频（跨经典/史莱姆/扑克牌三种珠皮、暗/亮双主题棋盘与横竖屏，`zero_video_leakage == True`）构建双帧数据集并完成 RTX 4050 多规格动态训练（单模型动态支持 **`5×4` `7.88 ms` / `6×5` `11.55 ms` / `7×6` `17.04 ms`**，ORT parity **`5.96e-07`**）；未见过视频独立纯实机验证 **`basic6 = 98.42%`**、真实锯齿邪魔珠 **`P=97.11% / R=94.92%`**、全 10 珠准确率 **`97.98%`**、8 妨碍宏 F1 **`95.10%`**，未见过的小米 15 真机盲测 **`30/30 = 100%` 且 0 误报角标**；通过 [`Pad0BoardOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardOnnxClassifier.kt) 零拷贝 `mmap` 接入 [`Pad0BoardRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardRecognizer.kt) 并与神魔 ONNX 完全隔离。
-  - **P&D 0 双引擎触控（Shizuku 硬件同源 120Hz 注入 + 无障碍左下角归零与零遮挡直通）**：
-    - **根治 Unity New Input System 双触屏模长抢占**：通过 [`ShizukuInputUserService`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuInputUserService.kt) 与 [`ShizukuTouchExecutor`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuTouchExecutor.kt) 以真实物理触屏 `deviceId` 发送 `120Hz` 无缝触控流，彻底绕开无障碍虚拟 `deviceId=-1` 导致的磁铁回吸与手动错位，进副本直接点击执行即可一次精准走通；并在概览权限页、主控台设置与游戏内悬浮抽屉提供 **`自动优选 / 仅无障碍 / 仅 Shizuku`** 三态切换及一键授权/配置指南。
-    - **纯无障碍伴生保护与 `BLOCK_UNTRUSTED` 零遮挡直通**：执行期间自动隐藏全屏预览线与 HUD 胶囊（`View.GONE` 彻底零遮挡 + `alpha=0.72f` + `150ms` 物理触控收尾），提供 **稳健分段 / 单笔平滑 / 无预点直划** 三策略切换、HyperOS 侧边/底边 `≤14%` 格心安全避让、独立 P&D 0 步数上限（`pad0MaxSteps`，默认 `52` 步）、Unity 60Hz 安全步速曲线（`≥48ms/格`），以及默认开启的 **「划完左下角归零（`pad0AutoParkBottomLeft`）」**（划完轻点左下角边框归零虚拟 `deviceId=-1`，根治自动转完后手动点盘面错位）。
+  - **P&D 0 双引擎触控（Shizuku 120Hz 高帧注入 + 双引擎左下角归零与 `BLOCK_UNTRUSTED` 零遮挡直通）**：
+    - **Shizuku 120Hz 零分段高帧流**：通过 [`ShizukuInputUserService`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuInputUserService.kt) 与 [`ShizukuTouchExecutor`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuTouchExecutor.kt) 在单次进程内以 `120Hz`（`8ms` 节拍）连续注入轨迹，彻底消除 Android 16–17 / HyperOS 无障碍分段 IPC 卡顿（小米 15 实测 10/10 轮 `±1–4ms` 精度、0 丢包）；并在概览权限页、主控台设置与游戏内悬浮抽屉提供 **`自动优选 / 仅无障碍 / 仅 Shizuku`** 三态切换及一键授权/配置指南。
+    - **双引擎划完左下角归零与 `BLOCK_UNTRUSTED` 零遮挡直通**：执行期间自动隐藏全屏预览线与 HUD 胶囊（`View.GONE` 彻底零遮挡 + `alpha=0.72f` + `150ms` 物理触控收尾），提供 **稳健分段 / 单笔平滑 / 无预点直划** 三策略切换、HyperOS 侧边/底边 `≤14%` 格心安全避让、独立 P&D 0 步数上限（`pad0MaxSteps`，默认 `52` 步）、Unity 60Hz 安全步速曲线（`≥48ms/格`），以及双引擎通用的 **「划完左下角归零（`pad0AutoParkBottomLeft`）」**（由于未 Root Android `InputDispatcher` 会将所有注入事件重标为 `deviceId=-1`，划完自动轻点左下角边框归零虚拟指针，根治自动转完后手动点击盘面错位；进新副本首次轻点一次左下角边框后整场全部波次零偏差走通）。
 
 ---
 

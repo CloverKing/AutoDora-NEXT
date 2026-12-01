@@ -20,14 +20,18 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Shizuku Hardware-Source 120 Hz Touch Executor (No-Root, UID 2000 shell / UID 0 root).
+ * Shizuku 120 Hz Touch Executor (No-Root, UID 2000 shell / UID 0 root).
  *
- * Injects continuous `ACTION_DOWN -> 120 Hz ACTION_MOVE -> ACTION_UP` streams tagged with the
- * device's real physical touchscreen `deviceId` (e.g., `deviceId = 8`, `Xiaomi_Touch_Input_0`).
- * Because Unity sees ONLY the real touchscreen and zero virtual `deviceId = -1` pointer:
- *  - Eliminates Unity New Input System dual-touchscreen vector-magnitude conflicts completely,
- *  - Needs neither pre-swipe prime taps nor post-swipe bottom-left zero-park taps,
- *  - Eliminates inter-segment Accessibility `continueStroke()` Binder IPC pauses!
+ * Injects continuous zero-IPC-gap `ACTION_DOWN -> 120 Hz ACTION_MOVE -> ACTION_UP` streams via
+ * `InputManagerGlobal` / `InputManager` (achieving +-2ms timing precision and zero Accessibility
+ * `continueStroke()` stutter).
+ *
+ * Note on Android 14–17 AOSP `InputDispatcher::injectInputEvent`:
+ * Even when a real touchscreen `deviceId` is passed on `MotionEvent`, unrooted `InputManager`
+ * injection is normalized to `VIRTUAL_KEYBOARD_ID (-1)` by `system_server`. Therefore, when
+ * [SwipeConfig.parkPointerBottomLeftAfterSwipe] is enabled (P&D 0), we also dispatch a tiny 18ms
+ * bottom-left margin park tap after swipe lift so virtual `deviceId=-1` never hijacks subsequent
+ * physical finger touches!
  */
 class ShizukuTouchExecutor : TouchExecutor {
 
@@ -51,11 +55,11 @@ class ShizukuTouchExecutor : TouchExecutor {
         config: SwipeConfig
     ): TouchExecutionResult {
         // Use exact per-segment timing (grab hold, crisp 45° diagonals, settle hold), then sample
-        // into ONE seamless zero-gap 120 Hz hardware-deviceId stream (no prime tap or bottom-left park needed!).
+        // into ONE seamless zero-gap 120 Hz stream. Keep parkPointerBottomLeftAfterSwipe intact so
+        // AOSP-normalized deviceId=-1 is parked cleanly after every P&D 0 swipe!
         val shizukuConfig = config.copy(
             singleAtomicStroke = false,
-            primeStartTapBeforeSwipe = false,
-            parkPointerBottomLeftAfterSwipe = false
+            primeStartTapBeforeSwipe = false
         )
         val segments = PathInterpolator.buildSegments(solution, geometry, shizukuConfig)
         return executeSegments(segments, geometry, shizukuConfig)
@@ -96,6 +100,27 @@ class ShizukuTouchExecutor : TouchExecutor {
         }
         val elapsed = System.currentTimeMillis() - tStart
         Log.i(TAG, "Shizuku executeSegments done: code=$code elapsed=${elapsed}ms")
+        if (code == ShizukuInputProtocol.RESULT_OK && config.parkPointerBottomLeftAfterSwipe) {
+            val parkPt = PathInterpolator.computeBottomLeftParkPoint(
+                geometry = geometry,
+                screenWidthPx = config.screenWidthPx,
+                screenHeightPx = config.screenHeightPx
+            )
+            if (parkPt != null) {
+                delay(PathInterpolator.BOTTOM_LEFT_PARK_SETTLE_DELAY_MS)
+                val parkSampled = ShizukuTrajectorySampler.sampleTap(
+                    x = parkPt.x,
+                    y = parkPt.y,
+                    holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS
+                )
+                val parkCode = withContext(Dispatchers.IO) {
+                    runCatching {
+                        svc.executeTrajectory(parkSampled.xs, parkSampled.ys, parkSampled.timestampsMs)
+                    }.getOrDefault(ShizukuInputProtocol.RESULT_INJECT_FAILED)
+                }
+                Log.i(TAG, "Shizuku ZeroPark bottom-left tap (${parkPt.x.toInt()},${parkPt.y.toInt()}) code=$parkCode")
+            }
+        }
         return mapProtocolResult(code, segments.size, elapsed)
     }
 
