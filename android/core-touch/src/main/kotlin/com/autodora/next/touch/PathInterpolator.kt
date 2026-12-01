@@ -124,6 +124,32 @@ object PathInterpolator {
         rng = rng
     )
 
+    /**
+     * Builds sweep segments ending with `willContinue = true` (no lift & no settle hold at the end)
+     * so P&D 0 Blind-Board Sweep-Hold-Replan keeps the finger continuously pressed at the sweep end
+     * while capturing & re-solving the freshly revealed full-color board!
+     */
+    fun buildSweepSegmentsForHold(
+        sweepPath: SolutionPath,
+        geometry: BoardGeometry,
+        config: SwipeConfig,
+        rng: Random = Random.Default
+    ): List<StrokeSegment> {
+        val raw = buildSegmentsInternal(
+            solution = sweepPath,
+            geometry = geometry,
+            config = config.copy(
+                singleAtomicStroke = false,
+                endHoldMs = 0L,
+                humanMode = false
+            ),
+            continuationOrigin = null,
+            rng = rng
+        )
+        if (raw.isEmpty()) return emptyList()
+        return raw.map { it.copy(willContinue = true) }
+    }
+
     private fun buildSegmentsInternal(
         solution: SolutionPath,
         geometry: BoardGeometry,

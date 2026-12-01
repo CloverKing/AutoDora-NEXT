@@ -131,6 +131,8 @@ class OverlayControllerService : Service() {
     private var savedStageScripts: List<StageWaveScript> = emptyList()
     private var totalCollectedTrainingSamples: Int = 0
     private var lastRoulettePlan: RouletteExtractionPlan? = null
+    private var pendingPad0BlindMode: Pad0BlindBoardMode? = null
+    private var pendingPad0BlindRules: RuleConfig? = null
     private lateinit var palette: OverlayPalette
 
     private fun isLandscapeScreen(): Boolean {
@@ -2263,6 +2265,8 @@ class OverlayControllerService : Service() {
         activeJob = serviceScope.launch {
             setPhase(OverlayPhase.CALCULATING)
             lastRoulettePlan = null
+            pendingPad0BlindMode = null
+            pendingPad0BlindRules = null
             try {
                 val land = isLandscapeScreen()
                 var geom = computePad0Geometry()
@@ -2371,6 +2375,54 @@ class OverlayControllerService : Service() {
                     allowDiagonalMove = effDiag
                 )
 
+                // 3B. P&D 0 Blind / Full-Dark Board Sweep Planning (全黑版 / 暗闇自动破黑续解 or 仅扫黑)
+                val blindMode = effectiveRules.pad0BlindBoardMode
+                if (Pad0BlindSweepPlanner.shouldTriggerBlindSweep(effectiveBoard, blindMode)) {
+                    val blindCnt = Pad0BlindSweepPlanner.countBlindCells(effectiveBoard)
+                    val sweepSol = Pad0BlindSweepPlanner.planSweepPath(
+                        board = effectiveBoard,
+                        forceFullBoard = (blindMode == Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE)
+                    )
+                    if (sweepSol != null) {
+                        pendingPad0BlindMode = blindMode
+                        pendingPad0BlindRules = effectiveRules
+                        val sweepOut = SolveOutput(
+                            solutions = listOf(sweepSol),
+                            statesExpanded = 0,
+                            statesEvaluated = 0,
+                            elapsedMs = 0.0,
+                            interrupted = false,
+                            timedOut = false
+                        )
+                        lastRecognition = RecognitionResult(
+                            board = effectiveBoard,
+                            averageConfidence = 0.90f,
+                            lowConfidenceIndices = emptyList(),
+                            puzzleCellsDetected = 0,
+                            engineName = pad0Recognizer.name,
+                            elapsedMs = 0.0
+                        )
+                        lastSolveOutput = sweepOut
+                        selectedSolutionIdx = 0
+                        showPath = true
+                        updateSummaryStrip()
+                        refreshPathCanvas()
+                        setPhase(OverlayPhase.IDLE)
+                        if (autoExecuteAfterSolve) {
+                            executeSelectedSolution()
+                        } else {
+                            toast(
+                                lctx.getString(
+                                    R.string.pad0_toast_blind_preview_fmt,
+                                    blindCnt.coerceAtLeast(sweepSol.totalOrbs),
+                                    LocaleHelper.pad0BlindBoardModeLabel(lctx, blindMode)
+                                )
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
                 val rPlan = Pad0RoulettePlanner.planExtraction(effectiveBoard, effectiveRules)
                 lastRoulettePlan = rPlan
                 val boardForSolver = rPlan.projectedBoard
@@ -2460,10 +2512,80 @@ class OverlayControllerService : Service() {
                         "leadPx=${swipeCfg.startHoldLeadPx} edgeGuard=${swipeCfg.safeEdgeMarginPx.toInt()}/${swipeCfg.safeBottomInsetPx.toInt()}"
                 )
                 val rPlan = lastRoulettePlan
-                val result = if (isPad0Exec && rPlan != null && rPlan.steps.isNotEmpty()) {
-                    Pad0RouletteExecutor.executePlanAndSolution(touchExecutor, rPlan, sol, geom, swipeCfg)
-                } else {
-                    touchExecutor.executePath(sol, geom, swipeCfg)
+                val blindMode = pendingPad0BlindMode
+                val blindRules = pendingPad0BlindRules
+                pendingPad0BlindMode = null
+                pendingPad0BlindRules = null
+
+                var blindPostSolution: SolutionPath? = null
+                val result = when {
+                    isPad0Exec && blindMode != null && blindRules != null -> {
+                        val sweepCfg = swipeCfg.copy(
+                            stepDurationMs = swipeCfg.stepDurationMs.coerceIn(48L, 56L),
+                            startHoldMs = 65L,
+                            endHoldMs = if (blindMode == Pad0BlindBoardMode.AUTO_SWEEP_ONLY) 45L else 0L,
+                            humanMode = false
+                        )
+                        if (blindMode == Pad0BlindBoardMode.AUTO_SWEEP_ONLY) {
+                            touchExecutor.executePath(sol, geom, sweepCfg)
+                        } else {
+                            val capturer = activeCapturer()
+                            val contCfg = swipeCfg.copy(
+                                stepDurationMs = swipeCfg.stepDurationMs.coerceIn(48L, 68L),
+                                startHoldMs = 0L,
+                                primeStartTapBeforeSwipe = false,
+                                singleAtomicStroke = false
+                            )
+                            touchExecutor.executeSweepHoldAndReplan(
+                                sweepPath = sol,
+                                geometry = geom,
+                                revealDelayMs = 95L,
+                                maxHoldWaitMs = 1800L,
+                                sweepConfig = sweepCfg,
+                                continuationConfig = contCfg
+                            ) { heldCell ->
+                                capturer?.clearCachedFrame()
+                                val bmp = capturer?.captureSingleFrame() ?: return@executeSweepHoldAndReplan null
+                                val revRec = withContext(Dispatchers.Default) {
+                                    pad0Recognizer.recognizeFromFrames(listOf(DirectBitmapVisionFrame(bmp)), geom)
+                                }
+                                val postBlind = Pad0BlindSweepPlanner.countBlindCells(revRec.board)
+                                if (postBlind >= (geom.cols * geom.rows * 0.65f).toInt()) {
+                                    Log.i(TAG, "P&D 0 post-sweep board still blind ($postBlind cells); lifting safely")
+                                    return@executeSweepHoldAndReplan null
+                                }
+                                val postMaxSteps = (blindRules.maxSteps - sol.stepCount / 2).coerceIn(22, 34)
+                                val fixedIdx = heldCell.row * geom.cols + heldCell.col
+                                val postRules = blindRules.copy(
+                                    pad0Mode = true,
+                                    fixedStartCell = fixedIdx,
+                                    maxSteps = postMaxSteps,
+                                    beamWidth = blindRules.beamWidth.coerceIn(96, 220),
+                                    maxTimeMs = 220,
+                                    earlyStopOnGoal = false
+                                )
+                                activeCancelToken?.close()
+                                val postToken = NativeSolver.createCancelToken()
+                                activeCancelToken = postToken
+                                val postOut = NativeSolver.solve(revRec.board, postRules, postToken)
+                                val best = postOut.solutions.firstOrNull()
+                                blindPostSolution = best
+                                Log.i(
+                                    TAG,
+                                    "P&D 0 Blind Replan from $heldCell: blindAfter=$postBlind " +
+                                        "combo=${best?.totalCombo ?: 0}C steps=${best?.stepCount ?: 0} " +
+                                        "solveMs=${postOut.elapsedMs.toInt()}"
+                                )
+                                best
+                            }
+                        }
+                    }
+                    isPad0Exec && rPlan != null && rPlan.steps.isNotEmpty() -> {
+                        Pad0RouletteExecutor.executePlanAndSolution(touchExecutor, rPlan, sol, geom, swipeCfg)
+                    }
+                    else -> {
+                        touchExecutor.executePath(sol, geom, swipeCfg)
+                    }
                 }
                 lastRoulettePlan = null
                 when (result) {
@@ -2475,6 +2597,14 @@ class OverlayControllerService : Service() {
                         refreshActiveShieldStrip()
                         syncDrawerData()
                         invalidateLastSolution()
+                        if (blindMode != null) {
+                            val solved = blindPostSolution
+                            if (solved != null) {
+                                toast(lctx.getString(R.string.pad0_toast_blind_solved_fmt, solved.totalCombo, solved.stepCount))
+                            } else {
+                                toast(lctx.getString(R.string.pad0_toast_blind_sweep_done))
+                            }
+                        }
                         Log.i(TAG, "Auto-swipe completed in ${result.elapsedMs}ms (${result.segmentsDispatched} segs)")
                     }
                     is TouchExecutionResult.Cancelled -> {

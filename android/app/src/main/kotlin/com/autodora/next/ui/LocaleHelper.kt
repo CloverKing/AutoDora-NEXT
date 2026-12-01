@@ -8,6 +8,7 @@ import com.autodora.next.data.AppLanguage
 import com.autodora.next.data.ThemeMode
 import com.autodora.next.model.ElementPriority
 import com.autodora.next.model.MatchTiming
+import com.autodora.next.model.Pad0BlindBoardMode
 import com.autodora.next.model.Pad0DamageStyle
 import com.autodora.next.model.RaceType
 import com.autodora.next.model.RuleConfig
@@ -99,6 +100,13 @@ object LocaleHelper {
         Pad0DamageStyle.MASS_5_COMBO -> ctx.getString(R.string.pad0_style_mass5)
         Pad0DamageStyle.CONNECT_6_COMBO -> ctx.getString(R.string.pad0_style_connect6)
         Pad0DamageStyle.CONNECT_8_COMBO -> ctx.getString(R.string.pad0_style_connect8)
+    }
+
+    fun pad0BlindBoardModeLabel(ctx: Context, mode: Pad0BlindBoardMode): String = when (mode) {
+        Pad0BlindBoardMode.OFF -> ctx.getString(R.string.pad0_blind_off)
+        Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE -> ctx.getString(R.string.pad0_blind_auto_sweep_solve)
+        Pad0BlindBoardMode.AUTO_SWEEP_ONLY -> ctx.getString(R.string.pad0_blind_auto_sweep_only)
+        Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE -> ctx.getString(R.string.pad0_blind_force_sweep_solve)
     }
 
     fun touchEngineModeLabel(ctx: Context, mode: TouchEngineMode): String = when (mode) {

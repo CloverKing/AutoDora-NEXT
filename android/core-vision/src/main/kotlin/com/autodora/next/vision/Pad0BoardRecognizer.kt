@@ -130,11 +130,16 @@ class Pad0BoardRecognizer(
                 for (idx in 0 until total) {
                     val pred = onnxPreds[idx]
                     val cvCell = cellStates[idx]
-                    val useOnnxEl = pred.element != Element.UNKNOWN || pred.elementConfidence >= 0.65f
-                    val el = if (useOnnxEl) pred.element else cvCell.element
-                    val conf = if (useOnnxEl) pred.elementConfidence else cvCell.confidence
-                    val variant = pred.toVariant(th)
-                    val hazards = pred.toHazardBits(th)
+                    val cvDefiniteBlind = (cvCell.hazards and HazardBits.PAD_BLIND) != 0
+                    val useOnnxEl = !cvDefiniteBlind && (pred.element != Element.UNKNOWN || pred.elementConfidence >= 0.65f)
+                    val el = if (cvDefiniteBlind) Element.HIDDEN else if (useOnnxEl) pred.element else cvCell.element
+                    val conf = if (cvDefiniteBlind) 0.35f else if (useOnnxEl) pred.elementConfidence else cvCell.confidence
+                    val variant = if (cvDefiniteBlind) Variant.NORMAL else pred.toVariant(th)
+                    val hazards = if (cvDefiniteBlind) {
+                        pred.toHazardBits(th) or HazardBits.PAD_BLIND
+                    } else {
+                        pred.toHazardBits(th)
+                    }
                     val tf = pred.toTileFlags(th)
                     if ((tf and TileFlagBits.PAD_TAPE) != 0) {
                         onnxTapeFlags[idx] = 1
@@ -422,7 +427,7 @@ class Pad0BoardRecognizer(
                 }
                 if (v > 0.85f && s < 0.16f) brightWhite++
                 if ((h <= 25f || h >= 342f) && s > 0.60f && v > 0.55f) redSpark++
-                if (v < 0.34f && s < 0.28f) darkShell++
+                if (v < 0.14f || (v < 0.34f && s < 0.28f)) darkShell++
                 n++
             }
         }
@@ -496,7 +501,14 @@ class Pad0BoardRecognizer(
         }
 
         val isCloud = brightWhiteRatio >= 0.72f && meanVal > 0.84f && meanSat < 0.14f
-        val isBlind = !isCloud && meanVal < 0.16f && meanSat < 0.22f
+        // Normal Blind (暗闇): solid pitch-black silhouette with zero highlight & zero red bomb spark.
+        // Use RGB chroma (V * S) rather than raw HSV saturation because near-black RGB noise like (5,5,7)
+        // inflates S = (7-5)/7 = 0.29 even though the pixel is visually pitch black!
+        val chroma = meanVal * meanSat
+        val isBlind = !isCloud && redSparkRatio < 0.04f && brightWhiteRatio < 0.05f && (
+            (meanVal < 0.18f && chroma < 0.055f) ||
+                (coreVal < 0.11f && darkShellRatio >= 0.68f && chroma < 0.075f)
+            )
         // Calibrated against real P&D 0 glossy spheres (where normal orbs reach ~0.20 specular white/blue/gold)
         val hasGoldenLock = lockN > 0 && (goldPixels.toFloat() / lockN) >= 0.46f && !(meanHue in 34f..68f)
         val hasPlusSparkle = badgeN > 0 && (whitePlusPixels.toFloat() / badgeN) >= 0.44f && !isCloud

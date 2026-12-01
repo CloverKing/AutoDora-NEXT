@@ -673,16 +673,38 @@ class OverlayTuningDrawerController(
             }
         }
 
-        // Card 2 (Teal): Battle Assist Modes (1:1 parity with Launch App Settings!)
+        // Card 2 (Teal): Battle Assist Modes (1:1 parity with Launch App Settings + P&D 0 Quick Blind Board Mode!)
         val invLabel = invertSummaryLabel()
+        val pad0BlindMode = activePreset.baseConfig.pad0BlindBoardMode
         val q2ModeSummary = buildList {
+            if (isPad0 && pad0BlindMode != Pad0BlindBoardMode.OFF) {
+                add(LocaleHelper.pad0BlindBoardModeLabel(lctx, pad0BlindMode))
+            }
             if (settings.holdReplanEnabled) {
                 val trig = s(if (settings.holdReplanNudge) R.string.mode_hold_trigger_nudge else R.string.mode_hold_trigger_inplace)
                 add("${s(R.string.ov_hold)}($trig)")
             }
             if (invLabel != null) add(invLabel)
         }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
-        addAccordionGroupCard(2, s(R.string.section_modes), q2ModeSummary, settings.holdReplanEnabled || invLabel != null, ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { modeBody ->
+        addAccordionGroupCard(2, s(R.string.section_modes), q2ModeSummary, settings.holdReplanEnabled || invLabel != null || (isPad0 && pad0BlindMode != Pad0BlindBoardMode.OFF), ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { modeBody ->
+            if (isPad0) {
+                modeBody.addView(makeSubLabel(s(R.string.pad0_blind_mode_label), p))
+                val qb1 = hRow(bottomMarginDp = 3)
+                listOf(Pad0BlindBoardMode.OFF, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                    qb1.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), pad0BlindMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                    })
+                }
+                modeBody.addView(qb1)
+                val qb2 = hRow(bottomMarginDp = 4)
+                listOf(Pad0BlindBoardMode.AUTO_SWEEP_ONLY, Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                    qb2.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), pad0BlindMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                    })
+                }
+                modeBody.addView(qb2)
+                modeBody.addView(makeSubDivider(p))
+            }
             populateHoldAndInvertControls(modeBody, p)
         }
 
@@ -906,11 +928,31 @@ class OverlayTuningDrawerController(
 
         // Card 2 (Amber): 特殊珠、机关与转盘
         val c2Summary = buildList {
+            if (cfg.pad0BlindBoardMode != Pad0BlindBoardMode.OFF) {
+                add(LocaleHelper.pad0BlindBoardModeLabel(lctx, cfg.pad0BlindBoardMode))
+            }
             if (cfg.pad0MustClearBombs) add(s(R.string.pad0_orb_bomb))
             if (cfg.pad0AvoidPoison) add(s(R.string.pad0_sw_avoid_poison))
             if (cfg.pad0RouletteExtractEnabled) add(s(R.string.pad0_brush_roulette))
         }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
         addAccordionGroupCard(2, s(R.string.pad0_sec_hazards), c2Summary, true, ACCENT_AMBER, p, R.string.help_pad0_hazards_title, R.string.help_pad0_hazards_body)?.let { body ->
+            body.addView(makeSubLabel(s(R.string.pad0_blind_mode_label), p))
+            val bRow1 = hRow(bottomMarginDp = 3)
+            listOf(Pad0BlindBoardMode.OFF, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                bRow1.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), cfg.pad0BlindBoardMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                })
+            }
+            body.addView(bRow1)
+            val bRow2 = hRow(bottomMarginDp = 4)
+            listOf(Pad0BlindBoardMode.AUTO_SWEEP_ONLY, Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                bRow2.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), cfg.pad0BlindBoardMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                })
+            }
+            body.addView(bRow2)
+            body.addView(makeSubDivider(p))
+
             val h1 = hRow(bottomMarginDp = 3)
             h1.addView(makeToggle(s(R.string.pad0_sw_must_clear_bombs), cfg.pad0MustClearBombs, p, weight = 1f) {
                 onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0MustClearBombs = !it.pad0MustClearBombs) }

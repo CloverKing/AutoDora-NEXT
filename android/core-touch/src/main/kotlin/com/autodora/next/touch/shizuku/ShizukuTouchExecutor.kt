@@ -101,30 +101,191 @@ class ShizukuTouchExecutor : TouchExecutor {
         val elapsed = System.currentTimeMillis() - tStart
         Log.i(TAG, "Shizuku executeSegments done: code=$code elapsed=${elapsed}ms")
         if (code == ShizukuInputProtocol.RESULT_OK && config.parkPointerBottomLeftAfterSwipe) {
-            val parkPt = PathInterpolator.computeBottomLeftParkPoint(
-                geometry = geometry,
-                screenWidthPx = config.screenWidthPx,
-                screenHeightPx = config.screenHeightPx,
-                safeEdgeMarginPx = config.safeEdgeMarginPx,
-                safeBottomInsetPx = config.safeBottomInsetPx
-            )
-            if (parkPt != null) {
-                delay(PathInterpolator.BOTTOM_LEFT_PARK_SETTLE_DELAY_MS)
-                val parkSampled = ShizukuTrajectorySampler.sampleTap(
-                    x = parkPt.x,
-                    y = parkPt.y,
-                    holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS,
-                    driftPx = PathInterpolator.BOTTOM_LEFT_PARK_DRIFT_PX
-                )
-                val parkCode = withContext(Dispatchers.IO) {
-                    runCatching {
-                        svc.executeTrajectory(parkSampled.xs, parkSampled.ys, parkSampled.timestampsMs)
-                    }.getOrDefault(ShizukuInputProtocol.RESULT_INJECT_FAILED)
-                }
-                Log.i(TAG, "Shizuku ZeroPark bottom-left tap (${parkPt.x.toInt()},${parkPt.y.toInt()}) code=$parkCode")
-            }
+            performZeroPark(svc, geometry, config)
         }
         return mapProtocolResult(code, segments.size, elapsed)
+    }
+
+    private suspend fun performZeroPark(
+        svc: IShizukuInputService,
+        geometry: BoardGeometry,
+        config: SwipeConfig
+    ) {
+        val parkPt = PathInterpolator.computeBottomLeftParkPoint(
+            geometry = geometry,
+            screenWidthPx = config.screenWidthPx,
+            screenHeightPx = config.screenHeightPx,
+            safeEdgeMarginPx = config.safeEdgeMarginPx,
+            safeBottomInsetPx = config.safeBottomInsetPx
+        ) ?: return
+        delay(PathInterpolator.BOTTOM_LEFT_PARK_SETTLE_DELAY_MS)
+        val parkSampled = ShizukuTrajectorySampler.sampleTap(
+            x = parkPt.x,
+            y = parkPt.y,
+            holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS,
+            driftPx = PathInterpolator.BOTTOM_LEFT_PARK_DRIFT_PX
+        )
+        val parkCode = withContext(Dispatchers.IO) {
+            runCatching {
+                svc.executeTrajectory(parkSampled.xs, parkSampled.ys, parkSampled.timestampsMs)
+            }.getOrDefault(ShizukuInputProtocol.RESULT_INJECT_FAILED)
+        }
+        Log.i(TAG, "Shizuku ZeroPark bottom-left tap (${parkPt.x.toInt()},${parkPt.y.toInt()}) code=$parkCode")
+    }
+
+    override suspend fun executeSweepHoldAndReplan(
+        sweepPath: SolutionPath,
+        geometry: BoardGeometry,
+        revealDelayMs: Long,
+        maxHoldWaitMs: Long,
+        sweepConfig: SwipeConfig,
+        continuationConfig: SwipeConfig,
+        onBoardRevealed: suspend (heldCell: CellCoord) -> SolutionPath?
+    ): TouchExecutionResult = coroutineScope {
+        val svc = ShizukuBridge.currentService()
+            ?: return@coroutineScope TouchExecutionResult.Failed("Shizuku 触控服务未连接，请先启动并授权 Shizuku")
+        if (sweepPath.waypoints.isEmpty()) {
+            return@coroutineScope TouchExecutionResult.Failed("Empty sweep path")
+        }
+
+        val sweepSegments = PathInterpolator.buildSweepSegmentsForHold(sweepPath, geometry, sweepConfig)
+        val sweepSampled = ShizukuTrajectorySampler.sampleSegments(sweepSegments)
+        if (sweepSampled.pointCount < 2) {
+            return@coroutineScope TouchExecutionResult.Failed("Empty sampled sweep trajectory")
+        }
+
+        cancelRequested.set(false)
+        val tStart = System.currentTimeMillis()
+        val endCell = sweepPath.waypoints.last()
+        val startPt = ScreenPoint(sweepSampled.xs.first(), sweepSampled.ys.first())
+        val heldPt = ScreenPoint(sweepSampled.xs.last(), sweepSampled.ys.last())
+        var curPt = startPt
+        var pointerDown = false
+
+        Log.i(
+            TAG,
+            "Shizuku SweepHoldReplan start: steps=${sweepPath.stepCount} endCell=$endCell " +
+                "sweepPlan=${sweepSampled.totalDurationMs}ms samples=${sweepSampled.pointCount}"
+        )
+
+        try {
+            val downCode = withContext(Dispatchers.IO) {
+                runCatching { svc.pointerDown(startPt.x, startPt.y) }
+                    .getOrDefault(ShizukuInputProtocol.RESULT_INJECT_FAILED)
+            }
+            if (downCode != ShizukuInputProtocol.RESULT_OK) {
+                return@coroutineScope mapProtocolResult(downCode, 0, System.currentTimeMillis() - tStart)
+            }
+            pointerDown = true
+
+            // 1. Continuous 120Hz blind sweep WITHOUT lifting finger (`liftAtEnd = false`)
+            val sweepCode = withContext(Dispatchers.IO) {
+                runCatching {
+                    svc.continueTrajectory(sweepSampled.xs, sweepSampled.ys, sweepSampled.timestampsMs, false)
+                }.getOrDefault(ShizukuInputProtocol.RESULT_INJECT_FAILED)
+            }
+            if (sweepCode != ShizukuInputProtocol.RESULT_OK) {
+                pointerDown = false
+                return@coroutineScope mapProtocolResult(sweepCode, 1, System.currentTimeMillis() - tStart)
+            }
+            curPt = heldPt
+
+            // 2. Capture & solve the newly revealed full-color board while holding finger smoothly at endCell
+            val replanDeferred = async(Dispatchers.Default) {
+                if (revealDelayMs > 0L) {
+                    delay(revealDelayMs.coerceIn(30L, 600L))
+                }
+                onBoardRevealed(endCell)
+            }
+
+            val effectiveWaitCapMs = maxHoldWaitMs.coerceIn(600L, 4000L)
+            val deadline = System.currentTimeMillis() + revealDelayMs.coerceAtLeast(0L) + effectiveWaitCapMs
+            var toggle = false
+            var lastBeatMs = System.currentTimeMillis()
+            while (!replanDeferred.isCompleted && !cancelRequested.get() && System.currentTimeMillis() < deadline) {
+                val now = System.currentTimeMillis()
+                if (now - lastBeatMs >= 100L) {
+                    val nextPt = if (toggle) ScreenPoint(heldPt.x + 1.5f, heldPt.y) else ScreenPoint(heldPt.x - 1.5f, heldPt.y)
+                    toggle = !toggle
+                    val mvCode = withContext(Dispatchers.IO) {
+                        runCatching { svc.pointerMove(nextPt.x, nextPt.y) }
+                            .getOrDefault(ShizukuInputProtocol.RESULT_INJECT_FAILED)
+                    }
+                    if (mvCode != ShizukuInputProtocol.RESULT_OK) {
+                        replanDeferred.cancel()
+                        return@coroutineScope mapProtocolResult(mvCode, 1, System.currentTimeMillis() - tStart)
+                    }
+                    curPt = nextPt
+                    lastBeatMs = now
+                }
+                delay(15L)
+            }
+
+            val solution = if (replanDeferred.isCompleted && !cancelRequested.get()) {
+                runCatching { replanDeferred.await() }.getOrNull()
+            } else {
+                replanDeferred.cancel()
+                null
+            }
+
+            if (cancelRequested.get()) {
+                return@coroutineScope TouchExecutionResult.Cancelled
+            }
+
+            // If board didn't reveal (e.g. Super Blind) or solver found no further moves, cleanly lift after sweep!
+            if (solution == null || solution.moves.isEmpty()) {
+                withContext(Dispatchers.IO) {
+                    runCatching { svc.pointerUp(curPt.x, curPt.y) }
+                }
+                pointerDown = false
+                if (continuationConfig.parkPointerBottomLeftAfterSwipe) {
+                    performZeroPark(svc, geometry, continuationConfig)
+                }
+                return@coroutineScope TouchExecutionResult.Success(sweepSegments.size, System.currentTimeMillis() - tStart)
+            }
+
+            // 3. Seamlessly continue dragging along the freshly solved high-combo path & lift cleanly!
+            val contCfg = continuationConfig.copy(
+                singleAtomicStroke = false,
+                primeStartTapBeforeSwipe = false,
+                parkPointerBottomLeftAfterSwipe = false
+            )
+            val contSegs = PathInterpolator.buildContinuationSegments(solution, geometry, contCfg, curPt)
+            if (contSegs.isEmpty()) {
+                withContext(Dispatchers.IO) {
+                    runCatching { svc.pointerUp(curPt.x, curPt.y) }
+                }
+                pointerDown = false
+                if (continuationConfig.parkPointerBottomLeftAfterSwipe) {
+                    performZeroPark(svc, geometry, continuationConfig)
+                }
+                return@coroutineScope TouchExecutionResult.Success(sweepSegments.size, System.currentTimeMillis() - tStart)
+            }
+
+            val contSampled = ShizukuTrajectorySampler.sampleSegments(contSegs)
+            Log.i(
+                TAG,
+                "Shizuku SweepHoldReplan continue: steps=${solution.stepCount} combo=${solution.totalCombo}C " +
+                    "contPlan=${contSampled.totalDurationMs}ms totalElapsedSoFar=${System.currentTimeMillis() - tStart}ms"
+            )
+            val contCode = withContext(Dispatchers.IO) {
+                runCatching {
+                    svc.continueTrajectory(contSampled.xs, contSampled.ys, contSampled.timestampsMs, true)
+                }.getOrDefault(ShizukuInputProtocol.RESULT_INJECT_FAILED)
+            }
+            pointerDown = false
+            val elapsed = System.currentTimeMillis() - tStart
+            if (contCode == ShizukuInputProtocol.RESULT_OK && continuationConfig.parkPointerBottomLeftAfterSwipe) {
+                performZeroPark(svc, geometry, continuationConfig)
+            }
+            mapProtocolResult(contCode, sweepSegments.size + contSegs.size, elapsed)
+        } finally {
+            if (pointerDown) {
+                withContext(Dispatchers.IO) {
+                    runCatching { svc.pointerUp(curPt.x, curPt.y) }
+                }
+            }
+        }
     }
 
     override suspend fun executeHoldAndReplan(

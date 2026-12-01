@@ -135,4 +135,38 @@ class Pad0BoardRecognizerTest {
         assertTrue((tf and TileFlagBits.PAD_ROULETTE) != 0)
         assertEquals(0, tf and TileFlagBits.PAD_TAPE)
     }
+
+    @Test
+    fun detectsFullBlackBlindBoardWithoutConfusingNormalColors() {
+        // 30/30 pitch-black Normal Blind board matching real P&D 0 dark silhouette frames
+        val blackGrid = IntArray(30) { 0xFF050507.toInt() }
+        val geom = BoardGeometry(0f, 0f, 600f, 500f, cols = 6, rows = 5)
+        val recognizer = Pad0BoardRecognizer()
+        val blindRes = recognizer.recognizeFromFrames(
+            frames = listOf(SolidGridFrame(600, 500, blackGrid)),
+            geometry = geom
+        )
+        assertEquals(30, Pad0BlindSweepPlanner.countBlindCells(blindRes.board))
+        for (cell in blindRes.board.cells) {
+            assertEquals(Element.HIDDEN, cell.element)
+            assertTrue((cell.hazards and HazardBits.PAD_BLIND) != 0)
+        }
+
+        // Mixed board: row 0 pitch-black blind, rows 1..4 vivid Fire/Water/Wood/Dark/Heart
+        val mixedGrid = IntArray(30) { idx ->
+            if (idx < 6) 0xFF060608.toInt() else when (idx % 5) {
+                0 -> 0xFFE53935.toInt()
+                1 -> 0xFF1E88E5.toInt()
+                2 -> 0xFF43A047.toInt()
+                3 -> 0xFF8E24AA.toInt()
+                else -> 0xFFEC407A.toInt()
+            }
+        }
+        val mixedRes = recognizer.recognizeFromFrames(
+            frames = listOf(SolidGridFrame(600, 500, mixedGrid)),
+            geometry = geom
+        )
+        assertEquals(6, Pad0BlindSweepPlanner.countBlindCells(mixedRes.board))
+        assertTrue(Pad0BlindSweepPlanner.shouldTriggerBlindSweep(mixedRes.board, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE))
+    }
 }

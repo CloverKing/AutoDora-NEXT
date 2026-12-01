@@ -151,6 +151,22 @@ interface TouchExecutor {
     ): TouchExecutionResult
 
     /**
+     * P&D 0 Blind-Board Sweep-Hold-and-Replan (全黑版 / 暗闇一笔破黑按住续解):
+     * Sweeps along [sweepPath] WITHOUT lifting the finger to reveal all blind orbs, holds smoothly at the
+     * sweep endpoint while [onBoardRevealed] captures & solves the newly revealed board from that exact cell,
+     * and seamlessly continues dragging along the returned [SolutionPath] in the SAME turn!
+     */
+    suspend fun executeSweepHoldAndReplan(
+        sweepPath: SolutionPath,
+        geometry: BoardGeometry,
+        revealDelayMs: Long = 95L,
+        maxHoldWaitMs: Long = 1600L,
+        sweepConfig: SwipeConfig = SwipeConfig(),
+        continuationConfig: SwipeConfig = SwipeConfig(),
+        onBoardRevealed: suspend (heldCell: CellCoord) -> SolutionPath?
+    ): TouchExecutionResult = executePath(sweepPath, geometry, sweepConfig)
+
+    /**
      * Single screen tap (used by automatic Gear -> Stage Info -> Expand skill triangles -> Close pipeline).
      */
     suspend fun performTap(x: Float, y: Float, holdMs: Long = 36L): Boolean

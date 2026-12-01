@@ -98,4 +98,61 @@ class Pad0ModelAndRouletteTest {
         assertEquals(TargetShape.COUNT_6, composed.elementRules[2].targetShape)
         assertEquals(ElementPriority.HIGH, composed.elementRules[2].priority)
     }
+
+    @Test
+    fun blindSweepPlannerBuildsOptimalSerpentineFor6x5And7x6And5x4() {
+        for ((cols, rows) in listOf(6 to 5, 7 to 6, 5 to 4)) {
+            val total = cols * rows
+            val board = BoardState(
+                cols = cols,
+                rows = rows,
+                cells = List(total) { CellState(Element.HIDDEN, hazards = HazardBits.PAD_BLIND) }
+            )
+            assertEquals(total, Pad0BlindSweepPlanner.countBlindCells(board))
+            assertTrue(Pad0BlindSweepPlanner.shouldTriggerBlindSweep(board, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE))
+            assertTrue(Pad0BlindSweepPlanner.shouldTriggerBlindSweep(board, Pad0BlindBoardMode.AUTO_SWEEP_ONLY))
+            assertFalse(Pad0BlindSweepPlanner.shouldTriggerBlindSweep(board, Pad0BlindBoardMode.OFF))
+
+            val sol = Pad0BlindSweepPlanner.planSweepPath(board)
+            assertNotNull("Expected optimal serpentine for ${cols}x$rows", sol)
+            sol!!
+            assertEquals("Optimal serpentine step count for ${cols}x$rows", total - 1, sol.stepCount)
+            assertEquals(total, sol.waypoints.toSet().size)
+            for (move in sol.moves) {
+                assertFalse("Blind sweep must use strictly orthogonal moves", move.isDiagonal)
+            }
+        }
+    }
+
+    @Test
+    fun blindSweepPlannerHandlesPartialBlindAndAvoidsTape() {
+        // 1. Single top row (6 blind cells) -> exact 5-step straight sweep
+        val rowBlind = BoardState(
+            cols = 6,
+            rows = 5,
+            cells = List(30) { idx ->
+                if (idx < 6) CellState(Element.HIDDEN, hazards = HazardBits.PAD_BLIND)
+                else CellState(Element.FIRE)
+            }
+        )
+        val rowSol = Pad0BlindSweepPlanner.planSweepPath(rowBlind)!!
+        assertEquals(5, rowSol.stepCount)
+        assertEquals((0..5).map { CellCoord(0, it) }.toSet(), rowSol.waypoints.toSet())
+
+        // 2. Full blind with Tape on entire row 0 -> never enters row 0, visits all 24 passable cells!
+        val tapeBoard = BoardState(
+            cols = 6,
+            rows = 5,
+            cells = List(30) { CellState(Element.HIDDEN, hazards = HazardBits.PAD_BLIND) },
+            tileFlags = List(30) { idx -> if (idx < 6) TileFlagBits.PAD_TAPE else TileFlagBits.NONE }
+        )
+        val tapeSol = Pad0BlindSweepPlanner.planSweepPath(tapeBoard, forceFullBoard = true)!!
+        assertTrue("Must never enter Tape row 0", tapeSol.waypoints.none { it.row == 0 })
+        assertEquals("Should visit all 24 passable cells", 24, tapeSol.waypoints.toSet().size)
+
+        // 3. Clear board only triggers under FORCE_SWEEP_AND_SOLVE
+        val clearBoard = BoardState(cols = 6, rows = 5, cells = List(30) { CellState(Element.WATER) })
+        assertFalse(Pad0BlindSweepPlanner.shouldTriggerBlindSweep(clearBoard, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE))
+        assertTrue(Pad0BlindSweepPlanner.shouldTriggerBlindSweep(clearBoard, Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE))
+    }
 }

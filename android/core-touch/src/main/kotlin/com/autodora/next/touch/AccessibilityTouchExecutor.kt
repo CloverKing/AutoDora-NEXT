@@ -90,6 +90,58 @@ class AccessibilityTouchExecutor : TouchExecutor {
         )
     }
 
+    override suspend fun executeSweepHoldAndReplan(
+        sweepPath: SolutionPath,
+        geometry: BoardGeometry,
+        revealDelayMs: Long,
+        maxHoldWaitMs: Long,
+        sweepConfig: SwipeConfig,
+        continuationConfig: SwipeConfig,
+        onBoardRevealed: suspend (heldCell: CellCoord) -> SolutionPath?
+    ): TouchExecutionResult {
+        val service = AccessibilityServiceBridge.current()
+            ?: return TouchExecutionResult.Failed("无障碍服务未连接，请在系统设置中启用 AutoDora-NEXT 无障碍服务")
+        if (sweepConfig.primeStartTapBeforeSwipe && sweepPath.waypoints.isNotEmpty()) {
+            val first = sweepPath.waypoints.first()
+            service.dispatchTap(
+                x = geometry.cellCenterX(first.col),
+                y = geometry.cellCenterY(first.row),
+                holdMs = PathInterpolator.PRIME_TAP_HOLD_MS,
+                driftPx = PathInterpolator.PRIME_TAP_DRIFT_PX
+            )
+            delay(PathInterpolator.PRIME_TAP_SETTLE_MS)
+        }
+        val result = service.dispatchSweepHoldAndReplan(
+            sweepPath = sweepPath,
+            geometry = geometry,
+            revealDelayMs = revealDelayMs,
+            maxHoldWaitMs = maxHoldWaitMs,
+            sweepConfig = sweepConfig,
+            continuationConfig = continuationConfig,
+            onBoardRevealed = onBoardRevealed
+        )
+        if (result is TouchExecutionResult.Success && continuationConfig.parkPointerBottomLeftAfterSwipe) {
+            val parkPt = PathInterpolator.computeBottomLeftParkPoint(
+                geometry = geometry,
+                screenWidthPx = continuationConfig.screenWidthPx,
+                screenHeightPx = continuationConfig.screenHeightPx,
+                safeEdgeMarginPx = continuationConfig.safeEdgeMarginPx,
+                safeBottomInsetPx = continuationConfig.safeBottomInsetPx
+            )
+            if (parkPt != null) {
+                delay(PathInterpolator.BOTTOM_LEFT_PARK_SETTLE_DELAY_MS)
+                val parked = service.dispatchTap(
+                    x = parkPt.x,
+                    y = parkPt.y,
+                    holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS,
+                    driftPx = PathInterpolator.BOTTOM_LEFT_PARK_DRIFT_PX
+                )
+                Log.i(TAG, "ZeroPark after SweepHoldReplan (${parkPt.x.toInt()},${parkPt.y.toInt()}) ok=$parked")
+            }
+        }
+        return result
+    }
+
     override suspend fun performTap(x: Float, y: Float, holdMs: Long): Boolean {
         val service = AccessibilityServiceBridge.current() ?: return false
         return service.dispatchTap(x, y, holdMs)

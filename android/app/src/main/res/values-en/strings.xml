@@ -1006,7 +1006,7 @@
     <string name="help_pad0_awakening_title">P&amp;D 0 Awakenings &amp; Matrix Guide</string>
     <string name="help_pad0_awakening_body">• Quick Awakenings: Toggle 3×3 VDP (5×), Heart Column FUA, Heart 3×3 SFUA, L-Attack (4.5× +1C + unlock), or Cross (8× +2C).\n• Per-Element Matrix: Configure shape (Split-3 / 4-Orb TPA / 5-Orb Mass / 6+ / 8+ / L / Cross / 3×3 / Row / 10+ / 12+) &amp; priority per color; per-color shapes override the global Damage Focus.</string>
     <string name="help_pad0_hazards_title">P&amp;D 0 Orbs, Hazards &amp; Roulette Guide</string>
-    <string name="help_pad0_hazards_body">• Must Clear Bombs: Hard constraint eliminating all Bomb orbs.\n• Avoid Poison/Mortal Poison: Prevents matching poison orbs unless disabled for poison-immune teams.\n• Roulette Extraction: Automatically holds on Roulette cells at the measured cycle phase to pull missing colors, then chains seamlessly into the main solve path.</string>
+    <string name="help_pad0_hazards_body">• Must Clear Bombs: Hard constraint eliminating all Bomb orbs.\n• Avoid Poison/Mortal Poison: Prevents matching poison orbs unless disabled for poison-immune teams.\n• Blind / Full-Dark Board:\n  - Auto Sweep+Solve (Default): When ≥4 blind orbs are detected, rapidly sweeps every blind cell in one stroke (~1.4s) WITHOUT lifting, captures &amp; fast-solves the revealed board while holding, and seamlessly continues into a high-combo kill in the same turn!\n  - Auto Sweep Only: Rapidly sweeps all blind masks off and lifts cleanly (ideal for halved move time or 7×6).\n  - Force Sweep+Solve: Forces a full-board serpentine sweep+replan on the next turn.\n• Roulette Extraction: Automatically holds on Roulette cells at the measured cycle phase to pull missing colors, then chains seamlessly into the main solve path.</string>
     <string name="help_pad0_skills_title">P&amp;D 0 Auto-Skill Automation Guide</string>
     <string name="help_pad0_skills_body">• Workflow: Scans board &amp; 1–5 skill ready glows before solving, casts triggered ready slots in priority order, waits for board animation settle, then solves.\n• Triggers: Every Turn, Low Element (&lt;N), Low Heart (&lt;N), Hazard Present, or Specific Wave.</string>
     <string name="help_pad0_editor_special_title">P&amp;D 0 Special Orbs Brush</string>
@@ -1059,4 +1059,14 @@
     <string name="pad0_combo_any">Any</string>
     <string name="help_pad0_goal_combo_title">P&amp;D 0 Goal, Combo &amp; Damage Focus Guide</string>
     <string name="help_pad0_goal_combo_body" formatted="false">[P&amp;D 0 Damage Math &amp; Strategy Tips]\n• Base Rule (no shape awakenings): +1 extra orb adds only +25% to that color (6 orbs = 1.75×), while +1 Combo boosts the whole team +25%. Splitting 6 orbs into 2×3 beats 1×6 unless you need a 5-orb Mass Attack sweep.\n• Combo Awakenings: Combo Enhance (≥7C 2.5× / ≥14C 5×) and Super Combo Enhance (≥10C 6×) — set ≥7C or ≥10C below as your combo baseline.\n• Shape Awakenings (once your combo threshold is met, far stronger than pure 3-orb splits):\n  - 4-Orb TPA: exact 4 orbs = 3.5× + hits 2 foes;\n  - 5-Orb Mass / L-Attack (4.5× +1C + unlock) / Cross (8× +2C);\n  - 6+ Connect: ANY 6+ connected shape triggers multiplicative 1.3^N team scaling (once per color; remaining orbs split into 3s for combos);\n  - 8+ Connect: triggers 1.3^N AND automatically grants +1 Combo per 8+ match!\n\n[Recommended Combos]\n• Combo teams: Split-3 Combo + ≥7C / ≥10C;\n• TPA teams: 4-Orb TPA + ≥7C;\n• Connect/Row teams: 6+ Connect or 8+ (+1C) + ≥7C;\n• Per-color overrides can be set in Awakenings &amp; Matrix below (overrides global Damage Focus).</string>
+
+    <!-- P&D 0 Blind / Full-Dark Board Handling -->
+    <string name="pad0_blind_mode_label">Blind / Full-Dark Board</string>
+    <string name="pad0_blind_off">Off</string>
+    <string name="pad0_blind_auto_sweep_solve">Auto Sweep+Solve</string>
+    <string name="pad0_blind_auto_sweep_only">Auto Sweep Only</string>
+    <string name="pad0_blind_force_sweep_solve">Force Sweep+Solve</string>
+    <string name="pad0_toast_blind_preview_fmt">Detected %1$d blind orb(s): %2$s (tap ▶ to run)</string>
+    <string name="pad0_toast_blind_solved_fmt">Blind sweep+solve done: %1$dC (%2$d steps)</string>
+    <string name="pad0_toast_blind_sweep_done">Blind board swept open</string>
 </resources>

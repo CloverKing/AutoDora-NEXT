@@ -160,6 +160,36 @@ class DualEngineTouchExecutor(
         )
     }
 
+    override suspend fun executeSweepHoldAndReplan(
+        sweepPath: SolutionPath,
+        geometry: BoardGeometry,
+        revealDelayMs: Long,
+        maxHoldWaitMs: Long,
+        sweepConfig: SwipeConfig,
+        continuationConfig: SwipeConfig,
+        onBoardRevealed: suspend (heldCell: CellCoord) -> SolutionPath?
+    ): TouchExecutionResult {
+        val backend = currentActiveBackend()
+        if (backend == ActiveTouchBackend.NONE) return unavailableFailure()
+        if (backend == ActiveTouchBackend.SHIZUKU) {
+            val res = shizukuExecutor.executeSweepHoldAndReplan(
+                sweepPath, geometry, revealDelayMs, maxHoldWaitMs, sweepConfig, continuationConfig, onBoardRevealed
+            )
+            if (shouldFallbackToAccessibility(res)) {
+                val reason = (res as TouchExecutionResult.Failed).reason
+                    .removePrefix(ShizukuInputProtocol.SECURITY_DENIED_PREFIX)
+                onShizukuFallbackToAccessibility?.invoke(reason)
+                return accessibilityExecutor.executeSweepHoldAndReplan(
+                    sweepPath, geometry, revealDelayMs, maxHoldWaitMs, sweepConfig, continuationConfig, onBoardRevealed
+                )
+            }
+            return stripSentinel(res)
+        }
+        return accessibilityExecutor.executeSweepHoldAndReplan(
+            sweepPath, geometry, revealDelayMs, maxHoldWaitMs, sweepConfig, continuationConfig, onBoardRevealed
+        )
+    }
+
     override suspend fun performTap(x: Float, y: Float, holdMs: Long): Boolean {
         return when (currentActiveBackend()) {
             ActiveTouchBackend.SHIZUKU -> {

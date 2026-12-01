@@ -24,6 +24,7 @@ class DualEngineTouchTest {
 
         var executePathCalls = 0
         var executeSegmentsCalls = 0
+        var executeSweepHoldCalls = 0
         var stopCalls = 0
         var nextResult: TouchExecutionResult = TouchExecutionResult.Success(1, 50L)
 
@@ -55,6 +56,19 @@ class DualEngineTouchTest {
             config: SwipeConfig,
             onBoardRevealed: suspend (heldCell: CellCoord) -> SolutionPath?
         ): TouchExecutionResult = nextResult
+
+        override suspend fun executeSweepHoldAndReplan(
+            sweepPath: SolutionPath,
+            geometry: BoardGeometry,
+            revealDelayMs: Long,
+            maxHoldWaitMs: Long,
+            sweepConfig: SwipeConfig,
+            continuationConfig: SwipeConfig,
+            onBoardRevealed: suspend (heldCell: CellCoord) -> SolutionPath?
+        ): TouchExecutionResult {
+            executeSweepHoldCalls++
+            return nextResult
+        }
 
         override suspend fun performTap(x: Float, y: Float, holdMs: Long): Boolean = availableFlow.value
         override suspend fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean = availableFlow.value
@@ -225,5 +239,29 @@ class DualEngineTouchTest {
         dual.emergencyStop()
         assertEquals(1, shizuku.stopCalls)
         assertEquals(1, a11y.stopCalls)
+    }
+
+    @Test
+    fun sweepSegmentsForHoldKeepWillContinueTrueAndDualEngineRoutesSweepHoldReplan() = runBlocking {
+        val geom = BoardGeometry(20.4f, 1680f, 1179.6f, 2654f, cols = 6, rows = 5)
+        val sol = sampleSolution()
+        val sweepSegs = PathInterpolator.buildSweepSegmentsForHold(
+            sweepPath = sol,
+            geometry = geom,
+            config = SwipeConfig(stepDurationMs = 50L, startHoldMs = 65L, endHoldMs = 45L, singleAtomicStroke = true)
+        )
+        assertTrue("Sweep segments must not be empty", sweepSegs.isNotEmpty())
+        assertTrue("Every sweep segment must keep willContinue=true for mid-hold replan", sweepSegs.all { it.willContinue })
+
+        val a11y = FakeTouchExecutor("Accessibility", available = true)
+        val shizuku = FakeTouchExecutor("Shizuku", available = true)
+        val dual = DualEngineTouchExecutor(accessibilityExecutor = a11y, shizukuExecutor = shizuku)
+
+        // Routes to Shizuku first, and transparently falls back to Accessibility on SECURITY_DENIED
+        shizuku.nextResult = TouchExecutionResult.Failed("${ShizukuInputProtocol.SECURITY_DENIED_PREFIX}denied")
+        val res = dual.executeSweepHoldAndReplan(sol, geom) { null }
+        assertTrue(res is TouchExecutionResult.Success)
+        assertEquals(1, shizuku.executeSweepHoldCalls)
+        assertEquals(1, a11y.executeSweepHoldCalls)
     }
 }

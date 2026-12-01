@@ -382,12 +382,15 @@ internal fun Pad0StrategyTab(
             title = stringResource(R.string.pad0_sec_hazards),
             accentColor = PadAccentAmber,
             summaryText = buildList {
+                if (cfg.pad0BlindBoardMode != Pad0BlindBoardMode.OFF) {
+                    add(LocaleHelper.pad0BlindBoardModeLabel(ctx, cfg.pad0BlindBoardMode))
+                }
                 if (cfg.pad0MustClearBombs) add(stringResource(R.string.pad0_orb_bomb))
                 if (cfg.pad0AvoidPoison) add(stringResource(R.string.pad0_sw_avoid_poison))
                 if (cfg.pad0RouletteExtractEnabled) add(stringResource(R.string.pad0_brush_roulette))
             }.joinToString(" · "),
-            highlighted = cfg.pad0MustClearBombs || cfg.pad0RouletteExtractEnabled,
-            initialExpanded = false,
+            highlighted = cfg.pad0MustClearBombs || cfg.pad0RouletteExtractEnabled || cfg.pad0BlindBoardMode != Pad0BlindBoardMode.OFF,
+            initialExpanded = true,
             onHelp = {
                 onShowHelp(
                     ctx.getString(R.string.help_pad0_hazards_title),
@@ -396,6 +399,25 @@ internal fun Pad0StrategyTab(
             }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.pad0_blind_mode_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Pad0BlindBoardMode.entries.forEach { mode ->
+                        CompactChoicePill(
+                            label = LocaleHelper.pad0BlindBoardModeLabel(ctx, mode),
+                            selected = cfg.pad0BlindBoardMode == mode,
+                            onClick = { updateCfg { it.copy(pad0BlindBoardMode = mode) } }
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 CompactSwitchLine(
                     title = stringResource(R.string.pad0_sw_must_clear_bombs),
                     checked = cfg.pad0MustClearBombs,

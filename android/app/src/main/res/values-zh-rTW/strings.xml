@@ -1006,7 +1006,7 @@
     <string name="help_pad0_awakening_title">P&amp;D 0 覺醒形態與單色矩陣說明</string>
     <string name="help_pad0_awakening_body">• 快捷覺醒晶片：一鍵啟用 3×3 無效貫通（5×）、心直排追打 (FUA)、心 3×3 超追打、L 字（4.5× +1C +解鎖）、十字（8× +2C）。\n• 單屬性規則矩陣：為水/火/木/光/暗/心逐一設定目標消珠形態（切3 / 4珠TPA / 5珠全體 / 6+連 / 8+連 / L字 / 十字 / 3×3 / 橫排 / 10+連 / 12+豆枝）與優先權，單色指定形態優先權高於全域火力傾向。</string>
     <string name="help_pad0_hazards_title">P&amp;D 0 特殊珠、機關與轉盤說明</string>
-    <string name="help_pad0_hazards_body">• 爆彈珠必消：硬約束強制消除盤面所有爆彈珠，防止爆炸炸毀整行整列。\n• 避毒/避猛毒：預設嚴避消除毒與猛毒珠（毒無效隊長可關閉）。\n• 干擾珠策略：可選忽略、順手清除或強制全清。\n• 操作不可膠帶：路徑絕不進入膠帶格，但格內珠仍可參與消除。\n• 高階轉盤取珠模式：當策略缺珠（如 3×3 缺火或 5 色缺木）且盤面有轉盤格時，自動依多幀實測週期在轉盤格停頓等待目標色並拉出後無縫續滑解版。</string>
+    <string name="help_pad0_hazards_body">• 爆彈珠必消：硬約束強制消除盤面所有爆彈珠，防止爆炸炸毀整行整列。\n• 避毒/避猛毒：預設嚴避消除毒與猛毒珠（毒無效隊長可關閉）。\n• 干擾珠策略：可選忽略、順手清除或強制全清。\n• 暗闇/全黑版解盤（應對全黑或局部暗闇）：\n  - 自動破黑續解（預設·推薦）：偵測到 ≥4 格黑珠時，先一筆蛇形極速掃開全部暗闇（約 1.4 秒）且不鬆手，原地實拍顯色盤面並按住極速重算，同回合內無縫繼續劃出高連擊斬殺！\n  - 自動僅掃黑：僅極速蛇形掃開全部黑珠後抬手（適合時間減半或 7×6 極限限時）。\n  - 強掃全黑續解：強制下回合執行全盤蛇形破黑+按住續解（兜底特殊暗化珠皮）。\n• 操作不可膠帶：路徑絕不進入膠帶格，但格內珠仍可參與消除。\n• 高階轉盤取珠模式：當策略缺珠且盤面有轉盤格時，自動依多幀實測週期停頓拉出目標色後無縫續滑解版。</string>
     <string name="help_pad0_skills_title">P&amp;D 0 自動主動技編排說明</string>
     <string name="help_pad0_skills_body">• 工作流程：點擊「算/行」前先掃描盤面與 1–5 號位技能亮燈狀態，依設定的施放順序依序點放符合觸發條件的就緒技能，待轉色動畫收斂後再正式識盤解版。\n• 支援條件：每回合循環、缺某色（&lt;N顆）、缺心珠（&lt;N顆）、盤面出現妨礙珠（爆彈/毒/干擾/鎖定/暗闇/膠帶）、或指定波次。\n• 如遊戲內已關閉技能使用確認彈窗，可關閉「自動點擊技能確認框」提速。</string>
     <string name="help_pad0_editor_special_title">P&amp;D 0 特殊珠畫筆說明</string>
@@ -1059,4 +1059,14 @@
     <string name="pad0_combo_any">不限</string>
     <string name="help_pad0_goal_combo_title">P&amp;D 0 目標、連擊與火力傾向說明</string>
     <string name="help_pad0_goal_combo_body" formatted="false">【《龍族拼圖 0》傷害公式與選擇建議】\n• 基礎規則（無形狀覺醒）：同色多連 1 顆珠僅 +25%（3珠=1.0×，6珠=1.75×），而每多 1 Combo 給全隊 +25%。因此無特殊覺醒時「切 3 高連擊」傷害遠高於合消 6 珠（2×3 珠遠勝 1×6 珠），除非需要 5 珠全體攻擊清多怪。\n• 連擊覺醒：Combo 強化（≥7C 2.5× / ≥14C 5×）、超 Combo 強化（≥10C 6×），優先勾選 ≥7C / ≥10C 作為保底連擊線！\n• 形狀覺醒（在保住連擊底線後，傷害遠高於純切 3）：\n  - 4 珠 TPA（2體攻擊）：嚴格 4 珠 3.5× 且同時打 2 怪；\n  - 5 珠全體 / L 字（4.5× +1C + 解鎖）/ 十字（8× +2C）；\n  - 6+ 連消（つなげ消し）：任意相連 6 珠即觸發全隊覺醒乘算 1.3^N 倍（不限橫排，同色只需 1 組，剩餘拆 3 保連擊）；\n  - 8+ 連消：除 1.3^N 倍外，每組 8+ 額外自動 +1 Combo！\n\n【推薦搭配】\n• 通用/連擊隊：選「切3高連擊」+ ≥7C 或 ≥10C；\n• TPA 隊：選「4珠TPA」+ ≥7C；\n• 連消/橫排隊：選「6+連消」或「8+連+1C」+ ≥7C（餘珠自動切 3 衝連擊）；\n• 特定主色獨立需求：可在下方「覺醒形態與單色矩陣」為單色單獨指定形態（優先權高於全域火力傾向）。</string>
+
+    <!-- P&D 0 Blind / Full-Dark Board Handling -->
+    <string name="pad0_blind_mode_label">暗闇 / 全黑版解盤</string>
+    <string name="pad0_blind_off">關閉</string>
+    <string name="pad0_blind_auto_sweep_solve">自動破黑續解</string>
+    <string name="pad0_blind_auto_sweep_only">自動僅掃黑</string>
+    <string name="pad0_blind_force_sweep_solve">強掃全黑續解</string>
+    <string name="pad0_toast_blind_preview_fmt">偵測到 %1$d 格暗闇：%2$s（點 ▶ 立即執行）</string>
+    <string name="pad0_toast_blind_solved_fmt">破黑續解完成：%1$d 連擊（%2$d 步）</string>
+    <string name="pad0_toast_blind_sweep_done">全黑盤面已掃開（暗闇已揭除）</string>
 </resources>
