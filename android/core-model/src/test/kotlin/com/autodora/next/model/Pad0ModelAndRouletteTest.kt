@@ -58,4 +58,44 @@ class Pad0ModelAndRouletteTest {
         assertTrue(plan.steps[0].waitMs >= 4500L)
         assertEquals(5, plan.projectedBoard.cells.count { it.element == Element.HEART })
     }
+
+    @Test
+    fun pad0DamageStyleCodesAndSingleColorXAutoSelectionWork() {
+        assertEquals(Pad0DamageStyle.COMBO_FIRST, RuleConfig().pad0DamageStyle)
+        for (style in Pad0DamageStyle.entries) {
+            assertEquals(style, Pad0DamageStyle.fromCode(style.code))
+        }
+        assertEquals(Pad0DamageStyle.COMBO_FIRST, Pad0DamageStyle.fromCode(99))
+
+        // Board where Wood (index 2) is most abundant (9 orbs): SINGLE_COLOR_X_ORBS with goalTargetElement=-1
+        // should automatically assign COUNT_6 + HIGH priority to Wood!
+        val cells = MutableList(30) { idx ->
+            val el = when {
+                idx < 9 -> Element.WOOD
+                idx < 14 -> Element.FIRE
+                idx < 19 -> Element.WATER
+                idx < 24 -> Element.LIGHT
+                else -> Element.DARK
+            }
+            CellState(element = el)
+        }
+        val board = BoardState(cols = 6, rows = 5, cells = cells)
+        val preset = TeamBasePreset(
+            id = "test_pad0_single_x",
+            name = "Test",
+            description = "",
+            baseConfig = RuleConfig(
+                pad0Mode = true,
+                goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS,
+                goalParamX = 6,
+                goalTargetElement = -1,
+                pad0DamageStyle = Pad0DamageStyle.CONNECT_6_COMBO
+            ),
+            gameProfile = GameProfile.PAD0
+        )
+        val composed = RuleComposer.compose(preset, emptyList(), board)
+        assertEquals(Pad0DamageStyle.CONNECT_6_COMBO, composed.pad0DamageStyle)
+        assertEquals(TargetShape.COUNT_6, composed.elementRules[2].targetShape)
+        assertEquals(ElementPriority.HIGH, composed.elementRules[2].priority)
+    }
 }

@@ -104,14 +104,17 @@ class ShizukuTouchExecutor : TouchExecutor {
             val parkPt = PathInterpolator.computeBottomLeftParkPoint(
                 geometry = geometry,
                 screenWidthPx = config.screenWidthPx,
-                screenHeightPx = config.screenHeightPx
+                screenHeightPx = config.screenHeightPx,
+                safeEdgeMarginPx = config.safeEdgeMarginPx,
+                safeBottomInsetPx = config.safeBottomInsetPx
             )
             if (parkPt != null) {
                 delay(PathInterpolator.BOTTOM_LEFT_PARK_SETTLE_DELAY_MS)
                 val parkSampled = ShizukuTrajectorySampler.sampleTap(
                     x = parkPt.x,
                     y = parkPt.y,
-                    holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS
+                    holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS,
+                    driftPx = PathInterpolator.BOTTOM_LEFT_PARK_DRIFT_PX
                 )
                 val parkCode = withContext(Dispatchers.IO) {
                     runCatching {

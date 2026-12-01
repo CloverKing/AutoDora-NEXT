@@ -8,6 +8,7 @@ import com.autodora.next.data.AppLanguage
 import com.autodora.next.data.ThemeMode
 import com.autodora.next.model.ElementPriority
 import com.autodora.next.model.MatchTiming
+import com.autodora.next.model.Pad0DamageStyle
 import com.autodora.next.model.RaceType
 import com.autodora.next.model.RuleConfig
 import com.autodora.next.model.ShieldVerdict
@@ -90,6 +91,14 @@ object LocaleHelper {
         Pad0TouchMode.CHAINED_SMOOTH -> ctx.getString(R.string.pad0_touch_chained)
         Pad0TouchMode.SINGLE_ATOMIC_SMOOTH -> ctx.getString(R.string.pad0_touch_atomic)
         Pad0TouchMode.DIRECT_NO_PRIME -> ctx.getString(R.string.pad0_touch_direct)
+    }
+
+    fun pad0DamageStyleLabel(ctx: Context, style: Pad0DamageStyle): String = when (style) {
+        Pad0DamageStyle.COMBO_FIRST -> ctx.getString(R.string.pad0_style_combo_first)
+        Pad0DamageStyle.TPA_4_COMBO -> ctx.getString(R.string.pad0_style_tpa4)
+        Pad0DamageStyle.MASS_5_COMBO -> ctx.getString(R.string.pad0_style_mass5)
+        Pad0DamageStyle.CONNECT_6_COMBO -> ctx.getString(R.string.pad0_style_connect6)
+        Pad0DamageStyle.CONNECT_8_COMBO -> ctx.getString(R.string.pad0_style_connect8)
     }
 
     fun touchEngineModeLabel(ctx: Context, mode: TouchEngineMode): String = when (mode) {

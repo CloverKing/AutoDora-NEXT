@@ -732,13 +732,14 @@ class OverlayTuningDrawerController(
         topCard.addView(topBar)
         contentHost.addView(topCard)
 
-        // Card 0 (Indigo): 目标与连击
+        // Card 0 (Indigo): 目标、连击与火力倾向
         val c0Summary = buildList {
             add(goalLabel)
+            add(LocaleHelper.pad0DamageStyleLabel(lctx, cfg.pad0DamageStyle))
             if (cfg.minTotalCombo > 0) add("≥${cfg.minTotalCombo}C")
             if (cfg.exactTotalCombo >= 0) add("=${cfg.exactTotalCombo}C")
         }.joinToString(" · ")
-        addAccordionGroupCard(0, s(R.string.ov_card_goal_combo), c0Summary, true, ACCENT_INDIGO, p, R.string.ov_card_goal_combo, R.string.help_goal_combo_full_body)?.let { body ->
+        addAccordionGroupCard(0, s(R.string.ov_card_goal_combo), c0Summary, true, ACCENT_INDIGO, p, R.string.help_pad0_goal_combo_title, R.string.help_pad0_goal_combo_body)?.let { body ->
             val gRow = hRow(bottomMarginDp = 4)
             val group = cfg.goalMode.normalizedGroup()
             gRow.addView(makeToggle(s(R.string.goal_high_combo), group == StrategyGoalMode.HIGH_COMBO, p, weight = 1f) {
@@ -748,7 +749,7 @@ class OverlayTuningDrawerController(
                 onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalMode = StrategyGoalMode.N_COLOR_BALANCE, goalParamN = it.goalParamN.coerceIn(3, 5), minDistinctElements = it.goalParamN.coerceIn(3, 5)) }
             })
             gRow.addView(makeToggle(s(R.string.goal_group_single_x), group == StrategyGoalMode.SINGLE_COLOR_X_ORBS, p, weight = 1f, marginEndDp = 0) {
-                onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS) }
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = it.goalParamX.coerceIn(4, 9)) }
             })
             body.addView(gRow)
 
@@ -762,17 +763,67 @@ class OverlayTuningDrawerController(
                 body.addView(nRow)
             }
 
-            val comboRow = hRow(bottomMarginDp = 0)
-            comboRow.addView(makeToggle("≥7C", cfg.minTotalCombo == 7, p, weight = 1f) {
-                onUpdateActivePresetConfig { it.copy(pad0Mode = true, minTotalCombo = if (it.minTotalCombo == 7) 0 else 7, exactTotalCombo = -1) }
-            })
-            comboRow.addView(makeToggle("≥10C", cfg.minTotalCombo == 10, p, weight = 1f) {
-                onUpdateActivePresetConfig { it.copy(pad0Mode = true, minTotalCombo = if (it.minTotalCombo == 10) 0 else 10, exactTotalCombo = -1) }
-            })
+            if (group == StrategyGoalMode.SINGLE_COLOR_X_ORBS) {
+                val xRow = hRow(bottomMarginDp = 3)
+                listOf(4, 5, 6, 8, 9).forEachIndexed { idx, x ->
+                    xRow.addView(makeToggle(s(R.string.goal_unit_orbs, x), cfg.goalParamX == x, p, weight = 1f, marginEndDp = if (idx == 4) 0 else 3) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = x) }
+                    })
+                }
+                body.addView(xRow)
+
+                val elRow = hRow(bottomMarginDp = 4)
+                elRow.addView(makeToggle(s(R.string.puzzle_elem_any), cfg.goalTargetElement !in 0..5, p, weight = 1.45f, marginEndDp = 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalTargetElement = -1) }
+                })
+                for (e in 0..5) {
+                    elRow.addView(makeElementBtn(e, cfg.goalTargetElement == e, p, weight = 1f, marginEndDp = if (e == 5) 0 else 2) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalTargetElement = e) }
+                    })
+                }
+                body.addView(elRow)
+            }
+
+            val comboRow = hRow(bottomMarginDp = 4)
+            listOf(
+                0 to s(R.string.pad0_combo_any),
+                7 to "≥7C",
+                10 to "≥10C",
+                12 to "≥12C"
+            ).forEach { (c, lbl) ->
+                comboRow.addView(makeToggle(lbl, cfg.minTotalCombo == c && cfg.exactTotalCombo < 0, p, weight = 1f, marginEndDp = 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, minTotalCombo = c, exactTotalCombo = -1) }
+                })
+            }
             comboRow.addView(makeToggle(s(R.string.combo_type_zero), cfg.exactTotalCombo == 0, p, weight = 1f, marginEndDp = 0) {
                 onUpdateActivePresetConfig { it.copy(pad0Mode = true, exactTotalCombo = if (it.exactTotalCombo == 0) -1 else 0, minTotalCombo = 0) }
             })
             body.addView(comboRow)
+
+            body.addView(makeSubDivider(p))
+            body.addView(makeSubLabel(s(R.string.pad0_damage_style_label), p))
+            val styleRow1 = hRow(bottomMarginDp = 3)
+            listOf(
+                Pad0DamageStyle.COMBO_FIRST,
+                Pad0DamageStyle.TPA_4_COMBO,
+                Pad0DamageStyle.MASS_5_COMBO
+            ).forEachIndexed { idx, style ->
+                styleRow1.addView(makeToggle(LocaleHelper.pad0DamageStyleLabel(lctx, style), cfg.pad0DamageStyle == style, p, weight = 1f, marginEndDp = if (idx == 2) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0DamageStyle = style) }
+                })
+            }
+            body.addView(styleRow1)
+
+            val styleRow2 = hRow(bottomMarginDp = 0)
+            listOf(
+                Pad0DamageStyle.CONNECT_6_COMBO,
+                Pad0DamageStyle.CONNECT_8_COMBO
+            ).forEachIndexed { idx, style ->
+                styleRow2.addView(makeToggle(LocaleHelper.pad0DamageStyleLabel(lctx, style), cfg.pad0DamageStyle == style, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0DamageStyle = style) }
+                })
+            }
+            body.addView(styleRow2)
         }
 
         // Card 1 (Teal): 觉醒形态与单色矩阵
@@ -810,11 +861,11 @@ class OverlayTuningDrawerController(
             })
             body.addView(r2)
 
-            // Compact 6-color Awakening Shape cycler (Any -> TPA 4 -> L -> Cross -> 3x3 -> Row -> 10+ -> 12+ -> Any)
+            // Compact 6-color Awakening Shape cycler (Any -> Split3 -> TPA4 -> Mass5 -> 6+ -> 8+ -> L -> Cross -> 3x3 -> Row -> 10+ -> 12+ -> Any)
             val padShapes = listOf(
-                TargetShape.ANY, TargetShape.COUNT_4, TargetShape.L_SHAPE,
-                TargetShape.CROSS, TargetShape.SQUARE_3X3, TargetShape.ROW,
-                TargetShape.CONNECT_10, TargetShape.CONNECT_12
+                TargetShape.ANY, TargetShape.SPLIT_3, TargetShape.COUNT_4, TargetShape.COUNT_5,
+                TargetShape.COUNT_6, TargetShape.COUNT_8, TargetShape.L_SHAPE, TargetShape.CROSS,
+                TargetShape.SQUARE_3X3, TargetShape.ROW, TargetShape.CONNECT_10, TargetShape.CONNECT_12
             )
             for (e in 0..5) {
                 val er = cfg.elementRules.getOrElse(e) { ElementRule() }

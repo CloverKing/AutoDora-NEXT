@@ -156,6 +156,7 @@ object NativeSolver {
         ruleInts[113] = if (rules.pad0RequireHeart3x3Sfua) 1 else 0
         ruleInts[114] = if (rules.pad0PreferLUnlock) 1 else 0
         ruleInts[115] = if (rules.pad0AvoidRouletteMatches) 1 else 0
+        ruleInts[116] = rules.pad0DamageStyle.code
 
         val ruleDoubles = doubleArrayOf(rules.stepPenaltyWeight, rules.diagonalPenaltyWeight)
 

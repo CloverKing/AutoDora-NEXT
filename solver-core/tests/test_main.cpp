@@ -2386,6 +2386,116 @@ void testPad07x6BoardConnect12AndJammerClear() {
     }
 }
 
+void testPad0DamageStyleConnect6VsComboFirst() {
+    // Realistic 6x5 P&D 0 board: 9 Fire + 5 Water + 4 Wood + 4 Light + 4 Dark + 4 Heart
+    // Allows >= 6C BOTH by splitting Fire into 3x3 (ComboFirst -> 7C-8C) AND by building
+    // a >=6-orb Fire Connect blob + 3-orb splits (Connect6Combo -> >=6C with >=6-orb Fire)!
+    BoardState b = BoardState::fromString(
+        "FFWGLD"
+        "FFWGDF"
+        "FGLDWF"
+        "FHDWGL"
+        "HHWHFL",
+        6, 5
+    );
+
+    // 1) Connect6Combo (pad0DamageStyle = 3) with minTotalCombo = 6
+    RuleConfig rConn;
+    rConn.pad0Mode = true;
+    rConn.pad0DamageStyle = 3; // Connect6Combo (6+ any shape)
+    rConn.minTotalCombo = 6;
+    rConn.allowDiagonalMove = false;
+    rConn.maxSteps = 36;
+    rConn.beamWidth = 220;
+    rConn.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput outConn = solver.solve(b, rConn);
+    require(!outConn.solutions.empty(), "Connect6Combo should produce a solution");
+    const auto& solConn = outConn.solutions.front();
+    require(solConn.simulation.totalCombo >= 6, "Connect6Combo should still satisfy >=6C");
+    bool hasSixPlusGroup = false;
+    for (uint8_t g = 0; g < solConn.simulation.groupCount; ++g) {
+        const auto& grp = solConn.simulation.groups[g];
+        if (grp.element != Element::Heart && grp.orbCount >= 6) {
+            hasSixPlusGroup = true;
+            break;
+        }
+    }
+    require(hasSixPlusGroup, "Connect6Combo should build a >=6-orb connected attack group");
+
+    // 2) ComboFirst (pad0DamageStyle = 0) on the same board: should achieve >= combos
+    //    by splitting Fire into 3-orb matches
+    RuleConfig rCombo = rConn;
+    rCombo.pad0DamageStyle = 0; // ComboFirst
+    SolveOutput outCombo = solver.solve(b, rCombo);
+    require(!outCombo.solutions.empty(), "ComboFirst should produce a solution");
+    const auto& solCombo = outCombo.solutions.front();
+    require(solCombo.simulation.totalCombo >= solConn.simulation.totalCombo,
+          "ComboFirst should achieve at least as many combos as Connect6Combo");
+}
+
+void testPad0DamageStyleTpa4AndConnect8() {
+    // Board with 4 Fire + 4 Water + 8 Wood + others:
+    // Verify Tpa4Combo (style=1) builds exact 4-orb groups, and Connect8Combo (style=4) builds an >=8-orb group!
+    BoardState bTpa = BoardState::fromString(
+        "FFWWGG"
+        "FWWGGL"
+        "FDLGDL"
+        "DLFDHH"
+        "HHGLDF",
+        6, 5
+    );
+    RuleConfig rTpa;
+    rTpa.pad0Mode = true;
+    rTpa.pad0DamageStyle = 1; // Tpa4Combo (exact 4-orb TPA)
+    rTpa.allowDiagonalMove = false;
+    rTpa.maxSteps = 24;
+    rTpa.beamWidth = 200;
+    rTpa.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput outTpa = solver.solve(bTpa, rTpa);
+    require(!outTpa.solutions.empty(), "Tpa4Combo should return a solution");
+    int exact4AttackGroups = 0;
+    for (uint8_t g = 0; g < outTpa.solutions.front().simulation.groupCount; ++g) {
+        const auto& grp = outTpa.solutions.front().simulation.groups[g];
+        if (grp.element != Element::Heart && grp.orbCount == 4) {
+            ++exact4AttackGroups;
+        }
+    }
+    require(exact4AttackGroups >= 1, "Tpa4Combo should form at least one exact 4-orb TPA attack group");
+
+    // Board with 8 Fire orbs + 3+ of other colors for Connect8Combo (style=4)
+    BoardState bConn8 = BoardState::fromString(
+        "FFFWWG"
+        "FFWWGG"
+        "FFFLDG"
+        "WLDHHH"
+        "LDLLDD",
+        6, 5
+    );
+    RuleConfig rConn8;
+    rConn8.pad0Mode = true;
+    rConn8.pad0DamageStyle = 4; // Connect8Combo (8+ orb +1C)
+    rConn8.allowDiagonalMove = false;
+    rConn8.maxSteps = 24;
+    rConn8.beamWidth = 200;
+    rConn8.maxTimeMs = 1500;
+
+    SolveOutput outConn8 = solver.solve(bConn8, rConn8);
+    require(!outConn8.solutions.empty(), "Connect8Combo should return a solution");
+    bool hasEightPlusGroup = false;
+    for (uint8_t g = 0; g < outConn8.solutions.front().simulation.groupCount; ++g) {
+        const auto& grp = outConn8.solutions.front().simulation.groups[g];
+        if (grp.element != Element::Heart && grp.orbCount >= 8) {
+            hasEightPlusGroup = true;
+            break;
+        }
+    }
+    require(hasEightPlusGroup, "Connect8Combo should build an >=8-orb connected attack group");
+}
+
 int main() {
     std::cout << "=== AutoDora-NEXT C++20 Solver Core Test Suite ===\n";
 
@@ -2449,6 +2559,8 @@ int main() {
     runTest("58. P&D 0 Tape (操作不可胶带) Impassable Yet Matchable", testPad0TapeImpassableYetMatchable);
     runTest("59. P&D 0 Heart Column FUA (心直排追打) & L-Shape Unlock", testPad0HeartColumnFuaAndLUnlock);
     runTest("60. P&D 0 7x6 Board Connect-12 & Hard Jammer Clear", testPad07x6BoardConnect12AndJammerClear);
+    runTest("61. P&D 0 Damage Style Connect6Combo vs ComboFirst", testPad0DamageStyleConnect6VsComboFirst);
+    runTest("62. P&D 0 Damage Style Tpa4Combo (4-orb) & Connect8Combo (8+ orb +1C)", testPad0DamageStyleTpa4AndConnect8);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

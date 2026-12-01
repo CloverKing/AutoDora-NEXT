@@ -246,6 +246,7 @@ struct RuleConfig {
     bool pad0RequireHeart3x3Sfua = false;  // 心 3x3 超追打
     bool pad0PreferLUnlock = true;         // 盘面存在锁定珠时优先 L 字解锁
     bool pad0AvoidRouletteMatches = true;  // 默认避免关键消珠依赖转盘格
+    uint8_t pad0DamageStyle = 0;           // 0=切3高连击, 1=4珠TPA+连击, 2=5珠全体+连击, 3=6+连消(1.3^N)+连击, 4=8+连消(+1C)+连击
 
     // --- Search Budget & Output ---
     uint32_t beamWidth = 180;              // 算力档位 (16 ~ 1000)

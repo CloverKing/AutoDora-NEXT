@@ -1004,7 +1004,7 @@
     <string name="pad0_brush_tape">Tape</string>
     <string name="pad0_brush_cloud">Cloud</string>
     <string name="help_pad0_awakening_title">P&amp;D 0 Awakenings &amp; Matrix Guide</string>
-    <string name="help_pad0_awakening_body">• Quick Awakenings: Toggle 3×3 VDP, Heart Column FUA, Heart 3×3 SFUA, L-Unlock, Cross, TPA 4-orb, or 10+/12+ Connect.\n• Per-Element Matrix: Configure shape, priority &amp; timing per color with real-time sync.</string>
+    <string name="help_pad0_awakening_body">• Quick Awakenings: Toggle 3×3 VDP (5×), Heart Column FUA, Heart 3×3 SFUA, L-Attack (4.5× +1C + unlock), or Cross (8× +2C).\n• Per-Element Matrix: Configure shape (Split-3 / 4-Orb TPA / 5-Orb Mass / 6+ / 8+ / L / Cross / 3×3 / Row / 10+ / 12+) &amp; priority per color; per-color shapes override the global Damage Focus.</string>
     <string name="help_pad0_hazards_title">P&amp;D 0 Orbs, Hazards &amp; Roulette Guide</string>
     <string name="help_pad0_hazards_body">• Must Clear Bombs: Hard constraint eliminating all Bomb orbs.\n• Avoid Poison/Mortal Poison: Prevents matching poison orbs unless disabled for poison-immune teams.\n• Roulette Extraction: Automatically holds on Roulette cells at the measured cycle phase to pull missing colors, then chains seamlessly into the main solve path.</string>
     <string name="help_pad0_skills_title">P&amp;D 0 Auto-Skill Automation Guide</string>
@@ -1048,4 +1048,15 @@
     <string name="ov_toast_need_shizuku">Shizuku not ready: start &amp; authorize Shizuku, or switch Touch Engine to Auto / Accessibility</string>
     <string name="ov_toast_shizuku_fallback_fmt">Shizuku injection denied; fell back to Accessibility (%1$s)</string>
     <string name="toast_shizuku_not_installed">Shizuku app not installed; please install and start Shizuku first</string>
+
+    <!-- P&D 0 Damage Focus Style & Strategy Guide -->
+    <string name="pad0_damage_style_label">Damage Focus (at Target Combo)</string>
+    <string name="pad0_style_combo_first">Split-3 Combo</string>
+    <string name="pad0_style_tpa4">4-Orb TPA</string>
+    <string name="pad0_style_mass5">5-Orb Mass</string>
+    <string name="pad0_style_connect6">6+ Connect</string>
+    <string name="pad0_style_connect8">8+ (+1C)</string>
+    <string name="pad0_combo_any">Any</string>
+    <string name="help_pad0_goal_combo_title">P&amp;D 0 Goal, Combo &amp; Damage Focus Guide</string>
+    <string name="help_pad0_goal_combo_body" formatted="false">[P&amp;D 0 Damage Math &amp; Strategy Tips]\n• Base Rule (no shape awakenings): +1 extra orb adds only +25% to that color (6 orbs = 1.75×), while +1 Combo boosts the whole team +25%. Splitting 6 orbs into 2×3 beats 1×6 unless you need a 5-orb Mass Attack sweep.\n• Combo Awakenings: Combo Enhance (≥7C 2.5× / ≥14C 5×) and Super Combo Enhance (≥10C 6×) — set ≥7C or ≥10C below as your combo baseline.\n• Shape Awakenings (once your combo threshold is met, far stronger than pure 3-orb splits):\n  - 4-Orb TPA: exact 4 orbs = 3.5× + hits 2 foes;\n  - 5-Orb Mass / L-Attack (4.5× +1C + unlock) / Cross (8× +2C);\n  - 6+ Connect: ANY 6+ connected shape triggers multiplicative 1.3^N team scaling (once per color; remaining orbs split into 3s for combos);\n  - 8+ Connect: triggers 1.3^N AND automatically grants +1 Combo per 8+ match!\n\n[Recommended Combos]\n• Combo teams: Split-3 Combo + ≥7C / ≥10C;\n• TPA teams: 4-Orb TPA + ≥7C;\n• Connect/Row teams: 6+ Connect or 8+ (+1C) + ≥7C;\n• Per-color overrides can be set in Awakenings &amp; Matrix below (overrides global Damage Focus).</string>
 </resources>

@@ -107,6 +107,16 @@ class DualEngineTouchTest {
         assertTrue(tap.pointCount >= 5)
         assertEquals(36L, tap.totalDurationMs)
 
+        val parkTap = ShizukuTrajectorySampler.sampleTap(
+            78.4f,
+            2563.2f,
+            holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS,
+            driftPx = PathInterpolator.BOTTOM_LEFT_PARK_DRIFT_PX
+        )
+        assertTrue("ZeroPark tap should span >= 60ms (>3 Unity frames)", parkTap.totalDurationMs >= 60L)
+        assertEquals(78.4f, parkTap.xs.first(), 0.01f)
+        assertEquals(78.4f + PathInterpolator.BOTTOM_LEFT_PARK_DRIFT_PX, parkTap.xs.last(), 0.01f)
+
         val swipe = ShizukuTrajectorySampler.sampleSwipe(100f, 200f, 500f, 200f, durationMs = 160L)
         assertEquals(160L, swipe.totalDurationMs)
         assertEquals(100f, swipe.xs.first(), 0.01f)
@@ -117,6 +127,7 @@ class DualEngineTouchTest {
     fun bottomLeftParkPointStaysOutsideOrbsWithTinyUnityMagnitude() {
         // Xiaomi 15 portrait P&D 0 board (1200x2670)
         val portraitGeom = BoardGeometry(20.4f, 1680f, 1179.6f, 2654f, cols = 6, rows = 5)
+        // 1. Default (no HyperOS edge insets): stays in corner outside board
         val park = PathInterpolator.computeBottomLeftParkPoint(portraitGeom, 1200, 2670)
         assertNotNull(park)
         park!!
@@ -131,6 +142,26 @@ class DualEngineTouchTest {
         assertTrue(
             "Park Unity magnitude ($unityMag) must be << bottom-left orb center ($orb40CenterUnityMag)",
             unityMag < 20.0 && unityMag < orb40CenterUnityMag * 0.2
+        )
+
+        // 2. Xiaomi 15 HyperOS safe guards (GestureStubLeft=74.4px, Bottom 150ms Delay=102.8px):
+        //    Must escape BOTH HyperOS system interception zones while keeping Unity magnitude strictly
+        //    below BOTH 6x5 (4,0)=162.0 and 7x6 (5,0)=135.5 orb centers!
+        val hyperOsPark = PathInterpolator.computeBottomLeftParkPoint(
+            geometry = portraitGeom,
+            screenWidthPx = 1200,
+            screenHeightPx = 2670,
+            safeEdgeMarginPx = 74.4f,
+            safeBottomInsetPx = 102.8f
+        )
+        assertNotNull(hyperOsPark)
+        hyperOsPark!!
+        assertTrue("HyperOS park X (${hyperOsPark.x}) must clear GestureStubLeft (>74.4)", hyperOsPark.x > 74.4f)
+        assertTrue("HyperOS park Y (${hyperOsPark.y}) must clear Bottom Delay Region (<2567.2)", hyperOsPark.y < 2670f - 102.8f)
+        val hyperOsUnityMag = hypot(hyperOsPark.x.toDouble(), (2670f - hyperOsPark.y).toDouble())
+        assertTrue(
+            "HyperOS park Unity magnitude ($hyperOsUnityMag) must stay strictly below 6x5 orb (4,0) ($orb40CenterUnityMag) and 7x6 orb (5,0) (~135.5)",
+            hyperOsUnityMag < orb40CenterUnityMag && hyperOsUnityMag < 135.0
         )
 
         // Landscape P&D 0 board (2670x1200)

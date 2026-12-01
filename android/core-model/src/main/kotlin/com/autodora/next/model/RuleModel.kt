@@ -188,6 +188,24 @@ data class ShapeShieldRule(
 )
 
 @Serializable
+enum class Pad0DamageStyle(val code: Int) {
+    /** Split excess orbs cleanly into 3s for maximum combo count & 7C/10C/14C combo awakenings (best baseline without shape awakenings). */
+    COMBO_FIRST(0),
+    /** Build exact 4-orb Two-Pronged Attacks (2体攻撃 3.5x) while keeping high combos. */
+    TPA_4_COMBO(1),
+    /** Make a 5-orb Mass Attack sweep (全体攻撃) for multi-enemy waves + split rest into 3s. */
+    MASS_5_COMBO(2),
+    /** P&D 0 Connect-6 (つなげ消し: >=6 orbs ANY shape -> multiplicative 1.3^N) + split rest for combos. */
+    CONNECT_6_COMBO(3),
+    /** P&D 0 Connect-8 (>=8 orbs ANY shape -> multiplicative 1.3^N + automatic +1 Combo!) + split rest. */
+    CONNECT_8_COMBO(4);
+
+    companion object {
+        fun fromCode(code: Int): Pad0DamageStyle = entries.firstOrNull { it.code == code } ?: COMBO_FIRST
+    }
+}
+
+@Serializable
 data class RuleConfig(
     val goalMode: StrategyGoalMode = StrategyGoalMode.HIGH_COMBO,
     val goalParamN: Int = 3,                  // N colors (2..6) for N_COLOR_BALANCE / N_COLOR_ALL / MULTI_COLOR_X_ORBS
@@ -302,6 +320,7 @@ data class RuleConfig(
     val pad0AvoidRouletteMatches: Boolean = true,
     val pad0RouletteExtractEnabled: Boolean = true,
     val pad0MaxRouletteExtracts: Int = 2,
+    val pad0DamageStyle: Pad0DamageStyle = Pad0DamageStyle.COMBO_FIRST,
 
     val beamWidth: Int = 180,
     val maxTimeMs: Int = 500,

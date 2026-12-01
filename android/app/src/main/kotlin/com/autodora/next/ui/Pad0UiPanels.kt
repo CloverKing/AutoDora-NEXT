@@ -132,18 +132,24 @@ internal fun Pad0StrategyTab(
             }
         }
 
-        // Card 1 (Indigo): 目标与连击
+        // Card 1 (Indigo): 目标、连击与火力倾向
         val goalGroup = cfg.goalMode.normalizedGroup()
+        val card1Summary = buildList {
+            add(LocaleHelper.goalSummary(ctx, cfg))
+            add(LocaleHelper.pad0DamageStyleLabel(ctx, cfg.pad0DamageStyle))
+            if (cfg.minTotalCombo > 0) add("≥${cfg.minTotalCombo}C")
+            if (cfg.exactTotalCombo >= 0) add("=${cfg.exactTotalCombo}C")
+        }.joinToString(" · ")
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.unified_group_goal_combo),
             accentColor = PadAccentIndigo,
-            summaryText = LocaleHelper.goalSummary(ctx, cfg),
+            summaryText = card1Summary,
             highlighted = true,
             initialExpanded = true,
             onHelp = {
                 onShowHelp(
-                    ctx.getString(R.string.unified_group_goal_combo),
-                    ctx.getString(R.string.help_goal_combo_full_body)
+                    ctx.getString(R.string.help_pad0_goal_combo_title),
+                    ctx.getString(R.string.help_pad0_goal_combo_body)
                 )
             }
         ) {
@@ -165,7 +171,7 @@ internal fun Pad0StrategyTab(
                     CompactChoicePill(
                         label = stringResource(R.string.goal_group_single_x),
                         selected = goalGroup == StrategyGoalMode.SINGLE_COLOR_X_ORBS,
-                        onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS) } }
+                        onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = it.goalParamX.coerceIn(4, 9)) } }
                     )
                 }
                 if (goalGroup == StrategyGoalMode.N_COLOR_BALANCE) {
@@ -180,11 +186,45 @@ internal fun Pad0StrategyTab(
                         }
                     }
                 }
+                if (goalGroup == StrategyGoalMode.SINGLE_COLOR_X_ORBS) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(4, 5, 6, 8, 9).forEach { x ->
+                            CompactChoicePill(
+                                label = stringResource(R.string.goal_unit_orbs, x),
+                                selected = cfg.goalParamX == x,
+                                onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = x) } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        CompactChoicePill(
+                            label = stringResource(R.string.puzzle_elem_any),
+                            selected = cfg.goalTargetElement !in 0..5,
+                            onClick = { updateCfg { it.copy(goalTargetElement = -1) } }
+                        )
+                        for (e in 0..5) {
+                            CompactChoicePill(
+                                label = LocaleHelper.elementLabel(ctx, e),
+                                selected = cfg.goalTargetElement == e,
+                                onClick = { updateCfg { it.copy(goalTargetElement = e) } }
+                            )
+                        }
+                    }
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    listOf(0 to "不限", 7 to "≥7C", 10 to "≥10C", 12 to "≥12C").forEach { (c, lbl) ->
+                    listOf(
+                        0 to stringResource(R.string.pad0_combo_any),
+                        7 to "≥7C",
+                        10 to "≥10C",
+                        12 to "≥12C"
+                    ).forEach { (c, lbl) ->
                         CompactChoicePill(
                             label = lbl,
                             selected = cfg.minTotalCombo == c && cfg.exactTotalCombo < 0,
@@ -197,14 +237,33 @@ internal fun Pad0StrategyTab(
                         onClick = { updateCfg { it.copy(exactTotalCombo = if (it.exactTotalCombo == 0) -1 else 0, minTotalCombo = 0) } }
                     )
                 }
+                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(R.string.pad0_damage_style_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Pad0DamageStyle.entries.forEach { style ->
+                        CompactChoicePill(
+                            label = LocaleHelper.pad0DamageStyleLabel(ctx, style),
+                            selected = cfg.pad0DamageStyle == style,
+                            onClick = { updateCfg { it.copy(pad0DamageStyle = style) } }
+                        )
+                    }
+                }
             }
         }
 
         // Card 2 (Teal): 觉醒形态与单色矩阵
         val padShapes = listOf(
-            TargetShape.ANY, TargetShape.COUNT_4, TargetShape.L_SHAPE,
-            TargetShape.CROSS, TargetShape.SQUARE_3X3, TargetShape.ROW,
-            TargetShape.CONNECT_10, TargetShape.CONNECT_12
+            TargetShape.ANY, TargetShape.SPLIT_3, TargetShape.COUNT_4, TargetShape.COUNT_5,
+            TargetShape.COUNT_6, TargetShape.COUNT_8, TargetShape.L_SHAPE, TargetShape.CROSS,
+            TargetShape.SQUARE_3X3, TargetShape.ROW, TargetShape.CONNECT_10, TargetShape.CONNECT_12
         )
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.pad0_sec_awakening),

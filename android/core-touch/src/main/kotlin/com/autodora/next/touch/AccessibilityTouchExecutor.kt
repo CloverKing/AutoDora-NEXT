@@ -48,7 +48,9 @@ class AccessibilityTouchExecutor : TouchExecutor {
             val parkPt = PathInterpolator.computeBottomLeftParkPoint(
                 geometry = geometry,
                 screenWidthPx = config.screenWidthPx,
-                screenHeightPx = config.screenHeightPx
+                screenHeightPx = config.screenHeightPx,
+                safeEdgeMarginPx = config.safeEdgeMarginPx,
+                safeBottomInsetPx = config.safeBottomInsetPx
             )
             if (parkPt != null) {
                 delay(PathInterpolator.BOTTOM_LEFT_PARK_SETTLE_DELAY_MS)
@@ -56,7 +58,7 @@ class AccessibilityTouchExecutor : TouchExecutor {
                     x = parkPt.x,
                     y = parkPt.y,
                     holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS,
-                    driftPx = 0.5f
+                    driftPx = PathInterpolator.BOTTOM_LEFT_PARK_DRIFT_PX
                 )
                 Log.i(TAG, "ZeroPark bottom-left tap (${parkPt.x.toInt()},${parkPt.y.toInt()}) ok=$parked")
             }

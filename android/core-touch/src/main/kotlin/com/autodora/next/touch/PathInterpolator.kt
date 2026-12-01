@@ -32,27 +32,44 @@ object PathInterpolator {
     const val PRIME_TAP_HOLD_MS = 85L
     const val PRIME_TAP_SETTLE_MS = 180L
     const val PRIME_TAP_DRIFT_PX = 6f
-    const val BOTTOM_LEFT_PARK_HOLD_MS = 18L
-    const val BOTTOM_LEFT_PARK_SETTLE_DELAY_MS = 45L
+    const val BOTTOM_LEFT_PARK_HOLD_MS = 70L
+    const val BOTTOM_LEFT_PARK_SETTLE_DELAY_MS = 160L
+    const val BOTTOM_LEFT_PARK_DRIFT_PX = 4f
 
     /**
-     * Computes a safe bottom-left margin park coordinate (Unity screen origin ≈ `(x, H-y) ≈ (10, 12)`,
-     * vector magnitude `<= 17px`, ~10x smaller than the bottom-left orb center `(4, 0)`) strictly outside
-     * all board orbs. Used in P&D 0 pure Accessibility mode right after a swipe lifts so Android's
-     * virtual touchscreen (`deviceId = -1`) never retains a high-magnitude upper-right coordinate that
-     * would hijack subsequent physical finger taps (`deviceId = 8`) in Unity New Input System!
+     * Computes a safe bottom-left park coordinate strictly OUTSIDE OS edge-gesture stubs
+     * (`GestureStubLeft` ~6.2% width) and bottom delay regions (~3.85% height) while keeping Unity
+     * bottom-up screen magnitude strictly smaller than EVERY orb center on 6×5 & 7×6 boards
+     * (e.g., on Xiaomi 15 1200×2670: `(78, 2563)` -> Unity `(78, 107)`, `|pos| = 132.5` vs
+     * closest 6×5 orb `(4,0)` `162.0` and 7×6 orb `(5,0)` `135.5`).
+     *
+     * Fired 160ms after `ACTION_UP` (during the board-locked combo-clearing animation) with a 70ms /
+     * 4px tap so it spans >4 Unity 60Hz frames with real integer-pixel `ACTION_MOVE` ticks and is
+     * never swallowed by HyperOS edge/delay filters!
      */
     fun computeBottomLeftParkPoint(
         geometry: BoardGeometry,
         screenWidthPx: Int,
-        screenHeightPx: Int
+        screenHeightPx: Int,
+        safeEdgeMarginPx: Float = 0f,
+        safeBottomInsetPx: Float = 0f
     ): ScreenPoint? {
         if (screenHeightPx <= 0) return null
-        val parkX = minOf(12f, (geometry.leftPx * 0.5f).coerceAtLeast(4f))
-            .let { if (screenWidthPx > 0) it.coerceIn(2f, (screenWidthPx - 2).toFloat()) else it.coerceAtLeast(2f) }
+        val parkX = if (safeEdgeMarginPx > 0f) {
+            val cleared = safeEdgeMarginPx + 4f
+            val maxBeforeCenter = (geometry.cellCenterX(0) * 0.85f).coerceAtLeast(cleared)
+            cleared.coerceAtMost(maxBeforeCenter)
+        } else {
+            minOf(12f, (geometry.leftPx * 0.5f).coerceAtLeast(4f))
+        }.let { if (screenWidthPx > 0) it.coerceIn(4f, (screenWidthPx - 4).toFloat()) else it.coerceAtLeast(4f) }
+
         val maxSafeY = (screenHeightPx - 4).toFloat().coerceAtLeast(4f)
-        val idealY = (screenHeightPx - 12).toFloat().coerceAtLeast(4f)
-        val parkY = maxOf(idealY, geometry.bottomPx).coerceIn(4f, maxSafeY)
+        val parkY = if (safeBottomInsetPx > 0f) {
+            (screenHeightPx - safeBottomInsetPx - 4f).coerceIn(4f, maxSafeY)
+        } else {
+            val idealY = (screenHeightPx - 12).toFloat().coerceAtLeast(4f)
+            maxOf(idealY, geometry.bottomPx).coerceIn(4f, maxSafeY)
+        }
         return ScreenPoint(parkX, parkY)
     }
 

@@ -1421,36 +1421,105 @@ EvalResult evaluateCandidate(
                 soft -= static_cast<double>(sim.totalElementOrbs[e]) * 14.0;
             }
         } else if (er.targetShape != TargetShape::Any) {
+            bool pad0FirstMass5Hit = false;
+            bool pad0FirstConn6Hit = false;
+            bool pad0FirstConn8Hit = false;
             for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
                 const MatchGroup& g = sim.groups[gi];
                 if (static_cast<uint8_t>(g.element) != e) continue;
                 switch (er.targetShape) {
                     case TargetShape::Split3:
-                        soft += (g.orbCount == 3) ? 14.0 : -8.0 * static_cast<double>(g.orbCount - 3);
+                        if (rules.pad0Mode) {
+                            soft += (g.orbCount == 3) ? 26.0 : -22.0 * static_cast<double>(g.orbCount - 3);
+                        } else {
+                            soft += (g.orbCount == 3) ? 14.0 : -8.0 * static_cast<double>(g.orbCount - 3);
+                        }
                         break;
                     case TargetShape::Count2:
                         if (g.orbCount == 2) soft += 28.0;
                         else if (g.orbCount > 2) soft += 10.0;
                         break;
                     case TargetShape::Count4:
+                        if (rules.pad0Mode) {
+                            // P&D 0 TPA (2体攻撃): strictly 4 orbs -> 3.5x multiplier!
+                            if (g.orbCount == 4) soft += 240.0;
+                            else if (g.orbCount > 4) soft -= 25.0 * static_cast<double>(g.orbCount - 4);
+                        } else if (g.orbCount >= targetOrbs) {
+                            soft += 36.0;
+                        }
+                        break;
                     case TargetShape::Count5:
+                        if (rules.pad0Mode) {
+                            // P&D 0 5-orb Mass Attack (全体攻撃): 1 crisp 5-orb group + split rest into 3s
+                            if (!pad0FirstMass5Hit && g.orbCount >= 5) {
+                                pad0FirstMass5Hit = true;
+                                soft += (g.orbCount == 5) ? 340.0 : 280.0;
+                            } else if (!pad0FirstMass5Hit && g.orbCount == 4) {
+                                soft += 155.0;
+                            } else if (g.orbCount == 3) {
+                                soft += 18.0;
+                            }
+                        } else if (g.orbCount >= targetOrbs) {
+                            soft += 36.0;
+                        }
+                        break;
                     case TargetShape::Count6:
-                    case TargetShape::Count7:
+                        if (rules.pad0Mode) {
+                            // P&D 0 つなげ消し (6+ ANY shape, multiplicative 1.3^N, does not stack 2nd set of same color!)
+                            if (!pad0FirstConn6Hit && g.orbCount >= 6) {
+                                pad0FirstConn6Hit = true;
+                                soft += 460.0;
+                            } else if (!pad0FirstConn6Hit && g.orbCount == 5) {
+                                soft += 260.0;
+                            } else if (!pad0FirstConn6Hit && g.orbCount == 4) {
+                                soft += 165.0;
+                            } else if (g.orbCount == 3) {
+                                soft += 18.0;
+                            }
+                        } else if (g.orbCount >= targetOrbs) {
+                            soft += 36.0;
+                        }
+                        break;
                     case TargetShape::Count8:
+                        if (rules.pad0Mode) {
+                            // P&D 0 8+ つなげ消し (1.3^N + automatic +1 Combo!)
+                            if (!pad0FirstConn8Hit && g.orbCount >= 8) {
+                                pad0FirstConn8Hit = true;
+                                soft += 580.0;
+                            } else if (!pad0FirstConn8Hit && g.orbCount >= 4) {
+                                soft += 165.0 + static_cast<double>(g.orbCount - 4) * 95.0;
+                            } else if (g.orbCount == 3) {
+                                soft += 18.0;
+                            }
+                        } else if (g.orbCount >= targetOrbs) {
+                            soft += 36.0;
+                        }
+                        break;
+                    case TargetShape::Count7:
                     case TargetShape::Count9:
-                        if (g.orbCount >= targetOrbs) soft += 36.0;
+                        if (g.orbCount >= targetOrbs) soft += rules.pad0Mode ? 240.0 : 36.0;
                         break;
                     case TargetShape::Row:
-                        if (g.fullRowMask != 0) soft += 45.0;
+                        if (g.fullRowMask != 0) soft += rules.pad0Mode ? 295.0 : 45.0;
                         break;
                     case TargetShape::Column:
                         if (g.fullColMask != 0) soft += 45.0;
                         break;
                     case TargetShape::Cross:
-                        if (g.containsCross) soft += 60.0;
+                        if (rules.pad0Mode) {
+                            if (g.isExactCross5) soft += 385.0;
+                            else if (g.containsCross) soft += 280.0;
+                        } else if (g.containsCross) {
+                            soft += 60.0;
+                        }
                         break;
                     case TargetShape::LShape:
-                        if (g.isLShape) soft += 50.0;
+                        if (rules.pad0Mode) {
+                            if (g.isLShape && g.orbCount == 5) soft += 285.0;
+                            else if (g.isLShape) soft += 220.0;
+                        } else if (g.isLShape) {
+                            soft += 50.0;
+                        }
                         break;
                     case TargetShape::TShape:
                         if (g.isTShape) soft += 50.0;
@@ -1459,7 +1528,7 @@ EvalResult evaluateCandidate(
                         if (g.isSquare2x2) soft += 45.0;
                         break;
                     case TargetShape::Square3x3:
-                        if (g.isSquare3x3) soft += 75.0;
+                        if (g.isSquare3x3) soft += rules.pad0Mode ? 420.0 : 75.0;
                         break;
                     case TargetShape::Connect10:
                         if (g.orbCount >= 10) soft += 460.0;
@@ -1789,6 +1858,113 @@ EvalResult evaluateCandidate(
         // 7. Roulette safety avoidance (when not synchronized)
         if (rules.pad0AvoidRouletteMatches && sim.padRouletteMatchCells > 0) {
             soft -= static_cast<double>(sim.padRouletteMatchCells) * 95.0;
+        }
+
+        // 8. P&D 0 Global Damage Focus Style (applies to attack colors without an explicit per-element TargetShape)
+        if (rules.pad0Mode) {
+            const uint8_t dStyle = rules.pad0DamageStyle;
+            if (dStyle == 0) {
+                // ComboFirst (切 3 高连击): split excess orbs cleanly into 3-orb combos to hit 7C/10C/14C
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx >= kNumElements) continue;
+                    if (rules.elementRules[elIdx].targetShape != TargetShape::Any) continue;
+                    if (g.orbCount == 3) soft += 16.0;
+                    else if (g.orbCount > 3) soft -= 14.0 * static_cast<double>(g.orbCount - 3);
+                }
+            } else if (dStyle == 1) {
+                // Tpa4Combo (4 珠 2体攻撃 3.5x + 连击): reward exact 4-orb attack matches strongly
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx >= 5) continue; // Attack colors Water..Dark
+                    if (rules.elementRules[elIdx].targetShape != TargetShape::Any) continue;
+                    if (g.orbCount == 4) soft += 240.0;
+                    else if (g.orbCount > 4) soft -= 24.0 * static_cast<double>(g.orbCount - 4);
+                }
+            } else if (dStyle == 2) {
+                // Mass5Combo (5 珠全体 + 连击): make 1 clean 5-orb attack sweep + split all remaining into 3s
+                bool massSweepHit = false;
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx >= kNumElements) continue;
+                    if (rules.elementRules[elIdx].targetShape != TargetShape::Any) continue;
+                    if (elIdx < 5 && !massSweepHit && g.orbCount >= 5) {
+                        massSweepHit = true;
+                        soft += (g.orbCount == 5) ? 340.0 : 280.0;
+                    } else if (elIdx < 5 && !massSweepHit && g.orbCount == 4) {
+                        soft += 155.0;
+                    } else if (g.orbCount == 3) {
+                        soft += 16.0;
+                    }
+                }
+            } else if (dStyle == 3 || dStyle == 4) {
+                // Connect6Combo (6+ つなげ消し 1.3^N) / Connect8Combo (8+ つなげ消し +1C):
+                // Pick the highest-priority / most abundant attack color meeting target count, build ONE
+                // connected blob (any shape!) to trigger multiplicative 1.3^N, and split remaining into 3s!
+                const uint8_t targetConn = (dStyle == 4) ? 8 : 6;
+                uint8_t bestEl = 255;
+                int bestRank = -1;
+                for (uint8_t e = 0; e < 5; ++e) {
+                    if (rules.elementRules[e].targetShape != TargetShape::Any) continue;
+                    if (rules.elementRules[e].priority == ElementPriority::Reserve) continue;
+                    const uint8_t cnt = sim.initialElementCounts[e];
+                    if (cnt < 6) continue;
+                    int rank = static_cast<int>(cnt) + (rules.elementRules[e].priority == ElementPriority::High ? 20 : 0);
+                    if (dStyle == 4 && cnt >= 8) rank += 30;
+                    if (rank > bestRank) {
+                        bestRank = rank;
+                        bestEl = e;
+                    }
+                }
+                bool primaryConnHit = false;
+                uint8_t secondaryHitMask = 0;
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx >= kNumElements) continue;
+                    if (rules.elementRules[elIdx].targetShape != TargetShape::Any) continue;
+                    if (elIdx == bestEl && !primaryConnHit) {
+                        const uint8_t effTarget = (sim.initialElementCounts[bestEl] >= targetConn) ? targetConn : 6;
+                        if (g.orbCount >= effTarget) {
+                            primaryConnHit = true;
+                            soft += (effTarget >= 8) ? 580.0 : 460.0;
+                        } else if (g.orbCount >= 4) {
+                            // Monotonic gradient strictly beats 2x3 splitting (+320) during beam search
+                            soft += 165.0 + static_cast<double>(g.orbCount - 4) * 95.0;
+                        }
+                    } else if (elIdx < 5 && g.orbCount >= 6 && (secondaryHitMask & (1u << elIdx)) == 0) {
+                        // Bonus if a secondary color also naturally hits 6+ Connect (once per color)
+                        secondaryHitMask |= static_cast<uint8_t>(1u << elIdx);
+                        soft += 190.0;
+                    } else if (g.orbCount == 3) {
+                        soft += 16.0;
+                    }
+                }
+                if (!primaryConnHit && bestEl < 5) {
+                    // Cluster gradient: gently pull `bestEl` orbs orthogonally adjacent so Beam Search
+                    // converges toward a 6+/8+ connected blob even when orbs start scattered across the board.
+                    int adjPairs = 0;
+                    const Element targetE = static_cast<Element>(bestEl);
+                    for (uint8_t r = 0; r < boardAfterMoves.rows; ++r) {
+                        for (uint8_t c = 0; c < boardAfterMoves.cols; ++c) {
+                            const Cell& cur = boardAfterMoves.at(r, c);
+                            if (cur.element != targetE || !cur.isMatchable()) continue;
+                            if (c + 1 < boardAfterMoves.cols) {
+                                const Cell& rt = boardAfterMoves.at(r, static_cast<uint8_t>(c + 1));
+                                if (rt.element == targetE && rt.isMatchable()) ++adjPairs;
+                            }
+                            if (r + 1 < boardAfterMoves.rows) {
+                                const Cell& dn = boardAfterMoves.at(static_cast<uint8_t>(r + 1), c);
+                                if (dn.element == targetE && dn.isMatchable()) ++adjPairs;
+                            }
+                        }
+                    }
+                    shaping += static_cast<double>(std::min(adjPairs, 12)) * 16.0;
+                }
+            }
         }
     }
 

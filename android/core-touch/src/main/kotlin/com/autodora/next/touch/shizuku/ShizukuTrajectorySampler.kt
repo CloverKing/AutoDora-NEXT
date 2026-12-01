@@ -113,12 +113,14 @@ object ShizukuTrajectorySampler {
         x: Float,
         y: Float,
         holdMs: Long = 36L,
-        sampleIntervalMs: Long = DEFAULT_SAMPLE_INTERVAL_MS
+        sampleIntervalMs: Long = DEFAULT_SAMPLE_INTERVAL_MS,
+        driftPx: Float = 0.5f
     ): SampledTrajectory {
         val sx = x.coerceAtLeast(1f)
         val sy = y.coerceAtLeast(1f)
+        val drift = driftPx.coerceIn(0.5f, 10f)
         val seg = StrokeSegment(
-            points = listOf(ScreenPoint(sx, sy), ScreenPoint(sx + 0.5f, sy)),
+            points = listOf(ScreenPoint(sx, sy), ScreenPoint(sx + drift, sy)),
             durationMs = holdMs.coerceIn(16L, 2000L),
             willContinue = false
         )

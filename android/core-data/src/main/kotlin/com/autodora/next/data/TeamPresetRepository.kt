@@ -116,6 +116,8 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
     companion object {
         const val ID_GENERAL = "builtin_general"
         const val ID_PAD0_GENERAL = "pad0_general"
+        const val ID_PAD0_TPA4 = "pad0_tpa4"
+        const val ID_PAD0_CONNECT6 = "pad0_connect6"
         const val ID_PAD0_MULTICOLOR = "pad0_multicolor"
         const val ID_PAD0_VDP_3X3 = "pad0_vdp_3x3"
         const val ID_PAD0_ROW_CONNECT = "pad0_row_connect"
@@ -150,6 +152,46 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
                     preferEnchanted = true,
                     fourPlusPolicy = FourPlusPolicy.MAX_COMBO,
                     pad0Mode = true,
+                    pad0MustClearBombs = true,
+                    pad0AvoidPoison = true,
+                    pad0AvoidMortalPoison = true,
+                    pad0JammerPolicy = 1,
+                    pad0PreferLUnlock = true,
+                    pad0AvoidRouletteMatches = true,
+                    pad0RouletteExtractEnabled = true
+                ),
+                gameProfile = GameProfile.PAD0
+            ),
+            TeamBasePreset(
+                id = ID_PAD0_TPA4,
+                name = "P&D 0 4珠TPA高连击",
+                description = "保底 ≥7C + 精准 4 珠 2体攻撃 (3.5×) · 余珠切 3 冲连击 · 必消爆弹 · 避毒",
+                baseConfig = RuleConfig(
+                    allowDiagonalMove = false,
+                    preferEnchanted = true,
+                    minTotalCombo = 7,
+                    pad0Mode = true,
+                    pad0DamageStyle = Pad0DamageStyle.TPA_4_COMBO,
+                    pad0MustClearBombs = true,
+                    pad0AvoidPoison = true,
+                    pad0AvoidMortalPoison = true,
+                    pad0JammerPolicy = 1,
+                    pad0PreferLUnlock = true,
+                    pad0AvoidRouletteMatches = true,
+                    pad0RouletteExtractEnabled = true
+                ),
+                gameProfile = GameProfile.PAD0
+            ),
+            TeamBasePreset(
+                id = ID_PAD0_CONNECT6,
+                name = "P&D 0 6+连消保连击",
+                description = "保底 ≥7C + 任意 6+ 连消触发 1.3^N 乘算倍率 · 余珠自动切 3 · 必消爆弹 · 避毒",
+                baseConfig = RuleConfig(
+                    allowDiagonalMove = false,
+                    preferEnchanted = true,
+                    minTotalCombo = 7,
+                    pad0Mode = true,
+                    pad0DamageStyle = Pad0DamageStyle.CONNECT_6_COMBO,
                     pad0MustClearBombs = true,
                     pad0AvoidPoison = true,
                     pad0AvoidMortalPoison = true,
