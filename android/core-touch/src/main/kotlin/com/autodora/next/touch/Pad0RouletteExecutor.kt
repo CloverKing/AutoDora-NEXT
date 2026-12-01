@@ -106,7 +106,12 @@ object Pad0RouletteExecutor {
         val segments = buildExtractionAndSolveSegments(plan, mainSolution, geometry, config)
         if (config.primeStartTapBeforeSwipe && segments.isNotEmpty()) {
             val startPt = segments.first().points.first()
-            service.dispatchTap(startPt.x, startPt.y, holdMs = PathInterpolator.PRIME_TAP_HOLD_MS)
+            service.dispatchTap(
+                x = startPt.x,
+                y = startPt.y,
+                holdMs = PathInterpolator.PRIME_TAP_HOLD_MS,
+                driftPx = PathInterpolator.PRIME_TAP_DRIFT_PX
+            )
             delay(PathInterpolator.PRIME_TAP_SETTLE_MS)
         }
         return service.dispatchChainedSegments(segments)

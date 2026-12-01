@@ -29,8 +29,9 @@ object PathInterpolator {
      * Android AccessibilityService `continueStroke()` dispatches.
      */
     const val ESTIMATED_SEGMENT_IPC_HANDOFF_MS = 16L
-    const val PRIME_TAP_HOLD_MS = 42L
-    const val PRIME_TAP_SETTLE_MS = 95L
+    const val PRIME_TAP_HOLD_MS = 85L
+    const val PRIME_TAP_SETTLE_MS = 180L
+    const val PRIME_TAP_DRIFT_PX = 6f
 
     /**
      * Deterministically estimates the real-world finger-swipe execution time (in milliseconds)
@@ -105,19 +106,46 @@ object PathInterpolator {
         // Solution: emit dedicated exact-duration segments for startHold, diagonal crossings, orthogonal runs, and endHold!
         val draftSegments = ArrayList<Pair<List<ScreenPoint>, Long>>()
 
+        // HyperOS GestureStubLeft/Right & Bottom 150ms Delay Region safe-zone clamp:
+        // Keeps waypoints outside OS edge-intercept bands while capping any adjustment to <=14% of cell span
+        // so the finger ALWAYS remains dead-inside the target orb's center hitbox!
+        fun clampSafeZone(pt: ScreenPoint): ScreenPoint {
+            var x = pt.x
+            var y = pt.y
+            val maxShiftX = (geometry.cellWidth * 0.14f).coerceAtLeast(1f)
+            val maxShiftY = (geometry.cellHeight * 0.14f).coerceAtLeast(1f)
+            if (config.safeEdgeMarginPx > 0f && config.screenWidthPx > 0) {
+                val minX = config.safeEdgeMarginPx
+                val maxX = (config.screenWidthPx - config.safeEdgeMarginPx).coerceAtLeast(minX)
+                if (x < minX) x += (minX - x).coerceAtMost(maxShiftX)
+                else if (x > maxX) x -= (x - maxX).coerceAtMost(maxShiftX)
+            }
+            if (config.safeBottomInsetPx > 0f && config.screenHeightPx > 0) {
+                val maxY = (config.screenHeightPx - config.safeBottomInsetPx).coerceAtLeast(4f)
+                if (y > maxY) y -= (y - maxY).coerceAtMost(maxShiftY)
+            }
+            return ScreenPoint(x.coerceAtLeast(1f), y.coerceAtLeast(1f))
+        }
+
         val firstCell = solution.waypoints.first()
-        val firstCellPt = ScreenPoint(
-            geometry.cellCenterX(firstCell.col),
-            geometry.cellCenterY(firstCell.row)
+        val firstCellPt = clampSafeZone(
+            ScreenPoint(
+                geometry.cellCenterX(firstCell.col),
+                geometry.cellCenterY(firstCell.row)
+            )
         )
         val anchorPt = continuationOrigin ?: firstCellPt
 
         // Map logical target pixel to physical finger pixel (supports Inverted Drag Controls 颠倒操控!)
         fun mapInverted(pt: ScreenPoint): ScreenPoint {
-            if (!config.invertX && !config.invertY) return pt
-            val fx = if (config.invertX) (anchorPt.x - (pt.x - firstCellPt.x)).coerceAtLeast(4f) else pt.x
-            val fy = if (config.invertY) (anchorPt.y - (pt.y - firstCellPt.y)).coerceAtLeast(4f) else pt.y
-            return ScreenPoint(fx, fy)
+            val mapped = if (!config.invertX && !config.invertY) {
+                pt
+            } else {
+                val fx = if (config.invertX) (anchorPt.x - (pt.x - firstCellPt.x)).coerceAtLeast(4f) else pt.x
+                val fy = if (config.invertY) (anchorPt.y - (pt.y - firstCellPt.y)).coerceAtLeast(4f) else pt.y
+                ScreenPoint(fx, fy)
+            }
+            return clampSafeZone(mapped)
         }
 
         // 1. Origin setup (continuation from held finger, Character Orb vertical pull, or exact start-grab hold)
@@ -140,22 +168,39 @@ object PathInterpolator {
                 pullTarget
             }
             else -> {
-                // Shift 0.5px strictly along the first move's direction so a diagonal first move
-                // stays mathematically centered on the exact 4-cell diagonal intersection!
+                // Shift strictly along the first move's direction (monotonic, zero 180° reversals!).
+                // TOS uses 0.5px; P&D 0 uses startHoldLeadPx (~8px > 1px integer delta, << 26px touchSlop)
+                // so Android MotionEventInjector emits real integer-pixel ACTION_MOVE ticks during startHoldMs!
                 val firstMove = solution.moves.firstOrNull()
-                val dirDx = when {
-                    firstMove == null -> 0.5f
-                    firstMove.dc > 0 -> 0.5f
-                    firstMove.dc < 0 -> -0.5f
-                    else -> 0.5f
+                val maxLead = (minOf(geometry.cellWidth, geometry.cellHeight) * 0.12f).coerceAtLeast(0.5f)
+                val lead = config.startHoldLeadPx.coerceIn(0.5f, maxLead)
+                val invertMulX = if (config.invertX) -1f else 1f
+                val invertMulY = if (config.invertY) -1f else 1f
+                val (dirDx, dirDy) = if (lead <= 1f) {
+                    val dx = when {
+                        firstMove == null -> 0.5f
+                        firstMove.dc > 0 -> 0.5f
+                        firstMove.dc < 0 -> -0.5f
+                        else -> 0.5f
+                    }
+                    val dy = when {
+                        firstMove == null -> 0.5f
+                        firstMove.dr > 0 -> 0.5f
+                        firstMove.dr < 0 -> -0.5f
+                        else -> 0f
+                    }
+                    dx to dy
+                } else {
+                    if (firstMove == null) {
+                        lead to 0f
+                    } else {
+                        val vx = firstMove.dc.toFloat() * invertMulX
+                        val vy = firstMove.dr.toFloat() * invertMulY
+                        val norm = kotlin.math.hypot(vx.toDouble(), vy.toDouble()).toFloat().coerceAtLeast(1f)
+                        (vx / norm * lead) to (vy / norm * lead)
+                    }
                 }
-                val dirDy = when {
-                    firstMove == null -> 0.5f
-                    firstMove.dr > 0 -> 0.5f
-                    firstMove.dr < 0 -> -0.5f
-                    else -> 0f
-                }
-                val grabEnd = ScreenPoint(firstCellPt.x + dirDx, firstCellPt.y + dirDy)
+                val grabEnd = clampSafeZone(ScreenPoint(firstCellPt.x + dirDx, firstCellPt.y + dirDy))
                 draftSegments.add(listOf(firstCellPt, grabEnd) to config.startHoldMs.coerceAtLeast(24L))
                 grabEnd
             }
@@ -215,6 +260,7 @@ object PathInterpolator {
                 // before turning (prevents diagonal corner slip that scrambles all remaining swaps!).
                 val isolateFirstCornerStep = continuationOrigin == null &&
                     !solution.usedCharacterOrb &&
+                    config.startHoldLeadPx <= 1f &&
                     i == 0 &&
                     !move.isDiagonal &&
                     config.stepDurationMs > 30L &&
@@ -240,7 +286,17 @@ object PathInterpolator {
         flushOrtho()
 
         // 3. Dedicated final settle hold at destination orb before finger lift
-        val settleEnd = ScreenPoint(prevPt.x + 0.5f, prevPt.y)
+        val settleLead = if (config.startHoldLeadPx > 1f) 3f else 0.5f
+        val lastMove = solution.moves.lastOrNull()
+        val (sDx, sDy) = if (settleLead <= 1f || lastMove == null) {
+            settleLead to 0f
+        } else {
+            val vx = lastMove.dc.toFloat() * (if (config.invertX) -1f else 1f)
+            val vy = lastMove.dr.toFloat() * (if (config.invertY) -1f else 1f)
+            val norm = kotlin.math.hypot(vx.toDouble(), vy.toDouble()).toFloat().coerceAtLeast(1f)
+            (vx / norm * settleLead) to (vy / norm * settleLead)
+        }
+        val settleEnd = clampSafeZone(ScreenPoint(prevPt.x + sDx, prevPt.y + sDy))
         draftSegments.add(listOf(prevPt, settleEnd) to config.endHoldMs.coerceAtLeast(24L))
 
         return draftSegments.mapIndexed { idx, (pts, dur) ->
@@ -253,56 +309,71 @@ object PathInterpolator {
     }
 
     /**
-     * Builds ONE single atomic `willContinue = false` continuous [StrokeSegment] for Unity-based
-     * games (Puzzle & Dragons 0 / `UnityPlayerActivity`), avoiding `continueStroke()` Binder IPC gaps
-     * and Android 14–16 HyperOS `MotionEventInjector` stuck-pointer/stale-position glitches!
-     *
-     * Because Android's `PathMeasure` interpolates a single `Path` at constant pixel velocity,
-     * we synthesize exact-duration in-cell micro-dwells (`<= 4.5%` of cell width, strictly inside the
-     * orb center, far below the 50% swap boundary) at both Start (`起`) and End (`终`) so Unity
-     * reliably grabs the exact start orb and finishes the final swap cleanly before `ACTION_UP`.
+     * Builds ONE single atomic `willContinue = false` continuous [StrokeSegment] with strictly
+     * monotonic collinear waypoints and ZERO 180° zig-zag reversals (eliminating 120 Hz sampling
+     * aliasing on Android 16–17 / HyperOS `MotionEventInjector`), while applying safe-zone clamping
+     * against HyperOS side gesture stubs and bottom delay regions.
      */
     private fun buildSingleAtomicStroke(
         solution: SolutionPath,
         geometry: BoardGeometry,
         config: SwipeConfig
     ): List<StrokeSegment> {
+        fun clampSafeZone(pt: ScreenPoint): ScreenPoint {
+            var x = pt.x
+            var y = pt.y
+            val maxShiftX = (geometry.cellWidth * 0.14f).coerceAtLeast(1f)
+            val maxShiftY = (geometry.cellHeight * 0.14f).coerceAtLeast(1f)
+            if (config.safeEdgeMarginPx > 0f && config.screenWidthPx > 0) {
+                val minX = config.safeEdgeMarginPx
+                val maxX = (config.screenWidthPx - config.safeEdgeMarginPx).coerceAtLeast(minX)
+                if (x < minX) x += (minX - x).coerceAtMost(maxShiftX)
+                else if (x > maxX) x -= (x - maxX).coerceAtMost(maxShiftX)
+            }
+            if (config.safeBottomInsetPx > 0f && config.screenHeightPx > 0) {
+                val maxY = (config.screenHeightPx - config.safeBottomInsetPx).coerceAtLeast(4f)
+                if (y > maxY) y -= (y - maxY).coerceAtMost(maxShiftY)
+            }
+            return ScreenPoint(x.coerceAtLeast(1f), y.coerceAtLeast(1f))
+        }
+
         val firstCell = solution.waypoints.first()
-        val firstCellPt = ScreenPoint(
-            geometry.cellCenterX(firstCell.col),
-            geometry.cellCenterY(firstCell.row)
+        val firstCellPt = clampSafeZone(
+            ScreenPoint(
+                geometry.cellCenterX(firstCell.col),
+                geometry.cellCenterY(firstCell.row)
+            )
         )
 
         fun mapInverted(pt: ScreenPoint): ScreenPoint {
-            if (!config.invertX && !config.invertY) return pt
-            val fx = if (config.invertX) (firstCellPt.x - (pt.x - firstCellPt.x)).coerceAtLeast(4f) else pt.x
-            val fy = if (config.invertY) (firstCellPt.y - (pt.y - firstCellPt.y)).coerceAtLeast(4f) else pt.y
-            return ScreenPoint(fx, fy)
+            val mapped = if (!config.invertX && !config.invertY) {
+                pt
+            } else {
+                val fx = if (config.invertX) (firstCellPt.x - (pt.x - firstCellPt.x)).coerceAtLeast(4f) else pt.x
+                val fy = if (config.invertY) (firstCellPt.y - (pt.y - firstCellPt.y)).coerceAtLeast(4f) else pt.y
+                ScreenPoint(fx, fy)
+            }
+            return clampSafeZone(mapped)
         }
 
         val cellSpan = ((geometry.cellWidth + geometry.cellHeight) * 0.5f).coerceAtLeast(48f)
         val stepMs = config.stepDurationMs.coerceIn(40L, 160L)
         val velocityPxPerMs = cellSpan / stepMs.toFloat()
 
-        val pts = ArrayList<ScreenPoint>(solution.moves.size + 40)
+        val pts = ArrayList<ScreenPoint>(solution.moves.size + 6)
         pts.add(firstCellPt)
 
-        fun appendInCellDwell(center: ScreenPoint, holdMs: Long, radiusPx: Float) {
-            if (holdMs <= 0L) return
-            val targetArc = (velocityPxPerMs * holdMs.toFloat()).coerceAtLeast(radiusPx * 4f)
-            val r = radiusPx.coerceIn(2f, (cellSpan * 0.045f).coerceAtLeast(2.5f))
-            val legLen = r * 2f
-            val legs = (targetArc / legLen).toInt().coerceIn(2, 20)
-            var dir = 1f
-            for (k in 0 until legs) {
-                pts.add(ScreenPoint(center.x + dir * r, center.y + if (k % 2 == 0) r * 0.35f else -r * 0.35f))
-                dir = -dir
-            }
-            pts.add(center)
+        // 1. Clean monotonic 6px entry lead-in strictly collinear with move[0] (zero 180° reversals!)
+        val firstMove = solution.moves.firstOrNull()
+        if (firstMove != null) {
+            val vx = firstMove.dc.toFloat() * (if (config.invertX) -1f else 1f)
+            val vy = firstMove.dr.toFloat() * (if (config.invertY) -1f else 1f)
+            val norm = kotlin.math.hypot(vx.toDouble(), vy.toDouble()).toFloat().coerceAtLeast(1f)
+            val lead = (cellSpan * 0.04f).coerceIn(4f, 8f)
+            pts.add(clampSafeZone(ScreenPoint(firstCellPt.x + vx / norm * lead, firstCellPt.y + vy / norm * lead)))
+        } else {
+            pts.add(clampSafeZone(ScreenPoint(firstCellPt.x + 4f, firstCellPt.y)))
         }
-
-        // 1. In-cell grab dwell dead-center inside start orb (exceeds touchSlop while staying <=4.5% of cell width!)
-        appendInCellDwell(firstCellPt, config.startHoldMs.coerceIn(55L, 120L), radiusPx = 7f)
 
         // 2. Exact cell-center waypoints (with exact 4-corner midpoint anchor on any diagonal move)
         var prevPt = firstCellPt
@@ -322,17 +393,15 @@ object PathInterpolator {
             prevPt = targetPt
         }
 
-        // 3. In-cell final settle dwell at destination orb before clean atomic ACTION_UP
-        appendInCellDwell(prevPt, config.endHoldMs.coerceIn(45L, 110L), radiusPx = 5.5f)
-
-        // Compute exact total path arc length -> exact constant-velocity durationMs
+        // Compute exact total path arc length -> constant-velocity durationMs (+ gentle grab/settle cushion)
         var totalArcPx = 0.0
         for (i in 1 until pts.size) {
             val dx = (pts[i].x - pts[i - 1].x).toDouble()
             val dy = (pts[i].y - pts[i - 1].y).toDouble()
             totalArcPx += kotlin.math.hypot(dx, dy)
         }
-        val totalDurationMs = (totalArcPx / velocityPxPerMs).roundToLong().coerceIn(120L, 58_000L)
+        val extraCushionMs = ((config.startHoldMs + config.endHoldMs) / 3L).coerceIn(20L, 60L)
+        val totalDurationMs = ((totalArcPx / velocityPxPerMs).roundToLong() + extraCushionMs).coerceIn(120L, 58_000L)
 
         return listOf(
             StrokeSegment(

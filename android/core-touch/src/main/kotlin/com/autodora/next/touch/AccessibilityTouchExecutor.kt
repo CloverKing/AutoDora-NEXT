@@ -21,9 +21,15 @@ class AccessibilityTouchExecutor : TouchExecutor {
         val segments = PathInterpolator.buildSegments(solution, geometry, config)
         if (config.primeStartTapBeforeSwipe && segments.isNotEmpty()) {
             val startPt = segments.first().points.first()
-            // Clean atomic tap strictly inside the start orb center: transfers focus to UnityPlayerActivity
-            // and synchronizes Unity InputSystem's pointer position onto `起` without moving any orb or consuming a turn!
-            service.dispatchTap(startPt.x, startPt.y, holdMs = PathInterpolator.PRIME_TAP_HOLD_MS)
+            // Clean atomic tap strictly inside the start orb center (6px drift << 26px touchSlop):
+            // transfers focus to UnityPlayerActivity and synchronizes Unity InputSystem's pointer
+            // onto `起` with real integer-pixel ACTION_MOVE ticks, zero orb swap, and full drop settle!
+            service.dispatchTap(
+                x = startPt.x,
+                y = startPt.y,
+                holdMs = PathInterpolator.PRIME_TAP_HOLD_MS,
+                driftPx = PathInterpolator.PRIME_TAP_DRIFT_PX
+            )
             delay(PathInterpolator.PRIME_TAP_SETTLE_MS)
         }
         return service.dispatchChainedSegments(segments)

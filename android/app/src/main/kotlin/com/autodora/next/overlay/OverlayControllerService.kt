@@ -291,12 +291,15 @@ class OverlayControllerService : Service() {
                 val emergencyBtnChanged = settings.showEmergencyStop != latest.showEmergencyStop
                 val recordBtnChanged = settings.showFloatingRecordButton != latest.showFloatingRecordButton
                 val solverSettingChanged = settings.allowDiagonalMove != latest.allowDiagonalMove ||
+                    settings.pad0AllowDiagonal != latest.pad0AllowDiagonal ||
                     settings.maxSteps != latest.maxSteps ||
+                    settings.pad0MaxSteps != latest.pad0MaxSteps ||
                     settings.beamWidth != latest.beamWidth
                 val verticalChanged = settings.floatingBarVertical != latest.floatingBarVertical
                 val dockChanged = settings.floatingBarDockRight != latest.floatingBarDockRight
                 val captureModeChanged = settings.captureMode != latest.captureMode
                 val swipeTimingChanged = settings.stepDurationMs != latest.stepDurationMs ||
+                    settings.pad0TouchMode != latest.pad0TouchMode ||
                     settings.humanMode != latest.humanMode
                 settings = latest
                 if (::boardEditor.isInitialized) {
@@ -798,7 +801,7 @@ class OverlayControllerService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            alpha = 0.80f // Android 12+ clean touch passthrough
+            alpha = 0.72f // Safely below Android 12-17 0.80f MaximumObscuringOpacityForTouch threshold
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -964,6 +967,7 @@ class OverlayControllerService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            alpha = 0.72f // Stay safely below Android 12-17 0.80f untrusted touch-occlusion ceiling
             x = 0
             y = computeHudFloatingY()
         }
@@ -2332,12 +2336,12 @@ class OverlayControllerService : Service() {
                 // 3. Compose P&D 0 rules & plan Roulette Extraction if missing required orbs
                 val preset = activeTeamPreset()
                 val baseCfg = preset.baseConfig
-                val effMaxSteps = if (baseCfg.useSystemSteps) settings.maxSteps else baseCfg.maxSteps
+                val effMaxSteps = if (baseCfg.useSystemSteps) settings.pad0MaxSteps else baseCfg.maxSteps
                 val effBeam = if (baseCfg.useSystemBeam) settings.beamWidth else baseCfg.beamWidth
                 val effDiag = if (baseCfg.useSystemDiagonal) settings.pad0AllowDiagonal else baseCfg.allowDiagonalMove
                 val effectiveRules = RuleComposer.compose(preset, emptyList(), effectiveBoard).copy(
                     pad0Mode = true,
-                    maxSteps = effMaxSteps.coerceIn(8, 300),
+                    maxSteps = effMaxSteps.coerceIn(8, 200),
                     beamWidth = effBeam.coerceIn(32, 800),
                     allowDiagonalMove = effDiag
                 )
@@ -2407,17 +2411,29 @@ class OverlayControllerService : Service() {
                 refreshPathCanvas(countdown = null)
             }
 
+            val isPad0Exec = settings.activeGameProfile == GameProfile.PAD0
+            if (isPad0Exec) {
+                // CRITICAL Android 12-17 / HyperOS BLOCK_UNTRUSTED fix:
+                // `jp.gungho.hangerss` sets `touchOcclusionMode=BLOCK_UNTRUSTED`. Completely removing
+                // full-screen untrusted overlay surfaces (View.GONE -> InputDispatcher NOT_VISIBLE) and
+                // hiding the HUD pill BEFORE dispatching gestures guarantees zero untrusted occlusion
+                // and lets MiInputDispatcher finish tearing down the user's physical finger tap on ▶!
+                hideHudBannerImmediate()
+                pathOverlayView.visibility = View.GONE
+            }
             setControlBarTouchable(!overlapsBoard(geom))
             try {
-                delay(35)
-                val swipeCfg = settings.toSwipeConfigFor(settings.activeGameProfile)
+                delay(if (isPad0Exec) 150L else 35L)
+                val swipeCfg = settings.toSwipeConfigFor(settings.activeGameProfile, screenW, screenH)
                 Log.i(
                     TAG,
                     "Executing ${settings.activeGameProfile.code} path: start=${sol.start} steps=${sol.stepCount} " +
-                        "stepMs=${swipeCfg.stepDurationMs} atomic=${swipeCfg.singleAtomicStroke} prime=${swipeCfg.primeStartTapBeforeSwipe}"
+                        "stepMs=${swipeCfg.stepDurationMs} mode=${settings.pad0TouchMode.name} " +
+                        "atomic=${swipeCfg.singleAtomicStroke} prime=${swipeCfg.primeStartTapBeforeSwipe} " +
+                        "leadPx=${swipeCfg.startHoldLeadPx} edgeGuard=${swipeCfg.safeEdgeMarginPx.toInt()}/${swipeCfg.safeBottomInsetPx.toInt()}"
                 )
                 val rPlan = lastRoulettePlan
-                val result = if (settings.activeGameProfile == GameProfile.PAD0 && rPlan != null && rPlan.steps.isNotEmpty()) {
+                val result = if (isPad0Exec && rPlan != null && rPlan.steps.isNotEmpty()) {
                     Pad0RouletteExecutor.executePlanAndSolution(rPlan, sol, geom, swipeCfg)
                 } else {
                     touchExecutor.executePath(sol, geom, swipeCfg)
@@ -2444,9 +2460,13 @@ class OverlayControllerService : Service() {
                     }
                 }
             } finally {
+                if (isPad0Exec && pathOverlayView.visibility != View.VISIBLE) {
+                    pathOverlayView.visibility = View.VISIBLE
+                }
                 setControlBarTouchable(true)
                 setPhase(OverlayPhase.IDLE)
                 refreshMainToggleChips()
+                refreshPathCanvas()
             }
         }
     }
@@ -2471,6 +2491,9 @@ class OverlayControllerService : Service() {
         activeJob = null
         editorScanJob?.cancel()
         editorScanJob = null
+        if (::pathOverlayView.isInitialized && pathOverlayView.visibility != View.VISIBLE) {
+            pathOverlayView.visibility = View.VISIBLE
+        }
         setControlBarTouchable(true)
         setPhase(OverlayPhase.IDLE)
         hidePathOverlay()
@@ -4270,7 +4293,11 @@ class OverlayControllerService : Service() {
             else -> "!"
         }
         val solveSecText = String.format(java.util.Locale.US, "%.2f", out.elapsedMs / 1000.0)
-        val estSwipeMs = PathInterpolator.estimateSwipeDurationMs(sol, geom, settings.toSwipeConfigFor(settings.activeGameProfile))
+        val estSwipeMs = PathInterpolator.estimateSwipeDurationMs(
+            sol,
+            geom,
+            settings.toSwipeConfigFor(settings.activeGameProfile, screenW, screenH)
+        )
         val swipeSecText = String.format(java.util.Locale.US, "%.2f", estSwipeMs / 1000.0)
         val coreSummary = lctx.getString(
             R.string.ov_summary_fmt,
@@ -4582,6 +4609,7 @@ class OverlayControllerService : Service() {
     }
 
     private fun getTopSafeInsetPx(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return dp(30)
         return runCatching {
             val insets = windowManager.currentWindowMetrics.windowInsets
                 .getInsetsIgnoringVisibility(

@@ -9,6 +9,7 @@ import com.autodora.next.model.GameProfile
 import com.autodora.next.model.Pad0ActiveSkillConfig
 import com.autodora.next.model.Pad0BoardSpec
 import com.autodora.next.model.RuleConfig
+import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -108,11 +109,23 @@ data class AppSettings(
     ),
     val pad0BoardSpec: Pad0BoardSpec = Pad0BoardSpec.AUTO,
     val pad0AllowDiagonal: Boolean = false,
+    val pad0MaxSteps: Int = 52,                  // Isolated from TOS maxSteps (prevents 80–200 Weijian budgets bloating P&D 0 strokes!)
+    val pad0TouchMode: Pad0TouchMode = Pad0TouchMode.CHAINED_SMOOTH,
     val pad0ActivePresetId: String = TeamPresetRepository.ID_PAD0_GENERAL,
     val pad0SkillConfig: Pad0ActiveSkillConfig = Pad0ActiveSkillConfig()
 ) {
     val autoEnemySkillOcrEnabled: Boolean
         get() = autoCapturePreBattleStageInfo || autoCaptureInBattleEnemyInfo
+
+    fun maxStepsFor(profile: GameProfile): Int = when (profile) {
+        GameProfile.TOS -> maxSteps
+        GameProfile.PAD0 -> pad0MaxSteps
+    }
+
+    fun withMaxStepsFor(profile: GameProfile, steps: Int): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(maxSteps = steps.coerceIn(8, 300))
+        GameProfile.PAD0 -> copy(pad0MaxSteps = steps.coerceIn(8, 120))
+    }
 
     fun calibrationFor(profile: GameProfile, isLandscape: Boolean): BoardCalibration = when (profile) {
         GameProfile.TOS -> calibration
@@ -156,31 +169,83 @@ data class AppSettings(
     /**
      * Game-aware swipe configuration:
      *  - TOS: preserves classic chained multi-segment swipe & user speed tier verbatim.
-     *  - PAD0 (`jp.gungho.hangerss` Unity New Input System):
-     *      1) `singleAtomicStroke = true` (1 atomic `willContinue=false` stroke, zero `continueStroke()` drops/stuck pointers!)
-     *      2) `primeStartTapBeforeSwipe = true` (42ms in-cell focus+pointer prime tap at `起`, fixes first-run ignore & stale cursor!)
-     *      3) Unity 60Hz-safe speed floor (`>= 52ms/step`, i.e., >= 3.1 frames/cell so fast 24ms Turbo tier never drops swaps!)
+     *  - PAD0 (`jp.gungho.hangerss` Unity InputSystem + HyperOS Android 16–17):
+     *      1) Selectable [Pad0TouchMode]:
+     *         - [Pad0TouchMode.CHAINED_SMOOTH] (default): 6px/85ms prime focus tap + 180ms settle,
+     *           smooth monotonic 8px grab lead-in (zero 180° zig-zags!), chunked <=18-step segments
+     *           (avoids 4s–7s monolithic strokes that trigger `InputDispatcher: dropping inconsistent event`).
+     *         - [Pad0TouchMode.SINGLE_ATOMIC_SMOOTH]: 1 atomic `willContinue=false` stroke with smooth
+     *           collinear waypoints (zero zig-zags) + prime tap.
+     *         - [Pad0TouchMode.DIRECT_NO_PRIME]: smooth chunked segments without pre-swipe prime tap.
+     *      2) HyperOS edge-zone guard clears `GestureStubLeft/Right` (~6.2% width) and bottom 150ms
+     *         `Delay region` (~3.85% height) while staying strictly inside each orb's center hitbox.
+     *      3) Unity 60Hz-safe speed curve (`>= 48ms/step`, preserving 68ms/82ms/95ms tiers faithfully).
      */
-    fun toSwipeConfigFor(profile: GameProfile): SwipeConfig {
+    fun toSwipeConfigFor(
+        profile: GameProfile,
+        screenWidthPx: Int = 0,
+        screenHeightPx: Int = 0
+    ): SwipeConfig {
         if (profile != GameProfile.PAD0) return toSwipeConfig()
         val pad0StepMs = when {
-            stepDurationMs <= 28L -> 52L
-            stepDurationMs <= 42L -> 58L
-            stepDurationMs <= 58L -> 64L
-            stepDurationMs <= 74L -> 74L
-            stepDurationMs <= 88L -> 86L
-            else -> stepDurationMs.coerceIn(52L, 140L)
+            stepDurationMs <= 28L -> 48L
+            stepDurationMs <= 42L -> 56L
+            stepDurationMs <= 58L -> 62L
+            stepDurationMs <= 74L -> 70L
+            stepDurationMs <= 88L -> 82L
+            else -> stepDurationMs.coerceIn(48L, 140L)
         }
-        return SwipeConfig(
-            stepDurationMs = pad0StepMs,
-            startHoldMs = 75L,
-            endHoldMs = 65L,
-            humanMode = false,
-            invertX = invertDragX,
-            invertY = invertDragY,
-            singleAtomicStroke = true,
-            primeStartTapBeforeSwipe = true
-        )
+        val edgeMarginPx = if (screenWidthPx > 0) screenWidthPx * 0.062f else 0f
+        val bottomInsetPx = if (screenHeightPx > 0) screenHeightPx * 0.0385f else 0f
+        return when (pad0TouchMode) {
+            Pad0TouchMode.CHAINED_SMOOTH -> SwipeConfig(
+                stepDurationMs = pad0StepMs,
+                startHoldMs = 85L,
+                endHoldMs = 65L,
+                humanMode = false,
+                maxStepsPerSegment = 18,
+                invertX = invertDragX,
+                invertY = invertDragY,
+                singleAtomicStroke = false,
+                primeStartTapBeforeSwipe = true,
+                startHoldLeadPx = 8f,
+                safeEdgeMarginPx = edgeMarginPx,
+                safeBottomInsetPx = bottomInsetPx,
+                screenWidthPx = screenWidthPx,
+                screenHeightPx = screenHeightPx
+            )
+            Pad0TouchMode.SINGLE_ATOMIC_SMOOTH -> SwipeConfig(
+                stepDurationMs = pad0StepMs,
+                startHoldMs = 75L,
+                endHoldMs = 60L,
+                humanMode = false,
+                invertX = invertDragX,
+                invertY = invertDragY,
+                singleAtomicStroke = true,
+                primeStartTapBeforeSwipe = true,
+                startHoldLeadPx = 6f,
+                safeEdgeMarginPx = edgeMarginPx,
+                safeBottomInsetPx = bottomInsetPx,
+                screenWidthPx = screenWidthPx,
+                screenHeightPx = screenHeightPx
+            )
+            Pad0TouchMode.DIRECT_NO_PRIME -> SwipeConfig(
+                stepDurationMs = pad0StepMs,
+                startHoldMs = 85L,
+                endHoldMs = 65L,
+                humanMode = false,
+                maxStepsPerSegment = 18,
+                invertX = invertDragX,
+                invertY = invertDragY,
+                singleAtomicStroke = false,
+                primeStartTapBeforeSwipe = false,
+                startHoldLeadPx = 8f,
+                safeEdgeMarginPx = edgeMarginPx,
+                safeBottomInsetPx = bottomInsetPx,
+                screenWidthPx = screenWidthPx,
+                screenHeightPx = screenHeightPx
+            )
+        }
     }
 }
 
@@ -243,6 +308,8 @@ class SettingsRepository(private val context: Context) {
         val PAD0_LAND_HSCALE = floatPreferencesKey("pad0_land_hscale_v2")
         val PAD0_BOARD_SPEC = intPreferencesKey("pad0_board_spec")
         val PAD0_ALLOW_DIAGONAL = booleanPreferencesKey("pad0_allow_diagonal")
+        val PAD0_MAX_STEPS = intPreferencesKey("pad0_max_steps")
+        val PAD0_TOUCH_MODE = intPreferencesKey("pad0_touch_mode")
         val PAD0_ACTIVE_PRESET_ID = stringPreferencesKey("pad0_active_preset_id")
         val PAD0_SKILL_CONFIG_JSON = stringPreferencesKey("pad0_skill_config_json")
     }
@@ -310,6 +377,8 @@ class SettingsRepository(private val context: Context) {
         ),
         pad0BoardSpec = Pad0BoardSpec.fromOrdinalSafe(p[Keys.PAD0_BOARD_SPEC]),
         pad0AllowDiagonal = p[Keys.PAD0_ALLOW_DIAGONAL] ?: false,
+        pad0MaxSteps = (p[Keys.PAD0_MAX_STEPS] ?: 52).coerceIn(8, 120),
+        pad0TouchMode = Pad0TouchMode.fromOrdinalSafe(p[Keys.PAD0_TOUCH_MODE]),
         pad0ActivePresetId = p[Keys.PAD0_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD0_GENERAL,
         pad0SkillConfig = p[Keys.PAD0_SKILL_CONFIG_JSON]?.let { raw ->
             runCatching { pad0Json.decodeFromString<Pad0ActiveSkillConfig>(raw) }.getOrNull()
@@ -377,6 +446,8 @@ class SettingsRepository(private val context: Context) {
             p[Keys.PAD0_LAND_HSCALE] = next.pad0LandscapeCalibration.heightScale.coerceIn(0.65f, 1.35f)
             p[Keys.PAD0_BOARD_SPEC] = next.pad0BoardSpec.ordinal
             p[Keys.PAD0_ALLOW_DIAGONAL] = next.pad0AllowDiagonal
+            p[Keys.PAD0_MAX_STEPS] = next.pad0MaxSteps.coerceIn(8, 120)
+            p[Keys.PAD0_TOUCH_MODE] = next.pad0TouchMode.ordinal
             p[Keys.PAD0_ACTIVE_PRESET_ID] = next.pad0ActivePresetId
             p[Keys.PAD0_SKILL_CONFIG_JSON] = pad0Json.encodeToString(next.pad0SkillConfig)
         }

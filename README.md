@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.10.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-60%20C%2B%2B%20%2B%20151%20JVM%20%2B%2020%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-60%20C%2B%2B%20%2B%20155%20JVM%20%2B%2020%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -189,7 +189,7 @@ AutoDora-NEXT/
   - **独立双游戏架构与 100% 同款 UI 风格**：单 APK 支持启动页/悬浮栏手动热切与无障碍前台包名自动切换（`com.madhead.tos.* ↔ jp.gungho.hangerss`），竖屏/横屏校准槽、4 套 P&D 0 内置预设、5 槽主动技自动化、高阶转盘取珠、`training_inbox/pad0/` 端侧采集域均与神魔严格隔离。
   - **C++20 完整 P&D 0 机制（`60/60` 单测）**：向后兼容 10 消珠种（水火木光暗心 + 邪魔/毒/猛毒/爆弹）、`PadLocked/PadBlind/PadMinus/Thorn` 与 `PadTape`（禁穿可消）/`PadCloud`/`PadRoulette`、全套 P&D 觉醒形态（TPA 4 消、L 形+解锁、十字、3×3 贯通、心纵追打 FUA、心 3×3 超追打 SFUA、横排、10/12 连消）及爆弹必清/避毒/邪魔三态策略。
   - **专属 `Pad0BoardNetV1` 纯 `FP32` ONNX 端侧模型（`pad0_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：基于 `20` 部正版 `パズドラゼロ / 龍族拼圖0 / Puzzle & Dragons 0` 实况高清视频（跨经典/史莱姆/扑克牌三种珠皮、暗/亮双主题棋盘与横竖屏，`zero_video_leakage == True`）构建双帧数据集并完成 RTX 4050 多规格动态训练（单模型动态支持 **`5×4` `7.88 ms` / `6×5` `11.55 ms` / `7×6` `17.04 ms`**，ORT parity **`5.96e-07`**）；未见过视频独立纯实机验证 **`basic6 = 98.42%`**、真实锯齿邪魔珠 **`P=97.11% / R=94.92%`**、全 10 珠准确率 **`97.98%`**、8 妨碍宏 F1 **`95.10%`**，未见过的小米 15 真机盲测 **`30/30 = 100%` 且 0 误报角标**；通过 [`Pad0BoardOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardOnnxClassifier.kt) 零拷贝 `mmap` 接入 [`Pad0BoardRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardRecognizer.kt) 并与神魔 ONNX 完全隔离。
-  - **Unity New Input System 专属单笔原子划动引擎（`PathInterpolator.buildSingleAtomicStroke`）**：针对 P&D 0（`UnityPlayerActivity`）彻底移除易在 Android 15/16 HyperOS 触发指针残留与首轮失效的 `continueStroke` 分段续接，改用 **42ms 起点零交换焦点预对齐点按 + 单笔连续 `willContinue=false` 原子路径（内置起/终点微驻留）+ Unity 60Hz `≥52ms/格` 安全步速地板 + 独立 4 向正交默认策略**，根治首轮不动、手动点触错位与极速斜转跳格跑偏。
+  - **P&D 0 零遮挡三策略触控与 HyperOS 边缘避让引擎（`Pad0TouchMode` + `BLOCK_UNTRUSTED` 直通）**：针对 `jp.gungho.hangerss` 窗口开启 `touchOcclusionMode=BLOCK_UNTRUSTED` 以及 Android 16–17 / HyperOS 超长单笔 `InputDispatcher` 丢包与边缘手势延迟区（`GestureStubLeft/Right` + 底部 150ms 延迟区），执行期间自动隐藏全屏预览线与 HUD 胶囊（`View.GONE` 彻底零遮挡 + `alpha=0.72f` 安全透明度 + `150ms` 物理触控收尾间隔），彻底移除 120Hz 别名抖动的起/终点往复折线，提供 **稳健分段（推荐：`85ms/6px` 格内对焦预点 + `180ms` 落珠稳态 + `8px` 平滑单向起手 + `≤18` 步分段续滑）/ 单笔平滑（零往复折线原子划动）/ 无预点直划** 三策略切换、HyperOS 侧边/底边 `≤14%` 格心安全避让、独立 P&D 0 步数上限（`pad0MaxSteps`，默认 `52` 步，与神魔违建步数隔离）及 Unity 60Hz 安全步速曲线（`≥48ms/格`）。
 
 ---
 
@@ -208,7 +208,7 @@ AutoDora-NEXT/
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（151/151）与 APK 构建
+### 3. Android 全模块 JVM 单测（155/155）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK

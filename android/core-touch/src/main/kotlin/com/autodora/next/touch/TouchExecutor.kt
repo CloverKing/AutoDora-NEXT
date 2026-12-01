@@ -30,6 +30,27 @@ enum class SwipeSpeedPreset(val label: String, val compactLabel: String, val ste
     }
 }
 
+/**
+ * Selectable No-Root touch dispatch strategy for Puzzle & Dragons 0 (`jp.gungho.hangerss` Unity InputSystem):
+ *  - [CHAINED_SMOOTH]: Default recommended. Smooth monotonic lead-in (`8px` strictly along move 0, zero 180° zig-zags) +
+ *    chunked `<=18`-step `continueStroke` segments + pre-swipe in-cell focus prime tap (`6px / 85ms`, `<< touchSlop`).
+ *    Prevents 4s–7s monolithic Binder strokes that trigger Android 17 / HyperOS `InputDispatcher: dropping inconsistent event`.
+ *  - [SINGLE_ATOMIC_SMOOTH]: Single `willContinue=false` continuous stroke with zero `continueStroke()` IPC gaps and
+ *    smooth monotonic entry/exit (zero zig-zag reversals). Ideal for compact <=52-step routes.
+ *  - [DIRECT_NO_PRIME]: Smooth chunked segments without the pre-swipe focus tap (fastest start when zero-occlusion
+ *    overlay hiding alone transfers focus cleanly).
+ */
+enum class Pad0TouchMode {
+    CHAINED_SMOOTH,
+    SINGLE_ATOMIC_SMOOTH,
+    DIRECT_NO_PRIME;
+
+    companion object {
+        fun fromOrdinalSafe(ord: Int?): Pad0TouchMode =
+            entries.getOrNull(ord ?: 0) ?: CHAINED_SMOOTH
+    }
+}
+
 data class SwipeConfig(
     val stepDurationMs: Long = SwipeSpeedPreset.STANDARD.stepDurationMs,
     val diagonalSpeedFactor: Float = 0.68f, // Brisk 45° corner crossing prevents orthogonal neighbor bounce
@@ -39,8 +60,13 @@ data class SwipeConfig(
     val maxStepsPerSegment: Int = 14,      // Safe StrokeDescription chaining chunk size
     val invertX: Boolean = false,          // 颠倒操控: 左右镜像划屏
     val invertY: Boolean = false,          // 颠倒操控: 上下镜像划屏
-    val singleAtomicStroke: Boolean = false,       // P&D 0 Unity InputSystem: 1 atomic willContinue=false stroke (zero continueStroke IPC drops/stuck pointers!)
-    val primeStartTapBeforeSwipe: Boolean = false  // P&D 0 Unity focus+cursor alignment tap at start orb (zero orb swap, fixes first-run ignore & stale cursor!)
+    val singleAtomicStroke: Boolean = false,       // P&D 0 Unity InputSystem: 1 atomic willContinue=false stroke
+    val primeStartTapBeforeSwipe: Boolean = false, // P&D 0 Unity focus+cursor alignment tap at start orb (<=6px, zero orb swap)
+    val startHoldLeadPx: Float = 0.5f,             // Monotonic grab lead-in strictly along move[0] (TOS=0.5px; P&D 0=8px)
+    val safeEdgeMarginPx: Float = 0f,              // HyperOS GestureStubLeft/Right horizontal guard (px); 0 = disabled
+    val safeBottomInsetPx: Float = 0f,             // HyperOS bottom Delay-Region vertical guard (px); 0 = disabled
+    val screenWidthPx: Int = 0,                    // Physical screen width for safe-edge clamping
+    val screenHeightPx: Int = 0                    // Physical screen height for safe-bottom clamping
 ) {
     companion object {
         val TURBO_2S_STEP_MS = SwipeSpeedPreset.TURBO_2S.stepDurationMs

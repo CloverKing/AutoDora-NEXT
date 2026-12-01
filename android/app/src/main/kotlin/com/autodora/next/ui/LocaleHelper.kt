@@ -16,6 +16,7 @@ import com.autodora.next.model.StrategyGoalMode
 import com.autodora.next.model.TargetShape
 import com.autodora.next.model.TeamBasePreset
 import com.autodora.next.model.WaveShieldChip
+import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
 import com.autodora.next.vision.BoardAutoPolicyItem
 import java.util.Locale
@@ -80,6 +81,12 @@ object LocaleHelper {
         SwipeSpeedPreset.STANDARD -> ctx.getString(R.string.speed_standard)
         SwipeSpeedPreset.SMOOTH_6S -> ctx.getString(R.string.speed_smooth)
         SwipeSpeedPreset.STEADY -> ctx.getString(R.string.speed_steady)
+    }
+
+    fun pad0TouchModeLabel(ctx: Context, mode: Pad0TouchMode): String = when (mode) {
+        Pad0TouchMode.CHAINED_SMOOTH -> ctx.getString(R.string.pad0_touch_chained)
+        Pad0TouchMode.SINGLE_ATOMIC_SMOOTH -> ctx.getString(R.string.pad0_touch_atomic)
+        Pad0TouchMode.DIRECT_NO_PRIME -> ctx.getString(R.string.pad0_touch_direct)
     }
 
     fun goalModeLabel(ctx: Context, mode: StrategyGoalMode): String = when (mode) {

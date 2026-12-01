@@ -186,15 +186,27 @@ class AutoDoraAccessibilityService : AccessibilityService() {
         cancelRequested.set(true)
     }
 
-    suspend fun dispatchTap(x: Float, y: Float, holdMs: Long = 36L): Boolean {
+    suspend fun dispatchTap(
+        x: Float,
+        y: Float,
+        holdMs: Long = 36L,
+        driftPx: Float = 0.5f
+    ): Boolean {
         val sx = x.coerceAtLeast(1f)
         val sy = y.coerceAtLeast(1f)
+        val drift = driftPx.coerceIn(0.5f, 10f)
         val p = Path().apply {
             moveTo(sx, sy)
-            lineTo(sx + 0.5f, sy + 0.5f)
+            lineTo(sx + drift, sy)
         }
-        val stroke = GestureDescription.StrokeDescription(p, 0L, holdMs.coerceIn(16L, 2000L))
-        return dispatchSingleStroke(stroke, false, ScreenPoint(sx, sy))
+        val dur = holdMs.coerceIn(16L, 2000L)
+        val stroke = GestureDescription.StrokeDescription(p, 0L, dur)
+        val t0 = System.currentTimeMillis()
+        val ok = dispatchSingleStroke(stroke, false, ScreenPoint(sx + drift, sy))
+        if (drift > 1f) {
+            Log.i(TAG, "PrimeTap (${sx.toInt()},${sy.toInt()}) drift=${drift}px hold=${dur}ms -> ok=$ok (${System.currentTimeMillis() - t0}ms)")
+        }
+        return ok
     }
 
     suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 260L): Boolean {
@@ -254,7 +266,17 @@ class AutoDoraAccessibilityService : AccessibilityService() {
                 }
             }
 
-            val ok = dispatchSingleStroke(stroke, seg.willContinue, seg.points.last())
+            val segStart = System.currentTimeMillis()
+            val pFirst = seg.points.first()
+            val pLast = seg.points.last()
+            val ok = dispatchSingleStroke(stroke, seg.willContinue, pLast)
+            val segElapsed = System.currentTimeMillis() - segStart
+            Log.i(
+                TAG,
+                "Seg[$dispatched/${segments.size}] pts=${seg.points.size} " +
+                    "(${pFirst.x.toInt()},${pFirst.y.toInt()})->(${pLast.x.toInt()},${pLast.y.toInt()}) " +
+                    "plan=${seg.durationMs}ms actual=${segElapsed}ms cont=${seg.willContinue} ok=$ok"
+            )
             if (!ok) {
                 // Guarantee clean finger lift whenever a chained continuation segment is rejected/cancelled
                 // so Unity / InputSystem is NEVER left with a stuck virtual pointer pressed down!

@@ -414,7 +414,7 @@ internal fun Pad0StrategyTab(
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.ov_card_budget_start),
             accentColor = PadAccentBlue,
-            summaryText = "${if (cfg.useSystemSteps) settings.maxSteps else cfg.maxSteps}步 · 算力${if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth}",
+            summaryText = "${if (cfg.useSystemSteps) settings.pad0MaxSteps else cfg.maxSteps}步 · 算力${if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth}",
             highlighted = false,
             initialExpanded = false,
             onHelp = {

@@ -16,6 +16,7 @@ import android.widget.TextView
 import com.autodora.next.R
 import com.autodora.next.data.*
 import com.autodora.next.model.*
+import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
 import com.autodora.next.ui.LocaleHelper
 import com.autodora.next.ui.OverlayPalette
@@ -676,9 +677,13 @@ class OverlayTuningDrawerController(
             populateHoldAndInvertControls(modeBody, p)
         }
 
-        // Card 3 (Amber): Unified 6-Tier Swipe Speed Presets (2s..7s)
+        // Card 3 (Amber): Unified 6-Tier Swipe Speed Presets (2s..7s) + P&D 0 Touch Strategy
         val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
-        val q3Summary = "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)}"
+        val q3Summary = if (isPad0) {
+            "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)} · ${LocaleHelper.pad0TouchModeLabel(lctx, settings.pad0TouchMode)}"
+        } else {
+            "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)}"
+        }
         addAccordionGroupCard(3, s(R.string.section_speed), q3Summary, true, ACCENT_AMBER, p, R.string.help_speed_title, R.string.help_speed_body)?.let { spdBody ->
             populateSpeedPresetSection(spdBody, p)
         }
@@ -878,7 +883,7 @@ class OverlayTuningDrawerController(
         }
 
         // Card 3 (Blue): 步数、斜转与算力
-        val effSteps = if (cfg.useSystemSteps) settings.maxSteps else cfg.maxSteps
+        val effSteps = if (cfg.useSystemSteps) settings.pad0MaxSteps else cfg.maxSteps
         val effBeam = if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth
         val c3Summary = "${effSteps}步 · 算力$effBeam"
         addAccordionGroupCard(3, s(R.string.ov_card_budget_start), c3Summary, false, ACCENT_BLUE, p, R.string.ov_card_budget_start, R.string.help_budget_start_full_body)?.let { body ->
@@ -2419,14 +2424,17 @@ class OverlayTuningDrawerController(
     private fun buildSettingsTab(p: OverlayPalette) {
         addInfoBanner(s(R.string.priority_tier_hint_settings), p)
 
-        // Card 0 (Blue): Solver Engine & System Steps
-        val s0Summary = "${settings.maxSteps}${s(R.string.unit_steps)} · ${s(R.string.tag_beam_fmt, settings.beamWidth)}"
+        // Card 0 (Blue): Solver Engine & System Steps (game-isolated TOS maxSteps vs P&D 0 pad0MaxSteps!)
+        val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+        val activeSteps = settings.maxStepsFor(settings.activeGameProfile)
+        val s0Summary = "${activeSteps}${s(R.string.unit_steps)} · ${s(R.string.tag_beam_fmt, settings.beamWidth)}"
         addAccordionGroupCard(0, s(R.string.section_engine_steps), s0Summary, true, ACCENT_BLUE, p, R.string.help_engine_settings_title, R.string.help_engine_settings_body)?.let { engBody ->
-            engBody.addView(makeSubLabel(s(R.string.ov_steps_hdr_fmt, settings.maxSteps), p))
+            engBody.addView(makeSubLabel(s(R.string.ov_steps_hdr_fmt, activeSteps), p))
+            val stepPresets = if (isPad0) listOf(28, 40, 52, 64, 80) else listOf(30, 60, 100, 150, 200)
             val stepRow = hRow(bottomMarginDp = 5)
-            listOf(30, 60, 100, 150, 200).forEachIndexed { idx, st ->
-                stepRow.addView(makeToggle("$st", settings.maxSteps == st, p, weight = 1f, marginEndDp = if (idx == 4) 0 else 4) {
-                    onUpdateSettings { it.copy(maxSteps = st) }
+            stepPresets.forEachIndexed { idx, st ->
+                stepRow.addView(makeToggle("$st", activeSteps == st, p, weight = 1f, marginEndDp = if (idx == 4) 0 else 4) {
+                    onUpdateSettings { it.withMaxStepsFor(it.activeGameProfile, st) }
                 })
             }
             engBody.addView(stepRow)
@@ -2501,7 +2509,11 @@ class OverlayTuningDrawerController(
 
         // Card 2 (Amber): Unified 6-Tier Swipe Speed Presets (2s..7s, matches Launch App Settings Amber card!)
         val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
-        val sSpeedSummary = "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)}"
+        val sSpeedSummary = if (isPad0) {
+            "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)} · ${LocaleHelper.pad0TouchModeLabel(lctx, settings.pad0TouchMode)}"
+        } else {
+            "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)}"
+        }
         addAccordionGroupCard(2, s(R.string.section_speed), sSpeedSummary, true, ACCENT_AMBER, p, R.string.help_speed_title, R.string.help_speed_body)?.let { spdBody ->
             populateSpeedPresetSection(spdBody, p)
         }
@@ -2783,6 +2795,26 @@ class OverlayTuningDrawerController(
                 }
             })
         })
+
+        if (settings.activeGameProfile == GameProfile.PAD0) {
+            body.addView(makeSubDivider(p))
+            body.addView(makeSubLabel(s(R.string.pad0_touch_mode_label), p))
+            val modeRow = hRow(bottomMarginDp = 0)
+            Pad0TouchMode.entries.forEachIndexed { idx, mode ->
+                modeRow.addView(
+                    makeToggle(
+                        LocaleHelper.pad0TouchModeLabel(lctx, mode),
+                        settings.pad0TouchMode == mode,
+                        p,
+                        weight = 1f,
+                        marginEndDp = if (idx == Pad0TouchMode.entries.lastIndex) 0 else 4
+                    ) {
+                        onUpdateSettings { it.copy(pad0TouchMode = mode) }
+                    }
+                )
+            }
+            body.addView(modeRow)
+        }
     }
 
     // ==================== Visually Distinct Bordered Group Card Builders ====================

@@ -49,6 +49,7 @@ import com.autodora.next.R
 import com.autodora.next.capture.CaptureRouter
 import com.autodora.next.data.*
 import com.autodora.next.model.*
+import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
 import com.autodora.next.vision.EnemySkillParseResult
 import com.autodora.next.vision.EnemySkillParseStatus
@@ -523,7 +524,7 @@ private fun OverviewTab(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 InfoPill(
-                    label = stringResource(R.string.overview_pill_steps, settings.maxSteps),
+                    label = stringResource(R.string.overview_pill_steps, settings.maxStepsFor(settings.activeGameProfile)),
                     onClick = { onNavigateTab(HomeTab.SETTINGS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -1699,14 +1700,17 @@ private fun SettingsTab(
     val context = LocalContext.current
     val overlayPalette = remember(settings.themeMode) { OverlayThemeResolver.resolve(context, settings.themeMode) }
 
-    var maxStepsInput by remember { mutableStateOf(settings.maxSteps.toString()) }
-    LaunchedEffect(settings.maxSteps) {
-        if (maxStepsInput.toIntOrNull() != settings.maxSteps) {
-            maxStepsInput = settings.maxSteps.toString()
+    val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+    val activeMaxSteps = settings.maxStepsFor(settings.activeGameProfile)
+    val maxStepsUpperBound = if (isPad0) 120 else 300
+    var maxStepsInput by remember { mutableStateOf(activeMaxSteps.toString()) }
+    LaunchedEffect(activeMaxSteps, isPad0) {
+        if (maxStepsInput.toIntOrNull() != activeMaxSteps) {
+            maxStepsInput = activeMaxSteps.toString()
         }
     }
     val parsedSteps = maxStepsInput.toIntOrNull()
-    val maxStepsError = maxStepsInput.isNotEmpty() && (parsedSteps == null || parsedSteps !in 8..300)
+    val maxStepsError = maxStepsInput.isNotEmpty() && (parsedSteps == null || parsedSteps !in 8..maxStepsUpperBound)
     var showClearTrainingConfirm by remember { mutableStateOf(false) }
 
     val msUnit = stringResource(R.string.unit_ms)
@@ -1902,11 +1906,16 @@ private fun SettingsTab(
             Text(stringResource(R.string.floating_bar_memory_hint), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        // 2. Amber Drawer: Swipe Speed Presets + Slim Native Slider
+        // 2. Amber Drawer: Swipe Speed Presets + Slim Native Slider (+ P&D 0 Touch Mode when in P&D 0!)
+        val speedSummaryText = if (isPad0) {
+            "${LocaleHelper.speedLabel(context, activeSpeed)} · ${settings.stepDurationMs} $msUnit · ${LocaleHelper.pad0TouchModeLabel(context, settings.pad0TouchMode)}"
+        } else {
+            "${LocaleHelper.speedLabel(context, activeSpeed)} · ${settings.stepDurationMs} $msUnit"
+        }
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_speed),
             accentColor = DrawerAccentColors.Amber,
-            summaryText = "${LocaleHelper.speedLabel(context, activeSpeed)} · ${settings.stepDurationMs} $msUnit",
+            summaryText = speedSummaryText,
             highlighted = true,
             initialExpanded = true,
             onHelp = {
@@ -1967,13 +1976,32 @@ private fun SettingsTab(
                 onValueChange = { v -> onUpdateSettings { it.copy(stepDurationMs = v.roundToLong()) } },
                 valueRange = 20f..120f
             )
+            if (isPad0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(R.string.pad0_touch_mode_label),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Pad0TouchMode.entries.forEach { mode ->
+                        CompactChoicePill(
+                            label = LocaleHelper.pad0TouchModeLabel(context, mode),
+                            selected = settings.pad0TouchMode == mode,
+                            onClick = { onUpdateSettings { it.copy(pad0TouchMode = mode) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
         }
 
         // 3. Blue Drawer: Solver Budget, Hold-Replan Budgets & Pre-Swipe Countdown Pills
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_engine_steps),
             accentColor = DrawerAccentColors.Blue,
-            summaryText = "${settings.maxSteps}${stringResource(R.string.unit_steps)} · ${settings.beamWidth}",
+            summaryText = "${activeMaxSteps}${stringResource(R.string.unit_steps)} · ${settings.beamWidth}",
             highlighted = true,
             initialExpanded = true,
             onHelp = {
@@ -1990,8 +2018,8 @@ private fun SettingsTab(
                     val digits = raw.filter { it.isDigit() }.take(3)
                     maxStepsInput = digits
                     val v = digits.toIntOrNull()
-                    if (v != null && v in 8..300) {
-                        onUpdateSettings { it.copy(maxSteps = v) }
+                    if (v != null && v in 8..maxStepsUpperBound) {
+                        onUpdateSettings { it.withMaxStepsFor(it.activeGameProfile, v) }
                     }
                 },
                 placeholder = stringResource(R.string.field_max_steps),
@@ -2000,18 +2028,19 @@ private fun SettingsTab(
                 isError = maxStepsError
             )
             Text(
-                text = if (maxStepsError) stringResource(R.string.error_max_steps) else stringResource(R.string.support_max_steps, settings.maxSteps),
+                text = if (maxStepsError) stringResource(R.string.error_max_steps) else stringResource(R.string.support_max_steps, activeMaxSteps),
                 fontSize = 10.5.sp,
                 color = if (maxStepsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
+            val stepPresets = if (isPad0) listOf(28, 40, 52, 64, 80) else listOf(30, 60, 100, 150, 200)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (stepVal in listOf(30, 60, 100, 150, 200)) {
+                for (stepVal in stepPresets) {
                     CompactChoicePill(
                         label = "$stepVal",
-                        selected = settings.maxSteps == stepVal,
+                        selected = activeMaxSteps == stepVal,
                         onClick = {
                             maxStepsInput = stepVal.toString()
-                            onUpdateSettings { it.copy(maxSteps = stepVal) }
+                            onUpdateSettings { it.withMaxStepsFor(it.activeGameProfile, stepVal) }
                         },
                         modifier = Modifier.weight(1f)
                     )
