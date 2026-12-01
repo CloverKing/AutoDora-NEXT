@@ -884,7 +884,7 @@
     <string name="help_ov_status_title">当前作战策略与助手状态</string>
     <string name="help_ov_status_body">【实战用途】\n总览当前生效的全局消珠目标、步数预算、划动速度、波次解盾数量及关卡剧本进度，一键启停悬浮助手。\n\n【工作机制与优先级】\n• 完整辅助流程分为 4 步：识别版面 → 识别敌技 → 匹配策略 → 解算执行。\n• 参数合成优先级：盘面编排自定义硬约束 &gt; 本波敌技解盾（手动勾选 / ✦AI OCR / 关卡剧本 / 敌区图标）&gt; 策略覆盖 &gt; 系统默认。</string>
     <string name="help_ov_perms_title">运行权限与采集模式说明</string>
-    <string name="help_ov_perms_body">【四项权限实战用途】\n1. 悬浮窗权限：在游戏上方绘制悬浮控制栏、转珠路线预览与 1:1 盘面编排层。\n2. 无障碍自动转珠：执行零 Root 八向连续滑动、角色符石下拉与「按住转」不松手续滑。\n3. 屏幕采集方式：\n  • 无障碍截屏（推荐小米/HyperOS）：不占用系统录屏通道，免重复弹窗授权，可边用助手边系统录屏。\n  • 高速录屏采集（MediaProjection）：支持高频连拍捕获闪烁起终点与电击雷光，并内置录屏保存相册。\n4. 前台服务通知：防止系统后台清理悬浮服务。</string>
+    <string name="help_ov_perms_body">【运行权限与双触控引擎说明】\n1. 悬浮窗权限：在游戏上方绘制悬浮控制栏、转珠路线预览与 1:1 盘面编排层。\n2. 无障碍自动转珠：免 Root 通用划屏引擎，支持八向连续滑动、角色符石下拉与「按住转」不松手续滑。\n3. Shizuku 硬件触控（可选·强烈推荐）：通过 Shizuku 以真实物理触屏 deviceId 进行 120Hz 同源注入，彻底消除《智龙迷城 0》Unity 双触屏抢占，进副本免手动点左下角即可一次走通！可在下方三选一：自动优选 / 仅无障碍 / 仅 Shizuku。\n4. 屏幕采集方式：\n  • 无障碍截屏（推荐小米/HyperOS）：不占用系统录屏通道，免重复弹窗授权，可边用助手边系统录屏。\n  • 高速录屏采集（MediaProjection）：支持高频连拍捕获闪烁起终点与电击雷光，并内置录屏保存相册。\n5. 前台服务通知：防止系统后台清理悬浮服务。</string>
     <string name="help_ov_guide_title">悬浮胶囊实战操作指南</string>
     <string name="help_ov_guide_body">【主栏按钮职责】\n• 算 / 行：开启「试跑确认」时，点「算」识盘算路并画线预览，确认后点「行」自动划珠；关闭「试跑确认」时，点「行」一步完成识盘+算路+划珠。\n• 停：随时中断 C++20 搜索或正在执行的无障碍手势。\n• 线 / 结 / 校 / 调参：开关轨迹线、查看 5 组候选解与破盾判定卡片、拖拽四角校准棋盘、展开三签抽屉。\n\n【胶囊双向联动】\n• 悬浮条下方的 ✦AI / ✦库 / 🛡 胶囊均支持点击 × 单独移除；移除或新增胶囊会自动同步选中/取消策略页与单属性矩阵中的对应选项！</string>
     <string name="help_ov_hyperos_title">Android 13+ / HyperOS 受限设置说明</string>
@@ -906,9 +906,9 @@
     <string name="help_appearance_title">外观、主题、语言与悬浮栏布局</string>
     <string name="help_appearance_body">• 主题配色：支持跟随系统、明亮、暗黑三档，启动页与游戏内悬浮窗同步切换。\n• 界面语言：支持随系统、简体中文、繁體中文、English 四档零重启即时切换（所有抽屉与弹窗完全同步）。\n• 悬浮栏排列与停靠：支持横排/竖排及靠左/靠右吸附；拖动悬浮球松手后自动吸边并记忆高度比例。</string>
     <string name="help_speed_title">划动速度档位说明</string>
-    <string name="help_speed_body">【档位选择建议】\n• 极速 2秒（24ms/步）/ 快转 3秒（38ms/步）：适合限时 2~4 秒严苛转珠盾或超长 80+ 步路线。\n• 敏捷 4秒（52ms/步）/ 标准 5秒（68ms/步）：日常副本最稳健推荐档位，兼顾高帧率识别与零断触。\n• 舒缓 6秒 / 稳健 7秒（82~95ms/步）：适合转珠时间充裕（10秒+）且含复杂斜转穿插的高难关卡。\n\n【智龙迷城 0 专属触控策略（零遮挡直通）】\n执行自动转珠期间会自动暂时隐藏预览线叠层以避开 Android BLOCK_UNTRUSTED 触控拦截，并自动避让 HyperOS 侧边手势区与底部防误触延迟区：\n• 稳健分段（推荐）：85ms/6px 格内对焦预点 + 180ms 落珠稳态 + 平滑单向起手与 ≤18 步分段续滑，避免超长单笔触发系统丢包。\n• 单笔平滑：单笔原子连续手势（零来回抖动折线），适合 52 步以内短路线。\n• 无预点直划：跳过起手预点直接分段起滑，适合无需焦点唤醒的机型以获得最快启动。</string>
+    <string name="help_speed_body">【档位选择建议】\n• 极速 2秒（24ms/步）/ 快转 3秒（38ms/步）：适合限时 2~4 秒严苛转珠盾或超长 80+ 步路线。\n• 敏捷 4秒（52ms/步）/ 标准 5秒（68ms/步）：日常副本最稳健推荐档位，兼顾高帧率识别与零断触。\n• 舒缓 6秒 / 稳健 7秒（82~95ms/步）：适合转珠时间充裕（10秒+）且含复杂斜转穿插的高难关卡。\n\n【智龙迷城 0 专属触控策略（双引擎协同）】\n• Shizuku 硬件同源引擎就绪时：直接以物理触屏 deviceId 进行 120Hz 零间隙注入，完全绕开虚拟屏冲突，无需左下角归零。\n• 纯无障碍引擎模式下：执行期间自动隐藏预览线避开 BLOCK_UNTRUSTED 遮挡，并自动避让 HyperOS 侧边手势区与底部延迟区：\n  - 稳健分段（推荐）：85ms/6px 格内对焦预点 + 180ms 落珠稳态 + 平滑单向起手与 ≤18 步分段续滑。\n  - 单笔平滑：单笔原子连续手势（零折返抖动），适合 52 步以内短路线。\n  - 无预点直划：跳过起手预点直接分段起滑。\n  - 划完左下角归零（推荐开启）：划完自动轻点左下角边框归零虚拟指针，根治自动转完后手动点盘面错位；进副本首次前手动轻点一次左下角边框可清零物理屏残留坐标。</string>
     <string name="help_modes_title">交互与辅助模式说明</string>
-    <string name="help_modes_body">• 试跑确认模式：开启后先点「算」画线核对破盾判定，满意再点「行」转珠；关闭后点「行」一键算路并直转。\n• 按住转珠重算模式（含原地按住 / 微移 1 格）：专破「按住显形烟雾/风化‧转」与「移动才翻开的全版问号珠」，按住起手珠显形后不松手毫秒级重算并无缝续滑！\n• 颠倒方向操控：专破「心镜迷宫 / 左右颠倒 / 上下颠倒 / 180°反转」关卡，自动镜像映射无障碍滑动手势。\n• 允许八向斜转：全局默认是否允许 45° 对角穿插移珠（可被单策略覆盖）。\n• 拟人化微抖动 / 内嵌急停按钮 / 屏幕采集方式 / 悬浮录屏按钮。</string>
+    <string name="help_modes_body">• 试跑确认模式：开启后先点「算」画线核对破盾判定，满意再点「行」转珠；关闭后点「行」一键算路并直转。\n• 按住转珠重算模式（含原地按住 / 微移 1 格）：专破「按住显形烟雾/风化‧转」与「移动才翻开的全版问号珠」，按住起手珠显形后不松手毫秒级重算并无缝续滑！\n• 颠倒方向操控：专破「心镜迷宫 / 左右颠倒 / 上下颠倒 / 180°反转」关卡，自动镜像映射滑动手势。\n• 允许八向斜转：全局默认是否允许 45° 对角穿插移珠（可被单策略覆盖）。\n• 触控执行引擎（自动优选 / 仅无障碍 / 仅 Shizuku）：自动优选会在 Shizuku 授权后无缝切换为硬件同源 120Hz 注入，未开启或缺少注入权限时自动回退无障碍服务。\n• 拟人化微抖动 / 内嵌急停按钮 / 屏幕采集方式 / 悬浮录屏按钮。</string>
     <string name="help_training_collector_title">端侧训练素材自动采集说明</string>
     <string name="help_training_collector_body">【实战用途】\n后台静默收集静止清晰盘面双帧、您在「盘面编排」中手动修正的前后对比真值样本，以及战前/战中敌技弹窗截图与本地知识库，一键打包导出 ZIP 用于后续迭代端侧 ONNX 模型。所有数据 100% 仅保存在手机本地，随时可导出或清空。</string>
     <string name="help_benchmark_title">本机解盘速度测试说明</string>
@@ -1015,8 +1015,37 @@
     <string name="help_pad0_editor_gimmick_body">标记锁定珠（优先 L 字解锁）、暗闇珠、荆棘珠（避碰）以及转盘格（启用转盘避让或高阶转盘取珠）。</string>
     <string name="help_pad0_editor_terrain_title">P&amp;D 0 地形遮挡画笔说明</string>
     <string name="help_pad0_editor_terrain_body">标记操作不可胶带（路径严禁起手或经过，但格内珠仍可消除）与云遮挡格。</string>
-    <string name="pad0_touch_mode_label">P&amp;D 0 触控策略</string>
+    <string name="pad0_touch_mode_label">P&amp;D 0 触控策略（无障碍）</string>
     <string name="pad0_touch_chained">稳健分段</string>
     <string name="pad0_touch_atomic">单笔平滑</string>
     <string name="pad0_touch_direct">无预点直划</string>
+
+    <!-- Dual-Engine Touch (Shizuku Hardware-Source + Accessibility Zero-Park) -->
+    <string name="touch_engine_title">触控执行引擎</string>
+    <string name="touch_engine_auto">自动优选</string>
+    <string name="touch_engine_a11y">仅无障碍</string>
+    <string name="touch_engine_shizuku">仅 Shizuku</string>
+    <string name="touch_engine_sub">自动优选在 Shizuku 就绪时采用硬件同源 deviceId 120Hz 注入（根治《智龙迷城 0》双触屏冲突），未启用时自动回退无障碍服务</string>
+    <string name="touch_engine_active_shizuku_fmt">当前生效：Shizuku 硬件触控（%1$s）</string>
+    <string name="touch_engine_active_a11y">当前生效：无障碍服务（免 Root）</string>
+    <string name="touch_engine_active_none">当前生效：未就绪（请开启无障碍或授权 Shizuku）</string>
+    <string name="perm_shizuku_title">Shizuku 硬件触控（可选·推荐）</string>
+    <string name="perm_shizuku_ready_fmt">已就绪 · 硬件同源注入（UID %1$d · %2$s）</string>
+    <string name="perm_shizuku_perm_sub">Shizuku 服务已运行，点击「去授权」一键启用 120Hz 硬件同源触控</string>
+    <string name="perm_shizuku_stopped_sub">已安装 Shizuku，请先在 Shizuku 中通过「无线调试」启动服务</string>
+    <string name="perm_shizuku_not_installed_sub">未安装 Shizuku（可选）：安装后可免 Root 硬件同源注入，彻底消除《智龙迷城 0》双触屏抢占</string>
+    <string name="perm_shizuku_denied_sub">缺少注入权限：小米/HyperOS 需在开发者选项开启「USB调试（安全设置）」后点重试</string>
+    <string name="perm_shizuku_connecting_sub">正在连接 Shizuku 触控服务…</string>
+    <string name="perm_shizuku_btn_auth">去授权</string>
+    <string name="perm_shizuku_btn_open">打开</string>
+    <string name="perm_shizuku_btn_guide">配置指南</string>
+    <string name="perm_shizuku_btn_retry">重试</string>
+    <string name="help_shizuku_setup_title">Shizuku 硬件同源触控配置指南</string>
+    <string name="help_shizuku_setup_body">【为何推荐 Shizuku？】\nAndroid 无障碍手势由系统硬编码为虚拟触屏 deviceId=-1，会与《智龙迷城 0》Unity 新输入系统的物理触屏发生向量模长抢占。启用 Shizuku 后，本应用免 Root 直接以真机物理触屏 deviceId 发送 120Hz 连续触控流，进副本直接点执行即可一次零偏差走通！\n\n【3 步免 Root 开启】\n1. 安装并打开 Shizuku 应用，在系统「开发者选项 → 无线调试」完成配对并启动 Shizuku 服务；\n2. 小米 / HyperOS 机型务必在「开发者选项」中开启「USB 调试（安全设置）」（允许通过 ADB 模拟点击，否则系统会拒绝注入）；\n3. 回到 AutoDora-NEXT 点击「去授权」即可生效，并在设置中保持「自动优选」或选择「仅 Shizuku」。\n\n【不装 Shizuku 的纯无障碍方案】\n开启「划完左下角归零」即可彻底解决划完后手动点盘面乱跳；每次进入副本战斗首次转珠前，先用手指轻点一次屏幕最左下角边框即可清零物理屏坐标，随后整场所有波次均可正常自动走通。</string>
+    <string name="pad0_auto_park_title">划完左下角归零（纯无障碍）</string>
+    <string name="pad0_auto_park_sub">纯无障碍模式下，划完自动轻点左下角边框归零虚拟指针，防止后续手动点盘面错位；进副本首次前轻点一次左下角边框可清零物理屏残留坐标</string>
+    <string name="pad0_shizuku_active_banner">Shizuku 硬件同源已生效 · 120Hz 直注，免点左下角、零双触屏冲突</string>
+    <string name="ov_toast_need_shizuku">Shizuku 触控未就绪：请先启动并授权 Shizuku，或在设置切换「自动优选 / 仅无障碍」</string>
+    <string name="ov_toast_shizuku_fallback_fmt">Shizuku 缺少注入权限，已自动切回无障碍引擎（%1$s）</string>
+    <string name="toast_shizuku_not_installed">未检测到 Shizuku 应用，请先安装并启动 Shizuku</string>
 </resources>

@@ -16,8 +16,11 @@ import android.widget.TextView
 import com.autodora.next.R
 import com.autodora.next.data.*
 import com.autodora.next.model.*
+import com.autodora.next.touch.ActiveTouchBackend
 import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
+import com.autodora.next.touch.TouchEngineMode
+import com.autodora.next.touch.shizuku.ShizukuStatus
 import com.autodora.next.ui.LocaleHelper
 import com.autodora.next.ui.OverlayPalette
 import kotlin.math.roundToInt
@@ -75,6 +78,8 @@ class OverlayTuningDrawerController(
     private var activeVisualHints: BoardVisualHints = BoardVisualHints()
     private var aiEngineStatusLabel: String = ""
     private var collectedTrainingSamples: Int = 0
+    private var shizukuStatus: ShizukuStatus = ShizukuStatus()
+    private var activeTouchBackend: ActiveTouchBackend = ActiveTouchBackend.ACCESSIBILITY
     private var stagePickerPage: Int = 0
     private var stageL1Filter: String = "ALL"
 
@@ -304,7 +309,9 @@ class OverlayTuningDrawerController(
         bypassedGreySkills: List<BypassedEnemySkill> = emptyList(),
         activeVisualHints: BoardVisualHints = BoardVisualHints(),
         aiEngineStatusLabel: String = "",
-        collectedTrainingSamples: Int = 0
+        collectedTrainingSamples: Int = 0,
+        shizukuStatus: ShizukuStatus = ShizukuStatus(),
+        activeTouchBackend: ActiveTouchBackend = ActiveTouchBackend.ACCESSIBILITY
     ) {
         this.lctx = LocaleHelper.localizedContext(context, settings.language)
         this.palette = palette
@@ -320,6 +327,8 @@ class OverlayTuningDrawerController(
         this.activeVisualHints = activeVisualHints
         this.aiEngineStatusLabel = aiEngineStatusLabel
         this.collectedTrainingSamples = collectedTrainingSamples
+        this.shizukuStatus = shizukuStatus
+        this.activeTouchBackend = activeTouchBackend
 
         val byId = activeChips.associateBy { it.id }
         byId["min_combo"]?.paramInt?.let { if (it in 1..15) minTotalComboVal = it }
@@ -2563,7 +2572,7 @@ class OverlayTuningDrawerController(
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 swBody.addView(makeSubDivider(p))
                 swBody.addView(makeSubLabel(s(R.string.capture_mode_title), p))
-                val capRow = hRow(bottomMarginDp = 0)
+                val capRow = hRow(bottomMarginDp = 4)
                 capRow.addView(
                     makeToggle(
                         s(R.string.capture_mode_a11y),
@@ -2588,6 +2597,37 @@ class OverlayTuningDrawerController(
                 )
                 swBody.addView(capRow)
             }
+
+            swBody.addView(makeSubDivider(p))
+            swBody.addView(makeSubLabel(s(R.string.touch_engine_title), p))
+            val teRow = hRow(bottomMarginDp = 3)
+            TouchEngineMode.entries.forEachIndexed { idx, mode ->
+                teRow.addView(
+                    makeToggle(
+                        LocaleHelper.touchEngineModeLabel(lctx, mode),
+                        settings.touchEngineMode == mode,
+                        p,
+                        weight = 1f,
+                        marginEndDp = if (idx == TouchEngineMode.entries.lastIndex) 0 else 4
+                    ) {
+                        onUpdateSettings { it.copy(touchEngineMode = mode) }
+                    }
+                )
+            }
+            swBody.addView(teRow)
+            swBody.addView(
+                TextView(context).apply {
+                    text = LocaleHelper.activeTouchBackendLabel(lctx, activeTouchBackend, shizukuStatus)
+                    textSize = 9.5f
+                    setTextColor(
+                        when (activeTouchBackend) {
+                            ActiveTouchBackend.SHIZUKU -> if (p.isDark) Color.rgb(129, 199, 132) else Color.rgb(46, 125, 50)
+                            ActiveTouchBackend.ACCESSIBILITY -> p.onSurfaceVariant
+                            ActiveTouchBackend.NONE -> ACCENT_ROSE
+                        }
+                    )
+                }
+            )
         }
 
         // Card 4 (Rose): On-Device Training Collector Toggle (matches Launch App Settings Rose card!)
@@ -2798,8 +2838,19 @@ class OverlayTuningDrawerController(
 
         if (settings.activeGameProfile == GameProfile.PAD0) {
             body.addView(makeSubDivider(p))
+            if (activeTouchBackend == ActiveTouchBackend.SHIZUKU) {
+                body.addView(
+                    TextView(context).apply {
+                        text = s(R.string.pad0_shizuku_active_banner)
+                        textSize = 9.5f
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(if (p.isDark) Color.rgb(129, 199, 132) else Color.rgb(46, 125, 50))
+                        setPadding(0, 0, 0, dp(3))
+                    }
+                )
+            }
             body.addView(makeSubLabel(s(R.string.pad0_touch_mode_label), p))
-            val modeRow = hRow(bottomMarginDp = 0)
+            val modeRow = hRow(bottomMarginDp = 4)
             Pad0TouchMode.entries.forEachIndexed { idx, mode ->
                 modeRow.addView(
                     makeToggle(
@@ -2814,6 +2865,19 @@ class OverlayTuningDrawerController(
                 )
             }
             body.addView(modeRow)
+            val parkRow = hRow(bottomMarginDp = 0)
+            parkRow.addView(
+                makeToggle(
+                    s(R.string.pad0_auto_park_title),
+                    settings.pad0AutoParkBottomLeft,
+                    p,
+                    weight = 1f,
+                    marginEndDp = 0
+                ) {
+                    onUpdateSettings { it.copy(pad0AutoParkBottomLeft = !it.pad0AutoParkBottomLeft) }
+                }
+            )
+            body.addView(parkRow)
         }
     }
 

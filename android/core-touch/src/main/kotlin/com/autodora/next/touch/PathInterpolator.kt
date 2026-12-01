@@ -32,6 +32,29 @@ object PathInterpolator {
     const val PRIME_TAP_HOLD_MS = 85L
     const val PRIME_TAP_SETTLE_MS = 180L
     const val PRIME_TAP_DRIFT_PX = 6f
+    const val BOTTOM_LEFT_PARK_HOLD_MS = 18L
+    const val BOTTOM_LEFT_PARK_SETTLE_DELAY_MS = 45L
+
+    /**
+     * Computes a safe bottom-left margin park coordinate (Unity screen origin ≈ `(x, H-y) ≈ (10, 12)`,
+     * vector magnitude `<= 17px`, ~10x smaller than the bottom-left orb center `(4, 0)`) strictly outside
+     * all board orbs. Used in P&D 0 pure Accessibility mode right after a swipe lifts so Android's
+     * virtual touchscreen (`deviceId = -1`) never retains a high-magnitude upper-right coordinate that
+     * would hijack subsequent physical finger taps (`deviceId = 8`) in Unity New Input System!
+     */
+    fun computeBottomLeftParkPoint(
+        geometry: BoardGeometry,
+        screenWidthPx: Int,
+        screenHeightPx: Int
+    ): ScreenPoint? {
+        if (screenHeightPx <= 0) return null
+        val parkX = minOf(12f, (geometry.leftPx * 0.5f).coerceAtLeast(4f))
+            .let { if (screenWidthPx > 0) it.coerceIn(2f, (screenWidthPx - 2).toFloat()) else it.coerceAtLeast(2f) }
+        val maxSafeY = (screenHeightPx - 4).toFloat().coerceAtLeast(4f)
+        val idealY = (screenHeightPx - 12).toFloat().coerceAtLeast(4f)
+        val parkY = maxOf(idealY, geometry.bottomPx).coerceIn(4f, maxSafeY)
+        return ScreenPoint(parkX, parkY)
+    }
 
     /**
      * Deterministically estimates the real-world finger-swipe execution time (in milliseconds)

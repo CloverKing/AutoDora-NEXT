@@ -2,6 +2,7 @@ package com.autodora.next.data
 
 import com.autodora.next.model.GameProfile
 import com.autodora.next.touch.Pad0TouchMode
+import com.autodora.next.touch.TouchEngineMode
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -51,7 +52,25 @@ class Pad0SettingsTouchConfigTest {
         assertEquals(24L, tos.stepDurationMs)
         assertFalse(tos.singleAtomicStroke)
         assertFalse(tos.primeStartTapBeforeSwipe)
+        assertFalse(tos.parkPointerBottomLeftAfterSwipe)
         assertEquals(0.5f, tos.startHoldLeadPx, 0.01f)
         assertEquals(0f, tos.safeEdgeMarginPx, 0.01f)
+    }
+
+    @Test
+    fun dualEngineDefaultsAndPad0AutoParkFlagMapCleanly() {
+        val defaults = AppSettings()
+        assertEquals(TouchEngineMode.AUTO_PREFER_SHIZUKU, defaults.touchEngineMode)
+        assertTrue(defaults.pad0AutoParkBottomLeft)
+
+        val pad0ParkOn = defaults.toSwipeConfigFor(GameProfile.PAD0, 1200, 2670)
+        assertTrue(pad0ParkOn.parkPointerBottomLeftAfterSwipe)
+
+        val pad0ParkOff = defaults.copy(pad0AutoParkBottomLeft = false)
+            .toSwipeConfigFor(GameProfile.PAD0, 1200, 2670)
+        assertFalse(pad0ParkOff.parkPointerBottomLeftAfterSwipe)
+
+        val pad0NoScreen = defaults.toSwipeConfigFor(GameProfile.PAD0, 0, 0)
+        assertFalse(pad0NoScreen.parkPointerBottomLeftAfterSwipe)
     }
 }

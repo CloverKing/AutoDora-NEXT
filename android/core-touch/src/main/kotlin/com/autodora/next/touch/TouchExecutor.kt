@@ -51,6 +51,31 @@ enum class Pad0TouchMode {
     }
 }
 
+/**
+ * Dual-engine touch execution policy:
+ *  - [AUTO_PREFER_SHIZUKU]: Default recommended. Automatically uses Shizuku hardware-source (`deviceId`)
+ *    120 Hz injection whenever Shizuku is running & authorized, and seamlessly falls back to Android
+ *    AccessibilityService otherwise.
+ *  - [ACCESSIBILITY]: Force pure Android AccessibilityService (`dispatchGesture`).
+ *  - [SHIZUKU]: Force Shizuku hardware-source injection (`InputManagerGlobal` / `InputManager`).
+ */
+enum class TouchEngineMode {
+    AUTO_PREFER_SHIZUKU,
+    ACCESSIBILITY,
+    SHIZUKU;
+
+    companion object {
+        fun fromOrdinalSafe(ord: Int?): TouchEngineMode =
+            entries.getOrNull(ord ?: 0) ?: AUTO_PREFER_SHIZUKU
+    }
+}
+
+enum class ActiveTouchBackend {
+    SHIZUKU,
+    ACCESSIBILITY,
+    NONE
+}
+
 data class SwipeConfig(
     val stepDurationMs: Long = SwipeSpeedPreset.STANDARD.stepDurationMs,
     val diagonalSpeedFactor: Float = 0.68f, // Brisk 45° corner crossing prevents orthogonal neighbor bounce
@@ -66,7 +91,8 @@ data class SwipeConfig(
     val safeEdgeMarginPx: Float = 0f,              // HyperOS GestureStubLeft/Right horizontal guard (px); 0 = disabled
     val safeBottomInsetPx: Float = 0f,             // HyperOS bottom Delay-Region vertical guard (px); 0 = disabled
     val screenWidthPx: Int = 0,                    // Physical screen width for safe-edge clamping
-    val screenHeightPx: Int = 0                    // Physical screen height for safe-bottom clamping
+    val screenHeightPx: Int = 0,                   // Physical screen height for safe-bottom clamping
+    val parkPointerBottomLeftAfterSwipe: Boolean = false // P&D 0 Accessibility: park virtual deviceId=-1 at bottom-left margin after swipe
 ) {
     companion object {
         val TURBO_2S_STEP_MS = SwipeSpeedPreset.TURBO_2S.stepDurationMs
@@ -83,9 +109,10 @@ sealed class TouchExecutionResult {
 }
 
 /**
- * Abstract no-root touch execution engine:
- *  - Default: AccessibilityTouchExecutor (Android AccessibilityService dispatchGesture + willContinue)
- *  - Future:  ShizukuTouchExecutor (wireless ADB privileged input injection)
+ * Abstract no-root dual-engine touch execution contract:
+ *  - [AccessibilityTouchExecutor]: Android AccessibilityService `dispatchGesture` + `willContinue`
+ *  - [com.autodora.next.touch.shizuku.ShizukuTouchExecutor]: Shizuku hardware-source (`deviceId`) 120 Hz injection
+ *  - [DualEngineTouchExecutor]: Unified router dynamically selecting the best active backend
  */
 interface TouchExecutor {
     val engineName: String
@@ -93,6 +120,15 @@ interface TouchExecutor {
 
     suspend fun executePath(
         solution: SolutionPath,
+        geometry: BoardGeometry,
+        config: SwipeConfig = SwipeConfig()
+    ): TouchExecutionResult
+
+    /**
+     * Executes pre-built [StrokeSegment] sequences (used by P&D 0 Roulette Extraction + Solve chains).
+     */
+    suspend fun executeSegments(
+        segments: List<StrokeSegment>,
         geometry: BoardGeometry,
         config: SwipeConfig = SwipeConfig()
     ): TouchExecutionResult

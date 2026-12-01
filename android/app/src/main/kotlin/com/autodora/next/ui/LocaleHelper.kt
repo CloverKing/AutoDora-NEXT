@@ -16,8 +16,11 @@ import com.autodora.next.model.StrategyGoalMode
 import com.autodora.next.model.TargetShape
 import com.autodora.next.model.TeamBasePreset
 import com.autodora.next.model.WaveShieldChip
+import com.autodora.next.touch.ActiveTouchBackend
 import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
+import com.autodora.next.touch.TouchEngineMode
+import com.autodora.next.touch.shizuku.ShizukuStatus
 import com.autodora.next.vision.BoardAutoPolicyItem
 import java.util.Locale
 
@@ -87,6 +90,25 @@ object LocaleHelper {
         Pad0TouchMode.CHAINED_SMOOTH -> ctx.getString(R.string.pad0_touch_chained)
         Pad0TouchMode.SINGLE_ATOMIC_SMOOTH -> ctx.getString(R.string.pad0_touch_atomic)
         Pad0TouchMode.DIRECT_NO_PRIME -> ctx.getString(R.string.pad0_touch_direct)
+    }
+
+    fun touchEngineModeLabel(ctx: Context, mode: TouchEngineMode): String = when (mode) {
+        TouchEngineMode.AUTO_PREFER_SHIZUKU -> ctx.getString(R.string.touch_engine_auto)
+        TouchEngineMode.ACCESSIBILITY -> ctx.getString(R.string.touch_engine_a11y)
+        TouchEngineMode.SHIZUKU -> ctx.getString(R.string.touch_engine_shizuku)
+    }
+
+    fun activeTouchBackendLabel(
+        ctx: Context,
+        backend: ActiveTouchBackend,
+        shizukuStatus: ShizukuStatus
+    ): String = when (backend) {
+        ActiveTouchBackend.SHIZUKU -> {
+            val info = shizukuStatus.deviceSummary.ifBlank { "deviceId=${shizukuStatus.touchDeviceId}" }
+            ctx.getString(R.string.touch_engine_active_shizuku_fmt, info)
+        }
+        ActiveTouchBackend.ACCESSIBILITY -> ctx.getString(R.string.touch_engine_active_a11y)
+        ActiveTouchBackend.NONE -> ctx.getString(R.string.touch_engine_active_none)
     }
 
     fun goalModeLabel(ctx: Context, mode: StrategyGoalMode): String = when (mode) {

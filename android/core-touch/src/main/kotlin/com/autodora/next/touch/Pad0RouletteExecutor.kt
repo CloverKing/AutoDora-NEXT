@@ -1,7 +1,6 @@
 package com.autodora.next.touch
 
 import com.autodora.next.model.*
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -96,26 +95,28 @@ object Pad0RouletteExecutor {
     }
 
     suspend fun executePlanAndSolution(
+        touchExecutor: TouchExecutor,
         plan: RouletteExtractionPlan,
         mainSolution: SolutionPath,
         geometry: BoardGeometry,
         config: SwipeConfig = SwipeConfig()
     ): TouchExecutionResult {
-        val service = AccessibilityServiceBridge.current()
-            ?: return TouchExecutionResult.Failed("无障碍服务未连接")
         val segments = buildExtractionAndSolveSegments(plan, mainSolution, geometry, config)
-        if (config.primeStartTapBeforeSwipe && segments.isNotEmpty()) {
-            val startPt = segments.first().points.first()
-            service.dispatchTap(
-                x = startPt.x,
-                y = startPt.y,
-                holdMs = PathInterpolator.PRIME_TAP_HOLD_MS,
-                driftPx = PathInterpolator.PRIME_TAP_DRIFT_PX
-            )
-            delay(PathInterpolator.PRIME_TAP_SETTLE_MS)
-        }
-        return service.dispatchChainedSegments(segments)
+        return touchExecutor.executeSegments(segments, geometry, config)
     }
+
+    suspend fun executePlanAndSolution(
+        plan: RouletteExtractionPlan,
+        mainSolution: SolutionPath,
+        geometry: BoardGeometry,
+        config: SwipeConfig = SwipeConfig()
+    ): TouchExecutionResult = executePlanAndSolution(
+        touchExecutor = AccessibilityTouchExecutor(),
+        plan = plan,
+        mainSolution = mainSolution,
+        geometry = geometry,
+        config = config
+    )
 
     private fun appendBridgeSegments(
         out: MutableList<StrokeSegment>,

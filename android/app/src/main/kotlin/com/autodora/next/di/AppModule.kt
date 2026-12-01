@@ -6,7 +6,9 @@ import com.autodora.next.data.StageWaveScriptRepository
 import com.autodora.next.data.TeamPresetRepository
 import com.autodora.next.data.TrainingDataRepository
 import com.autodora.next.touch.AccessibilityTouchExecutor
+import com.autodora.next.touch.DualEngineTouchExecutor
 import com.autodora.next.touch.TouchExecutor
+import com.autodora.next.touch.shizuku.ShizukuTouchExecutor
 import com.autodora.next.vision.BoardRecognizer
 import com.autodora.next.vision.EnemyIconOnnxClassifier
 import com.autodora.next.vision.EnemySkillKnowledgeMatcher
@@ -94,7 +96,14 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideTouchExecutor(): TouchExecutor {
-        return AccessibilityTouchExecutor()
+    fun provideDualEngineTouchExecutor(): DualEngineTouchExecutor {
+        return DualEngineTouchExecutor(
+            accessibilityExecutor = AccessibilityTouchExecutor(),
+            shizukuExecutor = ShizukuTouchExecutor()
+        )
     }
+
+    @Provides
+    @Singleton
+    fun provideTouchExecutor(dualEngine: DualEngineTouchExecutor): TouchExecutor = dualEngine
 }

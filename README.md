@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.10.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-60%20C%2B%2B%20%2B%20155%20JVM%20%2B%2020%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-60%20C%2B%2B%20%2B%20159%20JVM%20%2B%2020%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -72,9 +72,11 @@
   - **先露后藏记忆快照（`FlashRevealMemoryTracker`）**：后台静默锁定翻面前的清晰盘面，全版变 `?` 后自动透视叠画并直接求解。
   - **免 Root 按住重算（Hold-and-Replan）**：主开关 **「按住转珠重算」** 下设隶属触发子项——**「原地按住」**（适用触碰即显形的风化‧转/烟雾）与 **「微移 1 格」**（适用需起手轻移才翻开的问号‧转）；内置两项独立参数：**「按住显形等待上限（`240–900 ms`）」**（仅限翻牌动画超时，轮询显形即提前退出）与 **「按住显形后解盘时间上限（`0.15–3.5 s`，默认 `0.4 s`，双端快捷档 `0.3s / 0.6s / 1.2s / 2.0s / 3.5s`）」**——随预算自动放宽步数（最高 80 步）与算力宽度（最高 600）并修复单起点早期波束坍缩，配合心跳保活无缝续滑。
 
-### 3. 免 Root 精准分段手势与 6 档统一速度（`core-touch`）
+### 3. 免 Root 双触控引擎（Shizuku 硬件同源 + 无障碍精准分段）与 6 档统一速度（`core-touch`）
 
-- **精准连续分段手势**：基于 `AccessibilityService` (`dispatchGesture` + `willContinue`)，将起手按稳、45° 对角斜转、首步防滑拐保护、长路径分段续接与终点停稳拆分为独立分段，杜绝系统匀速压缩导致的丢步或首消偏差。
+- **双触控执行引擎（`DualEngineTouchExecutor` · 启动页 & 悬浮抽屉三态切换：`自动优选 / 仅无障碍 / 仅 Shizuku`）**：
+  - **Shizuku 硬件同源引擎（推荐·免 Root：`ShizukuInputUserService` + `ShizukuTouchExecutor`）**：通过 Shizuku (`UID 2000` 无线调试 / `UID 0`) 动态识别真机物理触屏 `deviceId`（如小米 15 `Xiaomi_Touch_Input_0` `deviceId=8`），以单次 AIDL 零抖动注入 **`120Hz` 连续硬件同源触控流**（兼容 Android 10–17 `InputManagerGlobal` / `InputManager` / `IInputManager` 三级反射），从根源彻底消除 Android 无障碍硬编码虚拟屏 `deviceId=-1` 引发的《智龙迷城 0》Unity 新输入系统双触屏向量模长抢占；在「自动优选」模式下若系统未开启注入权限（如小米/HyperOS 尚未勾选「USB 调试（安全设置）」）则自动透明回退无障碍并弹窗提示。
+  - **无障碍精准分段引擎（通用免依赖：`AccessibilityTouchExecutor` + `PathInterpolator`）**：基于 `AccessibilityService` (`dispatchGesture` + `willContinue`)，将起手按稳、45° 对角斜转、首步防滑拐保护、长路径分段续接与终点停稳拆分为独立分段，杜绝系统匀速压缩导致的丢步或首消偏差；在《智龙迷城 0》模式下额外内置 **「划完左下角归零」**（`pad0AutoParkBottomLeft`，默认开启），划完自动轻点左下角边框 `(≤12px, H-12px)` 将虚拟指针模长归零，根治自动转完后手动点盘面错位。
 - **6 档统一划动速度（启动页 & 悬浮抽屉 1:1 同步）**：
 
 | 档位 | `极速 2s` | `快转 3s` | `敏捷 4s` | `标准 5s` | `舒缓 6s` | `稳健 7s` |
@@ -104,7 +106,7 @@
 
 ### 5. 多语言、主题与应用内更新
 
-- **四套资源三语实时热切**：内置 **简体中文 / 繁體中文 / English / 跟随系统**（`864` 项面向玩家的纯终态文案词条 100% 四语言对齐，含全界面抽屉 `(?)` 深度实战指南，且弹窗独立绑定选定语言上下文），无需重启应用实时刷新主界面与悬浮窗。
+- **四套资源三语实时热切**：内置 **简体中文 / 繁體中文 / English / 跟随系统**（`989` 项面向玩家的纯终态文案词条 100% 四语言对齐，含全界面抽屉 `(?)` 深度实战指南，且弹窗独立绑定选定语言上下文），无需重启应用实时刷新主界面与悬浮窗。
 - **Material You 双主题联动与暗色高对比适配**：支持 **跟随系统 / 明亮 / 黑暗** 三态，主控台与游戏内悬浮栏/调参面板/编排面板同步换肤，并对暗色模式下的「本波已启用解盾」激活条与彩色抽屉摘要徽章进行独立高对比度适配（彻底杜绝动态取色下浅底浅字问题）。
 - **应用内双通道检更与自动安装**：在「设置 → 关于与版本」内置 GitHub 仓库入口与检查更新，采用 **`api.github.com` → `github.com/releases.atom` + `expanded_assets` 免限流自动降级双通道**（彻底规避共享 IP/代理环境下的匿名 API `HTTP 403` 限流）；发现新版本后点击 **「下载并安装」** 直接在 App 内流式下载 GitHub Release 安装包（自动跟随 CDN 重定向、实时 MB/百分比进度条、随时取消、旧缓存自动清理、`PK\x03\x04` 完整校验），下载完成自动通过 `FileProvider` 拉起 Android 系统安装器完成升级（若尚未允许「安装未知应用」，自动引导授权并在返回后无缝续接安装）。
 
@@ -189,7 +191,9 @@ AutoDora-NEXT/
   - **独立双游戏架构与 100% 同款 UI 风格**：单 APK 支持启动页/悬浮栏手动热切与无障碍前台包名自动切换（`com.madhead.tos.* ↔ jp.gungho.hangerss`），竖屏/横屏校准槽、4 套 P&D 0 内置预设、5 槽主动技自动化、高阶转盘取珠、`training_inbox/pad0/` 端侧采集域均与神魔严格隔离。
   - **C++20 完整 P&D 0 机制（`60/60` 单测）**：向后兼容 10 消珠种（水火木光暗心 + 邪魔/毒/猛毒/爆弹）、`PadLocked/PadBlind/PadMinus/Thorn` 与 `PadTape`（禁穿可消）/`PadCloud`/`PadRoulette`、全套 P&D 觉醒形态（TPA 4 消、L 形+解锁、十字、3×3 贯通、心纵追打 FUA、心 3×3 超追打 SFUA、横排、10/12 连消）及爆弹必清/避毒/邪魔三态策略。
   - **专属 `Pad0BoardNetV1` 纯 `FP32` ONNX 端侧模型（`pad0_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：基于 `20` 部正版 `パズドラゼロ / 龍族拼圖0 / Puzzle & Dragons 0` 实况高清视频（跨经典/史莱姆/扑克牌三种珠皮、暗/亮双主题棋盘与横竖屏，`zero_video_leakage == True`）构建双帧数据集并完成 RTX 4050 多规格动态训练（单模型动态支持 **`5×4` `7.88 ms` / `6×5` `11.55 ms` / `7×6` `17.04 ms`**，ORT parity **`5.96e-07`**）；未见过视频独立纯实机验证 **`basic6 = 98.42%`**、真实锯齿邪魔珠 **`P=97.11% / R=94.92%`**、全 10 珠准确率 **`97.98%`**、8 妨碍宏 F1 **`95.10%`**，未见过的小米 15 真机盲测 **`30/30 = 100%` 且 0 误报角标**；通过 [`Pad0BoardOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardOnnxClassifier.kt) 零拷贝 `mmap` 接入 [`Pad0BoardRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardRecognizer.kt) 并与神魔 ONNX 完全隔离。
-  - **P&D 0 零遮挡三策略触控与 HyperOS 边缘避让引擎（`Pad0TouchMode` + `BLOCK_UNTRUSTED` 直通）**：针对 `jp.gungho.hangerss` 窗口开启 `touchOcclusionMode=BLOCK_UNTRUSTED` 以及 Android 16–17 / HyperOS 超长单笔 `InputDispatcher` 丢包与边缘手势延迟区（`GestureStubLeft/Right` + 底部 150ms 延迟区），执行期间自动隐藏全屏预览线与 HUD 胶囊（`View.GONE` 彻底零遮挡 + `alpha=0.72f` 安全透明度 + `150ms` 物理触控收尾间隔），彻底移除 120Hz 别名抖动的起/终点往复折线，提供 **稳健分段（推荐：`85ms/6px` 格内对焦预点 + `180ms` 落珠稳态 + `8px` 平滑单向起手 + `≤18` 步分段续滑）/ 单笔平滑（零往复折线原子划动）/ 无预点直划** 三策略切换、HyperOS 侧边/底边 `≤14%` 格心安全避让、独立 P&D 0 步数上限（`pad0MaxSteps`，默认 `52` 步，与神魔违建步数隔离）及 Unity 60Hz 安全步速曲线（`≥48ms/格`）。
+  - **P&D 0 双引擎触控（Shizuku 硬件同源 120Hz 注入 + 无障碍左下角归零与零遮挡直通）**：
+    - **根治 Unity New Input System 双触屏模长抢占**：通过 [`ShizukuInputUserService`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuInputUserService.kt) 与 [`ShizukuTouchExecutor`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuTouchExecutor.kt) 以真实物理触屏 `deviceId` 发送 `120Hz` 无缝触控流，彻底绕开无障碍虚拟 `deviceId=-1` 导致的磁铁回吸与手动错位，进副本直接点击执行即可一次精准走通；并在概览权限页、主控台设置与游戏内悬浮抽屉提供 **`自动优选 / 仅无障碍 / 仅 Shizuku`** 三态切换及一键授权/配置指南。
+    - **纯无障碍伴生保护与 `BLOCK_UNTRUSTED` 零遮挡直通**：执行期间自动隐藏全屏预览线与 HUD 胶囊（`View.GONE` 彻底零遮挡 + `alpha=0.72f` + `150ms` 物理触控收尾），提供 **稳健分段 / 单笔平滑 / 无预点直划** 三策略切换、HyperOS 侧边/底边 `≤14%` 格心安全避让、独立 P&D 0 步数上限（`pad0MaxSteps`，默认 `52` 步）、Unity 60Hz 安全步速曲线（`≥48ms/格`），以及默认开启的 **「划完左下角归零（`pad0AutoParkBottomLeft`）」**（划完轻点左下角边框归零虚拟 `deviceId=-1`，根治自动转完后手动点盘面错位）。
 
 ---
 
@@ -208,7 +212,7 @@ AutoDora-NEXT/
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（155/155）与 APK 构建
+### 3. Android 全模块 JVM 单测（159/159）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK

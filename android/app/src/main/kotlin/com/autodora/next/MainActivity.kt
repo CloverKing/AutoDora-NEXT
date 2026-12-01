@@ -36,6 +36,9 @@ import com.autodora.next.model.*
 import com.autodora.next.overlay.OverlayControllerService
 import com.autodora.next.overlay.OverlayServiceState
 import com.autodora.next.touch.AccessibilityServiceBridge
+import com.autodora.next.touch.DualEngineTouchExecutor
+import com.autodora.next.touch.shizuku.ShizukuAvailability
+import com.autodora.next.touch.shizuku.ShizukuBridge
 import com.autodora.next.ui.AiModelsStatus
 import com.autodora.next.ui.AutoDoraTheme
 import com.autodora.next.ui.DashboardScreen
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var pad0BoardRecognizer: Pad0BoardRecognizer
     @Inject lateinit var enemyIconOnnxClassifier: EnemyIconOnnxClassifier
     @Inject lateinit var knowledgeMatcher: EnemySkillKnowledgeMatcher
+    @Inject lateinit var dualEngineTouchExecutor: DualEngineTouchExecutor
 
     private val overlayGrantedState = MutableStateFlow(false)
     private val notificationsGrantedState = MutableStateFlow(true)
@@ -178,6 +182,11 @@ class MainActivity : ComponentActivity() {
                     val notifGranted by notificationsGrantedState.collectAsState()
                     val a11yListedInSettings by accessibilityEnabledInSettingsState.collectAsState()
                     val a11yConnected by AccessibilityServiceBridge.isConnected.collectAsState()
+                    val shizukuStatus by ShizukuBridge.status.collectAsState()
+                    val activeTouchBackend by dualEngineTouchExecutor.activeBackend.collectAsState()
+                    LaunchedEffect(settings.touchEngineMode) {
+                        dualEngineTouchExecutor.setMode(settings.touchEngineMode)
+                    }
                     val capturer by ScreenCaptureSession.capturer.collectAsState()
                     val mediaReady by (capturer?.isReady ?: remember { MutableStateFlow(false) }).collectAsState()
                     val effectiveCaptureMode = CaptureRouter.effectiveMode(settings.captureMode)
@@ -264,7 +273,9 @@ class MainActivity : ComponentActivity() {
                             accessibilityFaulted = a11yListedInSettings && !a11yConnected,
                             mediaProjectionReady = captureReady,
                             notificationsGranted = notifGranted,
-                            overlayRunning = overlayRunning
+                            overlayRunning = overlayRunning,
+                            shizukuStatus = shizukuStatus,
+                            activeTouchBackend = activeTouchBackend
                         ),
                         settings = settings,
                         presets = presets,
@@ -277,6 +288,7 @@ class MainActivity : ComponentActivity() {
                         updateCheckState = updateState,
                         onRequestOverlay = { requestOverlayPermission() },
                         onOpenAccessibility = { openAccessibilitySettings() },
+                        onActionShizuku = { handleShizukuAction() },
                         onOpenAppDetails = { openAppDetailsSettings() },
                         onRequestMediaProjection = {
                             if (effectiveCaptureMode == CaptureMode.ACCESSIBILITY) {
@@ -418,6 +430,31 @@ class MainActivity : ComponentActivity() {
                 PackageManager.PERMISSION_GRANTED
         } else {
             true
+        }
+        ShizukuBridge.refreshStatus(this)
+    }
+
+    private fun handleShizukuAction() {
+        ShizukuBridge.refreshStatus(this)
+        when (ShizukuBridge.status.value.availability) {
+            ShizukuAvailability.PERMISSION_REQUIRED -> {
+                ShizukuBridge.requestPermission(this)
+            }
+            ShizukuAvailability.SERVICE_STOPPED -> {
+                if (!ShizukuBridge.launchShizukuApp(this)) {
+                    Toast.makeText(this, lctx().getString(R.string.toast_shizuku_not_installed), Toast.LENGTH_SHORT).show()
+                }
+            }
+            ShizukuAvailability.NOT_INSTALLED -> {
+                if (!ShizukuBridge.launchShizukuApp(this)) {
+                    Toast.makeText(this, lctx().getString(R.string.toast_shizuku_not_installed), Toast.LENGTH_SHORT).show()
+                }
+            }
+            ShizukuAvailability.CONNECTING,
+            ShizukuAvailability.INJECT_DENIED,
+            ShizukuAvailability.READY -> {
+                ShizukuBridge.refreshStatus(this)
+            }
         }
     }
 

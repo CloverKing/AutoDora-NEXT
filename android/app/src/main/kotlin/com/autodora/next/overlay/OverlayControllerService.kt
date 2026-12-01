@@ -48,13 +48,17 @@ import com.autodora.next.jni.NativeCancelToken
 import com.autodora.next.jni.NativeSolver
 import com.autodora.next.model.*
 import com.autodora.next.touch.AccessibilityServiceBridge
+import com.autodora.next.touch.ActiveTouchBackend
+import com.autodora.next.touch.DualEngineTouchExecutor
 import com.autodora.next.touch.HoldReplanTrigger
 import com.autodora.next.touch.Pad0RouletteExecutor
 import com.autodora.next.touch.Pad0SkillAutomator
 import com.autodora.next.touch.PathInterpolator
 import com.autodora.next.touch.SwipeSpeedPreset
+import com.autodora.next.touch.TouchEngineMode
 import com.autodora.next.touch.TouchExecutionResult
 import com.autodora.next.touch.TouchExecutor
+import com.autodora.next.touch.shizuku.ShizukuBridge
 import com.autodora.next.ui.LocaleHelper
 import com.autodora.next.ui.OverlayPalette
 import com.autodora.next.ui.OverlayThemeResolver
@@ -283,6 +287,23 @@ class OverlayControllerService : Service() {
             runCatching { paddleOcrOnnxEngine.warmup() }
         }
 
+        // Dual-engine touch bridge: keep Shizuku status live and notify cleanly if AUTO mode falls back on HyperOS Security Debugging
+        ShizukuBridge.refreshStatus(this)
+        (touchExecutor as? DualEngineTouchExecutor)?.onShizukuFallbackToAccessibility = { reason ->
+            serviceScope.launch(Dispatchers.Main) {
+                toast(lctx.getString(R.string.ov_toast_shizuku_fallback_fmt, reason))
+                syncDrawerData()
+            }
+        }
+        serviceScope.launch {
+            ShizukuBridge.status.collectLatest {
+                syncDrawerData()
+                if (lastSolveOutput != null) {
+                    updateSummaryStrip()
+                }
+            }
+        }
+
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { latest ->
                 val isFirstEmission = !hasRestoredPosition
@@ -300,8 +321,11 @@ class OverlayControllerService : Service() {
                 val captureModeChanged = settings.captureMode != latest.captureMode
                 val swipeTimingChanged = settings.stepDurationMs != latest.stepDurationMs ||
                     settings.pad0TouchMode != latest.pad0TouchMode ||
+                    settings.touchEngineMode != latest.touchEngineMode ||
+                    settings.pad0AutoParkBottomLeft != latest.pad0AutoParkBottomLeft ||
                     settings.humanMode != latest.humanMode
                 settings = latest
+                (touchExecutor as? DualEngineTouchExecutor)?.setMode(latest.touchEngineMode)
                 if (::boardEditor.isInitialized) {
                     boardEditor.setLockCustomOpsState(latest.lockCustomBoardOpsAcrossTurns)
                 }
@@ -545,6 +569,7 @@ class OverlayControllerService : Service() {
         hudBannerHideJob?.cancel()
         hudBannerHideJob = null
         backgroundWatchJob?.cancel()
+        (touchExecutor as? DualEngineTouchExecutor)?.onShizukuFallbackToAccessibility = null
         triggerEmergencyStop()
         clearLastBoardSnapshot()
         resetIdleBoardStabilityCache()
@@ -1892,7 +1917,7 @@ class OverlayControllerService : Service() {
             return
         }
         if (!touchExecutor.isAvailable.value) {
-            toast(lctx.getString(R.string.ov_toast_need_a11y))
+            toast(touchNotReadyMessage())
             return
         }
         if (calibrationMode) setCalibrationMode(false)
@@ -2396,7 +2421,7 @@ class OverlayControllerService : Service() {
             return
         }
         if (!touchExecutor.isAvailable.value) {
-            toast(lctx.getString(R.string.ov_toast_need_a11y))
+            toast(touchNotReadyMessage())
             return
         }
 
@@ -2427,14 +2452,16 @@ class OverlayControllerService : Service() {
                 val swipeCfg = settings.toSwipeConfigFor(settings.activeGameProfile, screenW, screenH)
                 Log.i(
                     TAG,
-                    "Executing ${settings.activeGameProfile.code} path: start=${sol.start} steps=${sol.stepCount} " +
+                    "Executing ${settings.activeGameProfile.code} path: engine=${touchExecutor.engineName} " +
+                        "engineMode=${settings.touchEngineMode.name} start=${sol.start} steps=${sol.stepCount} " +
                         "stepMs=${swipeCfg.stepDurationMs} mode=${settings.pad0TouchMode.name} " +
                         "atomic=${swipeCfg.singleAtomicStroke} prime=${swipeCfg.primeStartTapBeforeSwipe} " +
+                        "parkBL=${swipeCfg.parkPointerBottomLeftAfterSwipe} " +
                         "leadPx=${swipeCfg.startHoldLeadPx} edgeGuard=${swipeCfg.safeEdgeMarginPx.toInt()}/${swipeCfg.safeBottomInsetPx.toInt()}"
                 )
                 val rPlan = lastRoulettePlan
                 val result = if (isPad0Exec && rPlan != null && rPlan.steps.isNotEmpty()) {
-                    Pad0RouletteExecutor.executePlanAndSolution(rPlan, sol, geom, swipeCfg)
+                    Pad0RouletteExecutor.executePlanAndSolution(touchExecutor, rPlan, sol, geom, swipeCfg)
                 } else {
                     touchExecutor.executePath(sol, geom, swipeCfg)
                 }
@@ -4133,9 +4160,19 @@ class OverlayControllerService : Service() {
             bypassedGreySkills = bypassedGreySkills,
             activeVisualHints = activeVisualHints,
             aiEngineStatusLabel = engineStatus,
-            collectedTrainingSamples = totalCollectedTrainingSamples
+            collectedTrainingSamples = totalCollectedTrainingSamples,
+            shizukuStatus = ShizukuBridge.status.value,
+            activeTouchBackend = (touchExecutor as? DualEngineTouchExecutor)?.currentActiveBackend()
+                ?: if (touchExecutor.isAvailable.value) ActiveTouchBackend.ACCESSIBILITY else ActiveTouchBackend.NONE
         )
     }
+
+    private fun touchNotReadyMessage(): String =
+        if (settings.touchEngineMode == TouchEngineMode.SHIZUKU) {
+            lctx.getString(R.string.ov_toast_need_shizuku)
+        } else {
+            lctx.getString(R.string.ov_toast_need_a11y)
+        }
 
     private fun triggerManualEnemyScan() {
         val cap = activeCapturer()
@@ -4293,11 +4330,14 @@ class OverlayControllerService : Service() {
             else -> "!"
         }
         val solveSecText = String.format(java.util.Locale.US, "%.2f", out.elapsedMs / 1000.0)
-        val estSwipeMs = PathInterpolator.estimateSwipeDurationMs(
-            sol,
-            geom,
-            settings.toSwipeConfigFor(settings.activeGameProfile, screenW, screenH)
-        )
+        val rawSwipeCfg = settings.toSwipeConfigFor(settings.activeGameProfile, screenW, screenH)
+        val activeBackend = (touchExecutor as? DualEngineTouchExecutor)?.currentActiveBackend()
+        val estSwipeCfg = if (activeBackend == ActiveTouchBackend.SHIZUKU) {
+            rawSwipeCfg.copy(primeStartTapBeforeSwipe = false, singleAtomicStroke = false)
+        } else {
+            rawSwipeCfg
+        }
+        val estSwipeMs = PathInterpolator.estimateSwipeDurationMs(sol, geom, estSwipeCfg)
         val swipeSecText = String.format(java.util.Locale.US, "%.2f", estSwipeMs / 1000.0)
         val coreSummary = lctx.getString(
             R.string.ov_summary_fmt,

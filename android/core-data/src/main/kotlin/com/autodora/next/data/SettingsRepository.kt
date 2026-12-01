@@ -11,6 +11,7 @@ import com.autodora.next.model.Pad0BoardSpec
 import com.autodora.next.model.RuleConfig
 import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeConfig
+import com.autodora.next.touch.TouchEngineMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -57,6 +58,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val captureMode: CaptureMode = CaptureMode.ACCESSIBILITY,
+    val touchEngineMode: TouchEngineMode = TouchEngineMode.AUTO_PREFER_SHIZUKU,
     val floatingBarVertical: Boolean = false,
     val floatingBarDockRight: Boolean = false,
     val floatingBarPosXRatio: Float = -1f,       // <0 = auto edge snap; 0..1 = remembered left (or right if dockRight) ratio
@@ -111,6 +113,7 @@ data class AppSettings(
     val pad0AllowDiagonal: Boolean = false,
     val pad0MaxSteps: Int = 52,                  // Isolated from TOS maxSteps (prevents 80–200 Weijian budgets bloating P&D 0 strokes!)
     val pad0TouchMode: Pad0TouchMode = Pad0TouchMode.CHAINED_SMOOTH,
+    val pad0AutoParkBottomLeft: Boolean = true,  // P&D 0 Accessibility mode: park virtual deviceId=-1 at bottom-left margin after swipe
     val pad0ActivePresetId: String = TeamPresetRepository.ID_PAD0_GENERAL,
     val pad0SkillConfig: Pad0ActiveSkillConfig = Pad0ActiveSkillConfig()
 ) {
@@ -197,6 +200,7 @@ data class AppSettings(
         }
         val edgeMarginPx = if (screenWidthPx > 0) screenWidthPx * 0.062f else 0f
         val bottomInsetPx = if (screenHeightPx > 0) screenHeightPx * 0.0385f else 0f
+        val parkBottomLeft = pad0AutoParkBottomLeft && screenHeightPx > 0
         return when (pad0TouchMode) {
             Pad0TouchMode.CHAINED_SMOOTH -> SwipeConfig(
                 stepDurationMs = pad0StepMs,
@@ -212,7 +216,8 @@ data class AppSettings(
                 safeEdgeMarginPx = edgeMarginPx,
                 safeBottomInsetPx = bottomInsetPx,
                 screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx
+                screenHeightPx = screenHeightPx,
+                parkPointerBottomLeftAfterSwipe = parkBottomLeft
             )
             Pad0TouchMode.SINGLE_ATOMIC_SMOOTH -> SwipeConfig(
                 stepDurationMs = pad0StepMs,
@@ -227,7 +232,8 @@ data class AppSettings(
                 safeEdgeMarginPx = edgeMarginPx,
                 safeBottomInsetPx = bottomInsetPx,
                 screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx
+                screenHeightPx = screenHeightPx,
+                parkPointerBottomLeftAfterSwipe = parkBottomLeft
             )
             Pad0TouchMode.DIRECT_NO_PRIME -> SwipeConfig(
                 stepDurationMs = pad0StepMs,
@@ -243,7 +249,8 @@ data class AppSettings(
                 safeEdgeMarginPx = edgeMarginPx,
                 safeBottomInsetPx = bottomInsetPx,
                 screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx
+                screenHeightPx = screenHeightPx,
+                parkPointerBottomLeftAfterSwipe = parkBottomLeft
             )
         }
     }
@@ -255,6 +262,7 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = intPreferencesKey("ui_theme_mode")
         val APP_LANGUAGE = intPreferencesKey("ui_app_language")
         val CAPTURE_MODE = intPreferencesKey("capture_mode")
+        val TOUCH_ENGINE_MODE = intPreferencesKey("touch_engine_mode")
         val FLOATING_BAR_VERTICAL = booleanPreferencesKey("ux_floating_bar_vertical")
         val FLOATING_BAR_DOCK_RIGHT = booleanPreferencesKey("ux_floating_bar_dock_right")
         val FLOATING_BAR_POS_X_RATIO = floatPreferencesKey("ux_floating_bar_pos_x_ratio")
@@ -310,6 +318,7 @@ class SettingsRepository(private val context: Context) {
         val PAD0_ALLOW_DIAGONAL = booleanPreferencesKey("pad0_allow_diagonal")
         val PAD0_MAX_STEPS = intPreferencesKey("pad0_max_steps")
         val PAD0_TOUCH_MODE = intPreferencesKey("pad0_touch_mode")
+        val PAD0_AUTO_PARK_BOTTOM_LEFT = booleanPreferencesKey("pad0_auto_park_bottom_left")
         val PAD0_ACTIVE_PRESET_ID = stringPreferencesKey("pad0_active_preset_id")
         val PAD0_SKILL_CONFIG_JSON = stringPreferencesKey("pad0_skill_config_json")
     }
@@ -320,6 +329,7 @@ class SettingsRepository(private val context: Context) {
         themeMode = ThemeMode.fromOrdinalSafe(p[Keys.THEME_MODE]),
         language = AppLanguage.fromOrdinalSafe(p[Keys.APP_LANGUAGE]),
         captureMode = CaptureMode.fromOrdinalSafe(p[Keys.CAPTURE_MODE]),
+        touchEngineMode = TouchEngineMode.fromOrdinalSafe(p[Keys.TOUCH_ENGINE_MODE]),
         floatingBarVertical = p[Keys.FLOATING_BAR_VERTICAL] ?: false,
         floatingBarDockRight = p[Keys.FLOATING_BAR_DOCK_RIGHT] ?: false,
         floatingBarPosXRatio = p[Keys.FLOATING_BAR_POS_X_RATIO] ?: -1f,
@@ -379,6 +389,7 @@ class SettingsRepository(private val context: Context) {
         pad0AllowDiagonal = p[Keys.PAD0_ALLOW_DIAGONAL] ?: false,
         pad0MaxSteps = (p[Keys.PAD0_MAX_STEPS] ?: 52).coerceIn(8, 120),
         pad0TouchMode = Pad0TouchMode.fromOrdinalSafe(p[Keys.PAD0_TOUCH_MODE]),
+        pad0AutoParkBottomLeft = p[Keys.PAD0_AUTO_PARK_BOTTOM_LEFT] ?: true,
         pad0ActivePresetId = p[Keys.PAD0_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD0_GENERAL,
         pad0SkillConfig = p[Keys.PAD0_SKILL_CONFIG_JSON]?.let { raw ->
             runCatching { pad0Json.decodeFromString<Pad0ActiveSkillConfig>(raw) }.getOrNull()
@@ -394,6 +405,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.THEME_MODE] = next.themeMode.ordinal
             p[Keys.APP_LANGUAGE] = next.language.ordinal
             p[Keys.CAPTURE_MODE] = next.captureMode.ordinal
+            p[Keys.TOUCH_ENGINE_MODE] = next.touchEngineMode.ordinal
             p[Keys.FLOATING_BAR_VERTICAL] = next.floatingBarVertical
             p[Keys.FLOATING_BAR_DOCK_RIGHT] = next.floatingBarDockRight
             p[Keys.FLOATING_BAR_POS_X_RATIO] = if (next.floatingBarPosXRatio < 0f) -1f else next.floatingBarPosXRatio.coerceIn(0f, 1f)
@@ -448,6 +460,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.PAD0_ALLOW_DIAGONAL] = next.pad0AllowDiagonal
             p[Keys.PAD0_MAX_STEPS] = next.pad0MaxSteps.coerceIn(8, 120)
             p[Keys.PAD0_TOUCH_MODE] = next.pad0TouchMode.ordinal
+            p[Keys.PAD0_AUTO_PARK_BOTTOM_LEFT] = next.pad0AutoParkBottomLeft
             p[Keys.PAD0_ACTIVE_PRESET_ID] = next.pad0ActivePresetId
             p[Keys.PAD0_SKILL_CONFIG_JSON] = pad0Json.encodeToString(next.pad0SkillConfig)
         }

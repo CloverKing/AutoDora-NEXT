@@ -134,14 +134,17 @@ flowchart LR
 
 ---
 
-## 4. 免 Root 触控执行与 6 档统一速度（`core-touch`）
+## 4. 免 Root 双触控执行引擎（Shizuku 硬件同源 + 无障碍分段）与 6 档统一速度（`core-touch`）
 
+- **双触控引擎路由（`DualEngineTouchExecutor` + `TouchEngineMode`）**：
+  - 双端（「概览 → 运行权限检查」、启动页「设置 → 交互与辅助模式」与游戏内悬浮抽屉「设置」）1:1 暴露 **`自动优选（Shizuku 优先） / 仅无障碍 / 仅 Shizuku`** 三态切换与实时生效引擎状态回显。
+  - **Shizuku 硬件同源 120Hz 引擎（`ShizukuInputUserService` + `ShizukuTrajectorySampler` + `ShizukuTouchExecutor`）**：运行于 Shizuku `app_process`（`UID 2000 shell` / `UID 0 root`），启动时通过 `InputDevice.getDeviceIds()` 自动评分锁定真机物理触屏 `deviceId`（如小米 15 `Xiaomi_Touch_Input_0` `deviceId = 8`），以三级反射兼容 Android 10–17（`InputManagerGlobal` → `InputManager` → `IInputManager` + `setDisplayId(DEFAULT_DISPLAY)`），单次 AIDL 调起即在特权进程内以 `8ms`（`120Hz`）节拍零抖动注入连续 `ACTION_DOWN → ACTION_MOVE → ACTION_UP`（并原生支持按住重算 `pointerDown/continueTrajectory/pointerUp`、`Pad0RouletteExecutor` 转盘取珠与 `≤8ms` 急停抬手）。因为 Unity 全程只看到唯一物理触屏 `deviceId`，从根源彻底消灭了无障碍虚拟 `deviceId = -1` 触发的 Unity New Input System 向量模长抢占；若「自动优选」下遇到 `SecurityException`（如小米/HyperOS 未开启「USB 调试（安全设置）」），自动透明回退无障碍并弹窗提示。
 - **精准分段手势链（`AccessibilityTouchExecutor` + `PathInterpolator`）**：
   - 将整条路径拆分为「起手按稳（`55ms`）→ 首步防滑拐保护段 → 45° 斜转加速/直行分段（每段上限 14 步经 `willContinue` 无缝续接）→ 终点停稳（`45ms`）」，避免 Android `PathMeasure` 匀速压缩导致的丢步与首消错位。
   - **角色符石 / 起动浮标下拉**：校准至真实队伍头像中心 `topPx - 0.77*cellHeight`，按稳 `≥45ms` 后经 `topPx` 严格垂直下拉至 `(0, col)`（`72–140ms`）再无缝衔接盘内路径。
   - **四态颠倒方向操控镜像**：原生独立支持 `invertX` / `invertY` 坐标镜像输出，在启动页「设置」与悬浮窗「快捷 / 设置」1:1 统一暴露 **`正常 / 左右颠倒 / 上下颠倒 / 双向 180°`** 四态选择器，覆盖心镜迷宫/镜面反转及左右移动颠倒等全部反转关卡。
-  - **急停中断**：随时点击主栏 `■` 立即取消协程与后续 `continueStroke` 分段。
-  - **P&D 0 零遮挡三策略触控与 HyperOS 边缘避让（`Pad0TouchMode`）**：针对 `jp.gungho.hangerss` 的 `touchOcclusionMode=BLOCK_UNTRUSTED` 窗口特性，自动转珠期间将全屏 `PathOverlayView` 与 HUD 胶囊置为 `View.GONE`（`InputDispatcher NOT_VISIBLE` 零遮挡）并降低常驻叠层 `alpha=0.72f`（安全低于 Android 12–17 `0.80f` 上限），辅以 `150ms` 物理手指触控流收尾等待；内置 **稳健分段（默认：`85ms/6px` 格内对焦预点 + `180ms` 落珠稳态 + `8px` 单向起手与 `≤18` 步分段续滑，防 Android 17 `InputDispatcher` 超长单笔丢包）/ 单笔平滑（零 180° 往复折线）/ 无预点直划** 三策略、HyperOS 侧边手势区与底部 150ms 延迟区 `≤14%` 格心安全钳位，以及与神魔隔离的 `pad0MaxSteps`（默认 `52` 步）。
+  - **急停中断**：随时点击主栏 `■` 立即双向取消 Shizuku 远程轨迹与无障碍 `continueStroke` 分段并保证安全抬手。
+  - **P&D 0 零遮挡三策略触控、HyperOS 边缘避让与划完左下角归零（`Pad0TouchMode` + `pad0AutoParkBottomLeft`）**：针对 `jp.gungho.hangerss` 的 `touchOcclusionMode=BLOCK_UNTRUSTED` 窗口特性，自动转珠期间将全屏 `PathOverlayView` 与 HUD 胶囊置为 `View.GONE`（`InputDispatcher NOT_VISIBLE` 零遮挡）并降低常驻叠层 `alpha=0.72f`（安全低于 Android 12–17 `0.80f` 上限），辅以 `150ms` 物理手指触控流收尾等待；纯无障碍模式提供 **稳健分段（默认：`85ms/6px` 格内对焦预点 + `180ms` 落珠稳态 + `8px` 单向起手与 `≤18` 步分段续滑）/ 单笔平滑（零 180° 往复折线）/ 无预点直划** 三策略、HyperOS 侧边手势区与底部 150ms 延迟区 `≤14%` 格心安全钳位、与神魔隔离的 `pad0MaxSteps`（默认 `52` 步），以及默认开启的 **划完左下角自动归零停泊**（`computeBottomLeftParkPoint` 轻点左下角边框归零虚拟 `deviceId=-1`，彻底消除自动转完后手动点击盘面错位）。
 - **6 档统一速度（`SwipeSpeedPreset` 双端 1:1 唯一数据源）**：
   - `极速 2s (24ms)` → `快转 3s (38ms)` → `敏捷 4s (52ms)` → `标准 5s (68ms)` → `舒缓 6s (82ms)` → `稳健 7s (95ms)`，支持滑杆 `20–140ms` 精细调节与拟人化微抖动。
 
@@ -229,7 +232,7 @@ flowchart TD
     PathSmooth -.-> ShizukuExec
 ```
 
-### 仓库模块与测试矩阵（当前 `235` 项自动化测试全通过）
+### 仓库模块与测试矩阵（当前 `239` 项自动化测试全通过）
 
 | 模块 | 职责说明 | 自动化测试覆盖 |
 | :--- | :--- | :--- |
@@ -237,10 +240,10 @@ flowchart TD
 | `android/core-model/` | 不可变双游戏棋盘/规则模型（含 `GameProfile`、`Pad0RoulettePlanner`、`StageHierarchyHelper` 三级入口 / 18 维 `BoardVisualHints`）、`RuleComposer`、`ShieldVerdictEvaluator` | `RuleComposerTest` (15) + `Pad0ModelAndRouletteTest` (3)：**18 / 18** 通过 |
 | `android/core-capture/` | `AccessibilityScreenCapturer`（Android 11+ 兼容系统录屏）+ `MediaProjectionCapturer` + `EglCaptureRelay` + `BuiltInScreenRecorder`、`AutoGridDetector` | `AutoGridDetectorTest` (15) + `ScreenCaptureSessionTest` (3) + `AccessibilityScreenCapturerTest` (3) + `BuiltInScreenRecorderTest` (3)：**24 / 24** 通过 |
 | `android/core-vision/` | 神魔全栈 `CvBoardRecognizer` + `BoardMasterOnnxClassifier` (`V3-XL + V2-Real`) + `BadgeMicroOnnxVerifier` + `EnemyIconOnnxClassifier` + `IconDigitOnnxRecognizer` + `PaddleOcrOnnxEngine`；**严格隔离的 P&D 0 专属 `Pad0BoardOnnxClassifier` (`Pad0BoardNetV1`, `pad0_board_v1.onnx`, `7.50 MB FP32`, 动态支持 `5×4 / 6×5 / 7×6`) + `Pad0BoardRecognizer` + `GameRecognizerRouter`** | 神魔视觉 68 项 + `Pad0BoardRecognizerTest` (4)：**72 / 72** 通过 |
-| `android/core-touch/` | `AccessibilityTouchExecutor`、`PathInterpolator`（含 P&D 0 三策略平滑触控、零往复折线单笔与 HyperOS 侧/底边安全避让）、`SwipeSpeedPreset` + P&D 0 专属 `Pad0RouletteExecutor` & 5 槽 `Pad0SkillAutomator` | `PathInterpolatorTest` (9) + `Pad0AutomationTest` (5)：**14 / 14** 通过 |
-| `android/core-data/` | DataStore 双游戏独立设置（竖/横屏实测校准槽、独立 `pad0MaxSteps` 与 `Pad0TouchMode`）、`AutoDoraDatabase v5`（`MIGRATION_4_5` 隔离 P&D 0 预设与 `training_inbox/pad0/` 训练域）、`ActiveStrategyStore`、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (9) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1) + `Pad0SettingsTouchConfigTest` (2)：**15 / 15** 通过 |
+| `android/core-touch/` | **双触控引擎**：`DualEngineTouchExecutor`、`ShizukuInputUserService`（AIDL 硬件 `deviceId` 120Hz 注入）+ `ShizukuTrajectorySampler` + `ShizukuTouchExecutor` + `ShizukuBridge`、`AccessibilityTouchExecutor`（含 P&D 0 划完左下角归零停泊）、`PathInterpolator`（P&D 0 三策略平滑触控与 HyperOS 边缘安全避让）、`SwipeSpeedPreset` + P&D 0 `Pad0RouletteExecutor` & 5 槽 `Pad0SkillAutomator` | `PathInterpolatorTest` (9) + `Pad0AutomationTest` (5) + `DualEngineTouchTest` (3)：**17 / 17** 通过 |
+| `android/core-data/` | DataStore 双游戏独立设置（竖/横屏实测校准槽、独立 `pad0MaxSteps`、`TouchEngineMode`、`Pad0TouchMode` 与 `pad0AutoParkBottomLeft`）、`AutoDoraDatabase v5`（`MIGRATION_4_5` 隔离 P&D 0 预设与 `training_inbox/pad0/` 训练域）、`ActiveStrategyStore`、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (9) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1) + `Pad0SettingsTouchConfigTest` (3)：**16 / 16** 通过 |
 | `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`ruleInts[118]` 双游戏协议） | 随 Release/Debug APK 与真机/模拟器测速验证 |
-| `android/app/` | 4-Tab 紧凑双游戏启动台（神魔 `敌技` / P&D 0 `主动技` 同风格切换 + 全抽屉 `(?)` 帮助）、4 态悬浮服务 + 独立零抖动提示胶囊 + P&D 0 零遮挡执行、可拖拽调高 3-Tab 调参抽屉、6/5 抽屉 1:1 盘面编排、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **962 / 962** |
+| `android/app/` | 4-Tab 紧凑双游戏启动台（概览含 Shizuku 硬件触控授权卡片与三态切换、神魔 `敌技` / P&D 0 `主动技` 同风格切换 + 全抽屉 `(?)` 帮助）、4 态悬浮服务 + 独立零抖动提示胶囊 + P&D 0 零遮挡执行、可拖拽调高 3-Tab 调参抽屉、6/5 抽屉 1:1 盘面编排、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **989 / 989** |
 | `ml/` | 神魔全栈 9 模型训练管线 + **P&D 0 专属管线（`pad0_schema.py` / `pad0_board_arch.py` / `download_pad0_corpus.py` / `build_pad0_dataset.py` / `train_pad0_board.py` → `pad0_board_v1.onnx` `7.50 MB FP32`）** | 神魔 ML 17 项 + `test_pad0_ml_pipeline.py` (3)：**20 / 20** 通过 |
 
 ---

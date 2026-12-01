@@ -884,7 +884,7 @@
     <string name="help_ov_status_title">Active Strategy &amp; Assistant Status</string>
     <string name="help_ov_status_body">[Purpose]\nSummarizes your active matching goal, step budget, swipe speed, active wave shields, and stage script wave, with one-tap Floating Assistant start/stop.\n\n[4-Stage Pipeline &amp; Priority]\n• Pipeline: Board Recognition → Enemy Skill Recognition → Strategy Composition → C++20 Solve &amp; Swipe.\n• Precedence: Board Editor Custom Hard Marks &gt; Active Wave Shields (Manual / ✦AI OCR / Stage Script / Icon ONNX) &gt; Strategy Overrides &gt; System Defaults.</string>
     <string name="help_ov_perms_title">Runtime Permissions &amp; Capture Modes</string>
-    <string name="help_ov_perms_body">[4 Core Permissions]\n1. Display Over Other Apps: renders the floating bar, trajectory preview, and 1:1 Board Editor.\n2. Accessibility Auto-Swipe: executes no-root 8-direction swipes, Character Orb pull-downs, and Hold-and-Replan continuation.\n3. Screen Capture Mode:\n  • Accessibility Screenshot (Recommended on Xiaomi/HyperOS): coexists with the system screen recorder without repeated dialogs.\n  • Fast Screen Cast (MediaProjection): high-speed multi-frame bursts for pulsing vortexes/arcs plus built-in MP4 Gallery recording.\n4. Foreground Notification: prevents background service termination.</string>
+    <string name="help_ov_perms_body">[Permissions &amp; Dual Touch Engines]\n1. Display Over Other Apps: renders the floating bar, trajectory preview, and 1:1 Board Editor.\n2. Accessibility Auto-Swipe: universal no-root engine supporting 8-dir swipes, Character Orb pull-downs, and Hold-and-Replan.\n3. Shizuku Hardware Input (Optional · Recommended): injects 120 Hz events with the real physical touchscreen deviceId, permanently eliminating P&amp;D 0 Unity dual-touchscreen conflicts with zero manual taps! Choose Auto / Accessibility / Shizuku Only below.\n4. Screen Capture Mode:\n  • Accessibility Screenshot (Recommended on Xiaomi/HyperOS): coexists with the system screen recorder without repeated dialogs.\n  • Fast Screen Cast (MediaProjection): high-speed multi-frame bursts plus built-in MP4 Gallery recording.\n5. Foreground Notification: prevents background service termination.</string>
     <string name="help_ov_guide_title">Floating Capsule Guide</string>
     <string name="help_ov_guide_body" formatted="false">[Main Toolbar]\n• Solve / Go: with Preview ON, tap Solve to inspect the path first, then tap Go to swipe; with Preview OFF, tap Go to solve and swipe immediately.\n• Stop: aborts active search or gesture anytime.\n• Path / Result / Grid / Tune: toggle trajectory, inspect top-5 candidates &amp; shield verdicts, drag corners to calibrate, or open the 3-tab drawer.\n\n[2-Way Capsule Sync]\n• Every ✦AI / ✦KB / 🛡 capsule has a manual × close action and stays 100% synchronized with Strategy options and the 6×5 Element Matrix!</string>
     <string name="help_ov_hyperos_title">Android 13+ / HyperOS Restricted Settings</string>
@@ -906,9 +906,9 @@
     <string name="help_appearance_title">Appearance, Theme, Language &amp; Bar Layout</string>
     <string name="help_appearance_body">Configure System/Light/Dark theme, instant 4-locale language switching, and Horizontal/Vertical Left/Right magnetic docking for the floating bar.</string>
     <string name="help_speed_title">Swipe Speed Presets</string>
-    <string name="help_speed_body">• Turbo 2s / Fast 3s: for strict 2–4s timers or 80+ step paths.\n• Brisk 4s / Std 5s: recommended daily balance.\n• Smooth 6s / Safe 7s: extra margin for heavy effects and dense diagonal crossings.\n\n[P&amp;D 0 Touch Strategy (Zero-Occlusion)]\nDuring P&amp;D 0 swipes, the path overlay hides automatically to clear Android BLOCK_UNTRUSTED touch occlusion, and waypoints stay clear of HyperOS edge gesture and bottom delay zones:\n• Chained (Recommended): 85ms/6px focus prime tap + 180ms settle + smooth monotonic lead-in &amp; ≤18-step chunks (avoids 4s+ monolithic drops).\n• Atomic: single continuous zero-zigzag stroke for compact ≤52-step routes.\n• Direct: skips the prime tap for fastest startup.</string>
+    <string name="help_speed_body">• Turbo 2s / Fast 3s: for strict 2–4s timers or 80+ step paths.\n• Brisk 4s / Std 5s: recommended daily balance.\n• Smooth 6s / Safe 7s: extra margin for heavy effects and dense diagonal crossings.\n\n[P&amp;D 0 Dual-Engine Touch Strategy]\n• When Shizuku Hardware Input is active: streams 120 Hz events using the physical touchscreen deviceId with zero IPC gaps and zero virtual-pointer conflicts.\n• In pure Accessibility mode: hides the path overlay during swipes to clear BLOCK_UNTRUSTED occlusion and guards HyperOS edge/bottom zones:\n  - Chained (Recommended): 85ms/6px focus prime tap + 180ms settle + monotonic lead-in &amp; ≤18-step chunks.\n  - Atomic: single continuous zero-zigzag stroke for compact ≤52-step routes.\n  - Direct: skips prime tap for fastest startup.\n  - Auto-Park Bottom-Left (Recommended): taps the bottom-left screen margin after each swipe so the virtual pointer never hijacks manual taps; tap the bottom-left margin once when entering a dungeon to zero the physical pointer.</string>
     <string name="help_modes_title">Interaction &amp; Assist Modes</string>
-    <string name="help_modes_body">• Preview Before Swipe, Hold-and-Replan (Hold in Place vs Nudge 1 Cell for full-board \'?\' stages), 4-state Invert Drag Direction, Global 8-Dir Diagonals, Micro-Jitter, Inline Stop, Capture Mode, and Gallery Recorder.</string>
+    <string name="help_modes_body">• Preview Before Swipe, Hold-and-Replan (Hold in Place vs Nudge 1 Cell for full-board \'?\' stages), 4-state Invert Drag Direction, Global 8-Dir Diagonals, Touch Execution Engine (Auto Prefer Shizuku / Accessibility / Shizuku Only), Micro-Jitter, Inline Stop, Capture Mode, and Gallery Recorder.</string>
     <string name="help_training_collector_title">On-Device Training Collector</string>
     <string name="help_training_collector_body">Locally records static dual-frame boards, 1:1 Board Editor corrections, and enemy popups for exporting as a training ZIP. 100% offline on device.</string>
     <string name="help_benchmark_title">On-Device Solver Benchmark</string>
@@ -1015,8 +1015,37 @@
     <string name="help_pad0_editor_gimmick_body">Mark Locked, Blind, Thorn, and Roulette cells on the board.</string>
     <string name="help_pad0_editor_terrain_title">P&amp;D 0 Terrain Brush</string>
     <string name="help_pad0_editor_terrain_body">Mark Tape (impassable yet matchable) and Cloud tiles.</string>
-    <string name="pad0_touch_mode_label">P&amp;D 0 Touch Mode</string>
+    <string name="pad0_touch_mode_label">P&amp;D 0 Touch Mode (A11y)</string>
     <string name="pad0_touch_chained">Chained</string>
     <string name="pad0_touch_atomic">Atomic</string>
     <string name="pad0_touch_direct">Direct</string>
+
+    <!-- Dual-Engine Touch (Shizuku Hardware-Source + Accessibility Zero-Park) -->
+    <string name="touch_engine_title">Touch Execution Engine</string>
+    <string name="touch_engine_auto">Auto</string>
+    <string name="touch_engine_a11y">Accessibility</string>
+    <string name="touch_engine_shizuku">Shizuku Only</string>
+    <string name="touch_engine_sub">Auto upgrades to Shizuku hardware deviceId 120 Hz injection when ready (fixing P&amp;D 0 dual-touchscreen conflicts) and falls back to Accessibility otherwise</string>
+    <string name="touch_engine_active_shizuku_fmt">Active: Shizuku Hardware (%1$s)</string>
+    <string name="touch_engine_active_a11y">Active: Accessibility Service (No-Root)</string>
+    <string name="touch_engine_active_none">Active: Not Ready (enable Accessibility or authorize Shizuku)</string>
+    <string name="perm_shizuku_title">Shizuku Hardware Touch (Optional)</string>
+    <string name="perm_shizuku_ready_fmt">Ready · Hardware Source (UID %1$d · %2$s)</string>
+    <string name="perm_shizuku_perm_sub">Shizuku service running; tap Authorize for 120 Hz hardware-deviceId touch</string>
+    <string name="perm_shizuku_stopped_sub">Shizuku installed; start it in Shizuku via Wireless Debugging first</string>
+    <string name="perm_shizuku_not_installed_sub">Optional: install Shizuku for no-root hardware deviceId injection (eliminates P&amp;D 0 dual-touchscreen conflicts)</string>
+    <string name="perm_shizuku_denied_sub">INJECT_EVENTS denied: on Xiaomi/HyperOS enable Developer Options → USB Debugging (Security Settings), then retry</string>
+    <string name="perm_shizuku_connecting_sub">Connecting to Shizuku touch service…</string>
+    <string name="perm_shizuku_btn_auth">Authorize</string>
+    <string name="perm_shizuku_btn_open">Open</string>
+    <string name="perm_shizuku_btn_guide">Setup</string>
+    <string name="perm_shizuku_btn_retry">Retry</string>
+    <string name="help_shizuku_setup_title">Shizuku Hardware Touch Setup Guide</string>
+    <string name="help_shizuku_setup_body">[Why Shizuku?]\nAndroid AccessibilityService hardcodes virtual deviceId=-1, causing Unity InputSystem in P&amp;D 0 to arbitrate vector magnitude against the physical touchscreen. Shizuku injects 120 Hz touches using the real physical touchscreen deviceId without root—solving P&amp;D 0 cleanly on the first run with zero manual taps!\n\n[3-Step No-Root Setup]\n1. Install &amp; open Shizuku, pair via Developer Options → Wireless Debugging, and start the Shizuku service;\n2. On Xiaomi / HyperOS devices, also enable Developer Options → \"USB debugging (Security settings)\" so shell UID 2000 holds INJECT_EVENTS;\n3. Return to AutoDora-NEXT and tap Authorize, keeping Touch Engine on Auto or Shizuku Only.\n\n[Pure Accessibility Alternative]\nKeep \"Auto-Park Bottom-Left\" ON so virtual deviceId=-1 resets after every swipe (fixing manual tap offset); tap the bottom-left screen margin once when entering a dungeon to zero the physical pointer for all remaining waves.</string>
+    <string name="pad0_auto_park_title">Auto-Park Bottom-Left (A11y)</string>
+    <string name="pad0_auto_park_sub">In pure Accessibility mode, taps the bottom-left margin after each swipe so the virtual pointer never hijacks manual taps; tap bottom-left once per dungeon to zero physical position</string>
+    <string name="pad0_shizuku_active_banner">Shizuku Hardware Input Active · 120 Hz zero-conflict injection (no bottom-left tap needed)</string>
+    <string name="ov_toast_need_shizuku">Shizuku not ready: start &amp; authorize Shizuku, or switch Touch Engine to Auto / Accessibility</string>
+    <string name="ov_toast_shizuku_fallback_fmt">Shizuku injection denied; fell back to Accessibility (%1$s)</string>
+    <string name="toast_shizuku_not_installed">Shizuku app not installed; please install and start Shizuku first</string>
 </resources>

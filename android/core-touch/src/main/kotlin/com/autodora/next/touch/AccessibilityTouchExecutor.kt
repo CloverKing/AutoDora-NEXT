@@ -1,10 +1,10 @@
 package com.autodora.next.touch
 
+import android.util.Log
 import com.autodora.next.model.BoardGeometry
 import com.autodora.next.model.CellCoord
 import com.autodora.next.model.SolutionPath
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 class AccessibilityTouchExecutor : TouchExecutor {
@@ -16,10 +16,21 @@ class AccessibilityTouchExecutor : TouchExecutor {
         geometry: BoardGeometry,
         config: SwipeConfig
     ): TouchExecutionResult {
+        val segments = PathInterpolator.buildSegments(solution, geometry, config)
+        return executeSegments(segments, geometry, config)
+    }
+
+    override suspend fun executeSegments(
+        segments: List<StrokeSegment>,
+        geometry: BoardGeometry,
+        config: SwipeConfig
+    ): TouchExecutionResult {
         val service = AccessibilityServiceBridge.current()
             ?: return TouchExecutionResult.Failed("无障碍服务未连接，请在系统设置中启用 AutoDora-NEXT 无障碍服务")
-        val segments = PathInterpolator.buildSegments(solution, geometry, config)
-        if (config.primeStartTapBeforeSwipe && segments.isNotEmpty()) {
+        if (segments.isEmpty()) {
+            return TouchExecutionResult.Failed("Empty stroke segments")
+        }
+        if (config.primeStartTapBeforeSwipe) {
             val startPt = segments.first().points.first()
             // Clean atomic tap strictly inside the start orb center (6px drift << 26px touchSlop):
             // transfers focus to UnityPlayerActivity and synchronizes Unity InputSystem's pointer
@@ -32,7 +43,25 @@ class AccessibilityTouchExecutor : TouchExecutor {
             )
             delay(PathInterpolator.PRIME_TAP_SETTLE_MS)
         }
-        return service.dispatchChainedSegments(segments)
+        val result = service.dispatchChainedSegments(segments)
+        if (result is TouchExecutionResult.Success && config.parkPointerBottomLeftAfterSwipe) {
+            val parkPt = PathInterpolator.computeBottomLeftParkPoint(
+                geometry = geometry,
+                screenWidthPx = config.screenWidthPx,
+                screenHeightPx = config.screenHeightPx
+            )
+            if (parkPt != null) {
+                delay(PathInterpolator.BOTTOM_LEFT_PARK_SETTLE_DELAY_MS)
+                val parked = service.dispatchTap(
+                    x = parkPt.x,
+                    y = parkPt.y,
+                    holdMs = PathInterpolator.BOTTOM_LEFT_PARK_HOLD_MS,
+                    driftPx = 0.5f
+                )
+                Log.i(TAG, "ZeroPark bottom-left tap (${parkPt.x.toInt()},${parkPt.y.toInt()}) ok=$parked")
+            }
+        }
+        return result
     }
 
     override suspend fun executeHoldAndReplan(
@@ -72,38 +101,8 @@ class AccessibilityTouchExecutor : TouchExecutor {
     override fun emergencyStop() {
         AccessibilityServiceBridge.current()?.requestEmergencyStop()
     }
-}
 
-/**
- * Reserved Phase 4 Shizuku touch executor slot (implements identical TouchExecutor contract).
- */
-class ShizukuTouchExecutor : TouchExecutor {
-    override val engineName: String = "Shizuku (Phase 4 Reserved)"
-    override val isAvailable: StateFlow<Boolean> = MutableStateFlow(false)
-
-    override suspend fun executePath(
-        solution: SolutionPath,
-        geometry: BoardGeometry,
-        config: SwipeConfig
-    ): TouchExecutionResult {
-        return TouchExecutionResult.Failed("Shizuku 触控引擎将在 Phase 4 接入，请先使用无障碍引擎")
+    companion object {
+        private const val TAG = "AutoDoraA11yExec"
     }
-
-    override suspend fun executeHoldAndReplan(
-        startCell: CellCoord,
-        geometry: BoardGeometry,
-        trigger: HoldReplanTrigger,
-        nudgeTarget: CellCoord?,
-        revealDelayMs: Long,
-        maxHoldWaitMs: Long,
-        config: SwipeConfig,
-        onBoardRevealed: suspend (heldCell: CellCoord) -> SolutionPath?
-    ): TouchExecutionResult {
-        return TouchExecutionResult.Failed("Shizuku 触控引擎将在 Phase 4 接入，请先使用无障碍引擎")
-    }
-
-    override suspend fun performTap(x: Float, y: Float, holdMs: Long): Boolean = false
-    override suspend fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean = false
-
-    override fun emergencyStop() = Unit
 }

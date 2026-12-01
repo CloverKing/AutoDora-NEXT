@@ -49,8 +49,12 @@ import com.autodora.next.R
 import com.autodora.next.capture.CaptureRouter
 import com.autodora.next.data.*
 import com.autodora.next.model.*
+import com.autodora.next.touch.ActiveTouchBackend
 import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
+import com.autodora.next.touch.TouchEngineMode
+import com.autodora.next.touch.shizuku.ShizukuAvailability
+import com.autodora.next.touch.shizuku.ShizukuStatus
 import com.autodora.next.vision.EnemySkillParseResult
 import com.autodora.next.vision.EnemySkillParseStatus
 import java.util.Locale
@@ -63,7 +67,9 @@ data class PermissionHealthState(
     val mediaProjectionReady: Boolean,
     val notificationsGranted: Boolean,
     val overlayRunning: Boolean,
-    val accessibilityFaulted: Boolean = false
+    val accessibilityFaulted: Boolean = false,
+    val shizukuStatus: ShizukuStatus = ShizukuStatus(),
+    val activeTouchBackend: ActiveTouchBackend = ActiveTouchBackend.NONE
 )
 
 data class AiModelsStatus(
@@ -122,6 +128,7 @@ fun DashboardScreen(
     updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     onRequestOverlay: () -> Unit,
     onOpenAccessibility: () -> Unit,
+    onActionShizuku: () -> Unit = {},
     onOpenAppDetails: () -> Unit,
     onRequestMediaProjection: () -> Unit,
     onRequestNotifications: () -> Unit,
@@ -342,6 +349,7 @@ fun DashboardScreen(
                     aiModelsStatus = aiModelsStatus,
                     onRequestOverlay = onRequestOverlay,
                     onOpenAccessibility = onOpenAccessibility,
+                    onActionShizuku = onActionShizuku,
                     onOpenAppDetails = onOpenAppDetails,
                     onRequestMediaProjection = onRequestMediaProjection,
                     onRequestNotifications = onRequestNotifications,
@@ -414,6 +422,7 @@ fun DashboardScreen(
                 }
 
                 HomeTab.SETTINGS -> SettingsTab(
+                    health = health,
                     settings = settings,
                     aiModelsStatus = aiModelsStatus,
                     benchmarkReport = benchmarkReport,
@@ -423,6 +432,7 @@ fun DashboardScreen(
                     onExportTrainingData = onExportTrainingData,
                     onClearTrainingData = onClearTrainingData,
                     updateCheckState = updateCheckState,
+                    onActionShizuku = onActionShizuku,
                     onUpdateSettings = onUpdateSettings,
                     onRunNativeBenchmark = onRunNativeBenchmark,
                     onOpenGitHub = onOpenGitHub,
@@ -461,6 +471,7 @@ private fun OverviewTab(
     aiModelsStatus: AiModelsStatus,
     onRequestOverlay: () -> Unit,
     onOpenAccessibility: () -> Unit,
+    onActionShizuku: () -> Unit = {},
     onOpenAppDetails: () -> Unit,
     onRequestMediaProjection: () -> Unit,
     onRequestNotifications: () -> Unit,
@@ -473,10 +484,15 @@ private fun OverviewTab(
 ) {
     val ctx = LocalContext.current
     val speedPreset = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
+    val touchReady = when (settings.touchEngineMode) {
+        TouchEngineMode.SHIZUKU -> health.shizukuStatus.isReadyForTouch
+        TouchEngineMode.ACCESSIBILITY -> health.accessibilityConnected
+        TouchEngineMode.AUTO_PREFER_SHIZUKU -> health.shizukuStatus.isReadyForTouch || health.accessibilityConnected
+    }
     val totalPerms = if (health.notificationsGranted) 3 else 4
     val readyPerms = listOf(
         health.overlayGranted,
-        health.accessibilityConnected,
+        touchReady,
         health.mediaProjectionReady
     ).count { it }
 
@@ -671,6 +687,58 @@ private fun OverviewTab(
                     allowAlwaysClick = true,
                     onAction = onOpenAccessibility
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val shizukuSt = health.shizukuStatus
+                val shizukuSub = when (shizukuSt.availability) {
+                    ShizukuAvailability.READY -> stringResource(
+                        R.string.perm_shizuku_ready_fmt,
+                        shizukuSt.uid,
+                        shizukuSt.deviceSummary.ifBlank { "deviceId=${shizukuSt.touchDeviceId}" }
+                    )
+                    ShizukuAvailability.PERMISSION_REQUIRED -> stringResource(R.string.perm_shizuku_perm_sub)
+                    ShizukuAvailability.SERVICE_STOPPED -> stringResource(R.string.perm_shizuku_stopped_sub)
+                    ShizukuAvailability.NOT_INSTALLED -> stringResource(R.string.perm_shizuku_not_installed_sub)
+                    ShizukuAvailability.CONNECTING -> stringResource(R.string.perm_shizuku_connecting_sub)
+                    ShizukuAvailability.INJECT_DENIED -> stringResource(R.string.perm_shizuku_denied_sub)
+                }
+                val shizukuActionLbl = when (shizukuSt.availability) {
+                    ShizukuAvailability.PERMISSION_REQUIRED -> stringResource(R.string.perm_shizuku_btn_auth)
+                    ShizukuAvailability.SERVICE_STOPPED -> stringResource(R.string.perm_shizuku_btn_open)
+                    ShizukuAvailability.NOT_INSTALLED -> stringResource(R.string.perm_shizuku_btn_guide)
+                    ShizukuAvailability.CONNECTING,
+                    ShizukuAvailability.INJECT_DENIED,
+                    ShizukuAvailability.READY -> stringResource(R.string.perm_shizuku_btn_retry)
+                }
+                PermissionItemRow(
+                    title = stringResource(R.string.perm_shizuku_title),
+                    subtitle = shizukuSub,
+                    granted = shizukuSt.isReadyForTouch,
+                    actionLabel = shizukuActionLbl,
+                    allowAlwaysClick = true,
+                    onAction = {
+                        if (shizukuSt.availability == ShizukuAvailability.NOT_INSTALLED) {
+                            onShowHelp(
+                                ctx.getString(R.string.help_shizuku_setup_title),
+                                ctx.getString(R.string.help_shizuku_setup_body)
+                            )
+                        } else {
+                            onActionShizuku()
+                        }
+                    }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    TouchEngineMode.entries.forEach { mode ->
+                        CompactChoicePill(
+                            label = LocaleHelper.touchEngineModeLabel(ctx, mode),
+                            selected = settings.touchEngineMode == mode,
+                            onClick = { onUpdateSettings { it.copy(touchEngineMode = mode) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val useA11yCapture = CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.ACCESSIBILITY
                 PermissionItemRow(
@@ -1678,6 +1746,7 @@ private fun EnemySkillHubTab(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTab(
+    health: PermissionHealthState,
     settings: AppSettings,
     aiModelsStatus: AiModelsStatus,
     benchmarkReport: String?,
@@ -1687,6 +1756,7 @@ private fun SettingsTab(
     onExportTrainingData: () -> Unit,
     onClearTrainingData: () -> Unit,
     updateCheckState: UpdateCheckState,
+    onActionShizuku: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRunNativeBenchmark: () -> Unit,
     onOpenGitHub: () -> Unit,
@@ -1978,6 +2048,14 @@ private fun SettingsTab(
             )
             if (isPad0) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (health.activeTouchBackend == ActiveTouchBackend.SHIZUKU) {
+                    Text(
+                        text = stringResource(R.string.pad0_shizuku_active_banner),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF2E7D32)
+                    )
+                }
                 Text(
                     text = stringResource(R.string.pad0_touch_mode_label),
                     fontSize = 11.sp,
@@ -1994,6 +2072,12 @@ private fun SettingsTab(
                         )
                     }
                 }
+                SwitchSettingRow(
+                    title = stringResource(R.string.pad0_auto_park_title),
+                    subtitle = stringResource(R.string.pad0_auto_park_sub),
+                    checked = settings.pad0AutoParkBottomLeft,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(pad0AutoParkBottomLeft = v) } }
+                )
             }
         }
 
@@ -2238,6 +2322,60 @@ private fun SettingsTab(
                         }
                         Text(stringResource(R.string.capture_mode_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(R.string.touch_engine_title), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        val shSt = health.shizukuStatus
+                        val btnLbl = when (shSt.availability) {
+                            ShizukuAvailability.PERMISSION_REQUIRED -> stringResource(R.string.perm_shizuku_btn_auth)
+                            ShizukuAvailability.SERVICE_STOPPED -> stringResource(R.string.perm_shizuku_btn_open)
+                            ShizukuAvailability.NOT_INSTALLED -> stringResource(R.string.perm_shizuku_btn_guide)
+                            ShizukuAvailability.INJECT_DENIED,
+                            ShizukuAvailability.CONNECTING -> stringResource(R.string.perm_shizuku_btn_retry)
+                            ShizukuAvailability.READY -> stringResource(R.string.perm_ready)
+                        }
+                        CompactActionButton(
+                            label = btnLbl,
+                            filled = shSt.availability == ShizukuAvailability.PERMISSION_REQUIRED,
+                            onClick = {
+                                if (shSt.availability == ShizukuAvailability.NOT_INSTALLED) {
+                                    onShowHelp(
+                                        context.getString(R.string.help_shizuku_setup_title),
+                                        context.getString(R.string.help_shizuku_setup_body)
+                                    )
+                                } else {
+                                    onActionShizuku()
+                                }
+                            }
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        TouchEngineMode.entries.forEach { mode ->
+                            CompactChoicePill(
+                                label = LocaleHelper.touchEngineModeLabel(context, mode),
+                                selected = settings.touchEngineMode == mode,
+                                onClick = { onUpdateSettings { it.copy(touchEngineMode = mode) } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = LocaleHelper.activeTouchBackendLabel(context, health.activeTouchBackend, health.shizukuStatus),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = when (health.activeTouchBackend) {
+                            ActiveTouchBackend.SHIZUKU -> Color(0xFF2E7D32)
+                            ActiveTouchBackend.ACCESSIBILITY -> MaterialTheme.colorScheme.primary
+                            ActiveTouchBackend.NONE -> MaterialTheme.colorScheme.error
+                        }
+                    )
+                    Text(stringResource(R.string.touch_engine_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchSettingRow(
