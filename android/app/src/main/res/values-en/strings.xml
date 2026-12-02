@@ -1071,4 +1071,43 @@
     <string name="pad0_toast_blind_sweep_done">Blind board swept open</string>
     <string name="pad0_brush_super_blind">Super Blind</string>
     <string name="pad0_unmatchable_label">Unmatchable Color(s)</string>
+
+    <!-- Classic Puzzle & Dragons (Original P&D) Dedicated Support -->
+    <string name="game_profile_pad_classic">P&amp;D Classic</string>
+    <string name="pad_classic_damage_style_label">Classic P&amp;D Awakening Focus (at Target Combo)</string>
+    <string name="pad_classic_style_tpa4">4-Orb TPA</string>
+    <string name="pad_classic_style_row6">Full Row</string>
+    <string name="pad_classic_style_connect12">12+ Blob</string>
+    <string name="pad_classic_style_vdp3x3">3×3 VDP</string>
+    <string name="pad_classic_style_t5">5-Orb T</string>
+    <string name="pad_classic_style_l5">5-Orb L</string>
+    <string name="pad_classic_sw_heart_l" formatted="false">Heart L-Shield (exact 5-Heart L for 5% DR)</string>
+    <string name="pad_classic_sw_cross_superblind">Cross Clears Super Blind Skyfall (auto Cross when detected)</string>
+    <string name="pad_classic_sw_prioritize_nail" formatted="false">Prioritize Nail Orbs (extra 1% max-HP gravity per orb)</string>
+    <string name="pad_classic_sw_auto_skill_sub">Tap ready Leader / 4 Subs / Helper skills in order before solving (transform &amp; loop friendly)</string>
+    <string name="pad_classic_sec_skill_slots">6-Slot Team Skill Bar (1=Leader · 2–5=Subs · 6=Helper)</string>
+    <string name="pad_classic_slot_leader">Leader</string>
+    <string name="pad_classic_slot_helper">Helper</string>
+    <string name="pad_classic_brush_nail">Nail</string>
+    <string name="pad_classic_brush_combo_drop">Combo+</string>
+    <string name="preset_pad_classic_general_name">Classic P&amp;D High Combo</string>
+    <string name="preset_pad_classic_general_desc">7C/10C split-3 · 8-way diagonals · clear Bombs · avoid Poison · Cross Super Blind · Nail priority</string>
+    <string name="preset_pad_classic_connect12_name">Classic P&amp;D 12+ Super Blob</string>
+    <string name="preset_pad_classic_connect12_desc">12+ Super Enhanced Match (12×) · Combo Drop synergy · clear Bombs · avoid Poison</string>
+    <string name="preset_pad_classic_row6_name">Classic P&amp;D Full Row Team</string>
+    <string name="preset_pad_classic_row6_desc" formatted="false">Strict full horizontal Row Enhance (+20% each) · split remaining orbs · clear Bombs</string>
+    <string name="preset_pad_classic_vdp_heartl_name">Classic P&amp;D 3×3 VDP + Heart-L</string>
+    <string name="preset_pad_classic_vdp_heartl_desc" formatted="false">3×3 Damage Void Piercer (3.5×) + 5-Heart L-Shield (5% DR) · clear Bombs · avoid Poison</string>
+    <string name="preset_pad_classic_multicolor_name">Classic P&amp;D 5-Color Rainbow</string>
+    <string name="preset_pad_classic_multicolor_desc">5-attribute rainbow guard break · 8-way diagonals · Cross Super Blind · L-Unlock</string>
+    <string name="preset_pad_classic_tpa_t_name">Classic P&amp;D 4-Orb TPA / T-Shape</string>
+    <string name="preset_pad_classic_tpa_t_desc">≥7C baseline + exact 4-Orb TPA (2.2× &amp; Unmatchable Latent) · 1-tap switch to 8× T-Shape</string>
+    <string name="help_pad_classic_goal_title">Classic P&amp;D Goal, Combo &amp; Awakening Focus</string>
+    <string name="help_pad_classic_goal_body" formatted="false">[Classic P&amp;D Awakening Focus Styles]\n• Split-3 Combo (COMBO_FIRST): Best for 7C (2×), 10C (5×), Levitate, and Rainbow leads — maximizes 3-orb splits after hitting your combo floor;\n• 4-Orb TPA: Exact 4-orb match (2.2×) &amp; triggers Unmatchable Recovery Latent;\n• Full Row (ROW_6): Strict full horizontal row spanning all columns (6 on 6×5, 7 on 7×6) for +20% Row Enhance per awakening while splitting leftover orbs;\n• 12+ Blob (CONNECT_12): Connects ≥12 orbs for 12× Super Enhanced Matching (Shiva Dragon / swipe farming) paired with Combo Drop orbs;\n• 3×3 VDP (VDP_3X3): Exact 3×3 square (9 orbs) for 3.5× Damage Void Piercer;\n• 5-Orb T (T_SHAPE_5): Exact 5-orb T-shape for 8× damage + full enhanced orbs;\n• 5-Orb L (L_SHAPE_5): Exact 5-orb L-shape for 2.2× damage, board unlock &amp; Assist Recovery Latent.\n\n[Steps &amp; Diagonals]\nClassic P&amp;D runs on a responsive native engine, so 8-way diagonals are enabled by default (60 steps on 6×5; 75–95 recommended on 7×6).</string>
+    <string name="help_pad_classic_awakening_title">Classic P&amp;D Shape Constraints &amp; Color Matrix</string>
+    <string name="help_pad_classic_awakening_body" formatted="false">[Hard Shape Awakenings]\n• L-Unlock (auto when Locked orbs exist): Automatically prioritizes a 5-orb L-match to clear locks and lock skyfall;\n• Heart L-Shield (5% DR): Enforces an exact 5-Heart L-shape for 5% damage reduction (essential in Supergravity endgame; Roulette Extractor automatically pulls the 5th Heart when needed);\n• Cross Clears Super Blind Skyfall: Whenever the 25-dim ONNX classifier or CV detects countdown Super Blind orbs, automatically builds a 5-orb Cross to reduce Super Blind Skyfall by 3 turns;\n• Heart Column FUA: Builds a full vertical Heart column to pierce Resolve;\n• Prioritize Nail Orbs: Targets Nail orbs for +1% enemy max-HP true gravity per cleared orb.\n\n[Per-Color Matrix]\nPer-color rules below override global Awakening Focus so sub-attributes or primary carries can request dedicated VDP / Row / 12+ / T / L / Reserve shapes.</string>
+    <string name="help_pad_classic_hazards_title">Classic P&amp;D Hazards, Roulette &amp; Blind Handling</string>
+    <string name="help_pad_classic_hazards_body" formatted="false">[Classic P&amp;D Hazard Rules]\n• Must Clear Bombs: Unmatched Bombs destroy their row &amp; column and deal 20% HP — strictly cleared by default;\n• Avoid Poison / Mortal Poison: Base 20% / 50% HP damage; avoided unless your leader negates poison;\n• Thorn Orbs (4% HP/touch): Double P&amp;D 0\'s 2% penalty; the solver heavily penalizes crossing Thorn cells;\n• Jammer Policy: Choose Clear, Ignore, or Avoid (for Jammer Blessing leads);\n• Combo Drop (Edamame): Detected automatically by ONNX and credited as +1 Combo in evaluation.\n\n[Unmatchable, Cloud, Tape &amp; Blind]\n• Dedicated 25-dim ONNX automatically detects red-X Unmatchable colors and syncs them to the solver (manual overrides supported);\n• Cloud and Tape regions are respected as untouchable/hidden;\n• Roulette orb extraction and full-dark Blind sweep+solve are both built in.</string>
+    <string name="help_pad_classic_skills_title">Classic P&amp;D 6-Slot Active Skills &amp; Transforms</string>
+    <string name="help_pad_classic_skills_body" formatted="false">[6-Slot Team Skill Bar]\nClassic P&amp;D uses a 6-card team bar: Slot 1 = Leader, Slots 2–5 = 4 Subs, Slot 6 = Helper.\n\n[Triggers &amp; Cast Order]\n• Only slots showing an active ready glow are tapped to prevent wasted inputs;\n• Trigger modes: Every Ready Turn / First Turn Only (ideal for Transform leads) / Interval (2T/3T loops &amp; shields) / Low Orb Count;\n• Cast Order (#1–#6): Strictly orders utility/transform skills before orb-changers;\n• Automatically waits for board-change / transform animations (default 1.2 s) before re-capturing and solving.</string>
 </resources>

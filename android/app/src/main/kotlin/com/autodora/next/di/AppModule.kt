@@ -16,6 +16,8 @@ import com.autodora.next.vision.HotReloadEnemySkillParser
 import com.autodora.next.vision.HybridBoardRecognizer
 import com.autodora.next.vision.Pad0BoardOnnxClassifier
 import com.autodora.next.vision.Pad0BoardRecognizer
+import com.autodora.next.vision.PadClassicBoardOnnxClassifier
+import com.autodora.next.vision.PadClassicBoardRecognizer
 import com.autodora.next.vision.PaddleOcrOnnxEngine
 import dagger.Module
 import dagger.Provides
@@ -68,6 +70,18 @@ object AppModule {
     @Singleton
     fun providePad0BoardRecognizer(onnxClassifier: Pad0BoardOnnxClassifier): Pad0BoardRecognizer {
         return Pad0BoardRecognizer(onnxClassifier)
+    }
+
+    @Provides
+    @Singleton
+    fun providePadClassicBoardOnnxClassifier(@ApplicationContext context: Context): PadClassicBoardOnnxClassifier {
+        return PadClassicBoardOnnxClassifier(context)
+    }
+
+    @Provides
+    @Singleton
+    fun providePadClassicBoardRecognizer(onnxClassifier: PadClassicBoardOnnxClassifier): PadClassicBoardRecognizer {
+        return PadClassicBoardRecognizer(onnxClassifier)
     }
 
     @Provides

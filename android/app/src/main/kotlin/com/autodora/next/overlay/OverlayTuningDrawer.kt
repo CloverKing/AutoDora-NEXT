@@ -449,7 +449,11 @@ class OverlayTuningDrawerController(
         contentHost.removeAllViews()
         when (activeTab) {
             0 -> buildQuickTab(p)
-            1 -> if (settings.activeGameProfile == GameProfile.PAD0) buildPad0StrategyTab(p) else buildUnifiedStrategyTab(p)
+            1 -> when (settings.activeGameProfile) {
+                GameProfile.PAD0 -> buildPad0StrategyTab(p)
+                GameProfile.PAD_CLASSIC -> buildPadClassicStrategyTab(p)
+                GameProfile.TOS -> buildUnifiedStrategyTab(p)
+            }
             2 -> buildSettingsTab(p)
         }
         if (preserveScroll && savedScrollY > 0) {
@@ -462,23 +466,30 @@ class OverlayTuningDrawerController(
     // ==================== TAB 0: 快捷工具 (Single-Open Colored Accordions) ====================
     private fun buildQuickTab(p: OverlayPalette) {
         val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+        val isPadClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+        val isPadFamily = settings.activeGameProfile.isPadFamily
 
-        // Compact Dual-Game Switcher Strip (identical compact pill style)
+        // Compact 3-Game Switcher Strip (TOS / P&D 0 / Classic P&D)
         val gameRow = hRow(bottomMarginDp = 4)
-        gameRow.addView(makeToggle(s(R.string.game_profile_tos), !isPad0, p, weight = 1f) {
-            if (isPad0) onSwitchGameProfile(GameProfile.TOS)
+        gameRow.addView(makeToggle(s(R.string.game_profile_tos), settings.activeGameProfile == GameProfile.TOS, p, weight = 1f) {
+            if (settings.activeGameProfile != GameProfile.TOS) onSwitchGameProfile(GameProfile.TOS)
         })
-        gameRow.addView(makeToggle(s(R.string.game_profile_pad0), isPad0, p, weight = 1f, marginEndDp = 0) {
+        gameRow.addView(makeToggle(s(R.string.game_profile_pad0), isPad0, p, weight = 1f) {
             if (!isPad0) onSwitchGameProfile(GameProfile.PAD0)
+        })
+        gameRow.addView(makeToggle(s(R.string.game_profile_pad_classic), isPadClassic, p, weight = 1f, marginEndDp = 0) {
+            if (!isPadClassic) onSwitchGameProfile(GameProfile.PAD_CLASSIC)
         })
         contentHost.addView(gameRow)
 
-        // Card 0 (Indigo): Board Paint, Clear Shields & Manual Scan / P&D 0 Quick Cast
+        val activeBoardSpec = if (isPadClassic) settings.padClassicBoardSpec else settings.pad0BoardSpec
+
+        // Card 0 (Indigo): Board Paint, Clear Shields & Manual Scan / P&D Quick Cast
         val q0Summary = buildList {
             if (boardEditorOpen) add(s(R.string.ov_editor))
             else if (hasSavedBoard) add(s(R.string.ov_saved_board_pill))
-            if (isPad0) {
-                add(when (settings.pad0BoardSpec) {
+            if (isPadFamily) {
+                add(when (activeBoardSpec) {
                     Pad0BoardSpec.AUTO -> s(R.string.pad0_spec_auto)
                     Pad0BoardSpec.GRID_6X5 -> s(R.string.pad0_spec_6x5)
                     Pad0BoardSpec.GRID_7X6 -> s(R.string.pad0_spec_7x6)
@@ -499,7 +510,7 @@ class OverlayTuningDrawerController(
             actRow.addView(makeToggle(editorBtnLabel, boardEditorOpen || hasSavedBoard, p, weight = 1f) {
                 onToggleBoardEditor()
             })
-            if (isPad0) {
+            if (isPadFamily) {
                 actRow.addView(makeChip("⚡ ${s(R.string.pad0_btn_cast_skills_now)}", weight = 1f, marginEndDp = 0) {
                     onCastPad0SkillsNow()
                 }.also {
@@ -515,8 +526,10 @@ class OverlayTuningDrawerController(
                     Pad0BoardSpec.GRID_7X6 to R.string.pad0_spec_7x6,
                     Pad0BoardSpec.GRID_5X4 to R.string.pad0_spec_5x4
                 ).forEachIndexed { idx, (spec, resId) ->
-                    specRow.addView(makeToggle(s(resId), settings.pad0BoardSpec == spec, p, weight = 1f, marginEndDp = if (idx == 3) 0 else 3) {
-                        onUpdateSettings { it.copy(pad0BoardSpec = spec) }
+                    specRow.addView(makeToggle(s(resId), activeBoardSpec == spec, p, weight = 1f, marginEndDp = if (idx == 3) 0 else 3) {
+                        onUpdateSettings {
+                            if (isPadClassic) it.copy(padClassicBoardSpec = spec) else it.copy(pad0BoardSpec = spec)
+                        }
                     })
                 }
                 quickBody.addView(specRow)
@@ -538,25 +551,37 @@ class OverlayTuningDrawerController(
             }
         }
 
-        if (isPad0) {
-            val skCfg = settings.pad0SkillConfig
+        if (isPadFamily) {
+            val autoCastOn = if (isPadClassic) settings.padClassicSkillConfig.autoCastEnabled else settings.pad0SkillConfig.autoCastEnabled
+            val autoConfirmOn = if (isPadClassic) settings.padClassicSkillConfig.autoTapConfirmDialog else settings.pad0SkillConfig.autoTapConfirmDialog
             val p1Summary = buildList {
-                if (skCfg.autoCastEnabled) add(s(R.string.nav_pad0_skills))
+                if (autoCastOn) add(s(R.string.nav_pad0_skills))
                 if (activePreset.baseConfig.pad0RouletteExtractEnabled) add(s(R.string.pad0_brush_roulette))
                 if (settings.autoSwitchGameByForeground) add(s(R.string.pad0_spec_auto))
             }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
-            addAccordionGroupCard(1, s(R.string.pad0_sec_skill_global), p1Summary, skCfg.autoCastEnabled || activePreset.baseConfig.pad0RouletteExtractEnabled, ACCENT_PURPLE, p, R.string.help_pad0_skills_title, R.string.help_pad0_skills_body)?.let { pb ->
+            val skHelpTitle = if (isPadClassic) R.string.help_pad_classic_skills_title else R.string.help_pad0_skills_title
+            val skHelpBody = if (isPadClassic) R.string.help_pad_classic_skills_body else R.string.help_pad0_skills_body
+            addAccordionGroupCard(1, s(R.string.pad0_sec_skill_global), p1Summary, autoCastOn || activePreset.baseConfig.pad0RouletteExtractEnabled, ACCENT_PURPLE, p, skHelpTitle, skHelpBody)?.let { pb ->
                 val r1 = hRow(bottomMarginDp = 3)
-                r1.addView(makeToggle(s(R.string.pad0_sw_auto_skill), skCfg.autoCastEnabled, p, weight = 1f) {
-                    onUpdateSettings { it.copy(pad0SkillConfig = it.pad0SkillConfig.copy(autoCastEnabled = !skCfg.autoCastEnabled)) }
+                r1.addView(makeToggle(s(R.string.pad0_sw_auto_skill), autoCastOn, p, weight = 1f) {
+                    onUpdateSettings {
+                        if (isPadClassic) it.copy(padClassicSkillConfig = it.padClassicSkillConfig.copy(autoCastEnabled = !autoCastOn))
+                        else it.copy(pad0SkillConfig = it.pad0SkillConfig.copy(autoCastEnabled = !autoCastOn))
+                    }
                 })
-                r1.addView(makeToggle(s(R.string.pad0_sw_skill_confirm), skCfg.autoTapConfirmDialog, p, weight = 1f, marginEndDp = 0) {
-                    onUpdateSettings { it.copy(pad0SkillConfig = it.pad0SkillConfig.copy(autoTapConfirmDialog = !skCfg.autoTapConfirmDialog)) }
+                r1.addView(makeToggle(s(R.string.pad0_sw_skill_confirm), autoConfirmOn, p, weight = 1f, marginEndDp = 0) {
+                    onUpdateSettings {
+                        if (isPadClassic) it.copy(padClassicSkillConfig = it.padClassicSkillConfig.copy(autoTapConfirmDialog = !autoConfirmOn))
+                        else it.copy(pad0SkillConfig = it.pad0SkillConfig.copy(autoTapConfirmDialog = !autoConfirmOn))
+                    }
                 })
                 pb.addView(r1)
                 val r2 = hRow(bottomMarginDp = 0)
                 r2.addView(makeToggle(s(R.string.pad0_sw_roulette_extract), activePreset.baseConfig.pad0RouletteExtractEnabled, p, weight = 1f) {
-                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0RouletteExtractEnabled = !it.pad0RouletteExtractEnabled) }
+                    onUpdateActivePresetConfig {
+                        if (isPadClassic) it.copy(padClassicMode = true, pad0Mode = false, pad0RouletteExtractEnabled = !it.pad0RouletteExtractEnabled)
+                        else it.copy(pad0Mode = true, padClassicMode = false, pad0RouletteExtractEnabled = !it.pad0RouletteExtractEnabled)
+                    }
                 })
                 r2.addView(makeToggle(s(R.string.game_auto_switch_title), settings.autoSwitchGameByForeground, p, weight = 1f, marginEndDp = 0) {
                     onUpdateSettings { it.copy(autoSwitchGameByForeground = !it.autoSwitchGameByForeground) }
@@ -572,7 +597,7 @@ class OverlayTuningDrawerController(
         } else {
             s(R.string.stage_scripts_badge_fmt, savedStageScripts.size)
         }
-        if (!isPad0) addAccordionGroupCard(1, s(R.string.ov_card_stage_scripts), q1ScriptSummary, curScript != null || bypassedGreySkills.isNotEmpty(), ACCENT_PURPLE, p, R.string.help_stage_scripts_title, R.string.help_stage_scripts_body)?.let { stBody ->
+        if (!isPadFamily) addAccordionGroupCard(1, s(R.string.ov_card_stage_scripts), q1ScriptSummary, curScript != null || bypassedGreySkills.isNotEmpty(), ACCENT_PURPLE, p, R.string.help_stage_scripts_title, R.string.help_stage_scripts_body)?.let { stBody ->
             if (curScript != null && curScript.waves.isNotEmpty()) {
                 val totalW = curScript.waves.lastOrNull()?.waveIndex ?: curScript.waves.size
                 val stepRow = hRow(bottomMarginDp = 4)
@@ -677,7 +702,7 @@ class OverlayTuningDrawerController(
         val invLabel = invertSummaryLabel()
         val pad0BlindMode = activePreset.baseConfig.pad0BlindBoardMode
         val q2ModeSummary = buildList {
-            if (isPad0 && pad0BlindMode != Pad0BlindBoardMode.OFF) {
+            if (isPadFamily && pad0BlindMode != Pad0BlindBoardMode.OFF) {
                 add(LocaleHelper.pad0BlindBoardModeLabel(lctx, pad0BlindMode))
             }
             if (settings.holdReplanEnabled) {
@@ -686,20 +711,26 @@ class OverlayTuningDrawerController(
             }
             if (invLabel != null) add(invLabel)
         }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
-        addAccordionGroupCard(2, s(R.string.section_modes), q2ModeSummary, settings.holdReplanEnabled || invLabel != null || (isPad0 && pad0BlindMode != Pad0BlindBoardMode.OFF), ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { modeBody ->
-            if (isPad0) {
+        addAccordionGroupCard(2, s(R.string.section_modes), q2ModeSummary, settings.holdReplanEnabled || invLabel != null || (isPadFamily && pad0BlindMode != Pad0BlindBoardMode.OFF), ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { modeBody ->
+            if (isPadFamily) {
                 modeBody.addView(makeSubLabel(s(R.string.pad0_blind_mode_label), p))
                 val qb1 = hRow(bottomMarginDp = 3)
                 listOf(Pad0BlindBoardMode.OFF, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
                     qb1.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), pad0BlindMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
-                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                        onUpdateActivePresetConfig {
+                            if (isPadClassic) it.copy(padClassicMode = true, pad0Mode = false, pad0BlindBoardMode = mode)
+                            else it.copy(pad0Mode = true, padClassicMode = false, pad0BlindBoardMode = mode)
+                        }
                     })
                 }
                 modeBody.addView(qb1)
                 val qb2 = hRow(bottomMarginDp = 4)
                 listOf(Pad0BlindBoardMode.AUTO_SWEEP_ONLY, Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
                     qb2.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), pad0BlindMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
-                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                        onUpdateActivePresetConfig {
+                            if (isPadClassic) it.copy(padClassicMode = true, pad0Mode = false, pad0BlindBoardMode = mode)
+                            else it.copy(pad0Mode = true, padClassicMode = false, pad0BlindBoardMode = mode)
+                        }
                     })
                 }
                 modeBody.addView(qb2)
@@ -1009,6 +1040,288 @@ class OverlayTuningDrawerController(
             })
             dRow.addView(makeToggle(s(R.string.diag_force_off), !cfg.useSystemDiagonal && !cfg.allowDiagonalMove, p, weight = 1f, marginEndDp = 0) {
                 onUpdateActivePresetConfig { it.copy(pad0Mode = true, useSystemDiagonal = false, allowDiagonalMove = false) }
+            })
+            body.addView(dRow)
+        }
+    }
+
+    // ==================== TAB 1 (Classic P&D): NATIVE CLASSIC P&D STRATEGY WORKBENCH ====================
+    private fun buildPadClassicStrategyTab(p: OverlayPalette) {
+        val cfg = activePreset.baseConfig
+        val goalLabel = LocaleHelper.goalSummary(lctx, cfg)
+        val topBg = if (p.isDark) Color.rgb(34, 30, 48) else Color.rgb(242, 236, 255)
+        val topStroke = if (p.isDark) Color.argb(185, 148, 124, 224) else Color.argb(120, 123, 31, 162)
+        val topTitleFg = if (p.isDark) Color.rgb(234, 226, 255) else Color.rgb(52, 24, 118)
+        val topCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(topBg, dp(10).toFloat(), topStroke)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        val topBar = hRow(bottomMarginDp = 0)
+        topBar.addView(TextView(context).apply {
+            text = "${s(R.string.game_profile_pad_classic)} · $goalLabel"
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 2
+            setTextColor(topTitleFg)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        })
+        topBar.addView(makeChip(s(R.string.btn_reset_strategy), padH = 7, marginEndDp = 4) {
+            onResetStrategy()
+        }.also { styleChip(it, p.chipOffBg, p.onSurface, p.outline) })
+        topBar.addView(makeHelpCircleView(p, ACCENT_PURPLE) {
+            onShowDrawerHelp?.invoke(s(R.string.help_pad_classic_awakening_title), s(R.string.help_pad_classic_awakening_body))
+        })
+        topCard.addView(topBar)
+        contentHost.addView(topCard)
+
+        fun updateClassic(fn: (RuleConfig) -> RuleConfig) {
+            onUpdateActivePresetConfig { fn(it).copy(padClassicMode = true, pad0Mode = false) }
+        }
+
+        // Card 0 (Indigo): 目标、连击与经典 P&D 觉醒火力倾向
+        val c0Summary = buildList {
+            add(goalLabel)
+            add(LocaleHelper.padClassicDamageStyleLabel(lctx, cfg.padClassicDamageStyle))
+            if (cfg.minTotalCombo > 0) add("≥${cfg.minTotalCombo}C")
+            if (cfg.exactTotalCombo >= 0) add("=${cfg.exactTotalCombo}C")
+        }.joinToString(" · ")
+        addAccordionGroupCard(0, s(R.string.ov_card_goal_combo), c0Summary, true, ACCENT_INDIGO, p, R.string.help_pad_classic_goal_title, R.string.help_pad_classic_goal_body)?.let { body ->
+            val gRow = hRow(bottomMarginDp = 4)
+            val group = cfg.goalMode.normalizedGroup()
+            gRow.addView(makeToggle(s(R.string.goal_high_combo), group == StrategyGoalMode.HIGH_COMBO, p, weight = 1f) {
+                updateClassic { it.copy(goalMode = StrategyGoalMode.HIGH_COMBO, minDistinctElements = 0) }
+            })
+            gRow.addView(makeToggle(s(R.string.goal_group_n_balance), group == StrategyGoalMode.N_COLOR_BALANCE, p, weight = 1f) {
+                updateClassic { it.copy(goalMode = StrategyGoalMode.N_COLOR_BALANCE, goalParamN = it.goalParamN.coerceIn(3, 5), minDistinctElements = it.goalParamN.coerceIn(3, 5)) }
+            })
+            gRow.addView(makeToggle(s(R.string.goal_group_single_x), group == StrategyGoalMode.SINGLE_COLOR_X_ORBS, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = it.goalParamX.coerceIn(4, 9)) }
+            })
+            body.addView(gRow)
+
+            if (group == StrategyGoalMode.N_COLOR_BALANCE) {
+                val nRow = hRow(bottomMarginDp = 4)
+                listOf(3, 4, 5, 6).forEachIndexed { idx, n ->
+                    nRow.addView(makeToggle("${n}色", cfg.goalParamN == n, p, weight = 1f, marginEndDp = if (idx == 3) 0 else 3) {
+                        updateClassic { it.copy(goalParamN = n, minDistinctElements = n) }
+                    })
+                }
+                body.addView(nRow)
+            }
+
+            if (group == StrategyGoalMode.SINGLE_COLOR_X_ORBS) {
+                val xRow = hRow(bottomMarginDp = 3)
+                listOf(4, 5, 6, 8, 9).forEachIndexed { idx, x ->
+                    xRow.addView(makeToggle(s(R.string.goal_unit_orbs, x), cfg.goalParamX == x, p, weight = 1f, marginEndDp = if (idx == 4) 0 else 3) {
+                        updateClassic { it.copy(goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = x) }
+                    })
+                }
+                body.addView(xRow)
+            }
+
+            val comboRow = hRow(bottomMarginDp = 4)
+            listOf(0 to s(R.string.pad0_combo_any), 7 to "≥7C", 10 to "≥10C", 12 to "≥12C").forEach { (c, lbl) ->
+                comboRow.addView(makeToggle(lbl, cfg.minTotalCombo == c && cfg.exactTotalCombo < 0, p, weight = 1f, marginEndDp = 3) {
+                    updateClassic { it.copy(minTotalCombo = c, exactTotalCombo = -1) }
+                })
+            }
+            comboRow.addView(makeToggle(s(R.string.combo_type_zero), cfg.exactTotalCombo == 0, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(exactTotalCombo = if (it.exactTotalCombo == 0) -1 else 0, minTotalCombo = 0) }
+            })
+            body.addView(comboRow)
+
+            body.addView(makeSubDivider(p))
+            body.addView(makeSubLabel(s(R.string.pad_classic_damage_style_label), p))
+            val sr1 = hRow(bottomMarginDp = 3)
+            listOf(PadClassicDamageStyle.COMBO_FIRST, PadClassicDamageStyle.TPA_4_COMBO, PadClassicDamageStyle.ROW_6_COMBO).forEachIndexed { idx, st ->
+                sr1.addView(makeToggle(LocaleHelper.padClassicDamageStyleLabel(lctx, st), cfg.padClassicDamageStyle == st, p, weight = 1f, marginEndDp = if (idx == 2) 0 else 3) {
+                    updateClassic { it.copy(padClassicDamageStyle = st) }
+                })
+            }
+            body.addView(sr1)
+            val sr2 = hRow(bottomMarginDp = 0)
+            listOf(PadClassicDamageStyle.CONNECT_12_COMBO, PadClassicDamageStyle.VDP_3X3_COMBO, PadClassicDamageStyle.T_SHAPE_5_COMBO, PadClassicDamageStyle.L_SHAPE_5_COMBO).forEachIndexed { idx, st ->
+                sr2.addView(makeToggle(LocaleHelper.padClassicDamageStyleLabel(lctx, st), cfg.padClassicDamageStyle == st, p, weight = 1f, marginEndDp = if (idx == 3) 0 else 3) {
+                    updateClassic { it.copy(padClassicDamageStyle = st) }
+                })
+            }
+            body.addView(sr2)
+        }
+
+        // Card 1 (Teal): 经典觉醒形态与单色矩阵
+        val c1Summary = buildList {
+            if (cfg.shapeShield.requireSquare3x3Count > 0) add("3×3")
+            if (cfg.padClassicRequireHeartL) add(s(R.string.pad_classic_sw_heart_l))
+            if (cfg.pad0RequireHeartColumnFua) add("FUA")
+            if (cfg.pad0RequireHeart3x3Sfua) add("SFUA")
+            if (cfg.shapeShield.requireTCount > 0) add("T字")
+            if (cfg.shapeShield.requireLCount > 0) add("L字")
+            if (cfg.crossShield.requiredCount > 0) add("十字")
+        }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
+        addAccordionGroupCard(1, s(R.string.pad0_sec_awakening), c1Summary, c1Summary != s(R.string.ov_card_none_set), ACCENT_TEAL, p, R.string.help_pad_classic_awakening_title, R.string.help_pad_classic_awakening_body)?.let { body ->
+            val r1 = hRow(bottomMarginDp = 3)
+            r1.addView(makeToggle(s(R.string.shape_sq3x3), cfg.shapeShield.requireSquare3x3Count > 0, p, weight = 1f) {
+                updateClassic { it.copy(shapeShield = it.shapeShield.copy(requireSquare3x3Count = if (it.shapeShield.requireSquare3x3Count > 0) 0 else 1)) }
+            })
+            r1.addView(makeToggle(s(R.string.pad_classic_sw_heart_l), cfg.padClassicRequireHeartL, p, weight = 1f) {
+                updateClassic { it.copy(padClassicRequireHeartL = !it.padClassicRequireHeartL) }
+            })
+            r1.addView(makeToggle(s(R.string.pad0_sw_heart_fua), cfg.pad0RequireHeartColumnFua, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(pad0RequireHeartColumnFua = !it.pad0RequireHeartColumnFua) }
+            })
+            body.addView(r1)
+
+            val r2 = hRow(bottomMarginDp = 3)
+            r2.addView(makeToggle(s(R.string.shape_t), cfg.shapeShield.requireTCount > 0, p, weight = 1f) {
+                updateClassic { it.copy(shapeShield = it.shapeShield.copy(requireTCount = if (it.shapeShield.requireTCount > 0) 0 else 1)) }
+            })
+            r2.addView(makeToggle(s(R.string.shape_l), cfg.shapeShield.requireLCount > 0, p, weight = 1f) {
+                updateClassic { it.copy(shapeShield = it.shapeShield.copy(requireLCount = if (it.shapeShield.requireLCount > 0) 0 else 1)) }
+            })
+            r2.addView(makeToggle(s(R.string.shape_cross), cfg.crossShield.requiredCount > 0, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(crossShield = it.crossShield.copy(requiredCount = if (it.crossShield.requiredCount > 0) 0 else 1)) }
+            })
+            body.addView(r2)
+
+            val r3 = hRow(bottomMarginDp = 4)
+            r3.addView(makeToggle(s(R.string.pad0_sw_l_unlock), cfg.pad0PreferLUnlock, p, weight = 1f) {
+                updateClassic { it.copy(pad0PreferLUnlock = !it.pad0PreferLUnlock) }
+            })
+            r3.addView(makeToggle(s(R.string.pad_classic_sw_cross_superblind), cfg.padClassicCrossClearSuperBlind, p, weight = 1f) {
+                updateClassic { it.copy(padClassicCrossClearSuperBlind = !it.padClassicCrossClearSuperBlind) }
+            })
+            r3.addView(makeToggle(s(R.string.pad_classic_sw_prioritize_nail), cfg.padClassicPrioritizeNail, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(padClassicPrioritizeNail = !it.padClassicPrioritizeNail) }
+            })
+            body.addView(r3)
+
+            val classicShapes = listOf(
+                TargetShape.ANY, TargetShape.SPLIT_3, TargetShape.COUNT_4, TargetShape.COUNT_5,
+                TargetShape.ROW, TargetShape.L_SHAPE, TargetShape.T_SHAPE, TargetShape.CROSS,
+                TargetShape.SQUARE_3X3, TargetShape.CONNECT_10, TargetShape.CONNECT_12
+            )
+            for (e in 0..5) {
+                val er = cfg.elementRules.getOrElse(e) { ElementRule() }
+                val erow = hRow(bottomMarginDp = if (e == 5) 0 else 2)
+                erow.addView(TextView(context).apply {
+                    text = LocaleHelper.elementLabel(lctx, e)
+                    textSize = 9.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    background = roundedBg(PathOverlayView.elementColor(Element.fromCode(e)), dp(5).toFloat(), null)
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(22)).apply { marginEnd = dp(4) }
+                })
+                erow.addView(makeToggle(LocaleHelper.targetShapeLabel(lctx, er.targetShape), er.targetShape != TargetShape.ANY, p, weight = 1.2f) {
+                    val nextShape = classicShapes[(classicShapes.indexOf(er.targetShape) + 1) % classicShapes.size]
+                    updateClassic { prev ->
+                        val nextList = prev.elementRules.toMutableList()
+                        nextList[e] = nextList[e].copy(targetShape = nextShape)
+                        prev.copy(elementRules = nextList)
+                    }
+                })
+                erow.addView(makeToggle(LocaleHelper.elementPriorityLabel(lctx, er.priority), er.priority != ElementPriority.NORMAL, p, weight = 0.85f, marginEndDp = 0) {
+                    val nextPrio = when (er.priority) {
+                        ElementPriority.NORMAL -> ElementPriority.HIGH
+                        ElementPriority.HIGH -> ElementPriority.RESERVE
+                        else -> ElementPriority.NORMAL
+                    }
+                    updateClassic { prev ->
+                        val nextList = prev.elementRules.toMutableList()
+                        nextList[e] = nextList[e].copy(priority = nextPrio)
+                        prev.copy(elementRules = nextList)
+                    }
+                })
+                body.addView(erow)
+            }
+        }
+
+        // Card 2 (Amber): 特殊珠、机关与转盘
+        val c2Summary = buildList {
+            if (cfg.pad0BlindBoardMode != Pad0BlindBoardMode.OFF) add(LocaleHelper.pad0BlindBoardModeLabel(lctx, cfg.pad0BlindBoardMode))
+            if (cfg.pad0MustClearBombs) add(s(R.string.pad0_orb_bomb))
+            if (cfg.pad0AvoidPoison) add(s(R.string.pad0_sw_avoid_poison))
+            if (cfg.pad0RouletteExtractEnabled) add(s(R.string.pad0_brush_roulette))
+        }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
+        addAccordionGroupCard(2, s(R.string.pad0_sec_hazards), c2Summary, true, ACCENT_AMBER, p, R.string.help_pad_classic_hazards_title, R.string.help_pad_classic_hazards_body)?.let { body ->
+            body.addView(makeSubLabel(s(R.string.pad0_blind_mode_label), p))
+            val bRow1 = hRow(bottomMarginDp = 3)
+            listOf(Pad0BlindBoardMode.OFF, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                bRow1.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), cfg.pad0BlindBoardMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                    updateClassic { it.copy(pad0BlindBoardMode = mode) }
+                })
+            }
+            body.addView(bRow1)
+            val bRow2 = hRow(bottomMarginDp = 4)
+            listOf(Pad0BlindBoardMode.AUTO_SWEEP_ONLY, Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                bRow2.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), cfg.pad0BlindBoardMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                    updateClassic { it.copy(pad0BlindBoardMode = mode) }
+                })
+            }
+            body.addView(bRow2)
+            body.addView(makeSubDivider(p))
+
+            val h1 = hRow(bottomMarginDp = 3)
+            h1.addView(makeToggle(s(R.string.pad0_sw_must_clear_bombs), cfg.pad0MustClearBombs, p, weight = 1f) {
+                updateClassic { it.copy(pad0MustClearBombs = !it.pad0MustClearBombs) }
+            })
+            h1.addView(makeToggle(s(R.string.pad0_sw_avoid_poison), cfg.pad0AvoidPoison, p, weight = 1f) {
+                updateClassic { it.copy(pad0AvoidPoison = !it.pad0AvoidPoison) }
+            })
+            h1.addView(makeToggle(s(R.string.pad0_sw_avoid_mortal_poison), cfg.pad0AvoidMortalPoison, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(pad0AvoidMortalPoison = !it.pad0AvoidMortalPoison) }
+            })
+            body.addView(h1)
+
+            body.addView(makeSubLabel(s(R.string.pad0_jammer_policy_label), p))
+            val jRow = hRow(bottomMarginDp = 4)
+            listOf(0 to R.string.pad0_jammer_ignore, 1 to R.string.pad0_jammer_soft, 2 to R.string.pad0_jammer_hard).forEachIndexed { idx, (pol, res) ->
+                jRow.addView(makeToggle(s(res), cfg.pad0JammerPolicy == pol, p, weight = 1f, marginEndDp = if (idx == 2) 0 else 3) {
+                    updateClassic { it.copy(pad0JammerPolicy = pol) }
+                })
+            }
+            body.addView(jRow)
+
+            body.addView(makeSubLabel(s(R.string.pad0_unmatchable_label), p))
+            val uRow = hRow(bottomMarginDp = 4)
+            for (e in 0..5) {
+                val bit = 1 shl e
+                val on = (cfg.unmatchableElementsMask and bit) != 0
+                uRow.addView(makeElementBtn(e, on, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3) {
+                    updateClassic { it.copy(unmatchableElementsMask = it.unmatchableElementsMask xor bit) }
+                })
+            }
+            body.addView(uRow)
+
+            val rRow = hRow(bottomMarginDp = 0)
+            rRow.addView(makeToggle(s(R.string.pad0_sw_avoid_roulette), cfg.pad0AvoidRouletteMatches, p, weight = 1f) {
+                updateClassic { it.copy(pad0AvoidRouletteMatches = !it.pad0AvoidRouletteMatches) }
+            })
+            rRow.addView(makeToggle(s(R.string.pad0_sw_roulette_extract), cfg.pad0RouletteExtractEnabled, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(pad0RouletteExtractEnabled = !it.pad0RouletteExtractEnabled) }
+            })
+            body.addView(rRow)
+        }
+
+        // Card 3 (Blue): 步数、斜转与算力
+        val effSteps = if (cfg.useSystemSteps) settings.padClassicMaxSteps else cfg.maxSteps
+        val effBeam = if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth
+        val c3Summary = "${effSteps}步 · 算力$effBeam"
+        addAccordionGroupCard(3, s(R.string.ov_card_budget_start), c3Summary, false, ACCENT_BLUE, p, R.string.ov_card_budget_start, R.string.help_budget_start_full_body)?.let { body ->
+            val dRow = hRow(bottomMarginDp = 0)
+            dRow.addView(makeToggle(s(R.string.diag_follow_system), cfg.useSystemDiagonal, p, weight = 1f) {
+                updateClassic { it.copy(useSystemDiagonal = true) }
+            })
+            dRow.addView(makeToggle(s(R.string.diag_force_on), !cfg.useSystemDiagonal && cfg.allowDiagonalMove, p, weight = 1f) {
+                updateClassic { it.copy(useSystemDiagonal = false, allowDiagonalMove = true) }
+            })
+            dRow.addView(makeToggle(s(R.string.diag_force_off), !cfg.useSystemDiagonal && !cfg.allowDiagonalMove, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(useSystemDiagonal = false, allowDiagonalMove = false) }
             })
             body.addView(dRow)
         }
@@ -2543,7 +2856,11 @@ class OverlayTuningDrawerController(
         val s0Summary = "${activeSteps}${s(R.string.unit_steps)} · ${s(R.string.tag_beam_fmt, settings.beamWidth)}"
         addAccordionGroupCard(0, s(R.string.section_engine_steps), s0Summary, true, ACCENT_BLUE, p, R.string.help_engine_settings_title, R.string.help_engine_settings_body)?.let { engBody ->
             engBody.addView(makeSubLabel(s(R.string.ov_steps_hdr_fmt, activeSteps), p))
-            val stepPresets = if (isPad0) listOf(28, 40, 52, 64, 80) else listOf(30, 60, 100, 150, 200)
+            val stepPresets = when (settings.activeGameProfile) {
+                GameProfile.PAD0 -> listOf(28, 40, 52, 64, 80)
+                GameProfile.PAD_CLASSIC -> listOf(30, 45, 60, 80, 120)
+                GameProfile.TOS -> listOf(30, 60, 100, 150, 200)
+            }
             val stepRow = hRow(bottomMarginDp = 5)
             stepPresets.forEachIndexed { idx, st ->
                 stepRow.addView(makeToggle("$st", activeSteps == st, p, weight = 1f, marginEndDp = if (idx == 4) 0 else 4) {
@@ -2644,7 +2961,11 @@ class OverlayTuningDrawerController(
             if (activeDiag) add(s(R.string.ov_diag_move))
             if (settings.humanMode) add(s(R.string.mode_human_title).take(4))
         }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
-        val activeDiagForCard = if (settings.activeGameProfile == GameProfile.PAD0) settings.pad0AllowDiagonal else settings.allowDiagonalMove
+        val activeDiagForCard = when (settings.activeGameProfile) {
+            GameProfile.PAD0 -> settings.pad0AllowDiagonal
+            GameProfile.PAD_CLASSIC -> settings.padClassicAllowDiagonal
+            GameProfile.TOS -> settings.allowDiagonalMove
+        }
         addAccordionGroupCard(3, s(R.string.section_modes), s1Summary, settings.testModeOnlyDraw || settings.holdReplanEnabled || sInvLabel != null || activeDiagForCard, ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { swBody ->
             val swRow1 = hRow(bottomMarginDp = 4)
             swRow1.addView(makeToggle(s(R.string.ov_preview_confirm), settings.testModeOnlyDraw, p, weight = 1f) {
@@ -2652,8 +2973,11 @@ class OverlayTuningDrawerController(
             })
             swRow1.addView(makeToggle(s(R.string.ov_diag_move), activeDiagForCard, p, weight = 1f) {
                 onUpdateSettings {
-                    if (it.activeGameProfile == GameProfile.PAD0) it.copy(pad0AllowDiagonal = !it.pad0AllowDiagonal)
-                    else it.copy(allowDiagonalMove = !it.allowDiagonalMove)
+                    when (it.activeGameProfile) {
+                        GameProfile.PAD0 -> it.copy(pad0AllowDiagonal = !it.pad0AllowDiagonal)
+                        GameProfile.PAD_CLASSIC -> it.copy(padClassicAllowDiagonal = !it.padClassicAllowDiagonal)
+                        GameProfile.TOS -> it.copy(allowDiagonalMove = !it.allowDiagonalMove)
+                    }
                 }
             })
             swRow1.addView(makeToggle(s(R.string.mode_human_title), settings.humanMode, p, weight = 1f, marginEndDp = 0) {

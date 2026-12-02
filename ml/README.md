@@ -82,7 +82,7 @@ ml\.venv\Scripts\python.exe -m ml.export_litert
   - **Phase 4 V3-XL + 纯实机 V2-Real 抗光晕精调、两级级联秒级 OCR 与 13 视频真机盲测回归（Step 6 · `ml/train_board_master_v2_real.py` + `ml/tools/benchmark_phase4_v3_stack.py`）**：
     - 新增 `ml/train_board_master_v2_real.py` 在 **`969` 张纯真机/实况盘面（`0` 合成贴图）+ 激光光牢/粒子光晕在线增强**上训练导出 `board_master_v2.onnx`（`2.08 MB FP32`，ORT parity `1.73e-06`），并对 `BoardMasterGridNetV3XL` 与 `BadgeMicroNetXL` 执行真机域 `3.2×` 加权 Stage-2 精调与保守阈值校准（长尾特殊珠 `min_safe_th = 0.92`，激活全部 `25/25` 类，`haz_macro_f1 = 0.9577`；真机【連環光牢】激光盘双主干与融合均达 **`30/30 = 100%`** 且 0 伪特殊珠）；
     - 全栈 9 个未压缩 `.onnx` 模型总计 **`92.99M` 纯 `FP32` 参数 / `355.79 MB`**（零量化算子，全部严格 `< 100 MiB` 单文件上限）；两级级联弹窗 OCR 桌面 4T CPU 端到端延迟降至 **`p50 = 53.77 ms`**（真机 `~180 ms`）；13 段小米 15 实录（`33` 盘 / `990` 格、`33` 顶栏、`15` 弹窗）实现 **0 种族/特殊符石幻觉误报**。
-  - 完整 Python 自动化单测 **`20/20` 通过**（神魔 17 项 + P&D 0 `test_pad0_ml_pipeline.py` 3 项）。
+  - 完整 Python 自动化单测 **`23/23` 通过**（神魔 17 项 + P&D 0 `test_pad0_ml_pipeline.py` 3 项 + 经典 P&D `test_pad_classic_ml_pipeline.py` 3 项）。
 - **严禁提交第三方版权素材或大体积训练中间产物**：`backups/`、`ml/datasets/`、`ml/runs/`、`ml/checkpoints/` 与 `ml/.venv/` 均已配置 `.gitignore` 忽略，Git 仓库仅保留纯训练/导出脚本与轻量化自主/公开端侧推理资产（`assets/models/` 与 `assets/ocr/`）。
 
 ---
@@ -110,4 +110,31 @@ ml\.venv\Scripts\python.exe ml/tools/build_pad0_dataset.py --synth-per-real 2
 
 # 3) RTX 4050 多规格训练、阈值校准并导出纯 FP32 ONNX 至 assets/models/pad0_board_v1.onnx
 ml\.venv\Scripts\python.exe -m ml.train_pad0_board --epochs 40 --batch-size 24
+```
+
+---
+
+## 5. 经典《智龙迷城》（パズル＆ドラゴンズ / Classic P&D）专属 25 维端侧 ONNX 管线（`PadClassicBoardNetV1`）
+
+与神魔之塔（47 维）及 P&D 0（21 维）严格隔离，专为经典《智龙迷城》构建独立的 25 维多头双帧动态棋盘架构（`ml/pad_classic_schema.py` + `ml/pad_classic_board_arch.py` ↔ `PadClassicBoardOnnxClassifier.kt`）：
+
+- **输入**：`dual_board` `[B, 6, Rows×64, Cols×64]` Float32 RGB（`[frame_a, frame_b]`，图内拼接 `|frame_b - frame_a|` 9 通道直接照亮转盘与动态特效），单模型原生动态支持 **`5×4` / `6×5` / `7×6`**。
+- **输出（25 维）**：`is_board` `[0]` (1, Sigmoid) + `element` `[1..13]` (12, Softmax：`水/火/木/光/暗/心/邪魔/毒/猛毒/爆弹/隐藏/未知`) + `flags` `[13..25]` (12, Sigmoid：`ENHANCED / MINUS / LOCKED / BLIND / SUPER_BLIND / THORN / NAIL / COMBO_DROP / UNMATCHABLE / CLOUD / TAPE / ROULETTE`)；端侧额外根据 `UNMATCHABLE`（红 `×`）自动推断 `unmatchableElementsMask` 同步至 C++20 求解器。
+- **素材采集与零泄漏多规格数据集（`download_pad_classic_corpus.py` → `build_pad_classic_dataset.py`）**：
+  - 完整 24 部精选正版经典 P&D YouTube 语料清单见 [docs/PAD_CLASSIC_MECHANICS_CATALOG.md](../docs/PAD_CLASSIC_MECHANICS_CATALOG.md)（严格过滤拦截 P&D 0 / TOS 误入视频）；已实采 **`16` 部多珠皮、多区服、多规格（`6×5` / `7×6` / `5×4`）高清实况视频（`480` 组双帧 + 硬负样本）** 存至 gitignored `backups/pad_classic_training_inbox/youtube_corpus_v1/`；
+  - 按 `video_id` 严格零视频泄漏构建 `ml/datasets/pad_classic_v1/`：`boards_6x5_train.npz`（`653` 盘：`133` 实拍 + `399` 机关增强 + `121` 硬负样本，8 部视频）、`boards_6x5_val.npz`（`102` 盘，2 部独立验证视频）、`boards_6x5_val_real.npz`（`35` 盘纯实拍）、原生 `7×6` 实拍集 `boards_7x6_real.npz`（`64` 盘）与原生 `5×4` 实拍集 `boards_5x4_real.npz`（`37` 盘）。
+- **RTX 4050 GPU 训练与纯 `FP32` 导出指标（`train_pad_classic_board.py` → `assets/models/pad_classic_board_v1.onnx`, `7.50 MB FP32`, `1.96M` 参数）**：
+  - PyTorch vs ONNX Runtime 跨 `5×4 / 6×5 / 7×6` 最大绝对误差 **`9.83e-07`**；
+  - 零泄漏 `6×5` 验证集：**`is_board = 98.30%`**、**`element_acc = 97.24%`**、**`basic6_acc = 98.23%`**、**12 标记宏 F1 `94.39%`**（`LOCKED 100% / SUPER_BLIND 100% / NAIL 98.90% / UNMATCHABLE 98.46% / MINUS 98.44% / TAPE 99.19% / CLOUD 96.72% / COMBO_DROP 95.65% / THORN 95.38%`）；纯实拍 `6×5` 验证集 **`is_board = 99.33%` / `basic6_acc = 98.41%`**；
+  - 零样本跨规格纯实拍验证：**`7×6`（`64` 盘）`is_board = 98.14% / basic6 = 96.41%`**、**`5×4`（`37` 盘）`is_board = 98.92% / basic6 = 97.30%`**。
+
+```powershell
+# 1) 采集正版经典 P&D 多规格高清双帧素材到 gitignored backups/pad_classic_training_inbox/
+ml\.venv\Scripts\python.exe ml/tools/download_pad_classic_corpus.py --max-pairs 30
+
+# 2) 构建零视频泄漏多规格数据集与 QA 可视化核验图
+ml\.venv\Scripts\python.exe ml/tools/build_pad_classic_dataset.py --synth-per-real 3
+
+# 3) RTX 4050 训练、校准 12 标记安全阈值并导出纯 FP32 ONNX 至 assets/models/pad_classic_board_v1.onnx
+ml\.venv\Scripts\python.exe -m ml.train_pad_classic_board --epochs 40 --batch-size 24
 ```

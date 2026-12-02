@@ -206,6 +206,31 @@ enum class Pad0DamageStyle(val code: Int) {
 }
 
 /**
+ * Classic Puzzle & Dragons (パズル＆ドラゴンズ) Global Awakening / Damage Style.
+ */
+@Serializable
+enum class PadClassicDamageStyle(val code: Int) {
+    /** Split cleanly into 3-orb combos for maximum 7C (2x) / 10C (5x) combo multipliers. */
+    COMBO_FIRST(0),
+    /** Build exact 4-orb Two-Pronged Attacks (2体攻撃 2.2x + Unmatchable Recovery latent). */
+    TPA_4_COMBO(1),
+    /** Build strict FULL horizontal rows (列強化 +20%/awakening) + split rest into 3s. */
+    ROW_6_COMBO(2),
+    /** Connect >= 12 orbs of main color (超つなげ消し強化 12x) for super-gravity / farming. */
+    CONNECT_12_COMBO(3),
+    /** Build exact 3x3 square (ダメージ無効貫通 VDP 3.5x + void pierce). */
+    VDP_3X3_COMBO(4),
+    /** Build exact 5-orb T-shape (T字消し攻撃 8x + enhances matched orbs). */
+    T_SHAPE_5_COMBO(5),
+    /** Build exact 5-orb L-shape (L字消し攻撃 2.2x + full-board Lock clear). */
+    L_SHAPE_5_COMBO(6);
+
+    companion object {
+        fun fromCode(code: Int): PadClassicDamageStyle = entries.firstOrNull { it.code == code } ?: COMBO_FIRST
+    }
+}
+
+/**
  * Puzzle & Dragons 0 (パズドラゼロ) Blind / Full-Dark Board Handling Policy (全黑版/暗闇解盘策略).
  *
  * In P&D 0, Normal Blind (暗闇) turns orbs pitch-black until the dragged orb passes through each cell
@@ -351,6 +376,13 @@ data class RuleConfig(
     val pad0MaxRouletteExtracts: Int = 2,
     val pad0DamageStyle: Pad0DamageStyle = Pad0DamageStyle.COMBO_FIRST,
     val pad0BlindBoardMode: Pad0BlindBoardMode = Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE,
+
+    // Classic Puzzle & Dragons (パズル＆ドラゴンズ) Dedicated Rules
+    val padClassicMode: Boolean = false,
+    val padClassicDamageStyle: PadClassicDamageStyle = PadClassicDamageStyle.COMBO_FIRST,
+    val padClassicRequireHeartL: Boolean = false,
+    val padClassicCrossClearSuperBlind: Boolean = true,
+    val padClassicPrioritizeNail: Boolean = true,
 
     val beamWidth: Int = 180,
     val maxTimeMs: Int = 500,

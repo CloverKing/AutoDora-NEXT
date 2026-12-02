@@ -35,7 +35,9 @@ enum class Variant(val code: Int) {
     NORMAL(0),
     ENCHANTED(1),
     RACE(2),
-    WEAKENED(3);
+    WEAKENED(3),
+    NAIL(4),       // Classic P&D: 钉珠 (釘ドロップ, 1% enemy max HP gravity dmg per matched orb)
+    COMBO_DROP(5); // Classic P&D: 枝豆/连击珠 (コンボドロップ, +1C per matched orb)
 
     companion object {
         fun fromCode(code: Int): Variant = entries.firstOrNull { it.code == code } ?: NORMAL

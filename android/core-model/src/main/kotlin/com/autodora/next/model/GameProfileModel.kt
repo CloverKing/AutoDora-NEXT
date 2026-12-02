@@ -4,13 +4,16 @@ import kotlinx.serialization.Serializable
 
 /**
  * Supported match-3 orb-dragging games in AutoDora-NEXT.
- * Each profile maintains strictly isolated vision recognizers, calibration profiles,
- * presets, and UI terminology so TOS and P&D 0 never interfere with each other.
+ * Each profile maintains strictly isolated vision recognizers, ONNX models, calibration profiles,
+ * presets, active-skill layouts, and UI terminology so TOS, P&D 0, and Classic P&D never interfere.
  */
 @Serializable
 enum class GameProfile(val code: String) {
     TOS("TOS"),
-    PAD0("PAD0");
+    PAD0("PAD0"),
+    PAD_CLASSIC("PAD_CLASSIC");
+
+    val isPadFamily: Boolean get() = this == PAD0 || this == PAD_CLASSIC
 
     companion object {
         fun fromCode(code: String?): GameProfile =
@@ -29,11 +32,20 @@ object GamePackageRegistry {
     private val PAD0_EXACT = setOf(
         "jp.gungho.hangerss" // Official Google Play package ID for PUZZLE & DRAGONS 0
     )
+    private val PAD_CLASSIC_EXACT = setOf(
+        "jp.gungho.pad",     // Classic P&D Japanese (JP)
+        "jp.gungho.paden",   // Classic P&D English / North America (NA/EN)
+        "jp.gungho.padht",   // Classic P&D Hong Kong & Taiwan (HK/TW)
+        "jp.gungho.padko"    // Classic P&D South Korea (KR)
+    )
 
     fun detectProfile(packageName: String?): GameProfile? {
         if (packageName.isNullOrBlank()) return null
         val pkg = packageName.trim().lowercase()
         if (pkg in PAD0_EXACT || pkg.startsWith("jp.gungho.hangerss")) return GameProfile.PAD0
+        if (pkg in PAD_CLASSIC_EXACT || pkg == "jp.gungho.pad" || pkg.startsWith("jp.gungho.pad")) {
+            return GameProfile.PAD_CLASSIC
+        }
         if (pkg in TOS_EXACT || pkg.startsWith("com.madhead.tos")) return GameProfile.TOS
         return null
     }
@@ -100,6 +112,19 @@ data class Pad0ActiveSkillConfig(
     val confirmTapYRatio: Float = 0.61f,
     val postCastSettleDelayMs: Long = 950L,
     val slots: List<Pad0SkillSlotRule> = (1..5).map { Pad0SkillSlotRule(slotIndex = it) }
+)
+
+/**
+ * Classic Puzzle & Dragons 6-monster team Active Skill Automation config (slots 1..6: Leader + 4 Subs + Helper).
+ */
+@Serializable
+data class PadClassicActiveSkillConfig(
+    val autoCastEnabled: Boolean = false,
+    val autoTapConfirmDialog: Boolean = true,
+    val confirmTapXRatio: Float = 0.34f,
+    val confirmTapYRatio: Float = 0.62f,
+    val postCastSettleDelayMs: Long = 1050L,
+    val slots: List<Pad0SkillSlotRule> = (1..6).map { Pad0SkillSlotRule(slotIndex = it) }
 )
 
 /**

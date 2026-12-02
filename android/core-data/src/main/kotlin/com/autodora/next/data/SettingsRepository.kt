@@ -8,6 +8,7 @@ import com.autodora.next.capture.BoardCalibration
 import com.autodora.next.model.GameProfile
 import com.autodora.next.model.Pad0ActiveSkillConfig
 import com.autodora.next.model.Pad0BoardSpec
+import com.autodora.next.model.PadClassicActiveSkillConfig
 import com.autodora.next.model.RuleConfig
 import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeConfig
@@ -115,7 +116,22 @@ data class AppSettings(
     val pad0TouchMode: Pad0TouchMode = Pad0TouchMode.CHAINED_SMOOTH,
     val pad0AutoParkBottomLeft: Boolean = true,  // P&D 0 Accessibility mode: park virtual deviceId=-1 at bottom-left margin after swipe
     val pad0ActivePresetId: String = TeamPresetRepository.ID_PAD0_GENERAL,
-    val pad0SkillConfig: Pad0ActiveSkillConfig = Pad0ActiveSkillConfig()
+    val pad0SkillConfig: Pad0ActiveSkillConfig = Pad0ActiveSkillConfig(),
+
+    // Classic Puzzle & Dragons (パズル＆ドラゴンズ) strictly isolated settings
+    val padClassicCalibration: BoardCalibration = BoardCalibration(
+        leftRatio = 0.008f,
+        rightRatio = 0.992f,
+        bottomRatio = 0.992f,
+        heightScale = 1.000f,
+        autoDetectWeijian = false,
+        autoDetectArbitraryGrid = false
+    ),
+    val padClassicBoardSpec: Pad0BoardSpec = Pad0BoardSpec.AUTO,
+    val padClassicAllowDiagonal: Boolean = true, // Classic P&D native OpenGL supports smooth 8-way diagonals!
+    val padClassicMaxSteps: Int = 60,
+    val padClassicActivePresetId: String = TeamPresetRepository.ID_PAD_CLASSIC_GENERAL,
+    val padClassicSkillConfig: PadClassicActiveSkillConfig = PadClassicActiveSkillConfig()
 ) {
     val autoEnemySkillOcrEnabled: Boolean
         get() = autoCapturePreBattleStageInfo || autoCaptureInBattleEnemyInfo
@@ -123,16 +139,19 @@ data class AppSettings(
     fun maxStepsFor(profile: GameProfile): Int = when (profile) {
         GameProfile.TOS -> maxSteps
         GameProfile.PAD0 -> pad0MaxSteps
+        GameProfile.PAD_CLASSIC -> padClassicMaxSteps
     }
 
     fun withMaxStepsFor(profile: GameProfile, steps: Int): AppSettings = when (profile) {
         GameProfile.TOS -> copy(maxSteps = steps.coerceIn(8, 300))
         GameProfile.PAD0 -> copy(pad0MaxSteps = steps.coerceIn(8, 120))
+        GameProfile.PAD_CLASSIC -> copy(padClassicMaxSteps = steps.coerceIn(8, 160))
     }
 
     fun calibrationFor(profile: GameProfile, isLandscape: Boolean): BoardCalibration = when (profile) {
         GameProfile.TOS -> calibration
         GameProfile.PAD0 -> if (isLandscape) pad0LandscapeCalibration else pad0PortraitCalibration
+        GameProfile.PAD_CLASSIC -> padClassicCalibration
     }
 
     fun withCalibrationFor(profile: GameProfile, isLandscape: Boolean, nextCalib: BoardCalibration): AppSettings =
@@ -140,16 +159,19 @@ data class AppSettings(
             GameProfile.TOS -> copy(calibration = nextCalib)
             GameProfile.PAD0 -> if (isLandscape) copy(pad0LandscapeCalibration = nextCalib)
             else copy(pad0PortraitCalibration = nextCalib)
+            GameProfile.PAD_CLASSIC -> copy(padClassicCalibration = nextCalib)
         }
 
     fun activePresetIdFor(profile: GameProfile): String = when (profile) {
         GameProfile.TOS -> activePresetId
         GameProfile.PAD0 -> pad0ActivePresetId
+        GameProfile.PAD_CLASSIC -> padClassicActivePresetId
     }
 
     fun withActivePresetIdFor(profile: GameProfile, presetId: String): AppSettings = when (profile) {
         GameProfile.TOS -> copy(activePresetId = presetId)
         GameProfile.PAD0 -> copy(pad0ActivePresetId = presetId)
+        GameProfile.PAD_CLASSIC -> copy(padClassicActivePresetId = presetId)
     }
     fun toRuleConfig(): RuleConfig {
         val scaledTimeMs = (550 + (maxSteps - 40).coerceAtLeast(0) * 8).coerceIn(550, 2200)
@@ -321,6 +343,17 @@ class SettingsRepository(private val context: Context) {
         val PAD0_AUTO_PARK_BOTTOM_LEFT = booleanPreferencesKey("pad0_auto_park_bottom_left")
         val PAD0_ACTIVE_PRESET_ID = stringPreferencesKey("pad0_active_preset_id")
         val PAD0_SKILL_CONFIG_JSON = stringPreferencesKey("pad0_skill_config_json")
+
+        // Classic P&D keys (strictly isolated)
+        val PAD_CLASSIC_LEFT = floatPreferencesKey("pad_classic_left_v1")
+        val PAD_CLASSIC_RIGHT = floatPreferencesKey("pad_classic_right_v1")
+        val PAD_CLASSIC_BOTTOM = floatPreferencesKey("pad_classic_bottom_v1")
+        val PAD_CLASSIC_HSCALE = floatPreferencesKey("pad_classic_hscale_v1")
+        val PAD_CLASSIC_BOARD_SPEC = intPreferencesKey("pad_classic_board_spec")
+        val PAD_CLASSIC_ALLOW_DIAGONAL = booleanPreferencesKey("pad_classic_allow_diagonal")
+        val PAD_CLASSIC_MAX_STEPS = intPreferencesKey("pad_classic_max_steps")
+        val PAD_CLASSIC_ACTIVE_PRESET_ID = stringPreferencesKey("pad_classic_active_preset_id")
+        val PAD_CLASSIC_SKILL_CONFIG_JSON = stringPreferencesKey("pad_classic_skill_config_json")
     }
 
     private val pad0Json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -393,7 +426,22 @@ class SettingsRepository(private val context: Context) {
         pad0ActivePresetId = p[Keys.PAD0_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD0_GENERAL,
         pad0SkillConfig = p[Keys.PAD0_SKILL_CONFIG_JSON]?.let { raw ->
             runCatching { pad0Json.decodeFromString<Pad0ActiveSkillConfig>(raw) }.getOrNull()
-        } ?: Pad0ActiveSkillConfig()
+        } ?: Pad0ActiveSkillConfig(),
+        padClassicCalibration = BoardCalibration(
+            leftRatio = p[Keys.PAD_CLASSIC_LEFT] ?: 0.008f,
+            rightRatio = p[Keys.PAD_CLASSIC_RIGHT] ?: 0.992f,
+            bottomRatio = p[Keys.PAD_CLASSIC_BOTTOM] ?: 0.992f,
+            heightScale = p[Keys.PAD_CLASSIC_HSCALE] ?: 1.000f,
+            autoDetectWeijian = false,
+            autoDetectArbitraryGrid = false
+        ),
+        padClassicBoardSpec = Pad0BoardSpec.fromOrdinalSafe(p[Keys.PAD_CLASSIC_BOARD_SPEC]),
+        padClassicAllowDiagonal = p[Keys.PAD_CLASSIC_ALLOW_DIAGONAL] ?: true,
+        padClassicMaxSteps = (p[Keys.PAD_CLASSIC_MAX_STEPS] ?: 60).coerceIn(8, 160),
+        padClassicActivePresetId = p[Keys.PAD_CLASSIC_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD_CLASSIC_GENERAL,
+        padClassicSkillConfig = p[Keys.PAD_CLASSIC_SKILL_CONFIG_JSON]?.let { raw ->
+            runCatching { pad0Json.decodeFromString<PadClassicActiveSkillConfig>(raw) }.getOrNull()
+        } ?: PadClassicActiveSkillConfig()
     )
 
     val settingsFlow: Flow<AppSettings> = context.autoDoraDataStore.data.map { p -> readFromPrefs(p) }
@@ -463,6 +511,15 @@ class SettingsRepository(private val context: Context) {
             p[Keys.PAD0_AUTO_PARK_BOTTOM_LEFT] = next.pad0AutoParkBottomLeft
             p[Keys.PAD0_ACTIVE_PRESET_ID] = next.pad0ActivePresetId
             p[Keys.PAD0_SKILL_CONFIG_JSON] = pad0Json.encodeToString(next.pad0SkillConfig)
+            p[Keys.PAD_CLASSIC_LEFT] = next.padClassicCalibration.leftRatio.coerceIn(0f, 0.35f)
+            p[Keys.PAD_CLASSIC_RIGHT] = next.padClassicCalibration.rightRatio.coerceIn(0.65f, 1f)
+            p[Keys.PAD_CLASSIC_BOTTOM] = next.padClassicCalibration.bottomRatio.coerceIn(0.45f, 1f)
+            p[Keys.PAD_CLASSIC_HSCALE] = next.padClassicCalibration.heightScale.coerceIn(0.65f, 1.35f)
+            p[Keys.PAD_CLASSIC_BOARD_SPEC] = next.padClassicBoardSpec.ordinal
+            p[Keys.PAD_CLASSIC_ALLOW_DIAGONAL] = next.padClassicAllowDiagonal
+            p[Keys.PAD_CLASSIC_MAX_STEPS] = next.padClassicMaxSteps.coerceIn(8, 160)
+            p[Keys.PAD_CLASSIC_ACTIVE_PRESET_ID] = next.padClassicActivePresetId
+            p[Keys.PAD_CLASSIC_SKILL_CONFIG_JSON] = pad0Json.encodeToString(next.padClassicSkillConfig)
         }
     }
 }

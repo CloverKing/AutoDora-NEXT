@@ -19,6 +19,7 @@ from ml.enemy_icon_arch import STRIP_H, STRIP_W, EnemyIconNet
 from ml.enemy_icon_v3_arch import STRIP_V3_H, STRIP_V3_W, EnemyIconNetV3XL
 from ml.icon_digit_arch import DIGIT_ROI_H, DIGIT_ROI_W, IconDigitRoIHeadXL
 from ml.pad0_board_arch import Pad0BoardNetV1
+from ml.pad_classic_board_arch import PadClassicBoardNetV1
 
 
 def export_board_master_to_onnx(
@@ -361,6 +362,60 @@ def export_pad0_board_to_onnx(
     return diff
 
 
+def export_pad_classic_board_to_onnx(
+    model: PadClassicBoardNetV1,
+    dest_path: Path,
+    cell_px: int = 64,
+    opset: int = 17,
+) -> float:
+    """Exports `PadClassicBoardNetV1` in pure FP32 and verifies ORT equivalence across 6x5, 7x6, and 5x4 grids."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    model_cpu = model.eval().cpu().float()
+
+    sample_6x5 = torch.rand(1, 6, 5 * cell_px, 6 * cell_px, dtype=torch.float32)
+    sample_7x6 = torch.rand(1, 6, 6 * cell_px, 7 * cell_px, dtype=torch.float32)
+    sample_5x4 = torch.rand(1, 6, 4 * cell_px, 5 * cell_px, dtype=torch.float32)
+
+    with torch.no_grad():
+        t_6x5 = model_cpu(sample_6x5).numpy()
+        t_7x6 = model_cpu(sample_7x6).numpy()
+        t_5x4 = model_cpu(sample_5x4).numpy()
+
+    torch.onnx.export(
+        model_cpu,
+        (sample_6x5,),
+        str(dest_path),
+        input_names=["dual_board"],
+        output_names=["cell_probs"],
+        dynamic_axes={
+            "dual_board": {0: "batch", 2: "height", 3: "width"},
+            "cell_probs": {0: "batch", 1: "cells"},
+        },
+        opset_version=opset,
+        dynamo=False,
+    )
+
+    so = ort.SessionOptions()
+    so.enable_mem_pattern = False
+    sess = ort.InferenceSession(str(dest_path), sess_options=so, providers=["CPUExecutionProvider"])
+    o_6x5 = sess.run(["cell_probs"], {"dual_board": sample_6x5.numpy()})[0]
+    o_7x6 = sess.run(["cell_probs"], {"dual_board": sample_7x6.numpy()})[0]
+    o_5x4 = sess.run(["cell_probs"], {"dual_board": sample_5x4.numpy()})[0]
+
+    for tag, t_arr, o_arr in [("6x5", t_6x5, o_6x5), ("7x6", t_7x6, o_7x6), ("5x4", t_5x4, o_5x4)]:
+        if o_arr.shape != t_arr.shape:
+            raise RuntimeError(f"PadClassicBoardNetV1 dynamic {tag} shape mismatch: expected {t_arr.shape}, got {o_arr.shape}")
+
+    diff = max(
+        float(np.max(np.abs(t_6x5 - o_6x5))),
+        float(np.max(np.abs(t_7x6 - o_7x6))),
+        float(np.max(np.abs(t_5x4 - o_5x4))),
+    )
+    if diff > 1e-4:
+        raise RuntimeError(f"PadClassicBoardNetV1 ONNX parity error too large: {diff}")
+    return diff
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export PyTorch checkpoints to pure-FP32 ONNX")
     parser.add_argument(
@@ -373,6 +428,7 @@ def main() -> None:
             "enemy_icon_v3",
             "icon_digit_v3",
             "pad0_board_v1",
+            "pad_classic_board_v1",
         ],
         required=True,
     )
@@ -418,6 +474,12 @@ def main() -> None:
             state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
             model.load_state_dict(state.get("model_state", state))
         diff = export_pad0_board_to_onnx(model, Path(args.out))
+    elif args.arch == "pad_classic_board_v1":
+        model = PadClassicBoardNetV1()
+        if args.ckpt:
+            state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+            model.load_state_dict(state.get("model_state", state))
+        diff = export_pad_classic_board_to_onnx(model, Path(args.out))
     else:
         model = EnemyIconNet()
         if args.ckpt:

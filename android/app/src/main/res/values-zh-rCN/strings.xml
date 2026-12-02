@@ -1071,4 +1071,43 @@
     <string name="pad0_toast_blind_sweep_done">全黑盘面已扫开（暗闇已揭除）</string>
     <string name="pad0_brush_super_blind">超暗闇</string>
     <string name="pad0_unmatchable_label">不可消除色（消せない）</string>
+
+    <!-- Classic Puzzle & Dragons (パズル＆ドラゴンズ) Dedicated Support -->
+    <string name="game_profile_pad_classic">智龙迷城</string>
+    <string name="pad_classic_damage_style_label">经典P&amp;D 觉醒火力倾向（达标连击后）</string>
+    <string name="pad_classic_style_tpa4">4珠TPA</string>
+    <string name="pad_classic_style_row6">横排列强</string>
+    <string name="pad_classic_style_connect12">12连超连结</string>
+    <string name="pad_classic_style_vdp3x3">3×3贯通</string>
+    <string name="pad_classic_style_t5">5珠T字</string>
+    <string name="pad_classic_style_l5">5珠L字</string>
+    <string name="pad_classic_sw_heart_l" formatted="false">心 L 字 5% 减伤盾（严格5颗心L字）</string>
+    <string name="pad_classic_sw_cross_superblind">十字消解除超暗闇目觉（场上出现超暗闇时自动拉十字）</string>
+    <string name="pad_classic_sw_prioritize_nail" formatted="false">优先消除钉珠（每颗额外削减敌方 1% 最大血量）</string>
+    <string name="pad_classic_sw_auto_skill_sub">按顺序点击 6 格队长/队员/战友亮灯主动技后再读盘转珠（支持变身与循环技）</string>
+    <string name="pad_classic_sec_skill_slots">6 格编队主动技槽位（1=队长 · 2–5=队员 · 6=战友）</string>
+    <string name="pad_classic_slot_leader">队长</string>
+    <string name="pad_classic_slot_helper">战友</string>
+    <string name="pad_classic_brush_nail">钉珠</string>
+    <string name="pad_classic_brush_combo_drop">枝豆</string>
+    <string name="preset_pad_classic_general_name">经典P&amp;D 通用高连击</string>
+    <string name="preset_pad_classic_general_desc">7C/10C 切3高连击 · 8向斜转 · 必消爆弹 · 避毒 · 十字解超暗闇 · 优先消钉珠</string>
+    <string name="preset_pad_classic_connect12_name">经典P&amp;D 12连超连结速刷</string>
+    <string name="preset_pad_classic_connect12_desc">主色 ≥12 颗超连结 (12×) · 枝豆协同加C · 必消爆弹 · 避毒</string>
+    <string name="preset_pad_classic_row6_name">经典P&amp;D 横排列强队</string>
+    <string name="preset_pad_classic_row6_desc" formatted="false">严格一整横排列强化 (+20%/个) · 余珠切3冲连击 · 必消爆弹 · 避毒</string>
+    <string name="preset_pad_classic_vdp_heartl_name">经典P&amp;D 3×3贯通+心L盾</string>
+    <string name="preset_pad_classic_vdp_heartl_desc" formatted="false">主色 3×3 无效贯通 (3.5×) + 恢复L字5%减伤盾 · 必消爆弹 · 避毒</string>
+    <string name="preset_pad_classic_multicolor_name">经典P&amp;D 五色多色觉醒</string>
+    <string name="preset_pad_classic_multicolor_desc">5色全消触发多色倍率与破防 · 8向斜转 · 十字解超暗闇 · L字解锁</string>
+    <string name="preset_pad_classic_tpa_t_name">经典P&amp;D 4珠TPA / T字队</string>
+    <string name="preset_pad_classic_tpa_t_desc">保底 ≥7C + 精准 4 珠 TPA (2.2×+解禁消潜觉) · 可一键切 8× T字消</string>
+    <string name="help_pad_classic_goal_title">经典《智龙迷城》目标、连击与火力倾向</string>
+    <string name="help_pad_classic_goal_body" formatted="false">【经典 P&amp;D 伤害机制与火力倾向】\n• 切3高连击（COMBO_FIRST）：适合 7C（2×）/ 10C（5×）/ 浮游 / 多色队，在保证连击底线后最大化切 3 分串与天降收益；\n• 4珠TPA（2体攻击）：精准 4 珠 2.2× 并触发「不可消除恢复」潜在觉醒；\n• 横排列强（ROW_6）：要求一整条水平贯通横排（6×5 为整行 6 珠，7×6 为整行 7 珠），每觉醒 +20% 全队倍率，余珠自动切 3 冲连击；\n• 12连超连结（CONNECT_12）：≥12 颗同色相连触发 12× 爆炸倍率（周回/黑湿婆龙/御坂美琴等超连结队专用），自动搭配枝豆（Combo Drop）补连击；\n• 3×3贯通（VDP_3X3）：精准 3×3 正方形 9 珠触发 3.5× 伤害无效贯通；\n• 5珠T字（T_SHAPE_5）：精准 5 珠 T 字触发 8× 倍率并全珠强化；\n• 5珠L字（L_SHAPE_5）：精准 5 珠 L 字触发 2.2×、全盘解锁并配合辅助无效恢复潜觉。\n\n【步数与斜转】\n经典 P&amp;D 原生引擎响应极快，默认开启 8 向斜转并支持自定义最高步数（6×5 默认 60 步，7×6 建议 75–95 步）。</string>
+    <string name="help_pad_classic_awakening_title">经典《智龙迷城》觉醒形态与单色矩阵</string>
+    <string name="help_pad_classic_awakening_body" formatted="false">【专属形态硬约束】\n• L字解锁（锁定存在时优先）：场上侦测到锁定珠（Locked）时，自动优先拉 5 珠 L 字消除锁珠与锁天降；\n• 心 L 字 5% 减伤盾：强制在盘面拉出严格 5 珠恢复 L 字，触发全队 5% 减伤（高难超重力关卡核心保命觉醒，搭配轮盘抽珠会自动从轮盘补齐第 5 颗心珠）；\n• 十字消解除超暗闇目觉：当专用 ONNX 模型或 CV 侦测到盘面有超暗闇（带数字倒计时）时，自动拉 5 珠十字消解除 3 回合超暗闇目觉；\n• 心直排追打（FUA）：强制拉满一整纵列恢复珠击穿根性；\n• 优先消除钉珠：将钉珠（Nail）纳入高优先目标，每消 1 颗直接追加敌方 1% 最大 HP 固定重力伤害。\n\n【单色规则矩阵】\n下方 6 色矩阵优先级高于全局火力倾向，可针对队中副属或单色主 C 单独指定 3×3 / 12连 / 横排 / T字 / L字 / 保留或禁消策略。</string>
+    <string name="help_pad_classic_hazards_title">经典《智龙迷城》机关、轮盘与暗闇对策</string>
+    <string name="help_pad_classic_hazards_body" formatted="false">【机关与妨碍珠处理（本家数值）】\n• 必消爆弹：漏消爆弹会炸毁整行整列并造成 20% HP 伤害，默认列为最高硬约束；\n• 避毒 / 避猛毒：普通毒基础 20% HP、猛毒基础 50% HP，自动避开或留给毒无效队长；\n• 荆棘珠（4% HP/次）：经典 P&amp;D 每途经 1 次荆棘即扣 4% 血量（为 P&amp;D 0 的两倍），求解器自动对荆棘途经施加严厉惩罚；\n• 妨碍珠策略：可选自动顺手清、忽略、或避开（适合妨碍加护队长）；\n• 枝豆（Combo Drop）：ONNX 自动识别枝豆珠并在评估器中计入额外 +1C 收益。\n\n【不可消除色（消せない）与暗闇/轮盘】\n• 专用 25 维 ONNX 模型会自动侦测盘面红色 × 不可消除色并即时同步至求解器（亦可手动点选微调）；\n• 云（Cloud）与操作不可条（Tape）均自动规避不可触碰区域；\n• 轮盘（Roulette）与全黑暗闇版面均支持自动周期抽珠与一笔破黑续解。</string>
+    <string name="help_pad_classic_skills_title">经典《智龙迷城》6 格主动技与变身循环</string>
+    <string name="help_pad_classic_skills_body" formatted="false">【6 格编队主动技自动化】\n经典《智龙迷城》编队为 6 张卡位：槽位 1 为队长（Leader）、槽位 2–5 为 4 名队员（Sub）、槽位 6 为战友（Helper）。\n\n【触发条件与释放顺序】\n• 仅当对应槽位检测到亮灯就绪光环时才执行点击，避免误触未就绪技能；\n• 触发条件支持：每回合就绪即放 / 仅首回合（适合开局变身卡）/ 按间隔回合（适配 2T/3T 循环产珠或减伤盾）/ 缺主色珠时触发；\n• 释放顺序（#1 ~ #6）：可按先解状态/变身 → 再转色/产珠的严格顺序依次施放；\n• 释放后会自动等待转珠/变身动画结束（默认 1.2 秒）再重新截屏识盘转珠。</string>
 </resources>

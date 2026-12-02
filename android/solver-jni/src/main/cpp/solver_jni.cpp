@@ -307,6 +307,11 @@ Java_com_autodora_next_jni_NativeSolver_nativeSolve(
     rules.pad0PreferLUnlock               = riAt(114, 1) != 0;
     rules.pad0AvoidRouletteMatches        = riAt(115, 1) != 0;
     rules.pad0DamageStyle                 = static_cast<uint8_t>(std::clamp(riAt(116, 0), 0, 4));
+    rules.padClassicMode                  = riAt(117, 0) != 0;
+    rules.padClassicDamageStyle           = static_cast<uint8_t>(std::clamp(riAt(118, 0), 0, 6));
+    rules.padClassicRequireHeartL         = riAt(119, 0) != 0;
+    rules.padClassicCrossClearSuperBlind  = riAt(120, 1) != 0;
+    rules.padClassicPrioritizeNail        = riAt(121, 1) != 0;
 
     rules.stepPenaltyWeight     = rdAt(0, 0.08);
     rules.diagonalPenaltyWeight = rdAt(1, 0.05);

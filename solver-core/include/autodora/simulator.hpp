@@ -86,7 +86,7 @@ struct SimulationResult {
     uint16_t petrifiedAdjacentHits = 0;
     uint16_t coagulatedAdjacentHits = 0; // #5 凝结符石四邻每波解层命中数
 
-    // P&D 0 dedicated simulation metrics
+    // P&D 0 & Classic P&D dedicated simulation metrics
     uint8_t padJammerCleared = 0;
     uint8_t padJammerRemaining = 0;
     uint8_t padPoisonCleared = 0;
@@ -95,9 +95,14 @@ struct SimulationResult {
     uint8_t padBombRemaining = 0;
     uint8_t padMinusCleared = 0;
     uint8_t padLockedCountInitial = 0;
+    uint8_t padSuperBlindCountInitial = 0;
     bool padLShapeUnlocked = false;
     uint8_t padHeartColumnFuaCount = 0; // 严格心直排追打 (单列纯心不黏连)
     uint8_t padHeart3x3SfuaCount = 0;   // 心 3x3 超追打
+    uint8_t padHeartLCount = 0;         // 经典 P&D: 严格5心 L 字盾 (回復L字消し)
+    uint8_t padCrossCount = 0;          // 经典 P&D: 严格5珠十字 (十字消し攻撃: 减3回合超暗闇天降)
+    uint8_t padNailCleared = 0;         // 经典 P&D: 消除钉珠数 (1%敌HP重力)
+    uint8_t padComboDropCleared = 0;    // 经典 P&D: 消除枝豆数 (+1C)
     uint8_t padRouletteMatchCells = 0;  // 首批消珠中落在转盘格的格数
 
     uint16_t skyfallRiskPairs = 0;

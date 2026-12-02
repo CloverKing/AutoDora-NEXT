@@ -84,9 +84,11 @@ constexpr Element charToElement(char ch) noexcept {
 
 enum class Variant : uint8_t {
     Normal = 0,
-    Enchanted = 1, // 强化符石
-    Race = 2,      // 种族符石
-    Weakened = 3   // 弱化符石
+    Enchanted = 1, // 强化符石 (+)
+    Race = 2,      // 种族符石 (ToS)
+    Weakened = 3,  // 弱化符石
+    Nail = 4,      // 经典 P&D: 钉珠 (釘ドロップ, 每消1颗扣敌1%最大HP)
+    ComboDrop = 5  // 经典 P&D: 枝豆/连击珠 (コンボドロップ, 消除+1C)
 };
 
 // Official 7 Tower of Saviors Races (神魔之塔 7 大种族符石)

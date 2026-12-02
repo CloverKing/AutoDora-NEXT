@@ -20,6 +20,8 @@ sealed class BoardBrush(val id: String, val fallbackLabel: String, val labelRes:
     data class PaintElement(val element: Element) : BoardBrush("el_${element.code}", PathOverlayView.elementShortZh(element))
     data object ToggleEnchanted : BoardBrush("var_ench", "强化+")
     data object ToggleWeakened : BoardBrush("var_weak", "弱化-")
+    data object ToggleNail : BoardBrush("var_nail", "钉珠", R.string.pad_classic_brush_nail)
+    data object ToggleComboDrop : BoardBrush("var_combo_drop", "枝豆", R.string.pad_classic_brush_combo_drop)
     data class ToggleRaceType(val race: RaceType, val textRes: Int, val fallback: String) :
         BoardBrush("race_${race.code}", fallback, textRes)
     data class ToggleExclusiveTileFlag(
@@ -338,8 +340,40 @@ class OverlayBoardEditorController(
         )
     }
 
+    private val padClassicBrushGroups: List<BrushGroupSpec> by lazy {
+        listOf(
+            pad0BrushGroups[0],
+            pad0BrushGroups[1],
+            BrushGroupSpec(
+                titleRes = R.string.pad0_editor_grp_gimmick,
+                helpTitleRes = R.string.help_pad0_editor_gimmick_title,
+                helpBodyRes = R.string.help_pad0_editor_gimmick_body,
+                accentColor = ACCENT_AMBER,
+                rows = listOf(
+                    listOf(
+                        BoardBrush.ToggleHazard(HazardBits.PAD_LOCKED, "锁定珠", R.string.pad0_brush_locked),
+                        BoardBrush.ToggleHazard(HazardBits.PAD_BLIND, "暗闇珠", R.string.pad0_brush_blind),
+                        BoardBrush.ToggleHazard(HazardBits.PAD_SUPER_BLIND, "超暗闇", R.string.pad0_brush_super_blind)
+                    ),
+                    listOf(
+                        BoardBrush.ToggleHazard(HazardBits.THORN, "荆棘珠", R.string.pad0_brush_thorn),
+                        BoardBrush.ToggleNail,
+                        BoardBrush.ToggleComboDrop,
+                        BoardBrush.ToggleTileFlag(TileFlagBits.PAD_ROULETTE, "转盘格", R.string.pad0_brush_roulette)
+                    )
+                )
+            ),
+            pad0BrushGroups[3],
+            tosBrushGroups.last()
+        )
+    }
+
     private val brushGroups: List<BrushGroupSpec>
-        get() = if (currentGameProfile == GameProfile.PAD0) pad0BrushGroups else tosBrushGroups
+        get() = when (currentGameProfile) {
+            GameProfile.PAD0 -> pad0BrushGroups
+            GameProfile.PAD_CLASSIC -> padClassicBrushGroups
+            GameProfile.TOS -> tosBrushGroups
+        }
 
     private val allGroupBrushes: List<Pair<BoardBrush, Int>>
         get() = brushGroups.flatMap { grp ->
@@ -1139,6 +1173,14 @@ class OverlayBoardEditorController(
                 }
                 BoardBrush.ToggleWeakened -> {
                     val nextVar = if (oldCell.variant == Variant.WEAKENED) Variant.NORMAL else Variant.WEAKENED
+                    newCells[idx] = oldCell.copy(variant = nextVar, race = RaceType.NONE)
+                }
+                BoardBrush.ToggleNail -> {
+                    val nextVar = if (oldCell.variant == Variant.NAIL) Variant.NORMAL else Variant.NAIL
+                    newCells[idx] = oldCell.copy(variant = nextVar, race = RaceType.NONE)
+                }
+                BoardBrush.ToggleComboDrop -> {
+                    val nextVar = if (oldCell.variant == Variant.COMBO_DROP) Variant.NORMAL else Variant.COMBO_DROP
                     newCells[idx] = oldCell.copy(variant = nextVar, race = RaceType.NONE)
                 }
                 is BoardBrush.ToggleRaceType -> {

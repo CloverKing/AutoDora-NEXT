@@ -248,6 +248,13 @@ struct RuleConfig {
     bool pad0AvoidRouletteMatches = true;  // 默认避免关键消珠依赖转盘格
     uint8_t pad0DamageStyle = 0;           // 0=切3高连击, 1=4珠TPA+连击, 2=5珠全体+连击, 3=6+连消(1.3^N)+连击, 4=8+连消(+1C)+连击
 
+    // --- Classic Puzzle & Dragons (パズル＆ドラゴンズ) Dedicated Rules ---
+    bool padClassicMode = false;                 // 启用经典 P&D 觉醒与倍率语义 (严格隔离于 ToS & P&D 0)
+    uint8_t padClassicDamageStyle = 0;           // 0=切3高C, 1=4珠TPA(2.2x), 2=满横排列强(+20%), 3=12+超连结(12x), 4=3x3贯通(3.5x), 5=T字(8x), 6=L字(2.2x)
+    bool padClassicRequireHeartL = false;        // 回復L字消し (严格5心L字: 5%减伤+解封+SB++)
+    bool padClassicCrossClearSuperBlind = true;  // 盘面存在超暗闇时优先5珠十字削减3回合超暗闇天降
+    bool padClassicPrioritizeNail = true;        // 优先消除钉珠 (1%重力压血/破超根性)
+
     // --- Search Budget & Output ---
     uint32_t beamWidth = 180;              // 算力档位 (16 ~ 1000)
     uint32_t maxTimeMs = 500;              // 最大搜索时长 (ms)

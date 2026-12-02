@@ -1,8 +1,8 @@
 # AutoDora-NEXT v3.0 系统架构、功能设计与演进规划
 
-> **当前基线版本**：`v0.10.2` + `feat/pad0-support`（`minSdk = 29` / `targetSdk = 35`，Android 10 ~ Android 16+）  
-> **项目定位**：面向《神魔之塔》（Tower of Saviors）与《智龙迷城 0》（Puzzle & Dragons 0 / `jp.gungho.hangerss`）双游戏架构的**免 Root、全规格动态棋盘自适应、可自由组合解盾与觉醒、高阶转盘取珠、自动主动技编排、1:1 实时盘面编排、C++20 端侧高速引擎驱动**的新一代智能转珠辅助工程。  
-> **设计基线**：全面继承并升级旧版 [AutoDora-V3.4.3](./LEGACY_AUTODORA_ANALYSIS.md) 经实战验证的悬浮窗交互、调参与「问号‧转/风化‧转」按珠重算精华；完整对照 [《神魔之塔》13 年全机制全景调研手册](./TOS_COMPLETE_MECHANICS_CATALOG.md)、[98 项官方敌技审计报告](./enemy_skill_audit.md) 与 [22 项符石状态核验报告](./runestone_status_audit.md)（官方百科 20 项 + 百科外经典 2 项）。  
+> **当前基线版本**：`v0.10.2` + `feat/pad-classic-support`（`minSdk = 29` / `targetSdk = 35`，Android 10 ~ Android 16+）  
+> **项目定位**：面向《神魔之塔》（Tower of Saviors）、《智龙迷城 0》（Puzzle & Dragons 0 / `jp.gungho.hangerss`）与经典《智龙迷城》（パズル＆ドラゴンズ / `jp.gungho.pad*`）三游戏隔离架构的**免 Root、全规格动态棋盘自适应、可自由组合解盾与觉醒、高阶转盘取珠、自动主动技编排、1:1 实时盘面编排、C++20 端侧高速引擎驱动**的新一代智能转珠辅助工程。  
+> **设计基线**：全面继承并升级旧版 [AutoDora-V3.4.3](./LEGACY_AUTODORA_ANALYSIS.md) 经实战验证的悬浮窗交互、调参与「问号‧转/风化‧转」按珠重算精华；完整对照 [《神魔之塔》13 年全机制全景调研手册](./TOS_COMPLETE_MECHANICS_CATALOG.md)、[98 项官方敌技审计报告](./enemy_skill_audit.md)、[22 项符石状态核验报告](./runestone_status_audit.md) 与 [经典《智龙迷城》全机制调研与 24 视频语料清单](./PAD_CLASSIC_MECHANICS_CATALOG.md)。  
 > **标定与合规原则**：所有棋盘几何探测、校准基准与视觉特征阈值均严格以**真实《神魔之塔》游戏画面**实测标定；仓库仅包含工程代码、结构化技术规范与应用自身纯净截图，严禁提交任何第三方版权游戏素材。
 
 ---
@@ -232,19 +232,19 @@ flowchart TD
     PathSmooth -.-> ShizukuExec
 ```
 
-### 仓库模块与测试矩阵（当前 `248` 项自动化测试全通过）
+### 仓库模块与测试矩阵（当前 `266` 项自动化测试全通过）
 
 | 模块 | 职责说明 | 自动化测试覆盖 |
 | :--- | :--- | :--- |
-| `solver-core/` | 纯 C++20 双游戏求解引擎（CMake，零 Android 依赖；完整支持神魔之塔 + P&D 0 10 珠种/胶带/爆弹/毒/超暗闇/不可消除色/5 档 `pad0DamageStyle` 火力倾向与全觉醒形态） | `test_main.cpp`：**63 / 63** 通过（神魔 56 项 + P&D 0 爆弹避毒/胶带禁穿可消/心纵 FUA+L 解锁/7×6 12连消与邪魔必清/`Connect6Combo`/`Tpa4Combo`/`Connect8Combo`/毒+超暗闇+不可消除 7 项） |
-| `android/core-model/` | 不可变双游戏棋盘/规则模型（含 `GameProfile`、`Pad0DamageStyle`、`Pad0BlindBoardMode`、`Pad0BlindSweepPlanner`、`HazardBits.PAD_SUPER_BLIND`、`Pad0RoulettePlanner`、`StageHierarchyHelper` 三级入口 / 18 维 `BoardVisualHints`）、`RuleComposer`、`ShieldVerdictEvaluator` | `RuleComposerTest` (15) + `Pad0ModelAndRouletteTest` (6)：**21 / 21** 通过 |
+| `solver-core/` | 纯 C++20 三游戏求解引擎（CMake，零 Android 依赖；完整支持神魔之塔 + P&D 0 + 经典 P&D `Variant::Nail/ComboDrop`、7 档 `padClassicDamageStyle` 严格横排/12连/VDP/T字/L字、心L盾、十字解超暗闇、4% 荆棘与全觉醒形态） | `test_main.cpp`：**66 / 66** 通过（神魔 56 项 + P&D 0 7 项 + 经典 P&D 严格整横排/12连超连结/心L盾/5珠T字/钉珠/枝豆+1C/十字解超暗闇 3 项） |
+| `android/core-model/` | 不可变三游戏棋盘/规则模型（含 `GameProfile.{TOS,PAD0,PAD_CLASSIC}`、`GamePackageRegistry` 含四区服 `jp.gungho.pad*`、`Variant.{NAIL,COMBO_DROP}`、`Pad0DamageStyle`、`PadClassicDamageStyle`、`PadClassicActiveSkillConfig` 6 槽位、`Pad0BlindSweepPlanner`、`Pad0RoulettePlanner` 含心L缺心抽补、`StageHierarchyHelper`、`RuleComposer`、`ShieldVerdictEvaluator`） | `RuleComposerTest` (15) + `Pad0ModelAndRouletteTest` (6) + `PadClassicModelTest` (3)：**24 / 24** 通过 |
 | `android/core-capture/` | `AccessibilityScreenCapturer`（Android 11+ 兼容系统录屏）+ `MediaProjectionCapturer` + `EglCaptureRelay` + `BuiltInScreenRecorder`、`AutoGridDetector` | `AutoGridDetectorTest` (15) + `ScreenCaptureSessionTest` (3) + `AccessibilityScreenCapturerTest` (3) + `BuiltInScreenRecorderTest` (3)：**24 / 24** 通过 |
-| `android/core-vision/` | 神魔全栈 `CvBoardRecognizer` + `BoardMasterOnnxClassifier` (`V3-XL + V2-Real`) + `BadgeMicroOnnxVerifier` + `EnemyIconOnnxClassifier` + `IconDigitOnnxRecognizer` + `PaddleOcrOnnxEngine`；**严格隔离的 P&D 0 专属 `Pad0BoardOnnxClassifier` (`Pad0BoardNetV1`, `pad0_board_v1.onnx`, `7.50 MB FP32`, 动态支持 `5×4 / 6×5 / 7×6`) + `Pad0BoardRecognizer`（含实机 120/120 校准的毒/猛毒白骷髅+四角紫尖框核验、普通暗闇 `PAD_BLIND` vs 超暗闇 `PAD_SUPER_BLIND` 精准分离、爆弹右上火花核验与 ONNX 假荆棘剥离门控）+ `GameRecognizerRouter`** | 神魔视觉 68 项 + `Pad0BoardRecognizerTest` (6)：**74 / 74** 通过 |
-| `android/core-touch/` | **双触控引擎**：`DualEngineTouchExecutor`、`ShizukuInputUserService`（AIDL 120Hz 注入）+ `ShizukuTrajectorySampler` + `ShizukuTouchExecutor` + `ShizukuBridge`、`AccessibilityTouchExecutor`（含 HyperOS 安全左下角归零停泊）、`executeSweepHoldAndReplan`（双引擎 P&D 0 全黑一笔破黑按住续解）、`PathInterpolator`（P&D 0 三策略平滑触控与 HyperOS 边缘安全避让）、`SwipeSpeedPreset` + P&D 0 `Pad0RouletteExecutor` & 5 槽 `Pad0SkillAutomator` | `PathInterpolatorTest` (9) + `Pad0AutomationTest` (5) + `DualEngineTouchTest` (4)：**18 / 18** 通过 |
-| `android/core-data/` | DataStore 双游戏独立设置（竖/横屏实测校准槽、独立 `pad0MaxSteps`、`TouchEngineMode`、`Pad0TouchMode` 与 `pad0AutoParkBottomLeft`）、`AutoDoraDatabase v5`（`MIGRATION_4_5` 隔离 6 套 P&D 0 预设与 `training_inbox/pad0/` 训练域）、`ActiveStrategyStore`、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (9) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1) + `Pad0SettingsTouchConfigTest` (3)：**16 / 16** 通过 |
-| `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`ruleInts[118]` 双游戏协议，slot `116` 映射 `pad0DamageStyle`） | 随 Release/Debug APK 与真机/模拟器测速验证 |
-| `android/app/` | 4-Tab 紧凑双游戏启动台（概览含 Shizuku 120Hz 授权卡片与三态切换、P&D 0 5 档火力输出倾向 + 4 态暗闇全黑解盘 + 不可消除色与 12 形态单色矩阵、神魔 `敌技` / P&D 0 `主动技` 同风格切换 + 全抽屉 `(?)` 帮助）、4 态悬浮服务 + 独立零抖动提示胶囊 + P&D 0 零遮挡执行、可拖拽调高 3-Tab 调参抽屉、6/5 抽屉 1:1 盘面编排（含 `超暗闇` 画笔与 `超` 独立角标）、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (5)：**12 / 12** 通过；四语言词条一致性 **1008 / 1008** |
-| `ml/` | 神魔全栈 9 模型训练管线 + **P&D 0 专属管线（`pad0_schema.py` / `pad0_board_arch.py` / `download_pad0_corpus.py` / `build_pad0_dataset.py` / `train_pad0_board.py` → `pad0_board_v1.onnx` `7.50 MB FP32`）** | 神魔 ML 17 项 + `test_pad0_ml_pipeline.py` (3)：**20 / 20** 通过 |
+| `android/core-vision/` | 严格三游戏隔离的 `GameRecognizerRouter`：神魔全栈（`CvBoardRecognizer` + `BoardMasterV3-XL/V2-Real` + `BadgeMicro` + `EnemyIconV3` + `IconDigit` + `PP-OCRv5`）；P&D 0 专属 `Pad0BoardOnnxClassifier`（21 维 `pad0_board_v1.onnx`, `7.50 MB FP32`）+ `Pad0BoardRecognizer`；**经典 P&D 专属 `PadClassicBoardOnnxClassifier`（25 维 `pad_classic_board_v1.onnx`, `7.50 MB FP32`, 动态支持 `5×4/6×5/7×6` + 自动推理红 `×` 不可消除色）+ `PadClassicBoardRecognizer`（含 6 格队长/队员/战友亮灯主动技检测）** | 神魔视觉 68 项 + `Pad0BoardRecognizerTest` (6) + `PadClassicBoardRecognizerTest` (3)：**77 / 77** 通过 |
+| `android/core-touch/` | **双触控引擎**：`DualEngineTouchExecutor`、`ShizukuInputUserService`（AIDL 120Hz 注入）+ `ShizukuTouchExecutor` + `AccessibilityTouchExecutor`、`executeSweepHoldAndReplan`、`PathInterpolator`、`SwipeSpeedPreset`、P&D 0 `Pad0RouletteExecutor` & 5 槽 `Pad0SkillAutomator`，以及 **经典 P&D 专属 6 槽 `PadClassicSkillAutomator`**（支持原生 OpenGL 8 向斜转免 Unity 归零停泊） | `PathInterpolatorTest` (9) + `Pad0AutomationTest` (5) + `DualEngineTouchTest` (4) + `PadClassicSkillAutomatorTest` (2)：**20 / 20** 通过 |
+| `android/core-data/` | DataStore 三游戏独立设置（神魔/P&D 0 竖横屏/经典 P&D 独立校准槽、独立 `maxStepsFor`、`padClassicAllowDiagonal = true`、`TouchEngineMode`、`Pad0TouchMode`、`padClassicSkillConfig`）、`AutoDoraDatabase v5`（隔离 6 套 P&D 0 + 6 套经典 P&D 预设与 `training_inbox/{tos,pad0,pad_classic}/` 三游戏训练域）、`ActiveStrategyStore`、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (9) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1) + `Pad0SettingsTouchConfigTest` (3) + `PadClassicSettingsTest` (3)：**19 / 19** 通过 |
+| `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`ruleInts[124]` 三游戏协议，slot `117..121` 映射经典 P&D 规则位） | 随 Release/Debug APK 与真机/模拟器测速验证 |
+| `android/app/` | 4-Tab 紧凑三游戏启动台（三游戏顶部热切、神魔 `敌技` / P&D 0 5 槽 / 经典 P&D 6 槽 `主动技`、`PadClassicUiPanels.kt` + 全抽屉 `(?)` 帮助）、4 态悬浮服务 + 独立零抖动提示胶囊、可拖拽调高 3-Tab 调参抽屉、三游戏专属 1:1 盘面编排（经典 P&D 新增 `钉珠`/`枝豆` 画笔与 `钉`/`豆` 角标）、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (6)：**13 / 13** 通过；四语言词条一致性 **1045 / 1045** |
+| `ml/` | 神魔全栈 9 模型管线 + P&D 0 专属 21 维管线（`pad0_board_v1.onnx`, `7.50 MB`）+ **经典 P&D 专属 25 维多规格管线（`pad_classic_schema.py` / `pad_classic_board_arch.py` / `download_pad_classic_corpus.py` / `build_pad_classic_dataset.py` / `train_pad_classic_board.py` → `pad_classic_board_v1.onnx`, `7.50 MB FP32`）** | 神魔 ML 17 项 + `test_pad0_ml_pipeline.py` (3) + `test_pad_classic_ml_pipeline.py` (3)：**23 / 23** 通过 |
 
 ---
 
