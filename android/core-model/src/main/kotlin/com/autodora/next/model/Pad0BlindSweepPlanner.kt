@@ -70,8 +70,16 @@ object Pad0BlindSweepPlanner {
             for (idx in blindIndices) targetSet[idx] = true
         }
 
-        // Fast optimal Hamiltonian serpentine when sweeping an unobstructed full board
-        if (sweepWholeBoard && passableCount == total) {
+        val fixedStartIndices = ArrayList<Int>(4)
+        for (idx in 0 until total) {
+            val tf = board.tileFlags.getOrElse(idx) { TileFlagBits.NONE }
+            if (passable[idx] && (tf and TileFlagBits.START_ALLOWED) != 0) {
+                fixedStartIndices.add(idx)
+            }
+        }
+
+        // Fast optimal Hamiltonian serpentine when sweeping an unobstructed full board without a Fixed Start
+        if (sweepWholeBoard && passableCount == total && fixedStartIndices.isEmpty()) {
             val waypoints = ArrayList<CellCoord>(total)
             for (r in 0 until rows) {
                 if (r % 2 == 0) {
@@ -83,7 +91,7 @@ object Pad0BlindSweepPlanner {
             return buildSolutionFromWaypoints(waypoints, targetCount = total)
         }
 
-        // General BFS nearest-unvisited sweep with serpentine order preference (handles partial blind & Tape!)
+        // General BFS nearest-unvisited sweep with serpentine order preference (handles partial blind, Tape & Fixed Start!)
         val serpentineRank = IntArray(total)
         var rank = 0
         for (r in 0 until rows) {
@@ -94,10 +102,11 @@ object Pad0BlindSweepPlanner {
             }
         }
 
-        // Start at the lowest-serpentine-rank target cell
-        var curIdx = (0 until total)
-            .filter { targetSet[it] }
-            .minByOrNull { serpentineRank[it] }
+        // Respect explicit Fixed Starting Position (START_ALLOWED) if present; otherwise lowest-serpentine-rank target
+        var curIdx = fixedStartIndices.firstOrNull()
+            ?: (0 until total)
+                .filter { targetSet[it] }
+                .minByOrNull { serpentineRank[it] }
             ?: return null
 
         val remaining = BooleanArray(total) { targetSet[it] }

@@ -2695,6 +2695,58 @@ void testPadClassicNailEdamameAndSuperBlindCross() {
             "Classic P&D solver must build an exact 5-orb Cross when Super Blind is present");
 }
 
+static void testPadClassicClearAllVsFirstWaveForbidAndFixedStart() {
+    // 1. TargetShape::ClearAll (total clear across cascades, clearAllFirstWave=false) + ForbidAll (Attribute Absorb)
+    //    + Fixed Starting Position (TileFlagBits::StartAllowed at (2, 2))!
+    BoardState b = BoardState::fromString(
+        "FFGGLD"
+        "WWHHGD"
+        "WGLDFH"
+        "DHGLWF"
+        "GHWDHL",
+        6, 5
+    );
+    b.tileFlags[b.index(2, 2)] |= TileFlagBits::StartAllowed;
+    b.rebuildMasks();
+
+    RuleConfig r;
+    r.padClassicMode = true;
+    r.allowDiagonalMove = true;
+    r.maxSteps = 45;
+    r.beamWidth = 140;
+    r.maxTimeMs = 450;
+    // Clear ALL Fire orbs (settled == 0) while strictly forbidding Dark (Attribute Absorb!)
+    r.elementRules[static_cast<int>(Element::Fire)].targetShape = TargetShape::ClearAll;
+    r.elementRules[static_cast<int>(Element::Fire)].clearAllFirstWave = false;
+    r.elementRules[static_cast<int>(Element::Dark)].timing = MatchTiming::ForbidAll;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, r);
+    require(!out.solutions.empty(), "Classic P&D ClearAll + ForbidAll + FixedStart must return a solution");
+    const auto& best = out.solutions[0];
+    require(best.start.row == 2 && best.start.col == 2,
+            "Classic P&D Fixed Starting Position (StartAllowed at (2,2)) must strictly anchor start cell");
+    require(best.simulation.settledElementCounts[static_cast<int>(Element::Fire)] == 0,
+            "TargetShape::ClearAll must eliminate all Fire orbs by end of cascades");
+    require((best.simulation.totalElementsMask & (1u << static_cast<int>(Element::Dark))) == 0,
+            "ForbidAll must never eliminate Dark orbs");
+
+    // 2. Strict Wave-1 ClearAll (clearAllFirstWave=true) must clear all Water orbs in Wave 1!
+    RuleConfig r2;
+    r2.padClassicMode = true;
+    r2.allowDiagonalMove = true;
+    r2.maxSteps = 45;
+    r2.beamWidth = 140;
+    r2.maxTimeMs = 450;
+    r2.elementRules[static_cast<int>(Element::Water)].targetShape = TargetShape::ClearAll;
+    r2.elementRules[static_cast<int>(Element::Water)].clearAllFirstWave = true;
+
+    SolveOutput out2 = solver.solve(b, r2);
+    require(!out2.solutions.empty(), "Classic P&D clearAllFirstWave must return a solution");
+    require(out2.solutions[0].simulation.remainingAfterFirstWave[static_cast<int>(Element::Water)] == 0,
+            "clearAllFirstWave must clear all Water orbs strictly in Wave 1");
+}
+
 int main() {
     std::cout << "=== AutoDora-NEXT C++20 Solver Core Test Suite ===\n";
 
@@ -2764,6 +2816,7 @@ int main() {
     runTest("64. Classic P&D Strict Full Row Enhance & Connect-12 (12x)", testPadClassicRowEnhanceAndConnect12);
     runTest("65. Classic P&D Heart-L Shield (5% DR) & T-Shape 5-Orb Attack (8x)", testPadClassicHeartLAndTShape5);
     runTest("66. Classic P&D Nail Orb, Edamame (+1C) & Cross Clears Super Blind", testPadClassicNailEdamameAndSuperBlindCross);
+    runTest("67. Classic P&D Total ClearAll vs Wave-1 ClearAll, ForbidAll & Fixed Start", testPadClassicClearAllVsFirstWaveForbidAndFixedStart);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

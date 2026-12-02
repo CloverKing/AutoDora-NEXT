@@ -100,3 +100,7 @@
   - `[0]`：`is_board`（有效战斗盘面门控）
   - `[1..12]`：12 类元素（水/火/木/光/暗/心/邪魔/毒/猛毒/爆弹/隐藏/未知）
   - `[13..24]`：12 类经典 P&D 专属多标签状态（`ENHANCED`, `MINUS`, `LOCKED`, `BLIND`, `SUPER_BLIND`, `THORN`, `NAIL`, `COMBO_DROP`, `UNMATCHABLE`, `CLOUD`, `TAPE`, `ROULETTE`）
+- **实机（小米 15 `jp.gungho.padEN`）专项标定与解盘强化（v1.1）**：
+  - **固定起手位置（操作開始位置固定）自动检测 + 软膝高光保护提亮**：当 Boss 施加固定起手并将其他 29 格压暗至 `~0.24` 亮度时，`PadClassicBoardRecognizer.detectFixedStartAndDimGain()` 自动定位唯一高亮白色手指格为 `TileFlagBits.START_ALLOWED`，并通过 `SoftKneeDedimVisionFrame` 还原其余 29 格的原始珠色（不曝光右上角枝豆与四角轮盘金环）；若与全黑版并存，`Pad0BlindSweepPlanner` 自动从固定起点展开扫黑。
+  - **本家特殊珠像素标定与重训**：精确区分经典 P&D **白骷髅+紫角毒珠**（绝不误判为邪魔）与 **暗青锯齿+黄眼邪魔珠**（绝不误判为水珠）、暗化强化心（`BLIND`）及值域门控 `304°–316°` 暗/心分界；重训 `PadClassicBoardNetV1` v1.1 在未见实机盲测 `201313` 与 Boss 暗化固定起手局 `201420` 均达 `30/30`（`ROULETTE 5/5`、`COMBO_DROP 4/4`、`0 FP`）。
+  - **对标神魔的 5 列单色规则矩阵与控伤对策**：双端升级为 5 列单色矩阵（19 项形态严格分离 **全消** 与 **首次全消** + 4 态优先含 **留底≥1** + 4 态时机含 **禁消/叠珠** + 内联进阶条件微面板 + **全矩阵重置**），并在目标抽屉新增 **`≤5C / ≤7C / ≤9C` 控伤上限 + `禁天降`** 应对伤害吸收盾。

@@ -122,7 +122,7 @@ data class AppSettings(
     val padClassicCalibration: BoardCalibration = BoardCalibration(
         leftRatio = 0.008f,
         rightRatio = 0.992f,
-        bottomRatio = 0.992f,
+        bottomRatio = 0.953f,
         heightScale = 1.000f,
         autoDetectWeijian = false,
         autoDetectArbitraryGrid = false

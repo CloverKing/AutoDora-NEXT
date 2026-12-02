@@ -53,6 +53,10 @@ object LocaleHelper {
         3 -> ctx.getString(R.string.elem_light)
         4 -> ctx.getString(R.string.elem_dark)
         5 -> ctx.getString(R.string.elem_heart)
+        6 -> ctx.getString(R.string.pad0_orb_jammer)
+        7 -> ctx.getString(R.string.pad0_orb_poison)
+        8 -> ctx.getString(R.string.pad0_orb_mortal_poison)
+        9 -> ctx.getString(R.string.pad0_orb_bomb)
         else -> "?"
     }
 

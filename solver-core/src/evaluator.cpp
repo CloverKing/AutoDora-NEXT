@@ -1335,6 +1335,14 @@ EvalResult evaluateCandidate(
             } else if (sim.initialElementCounts[e] > 0) {
                 markSat(ShieldStatusBits::ClearAllElement);
             }
+        } else if (er.targetShape == TargetShape::ClearAll) {
+            // Total Clear All across all waves / cascades (全消: settled remaining == 0)
+            if (sim.settledElementCounts[e] > 0) {
+                markFail(ShieldStatusBits::ClearAllElement, 1.0);
+                shaping -= static_cast<double>(sim.settledElementCounts[e]) * 260.0;
+            } else if (sim.initialElementCounts[e] > 0) {
+                markSat(ShieldStatusBits::ClearAllElement);
+            }
         }
         if (er.exactFirstWaveCombos >= 0) {
             const int diff = std::abs(static_cast<int>(sim.firstWaveElementCombos[e]) - static_cast<int>(er.exactFirstWaveCombos));

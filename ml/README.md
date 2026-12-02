@@ -122,11 +122,12 @@ ml\.venv\Scripts\python.exe -m ml.train_pad0_board --epochs 40 --batch-size 24
 - **输出（25 维）**：`is_board` `[0]` (1, Sigmoid) + `element` `[1..13]` (12, Softmax：`水/火/木/光/暗/心/邪魔/毒/猛毒/爆弹/隐藏/未知`) + `flags` `[13..25]` (12, Sigmoid：`ENHANCED / MINUS / LOCKED / BLIND / SUPER_BLIND / THORN / NAIL / COMBO_DROP / UNMATCHABLE / CLOUD / TAPE / ROULETTE`)；端侧额外根据 `UNMATCHABLE`（红 `×`）自动推断 `unmatchableElementsMask` 同步至 C++20 求解器。
 - **素材采集与零泄漏多规格数据集（`download_pad_classic_corpus.py` → `build_pad_classic_dataset.py`）**：
   - 完整 24 部精选正版经典 P&D YouTube 语料清单见 [docs/PAD_CLASSIC_MECHANICS_CATALOG.md](../docs/PAD_CLASSIC_MECHANICS_CATALOG.md)（严格过滤拦截 P&D 0 / TOS 误入视频）；已实采 **`16` 部多珠皮、多区服、多规格（`6×5` / `7×6` / `5×4`）高清实况视频（`480` 组双帧 + 硬负样本）** 存至 gitignored `backups/pad_classic_training_inbox/youtube_corpus_v1/`；
-  - 按 `video_id` 严格零视频泄漏构建 `ml/datasets/pad_classic_v1/`：`boards_6x5_train.npz`（`653` 盘：`133` 实拍 + `399` 机关增强 + `121` 硬负样本，8 部视频）、`boards_6x5_val.npz`（`102` 盘，2 部独立验证视频）、`boards_6x5_val_real.npz`（`35` 盘纯实拍）、原生 `7×6` 实拍集 `boards_7x6_real.npz`（`64` 盘）与原生 `5×4` 实拍集 `boards_5x4_real.npz`（`37` 盘）。
-- **RTX 4050 GPU 训练与纯 `FP32` 导出指标（`train_pad_classic_board.py` → `assets/models/pad_classic_board_v1.onnx`, `7.50 MB FP32`, `1.96M` 参数）**：
-  - PyTorch vs ONNX Runtime 跨 `5×4 / 6×5 / 7×6` 最大绝对误差 **`9.83e-07`**；
-  - 零泄漏 `6×5` 验证集：**`is_board = 98.30%`**、**`element_acc = 97.24%`**、**`basic6_acc = 98.23%`**、**12 标记宏 F1 `94.39%`**（`LOCKED 100% / SUPER_BLIND 100% / NAIL 98.90% / UNMATCHABLE 98.46% / MINUS 98.44% / TAPE 99.19% / CLOUD 96.72% / COMBO_DROP 95.65% / THORN 95.38%`）；纯实拍 `6×5` 验证集 **`is_board = 99.33%` / `basic6_acc = 98.41%`**；
-  - 零样本跨规格纯实拍验证：**`7×6`（`64` 盘）`is_board = 98.14% / basic6 = 96.41%`**、**`5×4`（`37` 盘）`is_board = 98.92% / basic6 = 97.30%`**。
+  - 按 `video_id` 严格零视频泄漏构建 `ml/datasets/pad_classic_v1/`（支持 `--real-device-dir` 回流真机实录并按真机像素重新标定白骷髅毒珠、暗青锯齿妨碍珠、右上角枝豆、金锁、四角白金轮盘环与暗化强化心）：`boards_6x5_train.npz`（`686` 盘：`133` 实拍 + `399` 机关增强 + `121` 硬负样本 + `33` 真机小米 15 增强，含 8 部 YouTube 视频 + 真机 `201229/201420`，严格留出 `201313` 为 100% 未见实机盲测集）、`boards_6x5_val.npz`（`102` 盘，2 部独立验证视频）、`boards_6x5_val_real.npz`（`35` 盘纯实拍）、原生 `7×6` 实拍集 `boards_7x6_real.npz`（`64` 盘）与原生 `5×4` 实拍集 `boards_5x4_real.npz`（`37` 盘）。
+- **RTX 4050 GPU 训练与纯 `FP32` 导出指标（v1.1 · `train_pad_classic_board.py` → `assets/models/pad_classic_board_v1.onnx`, `7.50 MB FP32`, `1.96M` 参数）**：
+  - PyTorch vs ONNX Runtime 跨 `5×4 / 6×5 / 7×6` 最大绝对误差 **`1.07e-06`**；
+  - 零泄漏 `6×5` 验证集：**`is_board = 98.33%`**、**`element_acc = 97.09%`**、**`basic6_acc = 98.34%`**、**12 标记宏 F1 `93.75%`**（`LOCKED 100% / SUPER_BLIND 100% / NAIL 100% / UNMATCHABLE 100% / THORN 98.36% / TAPE 97.67% / ENHANCED 96.69% / CLOUD 96.30% / MINUS 95.24% / COMBO_DROP 95.12%`；`POISON` 精确率/召回率均 `100%`）；纯实拍 `6×5` 验证集 **`is_board = 100.0%` / `basic6_acc = 98.42%`**；
+  - 零样本跨规格纯实拍验证：**`7×6`（`64` 盘）`is_board = 98.36% / basic6 = 97.90%`**、**`5×4`（`37` 盘）`is_board = 96.22% / basic6 = 96.06%`**；
+  - 真机小米 15（`jp.gungho.padEN`）完全未见盲测 `201313`（毒+妨碍+轮盘）与 Boss 固定起手暗化局 `201420`（全盘锁定/枝豆/双轮盘，经软膝提亮）均达成 **`30/30` 零错判（`is_board = 0.9997–0.9999`，`ROULETTE 5/5`、`COMBO_DROP 4/4`、`0` 误报）**。
 
 ```powershell
 # 1) 采集正版经典 P&D 多规格高清双帧素材到 gitignored backups/pad_classic_training_inbox/

@@ -73,4 +73,18 @@ class PadClassicModelTest {
         assertEquals(Element.HEART, plan.steps[0].targetElement)
         assertEquals(5, plan.projectedBoard.cells.count { it.element == Element.HEART })
     }
+
+    @Test
+    fun blindSweepPlannerRespectsFixedStartAllowedTile() {
+        val cells = List(30) { CellState(element = Element.HIDDEN, hazards = HazardBits.PAD_BLIND) }
+        val fixedIdx = 2 * 6 + 2 // (2,2)
+        val flags = List(30) { idx -> if (idx == fixedIdx) TileFlagBits.START_ALLOWED else TileFlagBits.NONE }
+        val board = BoardState(cols = 6, rows = 5, cells = cells, tileFlags = flags)
+
+        val sweep = Pad0BlindSweepPlanner.planSweepPath(board)
+        assertNotNull("Sweep path should be non-null", sweep)
+        assertEquals("Sweep path must start from Fixed Start (2,2)", CellCoord(2, 2), sweep!!.start)
+        assertEquals("First waypoint must be Fixed Start (2,2)", CellCoord(2, 2), sweep.waypoints.first())
+        assertEquals("Sweep path must visit all 30 blinded cells", 30, sweep.waypoints.toSet().size)
+    }
 }

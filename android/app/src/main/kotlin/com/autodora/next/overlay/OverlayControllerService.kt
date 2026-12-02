@@ -2406,11 +2406,21 @@ class OverlayControllerService : Service() {
                         currentGeometry = geom
                     }
                     val rec = withContext(Dispatchers.Default) {
-                        if (isClassic) padClassicRecognizer.recognizeFromFrames(vFrames, geom, timestamps)
-                        else pad0Recognizer.recognizeFromFrames(vFrames, geom, timestamps)
+                        if (isClassic) {
+                            padClassicRecognizer.autoDetectFixedStart = presetCfg.padClassicAutoFixedStart
+                            padClassicRecognizer.recognizeFromFrames(vFrames, geom, timestamps)
+                        } else {
+                            pad0Recognizer.recognizeFromFrames(vFrames, geom, timestamps)
+                        }
                     }
                     if (isClassic) {
                         autoUnmatchableMask = padClassicRecognizer.lastDetectedUnmatchableMask
+                        val fsIdx = padClassicRecognizer.lastDetectedFixedStartIdx
+                        if (fsIdx >= 0) {
+                            val fr = fsIdx / geom.cols + 1
+                            val fc = fsIdx % geom.cols + 1
+                            toast(lctx.getString(R.string.pad_classic_toast_fixed_start_fmt, fr, fc))
+                        }
                     }
                     effectiveBoard = rec.board
 
@@ -2456,8 +2466,14 @@ class OverlayControllerService : Service() {
                 val activeRecognizerName = if (isClassic) padClassicRecognizer.name else pad0Recognizer.name
 
                 // 3B. P&D Blind / Full-Dark Board Sweep Planning (Normal Blind reveals on touch in both P&D 0 & Classic P&D!)
+                // Note: If the user explicitly saved an editedBoard with START_ALLOWED/END_REQUIRED (e.g., Fixed Start),
+                // do NOT override it into a 0-combo sweep unless FORCE_SWEEP_AND_SOLVE is explicitly chosen.
                 val blindMode = effectiveRules.pad0BlindBoardMode
-                if (Pad0BlindSweepPlanner.shouldTriggerBlindSweep(effectiveBoard, blindMode)) {
+                val editedHasExplicitStartEnd = (editedBoard != null) && effectiveBoard.tileFlags.any {
+                    (it and (TileFlagBits.START_ALLOWED or TileFlagBits.END_REQUIRED)) != 0
+                }
+                val allowBlindSweep = !editedHasExplicitStartEnd || blindMode == Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE
+                if (allowBlindSweep && Pad0BlindSweepPlanner.shouldTriggerBlindSweep(effectiveBoard, blindMode)) {
                     val blindCnt = Pad0BlindSweepPlanner.countBlindCells(effectiveBoard)
                     val sweepSol = Pad0BlindSweepPlanner.planSweepPath(
                         board = effectiveBoard,
@@ -2891,8 +2907,12 @@ class OverlayControllerService : Service() {
                         else pad0Recognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
                     } ?: computeGeometryFor(settings.activeGameProfile)
                     val padRec = withContext(Dispatchers.Default) {
-                        if (isClassic) padClassicRecognizer.recognizeFromFrames(vFrames, padGeom)
-                        else pad0Recognizer.recognizeFromFrames(vFrames, padGeom)
+                        if (isClassic) {
+                            padClassicRecognizer.autoDetectFixedStart = activeTeamPreset().baseConfig.padClassicAutoFixedStart
+                            padClassicRecognizer.recognizeFromFrames(vFrames, padGeom)
+                        } else {
+                            pad0Recognizer.recognizeFromFrames(vFrames, padGeom)
+                        }
                     }
                     if (!boardEditorMode) return@launch
                     currentGeometry = padGeom

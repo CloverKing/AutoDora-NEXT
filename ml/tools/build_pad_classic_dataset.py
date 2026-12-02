@@ -230,8 +230,10 @@ def prelabel_real_pad_classic_board(
         if is_cloud:
             return PAD_CLASSIC_ELEMENT_TO_IDX["HIDDEN"], True, {"CLOUD": True}
 
-        # Dark / Blind vs Super Blind check (chroma-safe!)
-        if mean_v < 0.24 and mean_c < 0.11:
+        # Dark / Blind vs Super Blind check (chroma-safe! Also catches Blinded Enhanced Hearts with grey silhouette + yellow '+')
+        dark_px = float((core_v < 0.22).mean())
+        mean_s = float(core_s.mean())
+        if (mean_v < 0.24 and mean_c < 0.11) or (dark_px >= 0.68 and mean_s < 0.14 and mean_v < 0.28):
             # Super Blind in Classic P&D has a bright white/yellow/red turn countdown digit in center!
             center_bright_num = float((v_cell[18:46, 18:46] > 0.58).mean())
             is_super = center_bright_num >= 0.06
@@ -245,15 +247,23 @@ def prelabel_real_pad_classic_board(
         w = 0.05 + core_c
         mh = float((np.rad2deg(np.arctan2((np.sin(rad) * w).sum(), (np.cos(rad) * w).sum())) + 360.0) % 360.0)
 
-        # Classic P&D Poison / Mortal Poison skull detector (purple corners + white skull + dark eye sockets)
-        ring_white = float(((core_v > 0.74) & (core_c < 0.24)).mean())
-        ring_dark = float((core_v < 0.30).mean())
-        if ring_dark >= 0.24 and ring_white >= 0.12 and (mh >= 265.0 or mh < 22.0):
-            # Mortal Poison is darker crimson-violet; regular Poison is brighter violet-magenta
-            if mean_v < 0.44 or mh >= 312.0 or mh < 15.0:
+        # Classic P&D Poison / Mortal Poison skull detector (4 purple outer horns + large white skull + 2 dark eye sockets)
+        ring_white = float(((core_v > 0.72) & (core_s < 0.24)).mean())
+        ring_dark = float((core_v < 0.24).mean())
+        corner_h, corner_s, corner_v_arr = h_cell[_CORNER_MASK], s_cell[_CORNER_MASK], v_cell[_CORNER_MASK]
+        purp_corner = float((((corner_h >= 255.0) | (corner_h <= 20.0)) & (corner_s > 0.18) & (corner_v_arr > 0.18)).mean())
+        slate_blue = float(((core_h >= 185.0) & (core_h <= 235.0) & (core_v >= 0.12) & (core_v <= 0.56)).mean())
+        bright_blue = float(((core_h >= 185.0) & (core_h <= 235.0) & (core_v >= 0.62) & (core_s >= 0.35)).mean())
+
+        if ring_white >= 0.26 and ring_dark >= 0.08 and purp_corner >= 0.30 and mean_v >= 0.42:
+            # Mortal Poison is darker crimson-violet; regular Poison is crisp white skull + purple spikes
+            if mean_v < 0.46 or mh >= 312.0 or mh < 15.0:
                 el = PAD_CLASSIC_ELEMENT_TO_IDX["MORTAL_POISON"]
             else:
                 el = PAD_CLASSIC_ELEMENT_TO_IDX["POISON"]
+        elif slate_blue >= 0.40 and bright_blue <= 0.14 and ring_dark >= 0.16 and mean_v <= 0.48:
+            # Authentic Classic P&D Jammer: dark slate-blue spiky cloud with 2 angry yellow eyes (NEVER Water!)
+            el = PAD_CLASSIC_ELEMENT_TO_IDX["JAMMER"]
         elif mean_c < 0.14 and core_std > 0.085:
             # Neutral metallic grey Jammer OR dark iron Bomb (check top-right spark!)
             tr_spark = float((((h_cell[2:24, 38:62] < 55.0) | (h_cell[2:24, 38:62] > 340.0)) & (v_cell[2:24, 38:62] > 0.72) & ((v_cell[2:24, 38:62] * s_cell[2:24, 38:62]) > 0.35)).mean())
@@ -269,15 +279,28 @@ def prelabel_real_pad_classic_board(
             el = PAD_CLASSIC_ELEMENT_TO_IDX["WOOD"]
         elif 168.0 <= mh < 245.0:
             el = PAD_CLASSIC_ELEMENT_TO_IDX["WATER"]
-        elif 245.0 <= mh < 304.0:
+        elif 245.0 <= mh < 304.0 or (304.0 <= mh < 316.0 and mean_v < 0.70):
             el = PAD_CLASSIC_ELEMENT_TO_IDX["DARK"]
         else:
             el = PAD_CLASSIC_ELEMENT_TO_IDX["HEART"]
 
-        # Top-Left Golden Padlock (Lock)
-        tl_h, tl_s, tl_v = h_cell[2:24, 2:24], s_cell[2:24, 2:24], v_cell[2:24, 2:24]
-        gold_tl = float(((tl_h >= 34.0) & (tl_h <= 58.0) & (tl_s >= 0.54) & (tl_v >= 0.66)).mean())
-        is_locked = gold_tl >= 0.22 and el != PAD_CLASSIC_ELEMENT_TO_IDX["LIGHT"]
+        # Top-Left Golden Padlock (Lock) — Classic P&D big bright golden padlock
+        tl_h, tl_s, tl_v = h_cell[2:26, 2:26], s_cell[2:26, 2:26], v_cell[2:26, 2:26]
+        gold_tl = float(((tl_h >= 34.0) & (tl_h <= 62.0) & (tl_s >= 0.50) & (tl_v >= 0.62)).mean())
+        is_locked = gold_tl >= 0.24 and el != PAD_CLASSIC_ELEMENT_TO_IDX["LIGHT"]
+
+        # Top-Right Classic P&D Edamame / Combo Drop (golden-outlined diagonal 3-bean pod)
+        tr_h, tr_s, tr_v = h_cell[2:22, 36:62], s_cell[2:22, 36:62], v_cell[2:22, 36:62]
+        tr_pod_px = float(((tr_h >= 34.0) & (tr_h <= 115.0) & (tr_s >= 0.32) & (tr_v >= 0.55)).mean())
+        tr_white_rim = float(((tr_s < 0.28) & (tr_v >= 0.78)).mean())
+        is_combo_drop = tr_pod_px >= 0.16 and tr_white_rim >= 0.05 and el not in (
+            PAD_CLASSIC_ELEMENT_TO_IDX["LIGHT"], PAD_CLASSIC_ELEMENT_TO_IDX["WOOD"], PAD_CLASSIC_ELEMENT_TO_IDX["BOMB"]
+        )
+
+        # Single-frame Classic P&D 4-corner white-gold ornate Roulette ring
+        gold_corner = float(((corner_h >= 22.0) & (corner_h <= 62.0) & (corner_v_arr >= 0.60)).mean())
+        white_corner = float(((corner_s < 0.28) & (corner_v_arr >= 0.76)).mean())
+        is_roulette_ring = gold_corner >= 0.28 and (gold_corner + white_corner) >= 0.44 and el != PAD_CLASSIC_ELEMENT_TO_IDX["LIGHT"]
 
         # Bottom-Right Enhanced (+) sparkle
         br_b = float(((v_cell[40:60, 40:60] > 0.90) & (s_cell[40:60, 40:60] < 0.26)).mean())
@@ -302,6 +325,8 @@ def prelabel_real_pad_classic_board(
             "ENHANCED": is_enhanced,
             "MINUS": is_minus,
             "THORN": is_thorn,
+            "COMBO_DROP": is_combo_drop,
+            "ROULETTE": is_roulette_ring,
         }
 
     flags_b_list: list[dict[str, bool]] = []
@@ -339,13 +364,13 @@ def prelabel_real_pad_classic_board(
 
         msk[idx, PAD_CLASSIC_SLICE_FLAGS[0] : PAD_CLASSIC_SLICE_FLAGS[1]] = 1.0
         fl = flags_b_list[idx]
-        for fname in ("ENHANCED", "MINUS", "LOCKED", "BLIND", "SUPER_BLIND", "THORN", "CLOUD"):
+        for fname in ("ENHANCED", "MINUS", "LOCKED", "BLIND", "SUPER_BLIND", "THORN", "COMBO_DROP", "CLOUD"):
             if fl.get(fname, False):
                 tgt[idx, PAD_CLASSIC_SLICE_FLAGS[0] + PAD_CLASSIC_FLAG_TO_IDX[fname]] = 1.0
                 k = fname.lower()
                 if k in stats:
                     stats[k] += 1
-        if idx in roulette_idxs:
+        if idx in roulette_idxs or fl.get("ROULETTE", False):
             tgt[idx, PAD_CLASSIC_SLICE_FLAGS[0] + PAD_CLASSIC_FLAG_TO_IDX["ROULETTE"]] = 1.0
             stats["roulette"] += 1
 
@@ -362,17 +387,20 @@ def _draw_pad_classic_special_orb(orb_kind: str, rng: random.Random) -> Image.Im
     cx, cy = 32, 32
 
     if orb_kind == "JAMMER":
-        # Classic P&D dark-slate spiky/cracked Jammer orb with glowing yellow eyes or silver hexagon
-        if rng.random() < 0.65:
+        # Authentic Classic P&D dark slate-blue spiky Jammer cloud with two angry yellow eyes (92%)
+        # + occasional classic silver cracked orb skin (8%)
+        if rng.random() < 0.92:
             pts = []
-            for k in range(12):
-                ang = k * math.pi / 6.0
-                rr = 26 if k % 2 == 0 else 19
+            for k in range(16):
+                ang = k * math.pi / 8.0 + rng.uniform(-0.05, 0.05)
+                rr = rng.uniform(25.5, 29.0) if k % 2 == 0 else rng.uniform(17.5, 20.5)
                 pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
-            d.polygon(pts, fill=(48, 58, 82, 255), outline=(145, 168, 204, 255))
-            d.ellipse((14, 15, 50, 50), fill=(36, 46, 68, 255))
-            d.polygon([(19, 27), (29, 31), (21, 35)], fill=(255, 224, 64, 255))
-            d.polygon([(45, 27), (35, 31), (43, 35)], fill=(255, 224, 64, 255))
+            d.polygon(pts, fill=(44, 72, 98, 255), outline=(22, 34, 52, 255))
+            d.ellipse((12, 13, 52, 51), fill=(30, 52, 74, 255))
+            d.ellipse((17, 17, 47, 45), fill=(48, 82, 108, 220))
+            # Sharp angry golden-yellow eyes
+            d.polygon([(17, 28), (30, 34), (21, 37)], fill=(246, 224, 82, 255), outline=(30, 28, 18, 255))
+            d.polygon([(47, 28), (34, 34), (43, 37)], fill=(246, 224, 82, 255), outline=(30, 28, 18, 255))
         else:
             for r in range(27, 0, -1):
                 t = 1.0 - r / 27.0
@@ -383,16 +411,19 @@ def _draw_pad_classic_special_orb(orb_kind: str, rng: random.Random) -> Image.Im
             d.line([(44, 22), (33, 34), (40, 43)], fill=(40, 44, 52, 240), width=3)
 
     elif orb_kind == "POISON":
-        # Authentic Classic P&D Poison: bright purple 4-cornered spiky frame + crisp white skull!
-        pts = [(32, 4), (44, 14), (58, 6), (52, 24), (60, 32), (52, 44), (58, 58), (42, 52),
-               (32, 60), (22, 52), (6, 58), (12, 42), (4, 32), (12, 22), (6, 6), (22, 14)]
-        d.polygon(pts, fill=(142, 34, 182, 255), outline=(72, 14, 102, 255))
-        d.ellipse((15, 13, 49, 44), fill=(242, 236, 248, 250), outline=(88, 22, 118, 255), width=2)
-        d.rectangle((24, 38, 40, 49), fill=(242, 236, 248, 250))
-        d.ellipse((20, 24, 29, 33), fill=(58, 12, 82, 255))
-        d.ellipse((35, 24, 44, 33), fill=(58, 12, 82, 255))
-        d.line([(28, 42), (28, 49)], fill=(65, 15, 88, 255), width=2)
-        d.line([(36, 42), (36, 49)], fill=(65, 15, 88, 255), width=2)
+        # Authentic Classic P&D Poison: bold purple 4-corner spikes with crisp white outline + LARGE bright white skull!
+        pts = [(32, 4), (45, 11), (60, 4), (55, 22), (61, 32), (55, 44), (60, 60), (44, 54),
+               (32, 60), (20, 54), (4, 60), (9, 44), (3, 32), (9, 22), (4, 4), (19, 11)]
+        d.polygon(pts, fill=(138, 36, 178, 255), outline=(238, 212, 248, 255))
+        # Large pure-white skull (~47% white core!)
+        d.ellipse((11, 9, 53, 45), fill=(250, 248, 254, 255), outline=(42, 10, 58, 255), width=3)
+        d.rounded_rectangle((20, 39, 44, 54), radius=4, fill=(250, 248, 254, 255), outline=(42, 10, 58, 255), width=2)
+        # Two deep black-purple eye sockets + nose + teeth
+        d.ellipse((16, 21, 29, 34), fill=(22, 8, 32, 255))
+        d.ellipse((35, 21, 48, 34), fill=(22, 8, 32, 255))
+        d.polygon([(32, 34), (29, 40), (35, 40)], fill=(22, 8, 32, 255))
+        d.line([(27, 45), (27, 54)], fill=(22, 8, 32, 255), width=2)
+        d.line([(37, 45), (37, 54)], fill=(22, 8, 32, 255), width=2)
 
     elif orb_kind == "MORTAL_POISON":
         # Classic P&D Mortal Poison: dark crimson-black horned shell + sharp glowing white/pink skull
@@ -424,11 +455,13 @@ def _draw_pad_classic_special_orb(orb_kind: str, rng: random.Random) -> Image.Im
 
 
 def _overlay_lock(cell_im: Image.Image) -> Image.Image:
+    # Authentic Classic P&D large bright golden-yellow padlock at top-left (x=2..26, y=2..28)
     ov = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    d.arc((7, 2, 21, 16), 180, 360, fill=(255, 232, 90, 255), width=3)
-    d.rounded_rectangle((5, 10, 23, 25), radius=3, fill=(246, 196, 38, 255), outline=(110, 68, 8, 255), width=2)
-    d.ellipse((12, 14, 16, 18), fill=(82, 46, 6, 255))
+    d.arc((6, 2, 22, 18), 180, 360, fill=(255, 236, 98, 255), width=3)
+    d.rounded_rectangle((3, 11, 25, 29), radius=3, fill=(248, 206, 42, 255), outline=(92, 58, 8, 255), width=2)
+    d.ellipse((11, 15, 17, 21), fill=(52, 30, 6, 255))
+    d.rectangle((13, 19, 15, 25), fill=(52, 30, 6, 255))
     return Image.alpha_composite(cell_im.convert("RGBA"), ov).convert("RGB")
 
 
@@ -475,13 +508,14 @@ def _overlay_nail(cell_im: Image.Image) -> Image.Image:
 
 
 def _overlay_combo_drop(cell_im: Image.Image) -> Image.Image:
-    """Draws Classic P&D green Edamame / Combo Drop (枝豆 / コンボドロップ) badge at bottom-left."""
+    """Draws authentic Classic P&D Edamame / Combo Drop (枝豆 / コンボドロップ) golden-rimmed 3-bean pod at TOP-RIGHT."""
     ov = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    # Curved green edamame pod with 3 glowing lime peas
-    d.rounded_rectangle((6, 40, 34, 58), radius=9, fill=(52, 168, 58, 245), outline=(22, 82, 24, 255), width=2)
-    for px in (13, 20, 27):
-        d.ellipse((px - 4, 45, px + 4, 53), fill=(165, 245, 110, 255), outline=(38, 122, 36, 255))
+    # Diagonal top-right 3-pea pod with bright golden-white aura (matching real jp.gungho.padEN sprite!)
+    d.line([(40, 17), (59, 6)], fill=(255, 240, 140, 240), width=13)
+    d.line([(41, 16), (58, 7)], fill=(120, 148, 52, 255), width=9)
+    for px, py in [(43, 15), (49, 11), (55, 8)]:
+        d.ellipse((px - 3, py - 3, px + 3, py + 3), fill=(195, 238, 102, 255), outline=(72, 92, 28, 255))
     return Image.alpha_composite(cell_im.convert("RGBA"), ov).convert("RGB")
 
 
@@ -519,9 +553,16 @@ def _overlay_blind(cell_im: Image.Image, super_blind: bool, rng: random.Random) 
 def _overlay_roulette_ring(cell_im: Image.Image, phase: float) -> Image.Image:
     ov = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    c1 = (255, 255, 235, 230) if phase < 0.5 else (175, 242, 255, 230)
-    d.rounded_rectangle((2, 2, 61, 61), radius=8, outline=c1, width=3)
-    d.rounded_rectangle((5, 5, 58, 58), radius=6, outline=(255, 198, 86, 175), width=2)
+    c_outer = (255, 248, 215, 240) if phase < 0.5 else (240, 232, 192, 240)
+    c_gold = (224, 178, 86, 235)
+    # Authentic Classic P&D 4-corner ornate white-gold roulette frame
+    d.ellipse((1, 1, 62, 62), outline=c_outer, width=3)
+    for (x0, y0, x1, y1) in [(1, 1, 18, 18), (46, 1, 63, 18), (1, 46, 18, 63), (46, 46, 63, 63)]:
+        d.arc((x0, y0, x1, y1), 0, 360, fill=c_gold, width=3)
+    d.polygon([(2, 2), (16, 2), (2, 16)], fill=(255, 242, 188, 195))
+    d.polygon([(62, 2), (48, 2), (62, 16)], fill=(255, 242, 188, 195))
+    d.polygon([(2, 62), (16, 62), (2, 48)], fill=(255, 242, 188, 195))
+    d.polygon([(62, 62), (48, 62), (62, 48)], fill=(255, 242, 188, 195))
     return Image.alpha_composite(cell_im.convert("RGBA"), ov).convert("RGB")
 
 
@@ -752,6 +793,7 @@ def build_label_qa_sheet(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build zero-leakage Classic P&D dual-frame dataset")
     parser.add_argument("--corpus-dir", type=Path, default=REPO_ROOT / "backups" / "pad_classic_training_inbox" / "youtube_corpus_v1")
+    parser.add_argument("--real-device-dir", type=Path, default=REPO_ROOT / "backups" / "pad_classic_training_inbox" / "xiaomi15_real_boards")
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "ml" / "datasets" / "pad_classic_v1")
     parser.add_argument("--synth-per-real", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42)
@@ -880,6 +922,37 @@ def main() -> None:
                             qa_tgts.append(st_t)
                             qa_msks.append(st_m)
                             qa_titles.append(f"GIMMICK:{pa.stem}")
+
+        if split_name == "train" and args.real_device_dir.is_dir():
+            dev_pairs = sorted(args.real_device_dir.glob("*_a.webp"))
+            for pa in dev_pairs:
+                pb = pa.with_name(pa.name.replace("_a.webp", "_b.webp"))
+                if not pb.is_file():
+                    continue
+                ia = np.array(Image.open(pa).convert("RGB").resize((384, 320), Image.LANCZOS))
+                ib = np.array(Image.open(pb).convert("RGB").resize((384, 320), Image.LANCZOS))
+                t, m, st = prelabel_real_pad_classic_board(ia, ib, rows=5, cols=6)
+                if st["valid_cells"] < 24:
+                    continue
+                imgs_a.append(ia)
+                imgs_b.append(ib)
+                tgts.append(t)
+                msks.append(m)
+                wts.append(4.5)  # High real-device domain weight!
+                is_real.append(1)
+                tot_stats["real_boards"] += 1
+                for k in ("locked", "thorn", "enhanced", "minus", "roulette"):
+                    tot_stats[k] += st[k]
+                if not pure_real_only:
+                    for _ in range(2):
+                        sa, sb, st_t, st_m = synthesize_pad_classic_gimmick_variant(ia, ib, t, m, rng, rows=5, cols=6)
+                        imgs_a.append(sa)
+                        imgs_b.append(sb)
+                        tgts.append(st_t)
+                        msks.append(st_m)
+                        wts.append(1.5)
+                        is_real.append(0)
+                        tot_stats["synth_boards"] += 1
 
         if not pure_real_only:
             for pa, pb in neg_pairs:

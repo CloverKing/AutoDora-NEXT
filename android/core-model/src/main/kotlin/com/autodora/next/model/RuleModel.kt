@@ -383,6 +383,7 @@ data class RuleConfig(
     val padClassicRequireHeartL: Boolean = false,
     val padClassicCrossClearSuperBlind: Boolean = true,
     val padClassicPrioritizeNail: Boolean = true,
+    val padClassicAutoFixedStart: Boolean = true,
 
     val beamWidth: Int = 180,
     val maxTimeMs: Int = 500,

@@ -914,47 +914,13 @@ class OverlayTuningDrawerController(
             })
             body.addView(r2)
 
-            // Compact 6-color Awakening Shape cycler (Any -> Split3 -> TPA4 -> Mass5 -> 6+ -> 8+ -> L -> Cross -> 3x3 -> Row -> 10+ -> 12+ -> Any)
-            val padShapes = listOf(
-                TargetShape.ANY, TargetShape.SPLIT_3, TargetShape.COUNT_4, TargetShape.COUNT_5,
-                TargetShape.COUNT_6, TargetShape.COUNT_8, TargetShape.L_SHAPE, TargetShape.CROSS,
-                TargetShape.SQUARE_3X3, TargetShape.ROW, TargetShape.CONNECT_10, TargetShape.CONNECT_12
+            // Full TOS-parity 5-column Single-Color Rule Matrix (Shape incl. 全消/首次全消 | Priority 4-state | Timing 任意/首消/叠珠/禁消 | Cond▾)
+            addPadElementRuleMatrix(
+                body = body,
+                cfg = cfg,
+                p = p,
+                onUpdate = { fn -> onUpdateActivePresetConfig { fn(it).copy(pad0Mode = true, padClassicMode = false) } }
             )
-            for (e in 0..5) {
-                val er = cfg.elementRules.getOrElse(e) { ElementRule() }
-                val erow = hRow(bottomMarginDp = if (e == 5) 0 else 2)
-                erow.addView(TextView(context).apply {
-                    text = LocaleHelper.elementLabel(lctx, e)
-                    textSize = 9.5f
-                    typeface = Typeface.DEFAULT_BOLD
-                    gravity = Gravity.CENTER
-                    setTextColor(Color.WHITE)
-                    background = roundedBg(PathOverlayView.elementColor(Element.fromCode(e)), dp(5).toFloat(), null)
-                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(22)).apply { marginEnd = dp(4) }
-                })
-                erow.addView(makeToggle(LocaleHelper.targetShapeLabel(lctx, er.targetShape), er.targetShape != TargetShape.ANY, p, weight = 1.2f) {
-                    val nextIdx = (padShapes.indexOf(er.targetShape) + 1) % padShapes.size
-                    val nextShape = padShapes[nextIdx]
-                    onUpdateActivePresetConfig { prev ->
-                        val nextList = prev.elementRules.toMutableList()
-                        nextList[e] = nextList[e].copy(targetShape = nextShape)
-                        prev.copy(pad0Mode = true, elementRules = nextList)
-                    }
-                })
-                erow.addView(makeToggle(LocaleHelper.elementPriorityLabel(lctx, er.priority), er.priority != ElementPriority.NORMAL, p, weight = 0.85f, marginEndDp = 0) {
-                    val nextPrio = when (er.priority) {
-                        ElementPriority.NORMAL -> ElementPriority.HIGH
-                        ElementPriority.HIGH -> ElementPriority.RESERVE
-                        else -> ElementPriority.NORMAL
-                    }
-                    onUpdateActivePresetConfig { prev ->
-                        val nextList = prev.elementRules.toMutableList()
-                        nextList[e] = nextList[e].copy(priority = nextPrio)
-                        prev.copy(pad0Mode = true, elementRules = nextList)
-                    }
-                })
-                body.addView(erow)
-            }
         }
 
         // Card 2 (Amber): 特殊珠、机关与转盘
@@ -1089,6 +1055,8 @@ class OverlayTuningDrawerController(
             add(LocaleHelper.padClassicDamageStyleLabel(lctx, cfg.padClassicDamageStyle))
             if (cfg.minTotalCombo > 0) add("≥${cfg.minTotalCombo}C")
             if (cfg.exactTotalCombo >= 0) add("=${cfg.exactTotalCombo}C")
+            if (cfg.maxTotalCombo >= 0) add("≤${cfg.maxTotalCombo}C")
+            if (cfg.disableCascades) add(s(R.string.shield_no_cascade))
         }.joinToString(" · ")
         addAccordionGroupCard(0, s(R.string.ov_card_goal_combo), c0Summary, true, ACCENT_INDIGO, p, R.string.help_pad_classic_goal_title, R.string.help_pad_classic_goal_body)?.let { body ->
             val gRow = hRow(bottomMarginDp = 4)
@@ -1124,7 +1092,7 @@ class OverlayTuningDrawerController(
                 body.addView(xRow)
             }
 
-            val comboRow = hRow(bottomMarginDp = 4)
+            val comboRow = hRow(bottomMarginDp = 3)
             listOf(0 to s(R.string.pad0_combo_any), 7 to "≥7C", 10 to "≥10C", 12 to "≥12C").forEach { (c, lbl) ->
                 comboRow.addView(makeToggle(lbl, cfg.minTotalCombo == c && cfg.exactTotalCombo < 0, p, weight = 1f, marginEndDp = 3) {
                     updateClassic { it.copy(minTotalCombo = c, exactTotalCombo = -1) }
@@ -1134,6 +1102,19 @@ class OverlayTuningDrawerController(
                 updateClassic { it.copy(exactTotalCombo = if (it.exactTotalCombo == 0) -1 else 0, minTotalCombo = 0) }
             })
             body.addView(comboRow)
+
+            // Damage Absorb Combo Cap (≤N C) + No-Skyfall (禁天降) quick controls
+            body.addView(makeSubLabel(s(R.string.pad_classic_max_combo_label), p))
+            val capRow = hRow(bottomMarginDp = 4)
+            listOf(-1 to s(R.string.pad0_combo_any), 5 to "≤5C", 7 to "≤7C", 9 to "≤9C").forEach { (mc, lbl) ->
+                capRow.addView(makeToggle(lbl, cfg.maxTotalCombo == mc, p, weight = 1f, marginEndDp = 3) {
+                    updateClassic { it.copy(maxTotalCombo = mc) }
+                })
+            }
+            capRow.addView(makeToggle(s(R.string.shield_no_cascade), cfg.disableCascades, p, weight = 1.15f, marginEndDp = 0) {
+                updateClassic { it.copy(disableCascades = !it.disableCascades) }
+            })
+            body.addView(capRow)
 
             body.addView(makeSubDivider(p))
             body.addView(makeSubLabel(s(R.string.pad_classic_damage_style_label), p))
@@ -1200,45 +1181,13 @@ class OverlayTuningDrawerController(
             })
             body.addView(r3)
 
-            val classicShapes = listOf(
-                TargetShape.ANY, TargetShape.SPLIT_3, TargetShape.COUNT_4, TargetShape.COUNT_5,
-                TargetShape.ROW, TargetShape.L_SHAPE, TargetShape.T_SHAPE, TargetShape.CROSS,
-                TargetShape.SQUARE_3X3, TargetShape.CONNECT_10, TargetShape.CONNECT_12
+            // Full TOS-parity 5-column Single-Color Rule Matrix (Shape incl. 全消/首次全消 | Priority 4-state | Timing 任意/首消/叠珠/禁消 | Cond▾)
+            addPadElementRuleMatrix(
+                body = body,
+                cfg = cfg,
+                p = p,
+                onUpdate = { fn -> updateClassic(fn) }
             )
-            for (e in 0..5) {
-                val er = cfg.elementRules.getOrElse(e) { ElementRule() }
-                val erow = hRow(bottomMarginDp = if (e == 5) 0 else 2)
-                erow.addView(TextView(context).apply {
-                    text = LocaleHelper.elementLabel(lctx, e)
-                    textSize = 9.5f
-                    typeface = Typeface.DEFAULT_BOLD
-                    gravity = Gravity.CENTER
-                    setTextColor(Color.WHITE)
-                    background = roundedBg(PathOverlayView.elementColor(Element.fromCode(e)), dp(5).toFloat(), null)
-                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(22)).apply { marginEnd = dp(4) }
-                })
-                erow.addView(makeToggle(LocaleHelper.targetShapeLabel(lctx, er.targetShape), er.targetShape != TargetShape.ANY, p, weight = 1.2f) {
-                    val nextShape = classicShapes[(classicShapes.indexOf(er.targetShape) + 1) % classicShapes.size]
-                    updateClassic { prev ->
-                        val nextList = prev.elementRules.toMutableList()
-                        nextList[e] = nextList[e].copy(targetShape = nextShape)
-                        prev.copy(elementRules = nextList)
-                    }
-                })
-                erow.addView(makeToggle(LocaleHelper.elementPriorityLabel(lctx, er.priority), er.priority != ElementPriority.NORMAL, p, weight = 0.85f, marginEndDp = 0) {
-                    val nextPrio = when (er.priority) {
-                        ElementPriority.NORMAL -> ElementPriority.HIGH
-                        ElementPriority.HIGH -> ElementPriority.RESERVE
-                        else -> ElementPriority.NORMAL
-                    }
-                    updateClassic { prev ->
-                        val nextList = prev.elementRules.toMutableList()
-                        nextList[e] = nextList[e].copy(priority = nextPrio)
-                        prev.copy(elementRules = nextList)
-                    }
-                })
-                body.addView(erow)
-            }
         }
 
         // Card 2 (Amber): 特殊珠、机关与转盘
@@ -1264,6 +1213,11 @@ class OverlayTuningDrawerController(
                 })
             }
             body.addView(bRow2)
+            val fsRow = hRow(bottomMarginDp = 4)
+            fsRow.addView(makeToggle(s(R.string.pad_classic_sw_auto_fixed_start), cfg.padClassicAutoFixedStart, p, weight = 1f, marginEndDp = 0) {
+                updateClassic { it.copy(padClassicAutoFixedStart = !it.padClassicAutoFixedStart) }
+            })
+            body.addView(fsRow)
             body.addView(makeSubDivider(p))
 
             val h1 = hRow(bottomMarginDp = 3)
@@ -1324,6 +1278,290 @@ class OverlayTuningDrawerController(
                 updateClassic { it.copy(useSystemDiagonal = false, allowDiagonalMove = false) }
             })
             body.addView(dRow)
+        }
+    }
+
+    /**
+     * Full TOS-parity 5-column Single-Color Rule Matrix shared by Classic P&D and P&D 0:
+     *   属性 | 形态 (19 choices incl. 全消 & 首次全消) | 优先 (正常/优先/留底≥1/保留) | 时机 (任意/首消/叠珠/禁消) | 条件▾ (最低消/珠数条件/首消组数/首次全消/强化+)
+     */
+    private fun addPadElementRuleMatrix(
+        body: LinearLayout,
+        cfg: RuleConfig,
+        p: OverlayPalette,
+        onUpdate: ((RuleConfig) -> RuleConfig) -> Unit
+    ) {
+        body.addView(makeSubDivider(p))
+        val customMatrixCnt = (0..5).count { e ->
+            cfg.elementRules.getOrElse(e) { ElementRule() } != ElementRule()
+        }
+        val matrixHdrRow = hRow(bottomMarginDp = 3)
+        matrixHdrRow.addView(TextView(context).apply {
+            text = s(R.string.pad_classic_matrix_title)
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(p.onSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        matrixHdrRow.addView(makeChip(s(R.string.btn_reset_matrix), padH = 6, marginEndDp = 0) {
+            if (customMatrixCnt > 0) {
+                expandedShapeElemIdx = null
+                expandedCondElemIdx = null
+                onUpdate { cur -> cur.copy(elementRules = List(6) { ElementRule() }) }
+            }
+        }.also {
+            it.textSize = 9f
+            it.alpha = if (customMatrixCnt > 0) 1f else 0.48f
+            styleChip(it, p.chipOffBg, if (customMatrixCnt > 0) p.primary else p.onSurfaceVariant, p.outline)
+        })
+        body.addView(matrixHdrRow)
+
+        val hdrRow = hRow(bottomMarginDp = 3)
+        listOf(
+            s(R.string.col_hdr_elem) to 0.60f,
+            s(R.string.col_hdr_shape) to 1.06f,
+            s(R.string.col_hdr_priority) to 0.92f,
+            s(R.string.col_hdr_timing) to 0.92f,
+            s(R.string.col_hdr_cond) to 0.98f
+        ).forEach { (title, w) ->
+            hdrRow.addView(TextView(context).apply {
+                text = title
+                textSize = 9f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(p.onSurfaceVariant)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, w)
+            })
+        }
+        body.addView(hdrRow)
+
+        // 19 P&D-aware shape choices: separates total 全消 (cascade allowed) vs strict 首次全消 (Wave-1 clear)
+        val padShapeChoices: List<Pair<TargetShape, Boolean>> = listOf(
+            TargetShape.ANY to false,
+            TargetShape.SPLIT_3 to false,
+            TargetShape.COUNT_4 to false,
+            TargetShape.COUNT_5 to false,
+            TargetShape.COUNT_6 to false,
+            TargetShape.COUNT_7 to false,
+            TargetShape.COUNT_8 to false,
+            TargetShape.COUNT_9 to false,
+            TargetShape.ROW to false,
+            TargetShape.COLUMN to false,
+            TargetShape.CROSS to false,
+            TargetShape.L_SHAPE to false,
+            TargetShape.T_SHAPE to false,
+            TargetShape.SQUARE_2X2 to false,
+            TargetShape.SQUARE_3X3 to false,
+            TargetShape.CONNECT_10 to false,
+            TargetShape.CONNECT_12 to false,
+            TargetShape.CLEAR_ALL to false,
+            TargetShape.CLEAR_ALL to true
+        )
+
+        for (e in 0..5) {
+            val er = cfg.elementRules.getOrElse(e) { ElementRule() }
+            val dispShapeLabel = when {
+                er.clearAllFirstWave -> s(R.string.shape_clear_all_first_wave)
+                er.targetShape == TargetShape.CLEAR_ALL -> s(R.string.shape_all)
+                else -> LocaleHelper.targetShapeLabel(lctx, er.targetShape)
+            }
+            val shapeSelected = er.clearAllFirstWave || er.targetShape != TargetShape.ANY
+            val condParts = buildList {
+                if (er.minMatchCount != 3) add(s(R.string.min_match_fmt, er.minMatchCount))
+                when {
+                    er.exactFirstWaveOrbs >= 0 -> add("=${er.exactFirstWaveOrbs}")
+                    er.maxTotalOrbs >= 0 -> add("≤${er.maxTotalOrbs}")
+                    er.minTotalOrbs > 0 || er.minFirstWaveOrbs > 0 -> add("≥${maxOf(er.minTotalOrbs, er.minFirstWaveOrbs)}")
+                }
+                if (er.minFirstWaveCombos > 0) add("≥${er.minFirstWaveCombos}组")
+                if (er.requireEnchanted) add("+")
+            }
+            val condSummary = if (condParts.isEmpty()) s(R.string.min_match_fmt, 3) else condParts.joinToString("·")
+            val hasCustomCond = condParts.isNotEmpty()
+            val isShapeOpen = expandedShapeElemIdx == e
+            val isCondOpen = expandedCondElemIdx == e
+
+            fun commitRule(updated: ElementRule) {
+                onUpdate { cur ->
+                    cur.copy(elementRules = cur.elementRules.toMutableList().also { it[e] = updated })
+                }
+            }
+
+            val row = hRow(bottomMarginDp = if (e == 5 && !isShapeOpen && !isCondOpen) 0 else 3)
+            row.addView(makeElementBtn(e, true, p, weight = 0.60f, marginEndDp = 3) {})
+            row.addView(makeToggle(dispShapeLabel, shapeSelected || isShapeOpen, p, weight = 1.06f, marginEndDp = 3) {
+                expandedCondElemIdx = null
+                expandedShapeElemIdx = if (isShapeOpen) null else e
+                rebuildContent(preserveScroll = true)
+            })
+            row.addView(makeToggle(LocaleHelper.elementPriorityLabel(lctx, er.priority), er.priority != ElementPriority.NORMAL, p, weight = 0.92f, marginEndDp = 3) {
+                val nxt = when (er.priority) {
+                    ElementPriority.NORMAL -> ElementPriority.HIGH
+                    ElementPriority.HIGH -> ElementPriority.KEEP_AT_LEAST_ONE
+                    ElementPriority.KEEP_AT_LEAST_ONE -> ElementPriority.RESERVE
+                    ElementPriority.RESERVE -> ElementPriority.NORMAL
+                }
+                commitRule(er.copy(priority = nxt))
+            })
+            row.addView(makeToggle(LocaleHelper.matchTimingLabel(lctx, er.timing), er.timing != MatchTiming.ANY, p, weight = 0.92f, marginEndDp = 3) {
+                val nxt = when (er.timing) {
+                    MatchTiming.ANY -> MatchTiming.MUST_FIRST_WAVE
+                    MatchTiming.MUST_FIRST_WAVE -> MatchTiming.FORBID_FIRST_WAVE_ALLOW_CASCADE
+                    MatchTiming.FORBID_FIRST_WAVE_ALLOW_CASCADE -> MatchTiming.FORBID_ALL
+                    MatchTiming.FORBID_ALL -> MatchTiming.ANY
+                }
+                commitRule(er.copy(timing = nxt))
+            })
+            row.addView(makeToggle("$condSummary▾", hasCustomCond || isCondOpen, p, weight = 0.98f, marginEndDp = 0) {
+                expandedShapeElemIdx = null
+                expandedCondElemIdx = if (isCondOpen) null else e
+                rebuildContent(preserveScroll = true)
+            })
+            body.addView(row)
+
+            // Inline 19-Shape Picker (4 columns, zero dialog!)
+            if (isShapeOpen) {
+                val pickerBox = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val boxBg = if (p.isDark) Color.rgb(26, 31, 40) else Color.rgb(245, 248, 252)
+                    background = roundedBg(boxBg, dp(8).toFloat(), LocaleHelper.elementBadgeArgb(e))
+                    setPadding(dp(5), dp(5), dp(5), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = if (e == 5) 0 else dp(4) }
+                }
+                val rows4 = padShapeChoices.chunked(4)
+                rows4.forEachIndexed { rIdx, rowChoices ->
+                    val shRow = hRow(bottomMarginDp = if (rIdx == rows4.lastIndex) 0 else 3)
+                    rowChoices.forEachIndexed { cIdx, (sh, firstWaveOnly) ->
+                        val choiceLbl = when {
+                            firstWaveOnly -> s(R.string.shape_clear_all_first_wave)
+                            sh == TargetShape.CLEAR_ALL -> s(R.string.shape_all)
+                            else -> LocaleHelper.targetShapeLabel(lctx, sh)
+                        }
+                        val isCur = if (sh == TargetShape.CLEAR_ALL) {
+                            er.targetShape == TargetShape.CLEAR_ALL && er.clearAllFirstWave == firstWaveOnly
+                        } else {
+                            !er.clearAllFirstWave && er.targetShape == sh
+                        }
+                        shRow.addView(makeToggle(choiceLbl, isCur, p, weight = 1f, marginEndDp = if (cIdx == rowChoices.lastIndex) 0 else 3) {
+                            expandedShapeElemIdx = null
+                            commitRule(er.copy(targetShape = sh, clearAllFirstWave = firstWaveOnly))
+                        })
+                    }
+                    if (rowChoices.size < 4) {
+                        repeat(4 - rowChoices.size) {
+                            shRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f) })
+                        }
+                    }
+                    pickerBox.addView(shRow)
+                }
+                body.addView(pickerBox)
+            }
+
+            // Inline Advanced Condition Micro-Panel (zero dialog!)
+            if (isCondOpen) {
+                val curThreshMode = when {
+                    er.exactFirstWaveOrbs >= 0 -> 2
+                    er.maxTotalOrbs >= 0 -> 3
+                    er.minTotalOrbs > 0 || er.minFirstWaveOrbs > 0 -> 1
+                    else -> 0
+                }
+                val curThreshNum = when (curThreshMode) {
+                    1 -> maxOf(er.minTotalOrbs, er.minFirstWaveOrbs).coerceIn(1, 30)
+                    2 -> er.exactFirstWaveOrbs.coerceIn(1, 30)
+                    3 -> er.maxTotalOrbs.coerceIn(0, 30)
+                    else -> 6
+                }
+                val condBox = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val boxBg = if (p.isDark) Color.rgb(26, 31, 40) else Color.rgb(245, 248, 252)
+                    background = roundedBg(boxBg, dp(8).toFloat(), LocaleHelper.elementBadgeArgb(e))
+                    setPadding(dp(6), dp(5), dp(6), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = if (e == 5) 0 else dp(4) }
+                }
+                condBox.addView(makeSubLabel(s(R.string.matrix_cond_title, LocaleHelper.elementLabel(lctx, e)), p))
+                val mmRow = hRow(bottomMarginDp = 3)
+                for (m in 2..5) {
+                    mmRow.addView(makeToggle(s(R.string.min_match_fmt, m), er.minMatchCount == m, p, weight = 1f, marginEndDp = if (m == 5) 0 else 3) {
+                        commitRule(er.copy(minMatchCount = m))
+                    })
+                }
+                condBox.addView(mmRow)
+
+                val thRow = hRow(bottomMarginDp = 3)
+                listOf(
+                    0 to s(R.string.matrix_cond_any),
+                    1 to s(R.string.matrix_cond_min_orbs_fmt, curThreshNum),
+                    2 to s(R.string.matrix_cond_exact_orbs_fmt, curThreshNum),
+                    3 to s(R.string.matrix_cond_max_orbs_fmt, curThreshNum)
+                ).forEachIndexed { idx, (modeIdx, mLbl) ->
+                    thRow.addView(makeToggle(mLbl, curThreshMode == modeIdx, p, weight = 1f, marginEndDp = if (idx == 3) 0 else 3) {
+                        val n = curThreshNum.coerceIn(if (modeIdx == 3) 0 else 1, 30)
+                        commitRule(
+                            er.copy(
+                                minFirstWaveOrbs = if (modeIdx == 1) n.coerceAtMost(15) else 0,
+                                minTotalOrbs = if (modeIdx == 1) n else 0,
+                                exactFirstWaveOrbs = if (modeIdx == 2) n else -1,
+                                maxTotalOrbs = if (modeIdx == 3) n else -1
+                            )
+                        )
+                    })
+                }
+                condBox.addView(thRow)
+                if (curThreshMode != 0) {
+                    condBox.addView(makeStepperRow("$curThreshNum ${s(R.string.unit_orbs)}", p, {
+                        val nextN = (curThreshNum - 1).coerceIn(if (curThreshMode == 3) 0 else 1, 30)
+                        commitRule(
+                            er.copy(
+                                minFirstWaveOrbs = if (curThreshMode == 1) nextN.coerceAtMost(15) else 0,
+                                minTotalOrbs = if (curThreshMode == 1) nextN else 0,
+                                exactFirstWaveOrbs = if (curThreshMode == 2) nextN else -1,
+                                maxTotalOrbs = if (curThreshMode == 3) nextN else -1
+                            )
+                        )
+                    }, {
+                        val nextN = (curThreshNum + 1).coerceIn(1, 30)
+                        commitRule(
+                            er.copy(
+                                minFirstWaveOrbs = if (curThreshMode == 1) nextN.coerceAtMost(15) else 0,
+                                minTotalOrbs = if (curThreshMode == 1) nextN else 0,
+                                exactFirstWaveOrbs = if (curThreshMode == 2) nextN else -1,
+                                maxTotalOrbs = if (curThreshMode == 3) nextN else -1
+                            )
+                        )
+                    }))
+                }
+
+                val grpRow = hRow(bottomMarginDp = 3)
+                for (g in 0..3) {
+                    val gLbl = if (g == 0) s(R.string.matrix_cond_any) else s(R.string.matrix_cond_groups_fmt, g)
+                    grpRow.addView(makeToggle(gLbl, er.minFirstWaveCombos == g, p, weight = 1f, marginEndDp = if (g == 3) 0 else 3) {
+                        commitRule(er.copy(minFirstWaveCombos = g))
+                    })
+                }
+                condBox.addView(grpRow)
+
+                val spCondRow = hRow(bottomMarginDp = 0)
+                spCondRow.addView(makeToggle(s(R.string.shape_clear_all_first_wave), er.clearAllFirstWave, p, weight = 1f) {
+                    val nextFw = !er.clearAllFirstWave
+                    commitRule(
+                        er.copy(
+                            clearAllFirstWave = nextFw,
+                            targetShape = if (nextFw) TargetShape.CLEAR_ALL else if (er.targetShape == TargetShape.CLEAR_ALL) TargetShape.ANY else er.targetShape
+                        )
+                    )
+                })
+                spCondRow.addView(makeToggle(s(R.string.matrix_cond_req_ench), er.requireEnchanted, p, weight = 1f, marginEndDp = 0) {
+                    commitRule(er.copy(requireEnchanted = !er.requireEnchanted))
+                })
+                condBox.addView(spCondRow)
+                body.addView(condBox)
+            }
         }
     }
 

@@ -1,10 +1,15 @@
 package com.autodora.next.ui
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autodora.next.R
@@ -140,6 +146,8 @@ internal fun PadClassicStrategyTab(
             add(LocaleHelper.padClassicDamageStyleLabel(ctx, cfg.padClassicDamageStyle))
             if (cfg.minTotalCombo > 0) add("≥${cfg.minTotalCombo}C")
             if (cfg.exactTotalCombo >= 0) add("=${cfg.exactTotalCombo}C")
+            if (cfg.maxTotalCombo >= 0) add("≤${cfg.maxTotalCombo}C")
+            if (cfg.disableCascades) add(stringResource(R.string.shield_no_cascade))
         }.joinToString(" · ")
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.unified_group_goal_combo),
@@ -238,6 +246,34 @@ internal fun PadClassicStrategyTab(
                         onClick = { updateCfg { it.copy(exactTotalCombo = if (it.exactTotalCombo == 0) -1 else 0, minTotalCombo = 0) } }
                     )
                 }
+                Text(
+                    text = stringResource(R.string.pad_classic_max_combo_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    listOf(
+                        -1 to stringResource(R.string.pad0_combo_any),
+                        5 to "≤5C",
+                        7 to "≤7C",
+                        9 to "≤9C"
+                    ).forEach { (mc, lbl) ->
+                        CompactChoicePill(
+                            label = lbl,
+                            selected = cfg.maxTotalCombo == mc,
+                            onClick = { updateCfg { it.copy(maxTotalCombo = mc) } }
+                        )
+                    }
+                    CompactChoicePill(
+                        label = stringResource(R.string.shield_no_cascade),
+                        selected = cfg.disableCascades,
+                        onClick = { updateCfg { it.copy(disableCascades = !it.disableCascades) } }
+                    )
+                }
                 HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 Text(
                     text = stringResource(R.string.pad_classic_damage_style_label),
@@ -261,11 +297,6 @@ internal fun PadClassicStrategyTab(
         }
 
         // Card 2 (Teal): 经典觉醒形态与单色矩阵
-        val classicShapes = listOf(
-            TargetShape.ANY, TargetShape.SPLIT_3, TargetShape.COUNT_4, TargetShape.COUNT_5,
-            TargetShape.ROW, TargetShape.L_SHAPE, TargetShape.T_SHAPE, TargetShape.CROSS,
-            TargetShape.SQUARE_3X3, TargetShape.CONNECT_10, TargetShape.CONNECT_12
-        )
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.pad0_sec_awakening),
             accentColor = PadCAccentTeal,
@@ -344,59 +375,10 @@ internal fun PadClassicStrategyTab(
                     onCheckedChange = { v -> updateCfg { it.copy(padClassicPrioritizeNail = v) } }
                 )
                 HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                for (e in 0..5) {
-                    val er = cfg.elementRules.getOrElse(e) { ElementRule() }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 28.dp, height = 24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(PathOverlayView.elementColor(Element.fromCode(e)))),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = LocaleHelper.elementLabel(ctx, e),
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        CompactChoicePill(
-                            label = LocaleHelper.targetShapeLabel(ctx, er.targetShape),
-                            selected = er.targetShape != TargetShape.ANY,
-                            onClick = {
-                                val nextShape = classicShapes[(classicShapes.indexOf(er.targetShape) + 1) % classicShapes.size]
-                                updateCfg { prev ->
-                                    val list = prev.elementRules.toMutableList()
-                                    list[e] = list[e].copy(targetShape = nextShape)
-                                    prev.copy(elementRules = list)
-                                }
-                            },
-                            modifier = Modifier.weight(1.2f)
-                        )
-                        CompactChoicePill(
-                            label = LocaleHelper.elementPriorityLabel(ctx, er.priority),
-                            selected = er.priority != ElementPriority.NORMAL,
-                            onClick = {
-                                val nextPrio = when (er.priority) {
-                                    ElementPriority.NORMAL -> ElementPriority.HIGH
-                                    ElementPriority.HIGH -> ElementPriority.RESERVE
-                                    else -> ElementPriority.NORMAL
-                                }
-                                updateCfg { prev ->
-                                    val list = prev.elementRules.toMutableList()
-                                    list[e] = list[e].copy(priority = nextPrio)
-                                    prev.copy(elementRules = list)
-                                }
-                            },
-                            modifier = Modifier.weight(0.9f)
-                        )
-                    }
-                }
+                PadElementRuleMatrixSection(
+                    cfg = cfg,
+                    onUpdate = { fn -> updateCfg(fn) }
+                )
             }
         }
 
@@ -440,6 +422,11 @@ internal fun PadClassicStrategyTab(
                         )
                     }
                 }
+                CompactSwitchLine(
+                    title = stringResource(R.string.pad_classic_sw_auto_fixed_start),
+                    checked = cfg.padClassicAutoFixedStart,
+                    onCheckedChange = { v -> updateCfg { it.copy(padClassicAutoFixedStart = v) } }
+                )
                 HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 CompactSwitchLine(
                     title = stringResource(R.string.pad0_sw_must_clear_bombs),
@@ -827,4 +814,392 @@ internal fun PadClassicActiveSkillTab(
             }
         }
     }
+}
+
+/**
+ * Full TOS-parity 5-column Single-Color Rule Matrix shared by Classic P&D and P&D 0 Launch App tabs
+ * (1:1 parity with `OverlayTuningDrawerController.addPadElementRuleMatrix`).
+ *
+ * Columns:
+ *   属性 | 形态 (19 choices incl. 全消 & 首次全消) | 优先 (正常/优先/留底≥1/保留) | 时机 (任意/首消/叠珠/禁消) | 条件▾
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PadElementRuleMatrixSection(
+    cfg: RuleConfig,
+    onUpdate: ((RuleConfig) -> RuleConfig) -> Unit
+) {
+    val ctx = LocalContext.current
+    var inlineShapeElemIdx by remember { mutableStateOf<Int?>(null) }
+    var inlineCondElemIdx by remember { mutableStateOf<Int?>(null) }
+    val customMatrixCount = remember(cfg.elementRules) {
+        (0..5).count { e -> cfg.elementRules.getOrElse(e) { ElementRule() } != ElementRule() }
+    }
+    val padShapeChoices: List<Pair<TargetShape, Boolean>> = remember {
+        listOf(
+            TargetShape.ANY to false,
+            TargetShape.SPLIT_3 to false,
+            TargetShape.COUNT_4 to false,
+            TargetShape.COUNT_5 to false,
+            TargetShape.COUNT_6 to false,
+            TargetShape.COUNT_7 to false,
+            TargetShape.COUNT_8 to false,
+            TargetShape.COUNT_9 to false,
+            TargetShape.ROW to false,
+            TargetShape.COLUMN to false,
+            TargetShape.CROSS to false,
+            TargetShape.L_SHAPE to false,
+            TargetShape.T_SHAPE to false,
+            TargetShape.SQUARE_2X2 to false,
+            TargetShape.SQUARE_3X3 to false,
+            TargetShape.CONNECT_10 to false,
+            TargetShape.CONNECT_12 to false,
+            TargetShape.CLEAR_ALL to false,
+            TargetShape.CLEAR_ALL to true
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.pad_classic_matrix_title),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                onClick = {
+                    if (customMatrixCount > 0) {
+                        inlineShapeElemIdx = null
+                        inlineCondElemIdx = null
+                        onUpdate { cur -> cur.copy(elementRules = List(6) { ElementRule() }) }
+                        Toast.makeText(ctx, ctx.getString(R.string.toast_matrix_reset), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                enabled = customMatrixCount > 0,
+                shape = RoundedCornerShape(7.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = stringResource(R.string.btn_reset_matrix),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PadMatrixHdr(stringResource(R.string.col_hdr_elem), Modifier.width(30.dp))
+            PadMatrixHdr(stringResource(R.string.col_hdr_shape), Modifier.weight(1.08f))
+            PadMatrixHdr(stringResource(R.string.col_hdr_priority), Modifier.weight(0.95f))
+            PadMatrixHdr(stringResource(R.string.col_hdr_timing), Modifier.weight(0.95f))
+            PadMatrixHdr(stringResource(R.string.col_hdr_cond), Modifier.weight(1.02f))
+        }
+
+        for (e in 0 until 6) {
+            val er = cfg.elementRules.getOrElse(e) { ElementRule() }
+            val dispShapeLabel = when {
+                er.clearAllFirstWave -> stringResource(R.string.shape_clear_all_first_wave)
+                er.targetShape == TargetShape.CLEAR_ALL -> stringResource(R.string.shape_all)
+                else -> LocaleHelper.targetShapeLabel(ctx, er.targetShape)
+            }
+            val shapeSelected = er.clearAllFirstWave || er.targetShape != TargetShape.ANY
+            val condParts = buildList {
+                if (er.minMatchCount != 3) add(ctx.getString(R.string.min_match_fmt, er.minMatchCount))
+                when {
+                    er.exactFirstWaveOrbs >= 0 -> add("=${er.exactFirstWaveOrbs}")
+                    er.maxTotalOrbs >= 0 -> add("≤${er.maxTotalOrbs}")
+                    er.minTotalOrbs > 0 || er.minFirstWaveOrbs > 0 -> add("≥${maxOf(er.minTotalOrbs, er.minFirstWaveOrbs)}")
+                }
+                if (er.minFirstWaveCombos > 0) add("≥${er.minFirstWaveCombos}组")
+                if (er.requireEnchanted) add("+")
+            }
+            val condSummary = if (condParts.isEmpty()) ctx.getString(R.string.min_match_fmt, 3) else condParts.joinToString("·")
+            val hasCustomCond = condParts.isNotEmpty()
+            val badgeColor = Color(LocaleHelper.elementBadgeArgb(e))
+            val isShapeOpen = inlineShapeElemIdx == e
+            val isCondOpen = inlineCondElemIdx == e
+
+            fun commitRule(updated: ElementRule) {
+                onUpdate { cur ->
+                    cur.copy(elementRules = cur.elementRules.toMutableList().also { it[e] = updated })
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = badgeColor,
+                    modifier = Modifier.width(30.dp).height(30.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = LocaleHelper.elementLabel(ctx, e),
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                CompactChoicePill(
+                    label = dispShapeLabel,
+                    selected = shapeSelected || isShapeOpen,
+                    onClick = {
+                        inlineCondElemIdx = null
+                        inlineShapeElemIdx = if (isShapeOpen) null else e
+                    },
+                    modifier = Modifier.weight(1.08f)
+                )
+                CompactChoicePill(
+                    label = LocaleHelper.elementPriorityLabel(ctx, er.priority),
+                    selected = er.priority != ElementPriority.NORMAL,
+                    onClick = {
+                        val nxt = when (er.priority) {
+                            ElementPriority.NORMAL -> ElementPriority.HIGH
+                            ElementPriority.HIGH -> ElementPriority.KEEP_AT_LEAST_ONE
+                            ElementPriority.KEEP_AT_LEAST_ONE -> ElementPriority.RESERVE
+                            ElementPriority.RESERVE -> ElementPriority.NORMAL
+                        }
+                        commitRule(er.copy(priority = nxt))
+                    },
+                    modifier = Modifier.weight(0.95f)
+                )
+                CompactChoicePill(
+                    label = LocaleHelper.matchTimingLabel(ctx, er.timing),
+                    selected = er.timing != MatchTiming.ANY,
+                    onClick = {
+                        val nxt = when (er.timing) {
+                            MatchTiming.ANY -> MatchTiming.MUST_FIRST_WAVE
+                            MatchTiming.MUST_FIRST_WAVE -> MatchTiming.FORBID_FIRST_WAVE_ALLOW_CASCADE
+                            MatchTiming.FORBID_FIRST_WAVE_ALLOW_CASCADE -> MatchTiming.FORBID_ALL
+                            MatchTiming.FORBID_ALL -> MatchTiming.ANY
+                        }
+                        commitRule(er.copy(timing = nxt))
+                    },
+                    modifier = Modifier.weight(0.95f)
+                )
+                CompactChoicePill(
+                    label = "$condSummary▾",
+                    selected = hasCustomCond || isCondOpen,
+                    onClick = {
+                        inlineShapeElemIdx = null
+                        inlineCondElemIdx = if (isCondOpen) null else e
+                    },
+                    modifier = Modifier.weight(1.02f)
+                )
+            }
+
+            // Inline 19-Shape Picker (incl. 全消 & 首次全消)
+            AnimatedVisibility(visible = isShapeOpen) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.matrix_shape_picker_title, LocaleHelper.elementLabel(ctx, e)),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeColor
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            padShapeChoices.forEach { (sh, firstWaveOnly) ->
+                                val choiceLbl = when {
+                                    firstWaveOnly -> stringResource(R.string.shape_clear_all_first_wave)
+                                    sh == TargetShape.CLEAR_ALL -> stringResource(R.string.shape_all)
+                                    else -> LocaleHelper.targetShapeLabel(ctx, sh)
+                                }
+                                val isCur = if (sh == TargetShape.CLEAR_ALL) {
+                                    er.targetShape == TargetShape.CLEAR_ALL && er.clearAllFirstWave == firstWaveOnly
+                                } else {
+                                    !er.clearAllFirstWave && er.targetShape == sh
+                                }
+                                CompactChoicePill(
+                                    label = choiceLbl,
+                                    selected = isCur,
+                                    onClick = {
+                                        commitRule(er.copy(targetShape = sh, clearAllFirstWave = firstWaveOnly))
+                                        inlineShapeElemIdx = null
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Inline Advanced Condition Micro-Panel
+            AnimatedVisibility(visible = isCondOpen) {
+                val curThreshMode = when {
+                    er.exactFirstWaveOrbs >= 0 -> 2
+                    er.maxTotalOrbs >= 0 -> 3
+                    er.minTotalOrbs > 0 || er.minFirstWaveOrbs > 0 -> 1
+                    else -> 0
+                }
+                val curThreshNum = when (curThreshMode) {
+                    1 -> maxOf(er.minTotalOrbs, er.minFirstWaveOrbs).coerceIn(1, 30)
+                    2 -> er.exactFirstWaveOrbs.coerceIn(1, 30)
+                    3 -> er.maxTotalOrbs.coerceIn(0, 30)
+                    else -> 6
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.matrix_cond_title, LocaleHelper.elementLabel(ctx, e)),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeColor
+                        )
+                        Text(stringResource(R.string.matrix_cond_min_match), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (m in 2..5) {
+                                CompactChoicePill(
+                                    label = stringResource(R.string.min_match_fmt, m),
+                                    selected = er.minMatchCount == m,
+                                    onClick = { commitRule(er.copy(minMatchCount = m)) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Text(stringResource(R.string.matrix_cond_orb_thresh), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(
+                                0 to stringResource(R.string.matrix_cond_any),
+                                1 to stringResource(R.string.matrix_cond_min_orbs_fmt, curThreshNum),
+                                2 to stringResource(R.string.matrix_cond_exact_orbs_fmt, curThreshNum),
+                                3 to stringResource(R.string.matrix_cond_max_orbs_fmt, curThreshNum)
+                            ).forEach { (modeIdx, mLbl) ->
+                                CompactChoicePill(
+                                    label = mLbl,
+                                    selected = curThreshMode == modeIdx,
+                                    onClick = {
+                                        val n = curThreshNum.coerceIn(if (modeIdx == 3) 0 else 1, 30)
+                                        commitRule(
+                                            er.copy(
+                                                minFirstWaveOrbs = if (modeIdx == 1) n.coerceAtMost(15) else 0,
+                                                minTotalOrbs = if (modeIdx == 1) n else 0,
+                                                exactFirstWaveOrbs = if (modeIdx == 2) n else -1,
+                                                maxTotalOrbs = if (modeIdx == 3) n else -1
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        if (curThreshMode != 0) {
+                            NumericStepperRow(
+                                label = stringResource(R.string.matrix_cond_orb_thresh),
+                                valueText = "$curThreshNum ${stringResource(R.string.unit_orbs)}",
+                                onMinus = {
+                                    val nextN = (curThreshNum - 1).coerceIn(if (curThreshMode == 3) 0 else 1, 30)
+                                    commitRule(
+                                        er.copy(
+                                            minFirstWaveOrbs = if (curThreshMode == 1) nextN.coerceAtMost(15) else 0,
+                                            minTotalOrbs = if (curThreshMode == 1) nextN else 0,
+                                            exactFirstWaveOrbs = if (curThreshMode == 2) nextN else -1,
+                                            maxTotalOrbs = if (curThreshMode == 3) nextN else -1
+                                        )
+                                    )
+                                },
+                                onPlus = {
+                                    val nextN = (curThreshNum + 1).coerceIn(1, 30)
+                                    commitRule(
+                                        er.copy(
+                                            minFirstWaveOrbs = if (curThreshMode == 1) nextN.coerceAtMost(15) else 0,
+                                            minTotalOrbs = if (curThreshMode == 1) nextN else 0,
+                                            exactFirstWaveOrbs = if (curThreshMode == 2) nextN else -1,
+                                            maxTotalOrbs = if (curThreshMode == 3) nextN else -1
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                        Text(stringResource(R.string.matrix_cond_w1_groups), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (g in 0..3) {
+                                CompactChoicePill(
+                                    label = if (g == 0) stringResource(R.string.matrix_cond_any) else stringResource(R.string.matrix_cond_groups_fmt, g),
+                                    selected = er.minFirstWaveCombos == g,
+                                    onClick = { commitRule(er.copy(minFirstWaveCombos = g)) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CompactChoicePill(
+                                label = stringResource(R.string.shape_clear_all_first_wave),
+                                selected = er.clearAllFirstWave,
+                                onClick = {
+                                    val nextFw = !er.clearAllFirstWave
+                                    commitRule(
+                                        er.copy(
+                                            clearAllFirstWave = nextFw,
+                                            targetShape = if (nextFw) TargetShape.CLEAR_ALL else if (er.targetShape == TargetShape.CLEAR_ALL) TargetShape.ANY else er.targetShape
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactChoicePill(
+                                label = stringResource(R.string.matrix_cond_req_ench),
+                                selected = er.requireEnchanted,
+                                onClick = { commitRule(er.copy(requireEnchanted = !er.requireEnchanted)) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PadMatrixHdr(text: String, modifier: Modifier) {
+    Text(
+        text = text,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+    )
 }

@@ -155,4 +155,120 @@ class PadClassicBoardRecognizerTest {
         assertFalse(ready[4])
         assertTrue("Helper slot 5 should be ready", ready[5])
     }
+
+    @Test
+    fun autoDetectsFixedStartAndDedimsRemaining29Cells() {
+        val baseColors = intArrayOf(
+            0xFFE53935.toInt(), // Fire
+            0xFF2294EE.toInt(), // Water
+            0xFF3FA84A.toInt(), // Wood
+            0xFFFAD835.toInt(), // Light
+            0xFF8E24AA.toInt(), // Dark
+            0xFFEC407A.toInt()  // Heart
+        )
+        fun dimColor(argb: Int, scale: Float): Int {
+            val r = (((argb shr 16) and 0xFF) * scale).toInt().coerceIn(0, 255)
+            val g = (((argb shr 8) and 0xFF) * scale).toInt().coerceIn(0, 255)
+            val b = ((argb and 0xFF) * scale).toInt().coerceIn(0, 255)
+            return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        val fixedIdx = 2 * 6 + 2 // (2,2)
+        val frame = object : VisionFrame {
+            override val width: Int = 600
+            override val height: Int = 500
+            override fun getArgb(x: Int, y: Int): Int {
+                val c = (x / 100).coerceIn(0, 5)
+                val r = (y / 100).coerceIn(0, 4)
+                val idx = r * 6 + c
+                val lx = (x % 100) / 100f
+                val ly = (y % 100) / 100f
+                val base = baseColors[idx % baseColors.size]
+                if (idx == fixedIdx) {
+                    // Bright cell + white cartoon pointing hand at bottom-center
+                    return if (lx in 0.28f..0.72f && ly in 0.56f..0.94f) 0xFFFAFAFA.toInt() else base
+                }
+                return dimColor(base, 0.32f)
+            }
+        }
+        val rec = PadClassicBoardRecognizer().apply {
+            useAiModel = false
+            autoDetectFixedStart = true
+        }
+        val res = rec.recognizeFromFrames(
+            frames = listOf(frame),
+            geometry = BoardGeometry(0f, 0f, 600f, 500f, cols = 6, rows = 5)
+        )
+        assertEquals(fixedIdx, rec.lastDetectedFixedStartIdx)
+        assertTrue((res.board.tileFlags[fixedIdx] and TileFlagBits.START_ALLOWED) != 0)
+        assertEquals(0, res.board.tileFlags[0] and TileFlagBits.START_ALLOWED)
+        // Verify dimmed 29 cells were restored to true elements without false blind/jammer
+        assertEquals(Element.FIRE, res.board.cellAt(0, 0).element)
+        assertEquals(Element.WATER, res.board.cellAt(0, 1).element)
+        assertEquals(Element.WOOD, res.board.cellAt(0, 2).element)
+        assertEquals(Element.LIGHT, res.board.cellAt(0, 3).element)
+        assertEquals(Element.DARK, res.board.cellAt(0, 4).element)
+        assertEquals(Element.HEART, res.board.cellAt(0, 5).element)
+        assertEquals(0, res.board.cells.count { (it.hazards and HazardBits.PAD_BLIND) != 0 })
+    }
+
+    @Test
+    fun separatesClassicPadPoisonJammerWaterAndBlindedEnhancedHeart() {
+        val frame = object : VisionFrame {
+            override val width: Int = 600
+            override val height: Int = 500
+            override fun getArgb(x: Int, y: Int): Int {
+                val c = (x / 100).coerceIn(0, 5)
+                val r = (y / 100).coerceIn(0, 4)
+                val lx = (x % 100) / 100f
+                val ly = (y % 100) / 100f
+                return when (r * 6 + c) {
+                    0 -> {
+                        // Classic P&D Poison: white skull center + dark eyes + 4 purple spikes in corners
+                        val dx = lx - 0.5f
+                        val dy = ly - 0.5f
+                        val d2 = dx * dx + dy * dy
+                        when {
+                            (lx < 0.25f || lx > 0.75f) && (ly < 0.25f || ly > 0.75f) -> 0xFF9C27B0.toInt()
+                            d2 <= 0.05f && ly > 0.48f -> 0xFF1A141E.toInt()
+                            d2 <= 0.14f -> 0xFFF2F2F5.toInt()
+                            else -> 0xFF7B1FA2.toInt()
+                        }
+                    }
+                    1 -> {
+                        // Classic P&D Jammer: dark slate-blue spiky cloud + dark outline/mouth + angry yellow eyes
+                        val dx = lx - 0.5f
+                        val dy = ly - 0.5f
+                        val d2 = dx * dx + dy * dy
+                        when {
+                            d2 > 0.095f -> 0xFF1D242E.toInt()
+                            ly in 0.58f..0.68f && lx in 0.36f..0.64f -> 0xFF181E26.toInt()
+                            ly in 0.44f..0.54f && (lx in 0.34f..0.44f || lx in 0.56f..0.66f) -> 0xFFE6C235.toInt()
+                            else -> 0xFF3E5063.toInt()
+                        }
+                    }
+                    2 -> 0xFF2896F0.toInt() // Bright Water orb
+                    3 -> {
+                        // Blinded Enhanced Heart: dark charcoal silhouette + bright yellow '+' at bottom-right
+                        if (lx in 0.72f..0.90f && ly in 0.72f..0.90f) 0xFFFFEB3B.toInt() else 0xFF242428.toInt()
+                    }
+                    else -> 0xFFE53935.toInt()
+                }
+            }
+        }
+        val rec = PadClassicBoardRecognizer().apply {
+            useAiModel = false
+            autoDetectFixedStart = false
+        }
+        val res = rec.recognizeFromFrames(
+            frames = listOf(frame),
+            geometry = BoardGeometry(0f, 0f, 600f, 500f, cols = 6, rows = 5)
+        )
+        assertEquals(Element.POISON, res.board.cellAt(0, 0).element)
+        assertEquals(Element.JAMMER, res.board.cellAt(0, 1).element)
+        assertEquals(Element.WATER, res.board.cellAt(0, 2).element)
+        assertTrue(
+            "Blinded Enhanced Heart should carry PAD_BLIND",
+            (res.board.cellAt(0, 3).hazards and HazardBits.PAD_BLIND) != 0
+        )
+    }
 }

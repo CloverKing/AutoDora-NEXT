@@ -260,11 +260,6 @@ internal fun Pad0StrategyTab(
         }
 
         // Card 2 (Teal): 觉醒形态与单色矩阵
-        val padShapes = listOf(
-            TargetShape.ANY, TargetShape.SPLIT_3, TargetShape.COUNT_4, TargetShape.COUNT_5,
-            TargetShape.COUNT_6, TargetShape.COUNT_8, TargetShape.L_SHAPE, TargetShape.CROSS,
-            TargetShape.SQUARE_3X3, TargetShape.ROW, TargetShape.CONNECT_10, TargetShape.CONNECT_12
-        )
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.pad0_sec_awakening),
             accentColor = PadAccentTeal,
@@ -321,59 +316,10 @@ internal fun Pad0StrategyTab(
                     onCheckedChange = { v -> updateCfg { it.copy(pad0PreferLUnlock = v) } }
                 )
                 HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                for (e in 0..5) {
-                    val er = cfg.elementRules.getOrElse(e) { ElementRule() }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 28.dp, height = 24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(PathOverlayView.elementColor(Element.fromCode(e)))),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = LocaleHelper.elementLabel(ctx, e),
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        CompactChoicePill(
-                            label = LocaleHelper.targetShapeLabel(ctx, er.targetShape),
-                            selected = er.targetShape != TargetShape.ANY,
-                            onClick = {
-                                val nextShape = padShapes[(padShapes.indexOf(er.targetShape) + 1) % padShapes.size]
-                                updateCfg { prev ->
-                                    val list = prev.elementRules.toMutableList()
-                                    list[e] = list[e].copy(targetShape = nextShape)
-                                    prev.copy(elementRules = list)
-                                }
-                            },
-                            modifier = Modifier.weight(1.2f)
-                        )
-                        CompactChoicePill(
-                            label = LocaleHelper.elementPriorityLabel(ctx, er.priority),
-                            selected = er.priority != ElementPriority.NORMAL,
-                            onClick = {
-                                val nextPrio = when (er.priority) {
-                                    ElementPriority.NORMAL -> ElementPriority.HIGH
-                                    ElementPriority.HIGH -> ElementPriority.RESERVE
-                                    else -> ElementPriority.NORMAL
-                                }
-                                updateCfg { prev ->
-                                    val list = prev.elementRules.toMutableList()
-                                    list[e] = list[e].copy(priority = nextPrio)
-                                    prev.copy(elementRules = list)
-                                }
-                            },
-                            modifier = Modifier.weight(0.9f)
-                        )
-                    }
-                }
+                PadElementRuleMatrixSection(
+                    cfg = cfg,
+                    onUpdate = { fn -> updateCfg(fn) }
+                )
             }
         }
 
