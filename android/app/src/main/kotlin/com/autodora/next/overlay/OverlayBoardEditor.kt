@@ -314,6 +314,9 @@ class OverlayBoardEditorController(
                     listOf(
                         BoardBrush.ToggleHazard(HazardBits.PAD_LOCKED, "锁定珠", R.string.pad0_brush_locked),
                         BoardBrush.ToggleHazard(HazardBits.PAD_BLIND, "暗闇珠", R.string.pad0_brush_blind),
+                        BoardBrush.ToggleHazard(HazardBits.PAD_SUPER_BLIND, "超暗闇", R.string.pad0_brush_super_blind)
+                    ),
+                    listOf(
                         BoardBrush.ToggleHazard(HazardBits.THORN, "荆棘珠", R.string.pad0_brush_thorn),
                         BoardBrush.ToggleTileFlag(TileFlagBits.PAD_ROULETTE, "转盘格", R.string.pad0_brush_roulette)
                     )

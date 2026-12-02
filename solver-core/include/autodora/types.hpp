@@ -138,8 +138,9 @@ constexpr uint32_t MagicOrb      = 1u << 25; // 魔力符石 (#17 每消1粒+3 C
 constexpr uint32_t BloodThorn    = 1u << 26; // 刺血符石 (#20 每消除扣除召唤师生命力)
 constexpr uint32_t Thorn         = 1u << 27; // 荆棘符石/钢线符石 (可移动可消除, 不能转化, 移动时每触碰1次依敌攻扣血 -> 默认0触碰严避)
 constexpr uint32_t PadLocked     = 1u << 28; // P&D 0: 锁定珠 (可移动可消除, L字可解锁)
-constexpr uint32_t PadBlind      = 1u << 29; // P&D 0: 暗闇/超暗闇珠 (可移动可消除)
+constexpr uint32_t PadBlind      = 1u << 29; // P&D 0: 普通暗闇珠 (可移动可消除, 划过即显色)
 constexpr uint32_t PadMinus      = 1u << 30; // P&D 0: 减珠 '-' (可移动可消除, 降低伤害)
+constexpr uint32_t PadSuperBlind = 1u << 31; // P&D 0: 超暗闇珠 (带墨镜与红倒数, 划过不显色, 自由穿行不视作荆棘)
 } // namespace HazardBits
 
 // Fixed terrain / shield markers attached to grid coordinate (r, c) (do NOT move with orbs)

@@ -95,6 +95,7 @@ object HazardBits {
     const val PAD_LOCKED = 1 shl 28
     const val PAD_BLIND = 1 shl 29
     const val PAD_MINUS = 1 shl 30
+    const val PAD_SUPER_BLIND = 1 shl 31
 }
 
 object TileFlagBits {

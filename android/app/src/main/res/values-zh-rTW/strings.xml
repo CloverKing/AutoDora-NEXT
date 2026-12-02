@@ -1069,4 +1069,6 @@
     <string name="pad0_toast_blind_preview_fmt">偵測到 %1$d 格暗闇：%2$s（點 ▶ 立即執行）</string>
     <string name="pad0_toast_blind_solved_fmt">破黑續解完成：%1$d 連擊（%2$d 步）</string>
     <string name="pad0_toast_blind_sweep_done">全黑盤面已掃開（暗闇已揭除）</string>
+    <string name="pad0_brush_super_blind">超暗闇</string>
+    <string name="pad0_unmatchable_label">不可消除色（消せない）</string>
 </resources>

@@ -1069,4 +1069,6 @@
     <string name="pad0_toast_blind_preview_fmt">Detected %1$d blind orb(s): %2$s (tap ▶ to run)</string>
     <string name="pad0_toast_blind_solved_fmt">Blind sweep+solve done: %1$dC (%2$d steps)</string>
     <string name="pad0_toast_blind_sweep_done">Blind board swept open</string>
+    <string name="pad0_brush_super_blind">Super Blind</string>
+    <string name="pad0_unmatchable_label">Unmatchable Color(s)</string>
 </resources>

@@ -169,4 +169,79 @@ class Pad0BoardRecognizerTest {
         assertEquals(6, Pad0BlindSweepPlanner.countBlindCells(mixedRes.board))
         assertTrue(Pad0BlindSweepPlanner.shouldTriggerBlindSweep(mixedRes.board, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE))
     }
+
+    @Test
+    fun distinguishesSuperBlindFromNormalBlindAndDetectsSkullPoisonVsDark() {
+        // Synthetic 600x500 (6x5, 100x100 cell) frame reproducing exact real Xiaomi 15 P&D 0 geometry:
+        //  - Cell (0,0): Normal Blind (pure pitch-black silhouette)
+        //  - Cell (0,1): Super Blind (pitch-black ring + grey sunglasses core + centered bright red countdown '1')
+        //  - Cell (0,2): Poison Orb (4-corner purple horns + bright white skull ring + dark eye sockets)
+        //  - Cell (0,3): Regular circular glossy Dark Orb (neutral corners + saturated purple fill, zero eyes)
+        val frame = object : VisionFrame {
+            override val width: Int = 600
+            override val height: Int = 500
+            override fun getArgb(x: Int, y: Int): Int {
+                val c = (x / 100).coerceIn(0, 5)
+                val r = (y / 100).coerceIn(0, 4)
+                val nx = (x - (c * 100 + 50)) / 100f
+                val ny = (y - (r * 100 + 50)) / 100f
+                val rad = kotlin.math.hypot(nx.toDouble(), ny.toDouble()).toFloat()
+                if (r == 0 && c == 0) {
+                    // Normal Blind: pitch-black circle
+                    return if (rad <= 0.44f) 0xFF040406.toInt() else 0xFF343844.toInt()
+                }
+                if (r == 0 && c == 1) {
+                    // Super Blind: pitch-black circle + grey sunglasses halo + centered bright red '1'
+                    if (kotlin.math.abs(nx) <= 0.04f && ny in -0.22f..0.06f) return 0xFFE51010.toInt()
+                    if (rad <= 0.18f) return 0xFF38383C.toInt()
+                    return if (rad <= 0.44f) 0xFF060608.toInt() else 0xFF343844.toInt()
+                }
+                if (r == 0 && c == 2) {
+                    // Real P&D 0 Poison orb: 4 sharp purple corners + white skull ring + dark eye sockets
+                    val inCorner = kotlin.math.abs(nx) >= 0.30f && kotlin.math.abs(ny) >= 0.30f &&
+                        kotlin.math.abs(nx) <= 0.45f && kotlin.math.abs(ny) <= 0.45f
+                    if (inCorner) return 0xFFA530C8.toInt()
+                    // Two dark purple-black eye sockets + dark skull outline matching real P&D 0 Poison sprite
+                    val leftEye = kotlin.math.hypot((nx + 0.15).toDouble(), (ny + 0.16).toDouble()) < 0.11
+                    val rightEye = kotlin.math.hypot((nx - 0.15).toDouble(), (ny + 0.16).toDouble()) < 0.11
+                    if (leftEye || rightEye || rad in 0.29f..0.32f) return 0xFF1A0A22.toInt()
+                    if (rad < 0.29f) return 0xFFF2F2F8.toInt()
+                    if (rad <= 0.38f) return 0xFFA530C8.toInt()
+                    return 0xFF343844.toInt()
+                }
+                if (r == 0 && c == 3) {
+                    // Regular circular glossy Dark orb (radius <= 0.42 -> neutral grey corners!)
+                    return if (rad <= 0.42f) 0xFF9E34C8.toInt() else 0xFF343844.toInt()
+                }
+                return 0xFF1E88E5.toInt() // Water elsewhere
+            }
+        }
+        val geom = BoardGeometry(0f, 0f, 600f, 500f, cols = 6, rows = 5)
+        val res = Pad0BoardRecognizer().recognizeFromFrames(listOf(frame), geom)
+
+        // (0,0) = Normal Blind (sweepable PAD_BLIND, NOT PAD_SUPER_BLIND)
+        val c00 = res.board.cellAt(0, 0)
+        assertEquals(Element.HIDDEN, c00.element)
+        assertTrue((c00.hazards and HazardBits.PAD_BLIND) != 0)
+        assertEquals(0, c00.hazards and HazardBits.PAD_SUPER_BLIND)
+
+        // (0,1) = Super Blind (PAD_SUPER_BLIND, NOT sweepable PAD_BLIND, NO THORN!)
+        val c01 = res.board.cellAt(0, 1)
+        assertEquals(Element.HIDDEN, c01.element)
+        assertTrue((c01.hazards and HazardBits.PAD_SUPER_BLIND) != 0)
+        assertEquals(0, c01.hazards and HazardBits.PAD_BLIND)
+        assertEquals(0, c01.hazards and HazardBits.THORN)
+
+        // (0,2) = Poison orb (NOT misclassified as Dark!)
+        val c02 = res.board.cellAt(0, 2)
+        assertEquals(Element.POISON, c02.element)
+
+        // (0,3) = Regular Dark orb (NOT misclassified as Poison!)
+        val c03 = res.board.cellAt(0, 3)
+        assertEquals(Element.DARK, c03.element)
+
+        // Sweep trigger only counts Normal Blind (1 cell here), NEVER Super Blind!
+        assertEquals(1, Pad0BlindSweepPlanner.countBlindCells(res.board))
+        assertFalse(Pad0BlindSweepPlanner.shouldTriggerBlindSweep(res.board, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE))
+    }
 }

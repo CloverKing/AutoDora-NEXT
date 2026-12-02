@@ -974,6 +974,17 @@ class OverlayTuningDrawerController(
             }
             body.addView(jRow)
 
+            body.addView(makeSubLabel(s(R.string.pad0_unmatchable_label), p))
+            val uRow = hRow(bottomMarginDp = 4)
+            for (e in 0..5) {
+                val bit = 1 shl e
+                val on = (cfg.unmatchableElementsMask and bit) != 0
+                uRow.addView(makeElementBtn(e, on, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, unmatchableElementsMask = it.unmatchableElementsMask xor bit) }
+                })
+            }
+            body.addView(uRow)
+
             val rRow = hRow(bottomMarginDp = 0)
             rRow.addView(makeToggle(s(R.string.pad0_sw_avoid_roulette), cfg.pad0AvoidRouletteMatches, p, weight = 1f) {
                 onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0AvoidRouletteMatches = !it.pad0AvoidRouletteMatches) }

@@ -457,6 +457,28 @@ internal fun Pad0StrategyTab(
                     }
                 }
                 HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(R.string.pad0_unmatchable_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    for (e in 0..5) {
+                        val bit = 1 shl e
+                        val selected = (cfg.unmatchableElementsMask and bit) != 0
+                        CompactChoicePill(
+                            label = LocaleHelper.elementLabel(ctx, e),
+                            selected = selected,
+                            onClick = { updateCfg { it.copy(unmatchableElementsMask = it.unmatchableElementsMask xor bit) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 CompactSwitchLine(
                     title = stringResource(R.string.pad0_sw_avoid_roulette),
                     checked = cfg.pad0AvoidRouletteMatches,

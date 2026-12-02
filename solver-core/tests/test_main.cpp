@@ -2496,6 +2496,42 @@ void testPad0DamageStyleTpa4AndConnect8() {
     require(hasEightPlusGroup, "Connect8Combo should build an >=8-orb connected attack group");
 }
 
+void testPad0PoisonAvoidSuperBlindPassAndUnmatchable() {
+    // Reproduces real Xiaomi 15 P&D 0 boards:
+    //  - 3 Poison orbs ('P') that must NEVER be matched under pad0AvoidPoison=true
+    //  - 2 Super Blind ('?' + PadSuperBlind) orbs that are freely passable (no Thorn penalty!) yet never falsely matched
+    //  - Unmatchable Heart (unmatchableElementsMask = Heart bit) so Hearts cannot match
+    BoardState b = BoardState::fromString(
+        "PFWGLH"
+        "PFWGLH"
+        "P?WGLH"
+        "F?WGLD"
+        "FWGLDD",
+        6, 5
+    );
+    b.at(2, 1).hazards |= HazardBits::PadSuperBlind;
+    b.at(3, 1).hazards |= HazardBits::PadSuperBlind;
+    b.rebuildMasks();
+
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.pad0AvoidPoison = true;
+    rules.unmatchableElementsMask = elementBit(Element::Heart);
+    rules.allowDiagonalMove = false;
+    rules.maxSteps = 26;
+    rules.beamWidth = 200;
+    rules.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 Poison+SuperBlind+Unmatchable board should return a solution");
+    const auto& best = out.solutions.front();
+    require(best.simulation.padPoisonCleared == 0, "Solver must avoid matching Poison orbs");
+    require(best.simulation.totalElementOrbs[static_cast<uint8_t>(Element::Heart)] == 0,
+          "Unmatchable Hearts must never be matched");
+    require(best.simulation.totalCombo >= 4, "Solver should still build strong combos around Super Blind & Poison");
+}
+
 int main() {
     std::cout << "=== AutoDora-NEXT C++20 Solver Core Test Suite ===\n";
 
@@ -2561,6 +2597,7 @@ int main() {
     runTest("60. P&D 0 7x6 Board Connect-12 & Hard Jammer Clear", testPad07x6BoardConnect12AndJammerClear);
     runTest("61. P&D 0 Damage Style Connect6Combo vs ComboFirst", testPad0DamageStyleConnect6VsComboFirst);
     runTest("62. P&D 0 Damage Style Tpa4Combo (4-orb) & Connect8Combo (8+ orb +1C)", testPad0DamageStyleTpa4AndConnect8);
+    runTest("63. P&D 0 Poison Avoidance + SuperBlind Pass-Through + Unmatchable", testPad0PoisonAvoidSuperBlindPassAndUnmatchable);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

@@ -544,6 +544,9 @@ class PathOverlayView(context: Context) : View(context) {
                 if ((cell.hazards and HazardBits.PAD_BLIND) != 0) {
                     drawBottomRightHazardTag(Color.argb(220, 97, 97, 97), Color.argb(240, 33, 33, 33), "暗", Color.argb(92, 0, 0, 0))
                 }
+                if ((cell.hazards and HazardBits.PAD_SUPER_BLIND) != 0) {
+                    drawBottomRightHazardTag(Color.argb(240, 229, 57, 53), Color.argb(245, 24, 24, 34), "超", Color.argb(104, 10, 10, 18))
+                }
                 if ((cell.hazards and HazardBits.PAD_MINUS) != 0) {
                     drawBottomRightHazardTag(Color.argb(230, 66, 165, 245), Color.argb(235, 21, 101, 192), "-")
                 }
@@ -787,6 +790,8 @@ class PathOverlayView(context: Context) : View(context) {
         if ((hazards and HazardBits.MAGIC_ORB) != 0) parts.add("魔")
         if ((hazards and HazardBits.LUMINOUS) != 0) parts.add("光")
         if ((hazards and HazardBits.LOCKED_HURT) != 0) parts.add("锁")
+        if ((hazards and HazardBits.PAD_BLIND) != 0) parts.add("暗")
+        if ((hazards and HazardBits.PAD_SUPER_BLIND) != 0) parts.add("超")
         return parts.take(3).joinToString("")
     }
 

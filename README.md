@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.10.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-62%20C%2B%2B%20%2B%20164%20JVM%20%2B%2020%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-63%20C%2B%2B%20%2B%20165%20JVM%20%2B%2020%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -42,7 +42,7 @@
 - **无互斥自由组合 + 逐盾实时核验**：所有规则解耦为可叠加的硬约束与软目标，结果卡片逐条回显每项波次盾的 **`✓` 达成 / `✗` 未达成** 状态灯号。
 - **双游戏支持：《Puzzle & Dragons 0（智龙迷城 0）》原生引擎（`feat/pad0-support`）**：
   - **前台包名自动切换 & 竖/横屏双校准**：通过无障碍窗口事件自动识别 `com.madhead.tos.*` 与 `jp.gungho.hangerss` 并切换游戏模式（亦可在启动页顶部与悬浮栏快捷页一键热切）；P&D 0 独立持久化竖屏/横屏双套校准框，支持 **`6×5 / 7×6 / 5×4`** 动态棋盘。
-  - **C++20 10 色珠种 + 全觉醒形态 + 5 档火力输出倾向 + 盘面机关**：向后兼容扩展 **邪魔 / 毒 / 猛毒 / 爆弹** 4 种 P&D 专属可消珠（爆弹必消 `-180,000` 硬约束、默认避毒/猛毒、邪魔三态策略）、**操作不可胶带（不可起手/经过但可消除）**、锁定（L 字优先解锁）、暗闇、云、荆棘与减珠；完整支持 **5 档《智龙迷城 0》全局火力输出倾向（`Pad0DamageStyle`：`切3高连击 / 4珠TPA / 5珠全体 / 6+连消 / 8+连+1C`，在保住 `≥7C / ≥10C` 连击底线后按官方觉醒倍率自动构建最优形状并把余珠切 3 保连击）**、**单色多珠（4/5/6/8/9 珠 + 目标色/自动最丰色）**、12 形态单色觉醒矩阵，以及 **TPA 4 珠（3.5×）、L 字（4.5× +1C +解锁）、十字（8× +2C）、3×3 无效贯通（5×）、心直排追打（FUA）、心 3×3 超追打（SFUA）、横排列强、10+/12+ 超连结豆枝**。
+  - **C++20 10 色珠种 + 全觉醒形态 + 5 档火力输出倾向 + 盘面机关**：向后兼容扩展 **邪魔 / 毒 / 猛毒 / 爆弹** 4 种 P&D 专属可消珠（爆弹必消 `-180,000` 硬约束、默认避毒/猛毒、邪魔三态策略）、**不可消除色（消せない）** 6 色一键屏蔽、**操作不可胶带（不可起手/经过但可消除）**、**普通暗闇（划过即显色，自动破黑续解）vs 超暗闇（黑圈+墨镜+居中红倒数，自由穿行零荆棘误罚、绝不误触发扫盘）**、锁定（L 字优先解锁）、云、荆棘与减珠；完整支持 **5 档《智龙迷城 0》全局火力输出倾向（`Pad0DamageStyle`：`切3高连击 / 4珠TPA / 5珠全体 / 6+连消 / 8+连+1C`，在保住 `≥7C / ≥10C` 连击底线后按官方觉醒倍率自动构建最优形状并把余珠切 3 保连击）**、**单色多珠（4/5/6/8/9 珠 + 目标色/自动最丰色）**、12 形态单色觉醒矩阵，以及 **TPA 4 珠（3.5×）、L 字（4.5× +1C +解锁）、十字（8× +2C）、3×3 无效贯通（5×）、心直排追打（FUA）、心 3×3 超追打（SFUA）、横排列强、10+/12+ 超连结豆枝**。
   - **高阶转盘取珠 & 暗闇全黑版一笔破黑续解（`Pad0RoulettePlanner` + `Pad0BlindSweepPlanner` + `executeSweepHoldAndReplan`）**：多帧测算转盘变色周期并在缺珠时自动停顿取珠续滑；遇到全黑版/局部暗闇（`≥4` 格黑珠）时提供 **关闭 / 自动破黑续解（默认）/ 自动仅扫黑 / 强扫全黑续解** 四态解盘——「破黑续解」在单回合内一笔蛇形极速扫开全部黑珠（`6×5` 仅 `29` 步约 `1.4s`）且不松手，原地实拍显色盘面并触发 C++20 固定起点极速重算，无缝继续拖珠打满高连击/觉醒斩杀。
   - **1–5 号位全自动主动技释放编排（`Pad0SkillAutomator`）**：适配 P&D 0 真实 5 怪兽卡槽，支持每回合循环、缺指定色、缺心珠、出现妨碍珠、指定波次等条件触发与优先级顺序宏，自动检测技能亮灯头像并可选自动点击确认框，待转色稳定后再解版。
   - **绝对隔离的 P&D 0 专用视觉 & 风格统一 UI**：`GameRecognizerRouter` 确保神魔 ONNX 与敌技 OCR 绝不干扰 P&D 0；独立 `pad0/` 训练采集域；启动页、悬浮调参抽屉与 5 抽屉 P&D 0 盘面编排 100% 复用与神魔一致的紧凑组件、零 `...` 约束与全抽屉 `(?)` 帮助。
@@ -106,7 +106,7 @@
 
 ### 5. 多语言、主题与应用内更新
 
-- **四套资源三语实时热切**：内置 **简体中文 / 繁體中文 / English / 跟随系统**（`1006` 项面向玩家的纯终态文案词条 100% 四语言对齐，含全界面抽屉 `(?)` 深度实战指南，且弹窗独立绑定选定语言上下文），无需重启应用实时刷新主界面与悬浮窗。
+- **四套资源三语实时热切**：内置 **简体中文 / 繁體中文 / English / 跟随系统**（`1008` 项面向玩家的纯终态文案词条 100% 四语言对齐，含全界面抽屉 `(?)` 深度实战指南，且弹窗独立绑定选定语言上下文），无需重启应用实时刷新主界面与悬浮窗。
 - **Material You 双主题联动与暗色高对比适配**：支持 **跟随系统 / 明亮 / 黑暗** 三态，主控台与游戏内悬浮栏/调参面板/编排面板同步换肤，并对暗色模式下的「本波已启用解盾」激活条与彩色抽屉摘要徽章进行独立高对比度适配（彻底杜绝动态取色下浅底浅字问题）。
 - **应用内双通道检更与自动安装**：在「设置 → 关于与版本」内置 GitHub 仓库入口与检查更新，采用 **`api.github.com` → `github.com/releases.atom` + `expanded_assets` 免限流自动降级双通道**（彻底规避共享 IP/代理环境下的匿名 API `HTTP 403` 限流）；发现新版本后点击 **「下载并安装」** 直接在 App 内流式下载 GitHub Release 安装包（自动跟随 CDN 重定向、实时 MB/百分比进度条、随时取消、旧缓存自动清理、`PK\x03\x04` 完整校验），下载完成自动通过 `FileProvider` 拉起 Android 系统安装器完成升级（若尚未允许「安装未知应用」，自动引导授权并在返回后无缝续接安装）。
 
@@ -189,7 +189,7 @@ AutoDora-NEXT/
   - **Step 6 & 真机实战精修（全栈 9 颗纯 `FP32` 模型 `92.99M` 四路共识集成 + 两级级联秒级敌技 OCR + 光牢激光去光晕识盘 + 编排版面最高优先级锁定）**：恢复并在 **100% 纯真机战斗盘面（`0` 合成贴图）** 上重训 [`BoardMasterGridNetV2-Real`](./ml/train_board_master_v2_real.py)（`board_master_v2.onnx`, `2.08 MB FP32`），同时对 `BoardMasterGridNetV3-XL` 与 `BadgeMicroNet-XL` 完成真机域 `3.2×` 加权与激光/实战粒子抗光晕增量精调（`25/25` 类高安全阈值 `0.92–0.996` 校准，实机绿色【連環光牢】激光盘双主干与融合均达 **`30/30 = 100%`** 且 0 伪特殊珠误报，13 段小米 15 实录 `990` 格 0 幻觉误报）；敌技弹窗升级为 `PP-OCRv5 Mobile + 选择性 Server` 两级级联常驻引擎並隔离后台抓帧抢核（单弹窗延迟从多秒级骤降至 **`~55–180 ms`**）；新增双侧跨暗缝激光列/行检测与侧翼去光晕底色还原（自动标记 `避光牢/黏腐` 触碰即停）；并通过 `ActiveStrategyStore.reconcileWithEditedBoard` 严格锁定 **1:1 已编排版面为最高优先级**（保存编排立即清洗残留误检策略并冻结后台自动识盘覆盖）。
 - [x] **双游戏引擎拓展 — 《智龙迷城 0》（Puzzle & Dragons 0 / `jp.gungho.hangerss` · `feat/pad0-support`）**：
   - **独立双游戏架构与 100% 同款 UI 风格**：单 APK 支持启动页/悬浮栏手动热切与无障碍前台包名自动切换（`com.madhead.tos.* ↔ jp.gungho.hangerss`），竖屏/横屏校准槽、6 套 P&D 0 内置预设（新增「4珠TPA高连击」与「6+连消保连击」）、5 档全局火力输出倾向、5 槽主动技自动化、高阶转盘取珠、`training_inbox/pad0/` 端侧采集域均与神魔严格隔离。
-  - **C++20 完整 P&D 0 机制（`62/62` 单测）**：向后兼容 10 消珠种（水火木光暗心 + 邪魔/毒/猛毒/爆弹）、`PadLocked/PadBlind/PadMinus/Thorn` 与 `PadTape`（禁穿可消）/`PadCloud`/`PadRoulette`、5 档官方倍率校准的全局火力输出倾向（`Pad0DamageStyle`：`切3高连击 / 4珠TPA 3.5× / 5珠全体 / 6+连消 1.3^N / 8+连消 +1C`）与 12 形态单色觉醒矩阵（TPA 4 消、5 珠全体、6+/8+ 连消、L 形+解锁、十字、3×3 贯通、心纵追打 FUA、心 3×3 超追打 SFUA、横排、10/12 连消）及爆弹必清/避毒/邪魔三态策略。
+  - **C++20 完整 P&D 0 机制（`63/63` 单测）**：向后兼容 10 消珠种（水火木光暗心 + 邪魔/毒/猛毒/爆弹）、`PadLocked/PadBlind/PadSuperBlind/PadMinus/Thorn` 与 `PadTape`（禁穿可消）/`PadCloud`/`PadRoulette`、不可消除色（`unmatchableElementsMask`）、5 档官方倍率校准的全局火力输出倾向（`Pad0DamageStyle`：`切3高连击 / 4珠TPA 3.5× / 5珠全体 / 6+连消 1.3^N / 8+连消 +1C`）与 12 形态单色觉醒矩阵（TPA 4 消、5 珠全体、6+/8+ 连消、L 形+解锁、十字、3×3 贯通、心纵追打 FUA、心 3×3 超追打 SFUA、横排、10/12 连消）及爆弹必清/避毒/邪魔三态策略。
   - **专属 `Pad0BoardNetV1` 纯 `FP32` ONNX 端侧模型（`pad0_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：基于 `20` 部正版 `パズドラゼロ / 龍族拼圖0 / Puzzle & Dragons 0` 实况高清视频（跨经典/史莱姆/扑克牌三种珠皮、暗/亮双主题棋盘与横竖屏，`zero_video_leakage == True`）构建双帧数据集并完成 RTX 4050 多规格动态训练（单模型动态支持 **`5×4` `7.88 ms` / `6×5` `11.55 ms` / `7×6` `17.04 ms`**，ORT parity **`5.96e-07`**）；未见过视频独立纯实机验证 **`basic6 = 98.42%`**、真实锯齿邪魔珠 **`P=97.11% / R=94.92%`**、全 10 珠准确率 **`97.98%`**、8 妨碍宏 F1 **`95.10%`**，未见过的小米 15 真机盲测 **`30/30 = 100%` 且 0 误报角标**；通过 [`Pad0BoardOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardOnnxClassifier.kt) 零拷贝 `mmap` 接入 [`Pad0BoardRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardRecognizer.kt) 并与神魔 ONNX 完全隔离。
   - **P&D 0 双引擎触控（Shizuku 120Hz 高帧注入 + 双引擎左下角归零与 `BLOCK_UNTRUSTED` 零遮挡直通）**：
     - **Shizuku 120Hz 零分段高帧流**：通过 [`ShizukuInputUserService`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuInputUserService.kt) 与 [`ShizukuTouchExecutor`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuTouchExecutor.kt) 在单次进程内以 `120Hz`（`8ms` 节拍）连续注入轨迹，彻底消除 Android 16–17 / HyperOS 无障碍分段 IPC 卡顿（小米 15 实测 10/10 轮 `±1–4ms` 精度、0 丢包）；并在概览权限页、主控台设置与游戏内悬浮抽屉提供 **`自动优选 / 仅无障碍 / 仅 Shizuku`** 三态切换及一键授权/配置指南。
@@ -206,13 +206,13 @@ AutoDora-NEXT/
 2. 若在 Android 13+ / HyperOS / One UI / ColorOS 遇到无障碍开关受限，按概览页「无障碍受限设置指引」点击「应用详情 → 右上角 `⋮` → 允许受限设置」后即可开启；
 3. 后续版本可直接在 App 内「设置 → 关于与版本 → 检查更新 → 下载并安装」一键原地升级。
 
-### 2. C++20 解盘引擎单元测试（62/62）
+### 2. C++20 解盘引擎单元测试（63/63）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（164/164）与 APK 构建
+### 3. Android 全模块 JVM 单测（165/165）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK

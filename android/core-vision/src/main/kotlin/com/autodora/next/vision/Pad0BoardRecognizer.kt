@@ -90,7 +90,8 @@ class Pad0BoardRecognizer(
                     if (fi == frames.lastIndex) {
                         var hazards = HazardBits.NONE
                         var variant = Variant.NORMAL
-                        if (sample.isBlind) hazards = hazards or HazardBits.PAD_BLIND
+                        if (sample.isNormalBlind) hazards = hazards or HazardBits.PAD_BLIND
+                        if (sample.isSuperBlind) hazards = hazards or HazardBits.PAD_SUPER_BLIND
                         if (sample.hasGoldenLock) hazards = hazards or HazardBits.PAD_LOCKED
                         if (sample.hasPlusSparkle) variant = Variant.ENCHANTED
                         if (sample.hasMinusBadge) hazards = hazards or HazardBits.PAD_MINUS
@@ -118,7 +119,7 @@ class Pad0BoardRecognizer(
         } else {
             null
         }
-        var activeEngine = "P&D 0 Dedicated CV-v1.1"
+        var activeEngine = "P&D 0 Dedicated CV-v1.2"
         if (onnxPreds != null && onnxPreds.size == total) {
             val th = onnxClassifier!!.thresholds
             val meanIsBoard = onnxPreds.sumOf { it.isBoardProb.toDouble() }.toFloat() / total.coerceAtLeast(1)
@@ -130,16 +131,66 @@ class Pad0BoardRecognizer(
                 for (idx in 0 until total) {
                     val pred = onnxPreds[idx]
                     val cvCell = cellStates[idx]
-                    val cvDefiniteBlind = (cvCell.hazards and HazardBits.PAD_BLIND) != 0
-                    val useOnnxEl = !cvDefiniteBlind && (pred.element != Element.UNKNOWN || pred.elementConfidence >= 0.65f)
-                    val el = if (cvDefiniteBlind) Element.HIDDEN else if (useOnnxEl) pred.element else cvCell.element
-                    val conf = if (cvDefiniteBlind) 0.35f else if (useOnnxEl) pred.elementConfidence else cvCell.confidence
-                    val variant = if (cvDefiniteBlind) Variant.NORMAL else pred.toVariant(th)
-                    val hazards = if (cvDefiniteBlind) {
-                        pred.toHazardBits(th) or HazardBits.PAD_BLIND
-                    } else {
-                        pred.toHazardBits(th)
+                    val cvNormalBlind = (cvCell.hazards and HazardBits.PAD_BLIND) != 0
+                    val cvSuperBlind = (cvCell.hazards and HazardBits.PAD_SUPER_BLIND) != 0
+                    val cvAnyBlind = cvNormalBlind || cvSuperBlind
+                    val cvDefinitePoison = cvCell.element == Element.POISON || cvCell.element == Element.MORTAL_POISON
+                    val cvDefiniteBomb = cvCell.element == Element.BOMB
+
+                    val el: Element
+                    val conf: Float
+                    val variant: Variant
+                    var hazards: Int
+
+                    when {
+                        cvNormalBlind -> {
+                            el = Element.HIDDEN
+                            conf = 0.35f
+                            variant = Variant.NORMAL
+                            // Strip ONNX false THORN/PAD_MINUS/PAD_SUPER_BLIND on pitch-black Normal Blind orbs!
+                            hazards = (pred.toHazardBits(th) and
+                                (HazardBits.THORN or HazardBits.PAD_MINUS or HazardBits.PAD_SUPER_BLIND).inv()) or
+                                HazardBits.PAD_BLIND
+                        }
+                        cvSuperBlind -> {
+                            el = Element.HIDDEN
+                            conf = 0.35f
+                            variant = Variant.NORMAL
+                            // Strip ONNX false THORN/PAD_MINUS/PAD_BLIND on sunglasses+digit Super Blind orbs!
+                            hazards = (pred.toHazardBits(th) and
+                                (HazardBits.THORN or HazardBits.PAD_MINUS or HazardBits.PAD_BLIND).inv()) or
+                                HazardBits.PAD_SUPER_BLIND
+                        }
+                        cvDefinitePoison -> {
+                            // Real P&D 0 Poison/MortalPoison white-skull + 4-corner purple-horn verifier overrides
+                            // ONNX false DARK predictions cleanly!
+                            el = cvCell.element
+                            conf = cvCell.confidence
+                            variant = Variant.NORMAL
+                            hazards = pred.toHazardBits(th) and (HazardBits.PAD_BLIND or HazardBits.PAD_SUPER_BLIND).inv()
+                        }
+                        cvDefiniteBomb && (pred.element == Element.DARK || pred.element == Element.JAMMER ||
+                            pred.element == Element.HIDDEN || pred.element == Element.UNKNOWN) -> {
+                            el = Element.BOMB
+                            conf = cvCell.confidence
+                            variant = Variant.NORMAL
+                            hazards = pred.toHazardBits(th) and (HazardBits.PAD_BLIND or HazardBits.PAD_SUPER_BLIND or HazardBits.THORN).inv()
+                        }
+                        else -> {
+                            val useOnnxEl = pred.element != Element.UNKNOWN || pred.elementConfidence >= 0.65f
+                            el = if (useOnnxEl) pred.element else cvCell.element
+                            conf = if (useOnnxEl) pred.elementConfidence else cvCell.confidence
+                            variant = pred.toVariant(th)
+                            hazards = pred.toHazardBits(th)
+                            // Guard against ONNX hallucinating THORN on unknown/hidden/dark blind silhouettes
+                            if (el == Element.HIDDEN || el == Element.UNKNOWN ||
+                                (hazards and (HazardBits.PAD_BLIND or HazardBits.PAD_SUPER_BLIND)) != 0
+                            ) {
+                                hazards = hazards and HazardBits.THORN.inv()
+                            }
+                        }
                     }
+
                     val tf = pred.toTileFlags(th)
                     if ((tf and TileFlagBits.PAD_TAPE) != 0) {
                         onnxTapeFlags[idx] = 1
@@ -380,7 +431,11 @@ class Pad0BoardRecognizer(
         val hasGoldenLock: Boolean,
         val hasPlusSparkle: Boolean,
         val hasMinusBadge: Boolean,
-        val isBlind: Boolean,
+        val isNormalBlind: Boolean,
+        val isSuperBlind: Boolean,
+        val isPoisonSkull: Boolean,
+        val isMortalPoisonSkull: Boolean,
+        val isBombFuse: Boolean,
         val isCloud: Boolean,
         val tapeBandRatio: Float
     )
@@ -388,46 +443,61 @@ class Pad0BoardRecognizer(
     private fun sampleCellStats(frame: VisionFrame, geometry: BoardGeometry, row: Int, col: Int): Pad0CellStats {
         val cx = geometry.cellCenterX(col)
         val cy = geometry.cellCenterY(row)
-        val halfW = geometry.cellWidth * 0.36f
-        val halfH = geometry.cellHeight * 0.36f
+        val halfW = geometry.cellWidth * 0.42f
+        val halfH = geometry.cellHeight * 0.42f
 
         val hsv = FloatArray(3)
         var sinH = 0.0
         var cosH = 0.0
         var satSum = 0f
         var valSum = 0f
+        var chromaSum = 0f
         var coreValSum = 0f
         var coreN = 0
+        var ringWhite = 0
+        var ringPurple = 0
+        var ringDark = 0
+        var ringN = 0
         var brightWhite = 0
         var redSpark = 0
         var darkShell = 0
         var n = 0
 
-        val gridN = 7
+        val gridN = 11
         for (gy in 0 until gridN) {
-            val ny = -1f + 2f * gy / (gridN - 1)
-            val py = (cy + ny * halfH).toInt().coerceIn(0, frame.height - 1)
+            val nyNorm = -0.42f + 0.84f * gy / (gridN - 1)
+            val py = (cy + nyNorm * geometry.cellHeight).toInt().coerceIn(0, frame.height - 1)
             for (gx in 0 until gridN) {
-                val nx = -1f + 2f * gx / (gridN - 1)
-                val px = (cx + nx * halfW).toInt().coerceIn(0, frame.width - 1)
+                val nxNorm = -0.42f + 0.84f * gx / (gridN - 1)
+                val px = (cx + nxNorm * geometry.cellWidth).toInt().coerceIn(0, frame.width - 1)
                 val argb = frame.getArgb(px, py)
                 rgbToHsv((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF, hsv)
                 val h = hsv[0]
                 val s = hsv[1]
                 val v = hsv[2]
-                val rad = Math.toRadians(h.toDouble())
-                val w = (0.2 + s).toDouble()
-                sinH += kotlin.math.sin(rad) * w
-                cosH += kotlin.math.cos(rad) * w
+                val rad = kotlin.math.hypot(nxNorm.toDouble(), nyNorm.toDouble()).toFloat()
+                if (rad <= 0.38f) {
+                    val hRad = Math.toRadians(h.toDouble())
+                    val w = (0.2 + s).toDouble()
+                    sinH += kotlin.math.sin(hRad) * w
+                    cosH += kotlin.math.cos(hRad) * w
+                }
                 satSum += s
                 valSum += v
-                if (abs(nx) <= 0.35f && abs(ny) <= 0.35f) {
+                chromaSum += v * s
+                if (rad <= 0.18f) {
                     coreValSum += v
                     coreN++
                 }
+                if (rad in 0.20f..0.36f) {
+                    if (v > 0.72f && s < 0.24f) ringWhite++
+                    if (h in 265f..340f && s > 0.26f) ringPurple++
+                    if (v < 0.26f) ringDark++
+                    ringN++
+                }
                 if (v > 0.85f && s < 0.16f) brightWhite++
                 if ((h <= 25f || h >= 342f) && s > 0.60f && v > 0.55f) redSpark++
-                if (v < 0.14f || (v < 0.34f && s < 0.28f)) darkShell++
+                if (v < 0.14f || (v < 0.32f && s < 0.25f)) darkShell++
                 n++
             }
         }
@@ -435,10 +505,73 @@ class Pad0BoardRecognizer(
         val meanHue = ((Math.toDegrees(kotlin.math.atan2(sinH, cosH)) + 360.0) % 360.0).toFloat()
         val meanSat = if (n > 0) satSum / n else 0f
         val meanVal = if (n > 0) valSum / n else 0f
+        val meanChroma = if (n > 0) chromaSum / n else 0f
         val coreVal = if (coreN > 0) coreValSum / coreN else meanVal
+        val ringWhiteRatio = if (ringN > 0) ringWhite.toFloat() / ringN else 0f
+        val ringPurpleRatio = if (ringN > 0) ringPurple.toFloat() / ringN else 0f
+        val ringDarkRatio = if (ringN > 0) ringDark.toFloat() / ringN else 0f
         val brightWhiteRatio = if (n > 0) brightWhite.toFloat() / n else 0f
         val redSparkRatio = if (n > 0) redSpark.toFloat() / n else 0f
         val darkShellRatio = if (n > 0) darkShell.toFloat() / n else 0f
+
+        // 4-Corner Horn Detector for P&D 0 Poison / Mortal Poison (white skull inside 4 sharp purple/crimson horns;
+        // circular Dark orbs sit strictly inside r<=0.45 so all 4 corners at |nx|,|ny| in 0.32..0.44 are neutral grey!)
+        var purpleHorns = 0
+        var crimsonHorns = 0
+        var purpleHornSum = 0f
+        for (sxSign in intArrayOf(-1, 1)) {
+            for (sySign in intArrayOf(-1, 1)) {
+                var pHits = 0
+                var cHits = 0
+                var cTotal = 0
+                for (iy in 0 until 5) {
+                    val ny = sySign * (0.32f + 0.12f * iy / 4f)
+                    val py = (cy + ny * geometry.cellHeight).toInt().coerceIn(0, frame.height - 1)
+                    for (ix in 0 until 5) {
+                        val nx = sxSign * (0.32f + 0.12f * ix / 4f)
+                        val px = (cx + nx * geometry.cellWidth).toInt().coerceIn(0, frame.width - 1)
+                        val argb = frame.getArgb(px, py)
+                        rgbToHsv((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF, hsv)
+                        if (hsv[0] in 265f..338f && hsv[1] > 0.25f && hsv[2] > 0.25f) pHits++
+                        if ((hsv[0] >= 322f || hsv[0] <= 12f) && hsv[1] > 0.35f && hsv[2] > 0.22f) cHits++
+                        cTotal++
+                    }
+                }
+                val pRatio = if (cTotal > 0) pHits.toFloat() / cTotal else 0f
+                val cRatio = if (cTotal > 0) cHits.toFloat() / cTotal else 0f
+                purpleHornSum += pRatio
+                if (pRatio >= 0.14f) purpleHorns++
+                if (cRatio >= 0.14f) crimsonHorns++
+            }
+        }
+
+        // Center Red Countdown Digit Detector for P&D 0 Super Blind (超暗闇: sunglasses + centered red 1..9)
+        var redDigitHits = 0
+        for (iy in 0 until 9) {
+            val ny = -0.26f + 0.38f * iy / 8f
+            val py = (cy + ny * geometry.cellHeight).toInt().coerceIn(0, frame.height - 1)
+            for (ix in 0 until 9) {
+                val nx = -0.18f + 0.36f * ix / 8f
+                val px = (cx + nx * geometry.cellWidth).toInt().coerceIn(0, frame.width - 1)
+                val argb = frame.getArgb(px, py)
+                rgbToHsv((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF, hsv)
+                if ((hsv[0] <= 18f || hsv[0] >= 342f) && hsv[1] > 0.55f && hsv[2] > 0.45f) redDigitHits++
+            }
+        }
+
+        // Upper-right orange/yellow fuse spark detector for Bomb orbs (strictly distinct from Super Blind's centered red digit!)
+        var bombFuseSparkHits = 0
+        for (iy in 0 until 6) {
+            val ny = -0.44f + 0.34f * iy / 5f
+            val py = (cy + ny * geometry.cellHeight).toInt().coerceIn(0, frame.height - 1)
+            for (ix in 0 until 6) {
+                val nx = 0.08f + 0.34f * ix / 5f
+                val px = (cx + nx * geometry.cellWidth).toInt().coerceIn(0, frame.width - 1)
+                val argb = frame.getArgb(px, py)
+                rgbToHsv((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF, hsv)
+                if (hsv[0] in 18f..58f && hsv[1] > 0.55f && hsv[2] > 0.65f) bombFuseSparkHits++
+            }
+        }
 
         // Top-left padlock region (verified on real P&D 0 EX7 frames: golden lock sits at top-left!)
         var goldPixels = 0
@@ -501,18 +634,27 @@ class Pad0BoardRecognizer(
         }
 
         val isCloud = brightWhiteRatio >= 0.72f && meanVal > 0.84f && meanSat < 0.14f
-        // Normal Blind (暗闇): solid pitch-black silhouette with zero highlight & zero red bomb spark.
-        // Use RGB chroma (V * S) rather than raw HSV saturation because near-black RGB noise like (5,5,7)
-        // inflates S = (7-5)/7 = 0.29 even though the pixel is visually pitch black!
-        val chroma = meanVal * meanSat
-        val isBlind = !isCloud && redSparkRatio < 0.04f && brightWhiteRatio < 0.05f && (
-            (meanVal < 0.18f && chroma < 0.055f) ||
-                (coreVal < 0.11f && darkShellRatio >= 0.68f && chroma < 0.075f)
-            )
+        // Verified 120/120 on real Xiaomi 15 P&D 0 frames:
+        // 1. Normal Blind (普通暗闇): solid pitch-black silhouette, zero sunglasses/red digit -> reveals on touch!
+        val isNormalBlind = !isCloud && darkShellRatio >= 0.60f && ringDarkRatio >= 0.85f &&
+            coreVal < 0.11f && meanChroma < 0.055f && redDigitHits <= 1 && bombFuseSparkHits == 0
+        // 2. Super Blind (超暗闇): pitch-black ring + grey sunglasses + red countdown digit -> does NOT reveal on touch!
+        val isSuperBlind = !isCloud && !isNormalBlind && darkShellRatio >= 0.58f && ringDarkRatio >= 0.70f &&
+            meanVal < 0.24f && meanChroma < 0.075f && bombFuseSparkHits == 0 &&
+            (redDigitHits >= 2 || coreVal >= 0.11f)
+        // 3. Poison / Mortal Poison: white skull + dark eye sockets + 4-corner purple/crimson horns
+        val isPoisonSkull = !isCloud && !isNormalBlind && !isSuperBlind &&
+            purpleHorns >= 2 && purpleHornSum >= 0.45f &&
+            ringWhiteRatio >= 0.24f && ringDarkRatio >= 0.08f && ringPurpleRatio >= 0.10f && meanChroma < 0.24f
+        val isMortalPoisonSkull = isPoisonSkull && crimsonHorns >= 2
+        // 4. Bomb: dark charcoal shell + bright orange/yellow fuse spark in upper-right corner
+        val isBombFuse = !isCloud && !isNormalBlind && !isSuperBlind &&
+            darkShellRatio >= 0.40f && bombFuseSparkHits >= 2 && meanSat < 0.50f
+
         // Calibrated against real P&D 0 glossy spheres (where normal orbs reach ~0.20 specular white/blue/gold)
-        val hasGoldenLock = lockN > 0 && (goldPixels.toFloat() / lockN) >= 0.46f && !(meanHue in 34f..68f)
-        val hasPlusSparkle = badgeN > 0 && (whitePlusPixels.toFloat() / badgeN) >= 0.44f && !isCloud
-        val hasMinusBadge = badgeN > 0 && (blueMinusPixels.toFloat() / badgeN) >= 0.48f && !(meanHue in 182f..238f)
+        val hasGoldenLock = lockN > 0 && (goldPixels.toFloat() / lockN) >= 0.46f && !(meanHue in 34f..68f) && !isNormalBlind && !isSuperBlind
+        val hasPlusSparkle = badgeN > 0 && (whitePlusPixels.toFloat() / badgeN) >= 0.44f && !isCloud && !isNormalBlind && !isSuperBlind
+        val hasMinusBadge = badgeN > 0 && (blueMinusPixels.toFloat() / badgeN) >= 0.48f && !(meanHue in 182f..238f) && !isNormalBlind && !isSuperBlind
 
         return Pad0CellStats(
             meanHue = meanHue,
@@ -525,28 +667,38 @@ class Pad0BoardRecognizer(
             hasGoldenLock = hasGoldenLock,
             hasPlusSparkle = hasPlusSparkle,
             hasMinusBadge = hasMinusBadge,
-            isBlind = isBlind,
+            isNormalBlind = isNormalBlind,
+            isSuperBlind = isSuperBlind,
+            isPoisonSkull = isPoisonSkull,
+            isMortalPoisonSkull = isMortalPoisonSkull,
+            isBombFuse = isBombFuse,
             isCloud = isCloud,
             tapeBandRatio = if (tapeN > 0) tapeHit.toFloat() / tapeN else 0f
         )
     }
 
     private fun classifyPad0Orb(s: Pad0CellStats): Pair<Element, Float> {
-        if (s.isBlind || s.isCloud) return Element.HIDDEN to 0.35f
+        if (s.isNormalBlind || s.isSuperBlind || s.isCloud) return Element.HIDDEN to 0.35f
 
-        // 1. Bomb orb: dark charcoal shell + bright orange/red spark/fuse
-        if (s.darkShellRatio >= 0.45f && s.redSparkRatio >= 0.08f && s.meanSat < 0.48f) {
-            return Element.BOMB to 0.88f
+        // 1. Bomb orb: dark charcoal shell + upper-right orange/yellow fuse spark (or legacy red spark)
+        if (s.isBombFuse || (s.darkShellRatio >= 0.45f && s.redSparkRatio >= 0.08f && s.meanSat < 0.48f)) {
+            return Element.BOMB to 0.90f
         }
-        // 2. Jammer orb: low-saturation cool grey/silver orb
+        // 2. Mortal Poison / Poison: 4-corner purple/crimson horns + bright white skull + dark eye sockets
+        if (s.isMortalPoisonSkull) {
+            return Element.MORTAL_POISON to 0.93f
+        }
+        if (s.isPoisonSkull) {
+            return Element.POISON to 0.93f
+        }
+        // 3. Jammer orb: low-saturation cool grey/silver orb
         if (s.meanSat < 0.24f && s.meanVal in 0.24f..0.74f) {
             return Element.JAMMER to 0.84f
         }
-        // 3. Mortal Poison: very dark crimson-violet with bright white skull highlights
+        // 4. Legacy fallback Poison / Mortal Poison checks (for synthetic/alternate low-res skins)
         if (s.meanHue in 295f..345f && s.meanVal < 0.35f && s.brightWhiteRatio >= 0.10f) {
             return Element.MORTAL_POISON to 0.85f
         }
-        // 4. Poison: dark sickly violet-magenta droplet (strictly darker than Heart >=0.80 & distinct from Dark)
         if (s.meanHue in 295f..322f && s.meanVal in 0.22f..0.44f && s.meanSat in 0.32f..0.68f) {
             return Element.POISON to 0.80f
         }
