@@ -5,10 +5,17 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.autodora.next.capture.BoardCalibration
+import com.autodora.next.model.GameProfile
+import com.autodora.next.model.Pad0ActiveSkillConfig
+import com.autodora.next.model.Pad0BoardSpec
 import com.autodora.next.model.RuleConfig
+import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeConfig
+import com.autodora.next.touch.TouchEngineMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.autoDoraDataStore: DataStore<Preferences> by preferencesDataStore(name = "autodora_prefs")
 
@@ -51,6 +58,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val captureMode: CaptureMode = CaptureMode.ACCESSIBILITY,
+    val touchEngineMode: TouchEngineMode = TouchEngineMode.AUTO_PREFER_SHIZUKU,
     val floatingBarVertical: Boolean = false,
     val floatingBarDockRight: Boolean = false,
     val floatingBarPosXRatio: Float = -1f,       // <0 = auto edge snap; 0..1 = remembered left (or right if dockRight) ratio
@@ -80,10 +88,69 @@ data class AppSettings(
     val holdReplanNudge: Boolean = true,
     val invertDragX: Boolean = false,
     val invertDragY: Boolean = false,
-    val activePresetId: String = "builtin_general"
+    val activePresetId: String = "builtin_general",
+
+    // Dual-game support: Tower of Saviors (TOS) <-> Puzzle & Dragons 0 (PAD0)
+    val activeGameProfile: GameProfile = GameProfile.TOS,
+    val autoSwitchGameByForeground: Boolean = true,
+    val pad0PortraitCalibration: BoardCalibration = BoardCalibration(
+        leftRatio = 0.017f,
+        rightRatio = 0.983f,
+        bottomRatio = 0.994f,
+        heightScale = 1.010f,
+        autoDetectWeijian = false,
+        autoDetectArbitraryGrid = false
+    ),
+    val pad0LandscapeCalibration: BoardCalibration = BoardCalibration(
+        leftRatio = 0.535f,
+        rightRatio = 0.945f,
+        bottomRatio = 0.880f,
+        heightScale = 1.010f,
+        autoDetectWeijian = false,
+        autoDetectArbitraryGrid = false
+    ),
+    val pad0BoardSpec: Pad0BoardSpec = Pad0BoardSpec.AUTO,
+    val pad0AllowDiagonal: Boolean = false,
+    val pad0MaxSteps: Int = 52,                  // Isolated from TOS maxSteps (prevents 80–200 Weijian budgets bloating P&D 0 strokes!)
+    val pad0TouchMode: Pad0TouchMode = Pad0TouchMode.CHAINED_SMOOTH,
+    val pad0AutoParkBottomLeft: Boolean = true,  // P&D 0 Accessibility mode: park virtual deviceId=-1 at bottom-left margin after swipe
+    val pad0ActivePresetId: String = TeamPresetRepository.ID_PAD0_GENERAL,
+    val pad0SkillConfig: Pad0ActiveSkillConfig = Pad0ActiveSkillConfig()
 ) {
     val autoEnemySkillOcrEnabled: Boolean
         get() = autoCapturePreBattleStageInfo || autoCaptureInBattleEnemyInfo
+
+    fun maxStepsFor(profile: GameProfile): Int = when (profile) {
+        GameProfile.TOS -> maxSteps
+        GameProfile.PAD0 -> pad0MaxSteps
+    }
+
+    fun withMaxStepsFor(profile: GameProfile, steps: Int): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(maxSteps = steps.coerceIn(8, 300))
+        GameProfile.PAD0 -> copy(pad0MaxSteps = steps.coerceIn(8, 120))
+    }
+
+    fun calibrationFor(profile: GameProfile, isLandscape: Boolean): BoardCalibration = when (profile) {
+        GameProfile.TOS -> calibration
+        GameProfile.PAD0 -> if (isLandscape) pad0LandscapeCalibration else pad0PortraitCalibration
+    }
+
+    fun withCalibrationFor(profile: GameProfile, isLandscape: Boolean, nextCalib: BoardCalibration): AppSettings =
+        when (profile) {
+            GameProfile.TOS -> copy(calibration = nextCalib)
+            GameProfile.PAD0 -> if (isLandscape) copy(pad0LandscapeCalibration = nextCalib)
+            else copy(pad0PortraitCalibration = nextCalib)
+        }
+
+    fun activePresetIdFor(profile: GameProfile): String = when (profile) {
+        GameProfile.TOS -> activePresetId
+        GameProfile.PAD0 -> pad0ActivePresetId
+    }
+
+    fun withActivePresetIdFor(profile: GameProfile, presetId: String): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(activePresetId = presetId)
+        GameProfile.PAD0 -> copy(pad0ActivePresetId = presetId)
+    }
     fun toRuleConfig(): RuleConfig {
         val scaledTimeMs = (550 + (maxSteps - 40).coerceAtLeast(0) * 8).coerceIn(550, 2200)
         return RuleConfig(
@@ -101,6 +168,92 @@ data class AppSettings(
         invertX = invertDragX,
         invertY = invertDragY
     )
+
+    /**
+     * Game-aware swipe configuration:
+     *  - TOS: preserves classic chained multi-segment swipe & user speed tier verbatim.
+     *  - PAD0 (`jp.gungho.hangerss` Unity InputSystem + HyperOS Android 16–17):
+     *      1) Selectable [Pad0TouchMode]:
+     *         - [Pad0TouchMode.CHAINED_SMOOTH] (default): 6px/85ms prime focus tap + 180ms settle,
+     *           smooth monotonic 8px grab lead-in (zero 180° zig-zags!), chunked <=18-step segments
+     *           (avoids 4s–7s monolithic strokes that trigger `InputDispatcher: dropping inconsistent event`).
+     *         - [Pad0TouchMode.SINGLE_ATOMIC_SMOOTH]: 1 atomic `willContinue=false` stroke with smooth
+     *           collinear waypoints (zero zig-zags) + prime tap.
+     *         - [Pad0TouchMode.DIRECT_NO_PRIME]: smooth chunked segments without pre-swipe prime tap.
+     *      2) HyperOS edge-zone guard clears `GestureStubLeft/Right` (~6.2% width) and bottom 150ms
+     *         `Delay region` (~3.85% height) while staying strictly inside each orb's center hitbox.
+     *      3) Unity 60Hz-safe speed curve (`>= 48ms/step`, preserving 68ms/82ms/95ms tiers faithfully).
+     */
+    fun toSwipeConfigFor(
+        profile: GameProfile,
+        screenWidthPx: Int = 0,
+        screenHeightPx: Int = 0
+    ): SwipeConfig {
+        if (profile != GameProfile.PAD0) return toSwipeConfig()
+        val pad0StepMs = when {
+            stepDurationMs <= 28L -> 48L
+            stepDurationMs <= 42L -> 56L
+            stepDurationMs <= 58L -> 62L
+            stepDurationMs <= 74L -> 70L
+            stepDurationMs <= 88L -> 82L
+            else -> stepDurationMs.coerceIn(48L, 140L)
+        }
+        val edgeMarginPx = if (screenWidthPx > 0) screenWidthPx * 0.062f else 0f
+        val bottomInsetPx = if (screenHeightPx > 0) screenHeightPx * 0.0385f else 0f
+        val parkBottomLeft = pad0AutoParkBottomLeft && screenHeightPx > 0
+        return when (pad0TouchMode) {
+            Pad0TouchMode.CHAINED_SMOOTH -> SwipeConfig(
+                stepDurationMs = pad0StepMs,
+                startHoldMs = 85L,
+                endHoldMs = 65L,
+                humanMode = false,
+                maxStepsPerSegment = 18,
+                invertX = invertDragX,
+                invertY = invertDragY,
+                singleAtomicStroke = false,
+                primeStartTapBeforeSwipe = true,
+                startHoldLeadPx = 8f,
+                safeEdgeMarginPx = edgeMarginPx,
+                safeBottomInsetPx = bottomInsetPx,
+                screenWidthPx = screenWidthPx,
+                screenHeightPx = screenHeightPx,
+                parkPointerBottomLeftAfterSwipe = parkBottomLeft
+            )
+            Pad0TouchMode.SINGLE_ATOMIC_SMOOTH -> SwipeConfig(
+                stepDurationMs = pad0StepMs,
+                startHoldMs = 75L,
+                endHoldMs = 60L,
+                humanMode = false,
+                invertX = invertDragX,
+                invertY = invertDragY,
+                singleAtomicStroke = true,
+                primeStartTapBeforeSwipe = true,
+                startHoldLeadPx = 6f,
+                safeEdgeMarginPx = edgeMarginPx,
+                safeBottomInsetPx = bottomInsetPx,
+                screenWidthPx = screenWidthPx,
+                screenHeightPx = screenHeightPx,
+                parkPointerBottomLeftAfterSwipe = parkBottomLeft
+            )
+            Pad0TouchMode.DIRECT_NO_PRIME -> SwipeConfig(
+                stepDurationMs = pad0StepMs,
+                startHoldMs = 85L,
+                endHoldMs = 65L,
+                humanMode = false,
+                maxStepsPerSegment = 18,
+                invertX = invertDragX,
+                invertY = invertDragY,
+                singleAtomicStroke = false,
+                primeStartTapBeforeSwipe = false,
+                startHoldLeadPx = 8f,
+                safeEdgeMarginPx = edgeMarginPx,
+                safeBottomInsetPx = bottomInsetPx,
+                screenWidthPx = screenWidthPx,
+                screenHeightPx = screenHeightPx,
+                parkPointerBottomLeftAfterSwipe = parkBottomLeft
+            )
+        }
+    }
 }
 
 class SettingsRepository(private val context: Context) {
@@ -109,6 +262,7 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = intPreferencesKey("ui_theme_mode")
         val APP_LANGUAGE = intPreferencesKey("ui_app_language")
         val CAPTURE_MODE = intPreferencesKey("capture_mode")
+        val TOUCH_ENGINE_MODE = intPreferencesKey("touch_engine_mode")
         val FLOATING_BAR_VERTICAL = booleanPreferencesKey("ux_floating_bar_vertical")
         val FLOATING_BAR_DOCK_RIGHT = booleanPreferencesKey("ux_floating_bar_dock_right")
         val FLOATING_BAR_POS_X_RATIO = floatPreferencesKey("ux_floating_bar_pos_x_ratio")
@@ -148,12 +302,34 @@ class SettingsRepository(private val context: Context) {
         val INVERT_DRAG_X = booleanPreferencesKey("touch_invert_drag_x")
         val INVERT_DRAG_Y = booleanPreferencesKey("touch_invert_drag_y")
         val ACTIVE_PRESET_ID = stringPreferencesKey("strategy_active_preset_id")
+
+        // Dual-game P&D 0 keys
+        val ACTIVE_GAME_PROFILE = stringPreferencesKey("game_active_profile")
+        val AUTO_SWITCH_GAME_FG = booleanPreferencesKey("game_auto_switch_fg")
+        val PAD0_PORT_LEFT = floatPreferencesKey("pad0_port_left_v2")
+        val PAD0_PORT_RIGHT = floatPreferencesKey("pad0_port_right_v2")
+        val PAD0_PORT_BOTTOM = floatPreferencesKey("pad0_port_bottom_v2")
+        val PAD0_PORT_HSCALE = floatPreferencesKey("pad0_port_hscale_v2")
+        val PAD0_LAND_LEFT = floatPreferencesKey("pad0_land_left_v2")
+        val PAD0_LAND_RIGHT = floatPreferencesKey("pad0_land_right_v2")
+        val PAD0_LAND_BOTTOM = floatPreferencesKey("pad0_land_bottom_v2")
+        val PAD0_LAND_HSCALE = floatPreferencesKey("pad0_land_hscale_v2")
+        val PAD0_BOARD_SPEC = intPreferencesKey("pad0_board_spec")
+        val PAD0_ALLOW_DIAGONAL = booleanPreferencesKey("pad0_allow_diagonal")
+        val PAD0_MAX_STEPS = intPreferencesKey("pad0_max_steps")
+        val PAD0_TOUCH_MODE = intPreferencesKey("pad0_touch_mode")
+        val PAD0_AUTO_PARK_BOTTOM_LEFT = booleanPreferencesKey("pad0_auto_park_bottom_left")
+        val PAD0_ACTIVE_PRESET_ID = stringPreferencesKey("pad0_active_preset_id")
+        val PAD0_SKILL_CONFIG_JSON = stringPreferencesKey("pad0_skill_config_json")
     }
+
+    private val pad0Json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private fun readFromPrefs(p: Preferences): AppSettings = AppSettings(
         themeMode = ThemeMode.fromOrdinalSafe(p[Keys.THEME_MODE]),
         language = AppLanguage.fromOrdinalSafe(p[Keys.APP_LANGUAGE]),
         captureMode = CaptureMode.fromOrdinalSafe(p[Keys.CAPTURE_MODE]),
+        touchEngineMode = TouchEngineMode.fromOrdinalSafe(p[Keys.TOUCH_ENGINE_MODE]),
         floatingBarVertical = p[Keys.FLOATING_BAR_VERTICAL] ?: false,
         floatingBarDockRight = p[Keys.FLOATING_BAR_DOCK_RIGHT] ?: false,
         floatingBarPosXRatio = p[Keys.FLOATING_BAR_POS_X_RATIO] ?: -1f,
@@ -190,7 +366,34 @@ class SettingsRepository(private val context: Context) {
         holdReplanNudge = p[Keys.HOLD_REPLAN_NUDGE] ?: true,
         invertDragX = p[Keys.INVERT_DRAG_X] ?: false,
         invertDragY = p[Keys.INVERT_DRAG_Y] ?: false,
-        activePresetId = p[Keys.ACTIVE_PRESET_ID] ?: "builtin_general"
+        activePresetId = p[Keys.ACTIVE_PRESET_ID] ?: "builtin_general",
+        activeGameProfile = GameProfile.fromCode(p[Keys.ACTIVE_GAME_PROFILE]),
+        autoSwitchGameByForeground = p[Keys.AUTO_SWITCH_GAME_FG] ?: true,
+        pad0PortraitCalibration = BoardCalibration(
+            leftRatio = p[Keys.PAD0_PORT_LEFT] ?: 0.017f,
+            rightRatio = p[Keys.PAD0_PORT_RIGHT] ?: 0.983f,
+            bottomRatio = p[Keys.PAD0_PORT_BOTTOM] ?: 0.994f,
+            heightScale = p[Keys.PAD0_PORT_HSCALE] ?: 1.010f,
+            autoDetectWeijian = false,
+            autoDetectArbitraryGrid = false
+        ),
+        pad0LandscapeCalibration = BoardCalibration(
+            leftRatio = p[Keys.PAD0_LAND_LEFT] ?: 0.535f,
+            rightRatio = p[Keys.PAD0_LAND_RIGHT] ?: 0.945f,
+            bottomRatio = p[Keys.PAD0_LAND_BOTTOM] ?: 0.880f,
+            heightScale = p[Keys.PAD0_LAND_HSCALE] ?: 1.010f,
+            autoDetectWeijian = false,
+            autoDetectArbitraryGrid = false
+        ),
+        pad0BoardSpec = Pad0BoardSpec.fromOrdinalSafe(p[Keys.PAD0_BOARD_SPEC]),
+        pad0AllowDiagonal = p[Keys.PAD0_ALLOW_DIAGONAL] ?: false,
+        pad0MaxSteps = (p[Keys.PAD0_MAX_STEPS] ?: 52).coerceIn(8, 120),
+        pad0TouchMode = Pad0TouchMode.fromOrdinalSafe(p[Keys.PAD0_TOUCH_MODE]),
+        pad0AutoParkBottomLeft = p[Keys.PAD0_AUTO_PARK_BOTTOM_LEFT] ?: true,
+        pad0ActivePresetId = p[Keys.PAD0_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD0_GENERAL,
+        pad0SkillConfig = p[Keys.PAD0_SKILL_CONFIG_JSON]?.let { raw ->
+            runCatching { pad0Json.decodeFromString<Pad0ActiveSkillConfig>(raw) }.getOrNull()
+        } ?: Pad0ActiveSkillConfig()
     )
 
     val settingsFlow: Flow<AppSettings> = context.autoDoraDataStore.data.map { p -> readFromPrefs(p) }
@@ -202,6 +405,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.THEME_MODE] = next.themeMode.ordinal
             p[Keys.APP_LANGUAGE] = next.language.ordinal
             p[Keys.CAPTURE_MODE] = next.captureMode.ordinal
+            p[Keys.TOUCH_ENGINE_MODE] = next.touchEngineMode.ordinal
             p[Keys.FLOATING_BAR_VERTICAL] = next.floatingBarVertical
             p[Keys.FLOATING_BAR_DOCK_RIGHT] = next.floatingBarDockRight
             p[Keys.FLOATING_BAR_POS_X_RATIO] = if (next.floatingBarPosXRatio < 0f) -1f else next.floatingBarPosXRatio.coerceIn(0f, 1f)
@@ -242,6 +446,23 @@ class SettingsRepository(private val context: Context) {
             p[Keys.INVERT_DRAG_X] = next.invertDragX
             p[Keys.INVERT_DRAG_Y] = next.invertDragY
             p[Keys.ACTIVE_PRESET_ID] = next.activePresetId
+            p[Keys.ACTIVE_GAME_PROFILE] = next.activeGameProfile.code
+            p[Keys.AUTO_SWITCH_GAME_FG] = next.autoSwitchGameByForeground
+            p[Keys.PAD0_PORT_LEFT] = next.pad0PortraitCalibration.leftRatio.coerceIn(0f, 0.45f)
+            p[Keys.PAD0_PORT_RIGHT] = next.pad0PortraitCalibration.rightRatio.coerceIn(0.55f, 1f)
+            p[Keys.PAD0_PORT_BOTTOM] = next.pad0PortraitCalibration.bottomRatio.coerceIn(0.45f, 1f)
+            p[Keys.PAD0_PORT_HSCALE] = next.pad0PortraitCalibration.heightScale.coerceIn(0.65f, 1.35f)
+            p[Keys.PAD0_LAND_LEFT] = next.pad0LandscapeCalibration.leftRatio.coerceIn(0f, 0.65f)
+            p[Keys.PAD0_LAND_RIGHT] = next.pad0LandscapeCalibration.rightRatio.coerceIn(0.35f, 1f)
+            p[Keys.PAD0_LAND_BOTTOM] = next.pad0LandscapeCalibration.bottomRatio.coerceIn(0.45f, 1f)
+            p[Keys.PAD0_LAND_HSCALE] = next.pad0LandscapeCalibration.heightScale.coerceIn(0.65f, 1.35f)
+            p[Keys.PAD0_BOARD_SPEC] = next.pad0BoardSpec.ordinal
+            p[Keys.PAD0_ALLOW_DIAGONAL] = next.pad0AllowDiagonal
+            p[Keys.PAD0_MAX_STEPS] = next.pad0MaxSteps.coerceIn(8, 120)
+            p[Keys.PAD0_TOUCH_MODE] = next.pad0TouchMode.ordinal
+            p[Keys.PAD0_AUTO_PARK_BOTTOM_LEFT] = next.pad0AutoParkBottomLeft
+            p[Keys.PAD0_ACTIVE_PRESET_ID] = next.pad0ActivePresetId
+            p[Keys.PAD0_SKILL_CONFIG_JSON] = pad0Json.encodeToString(next.pad0SkillConfig)
         }
     }
 }

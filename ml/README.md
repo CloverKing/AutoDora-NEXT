@@ -82,5 +82,32 @@ ml\.venv\Scripts\python.exe -m ml.export_litert
   - **Phase 4 V3-XL + 纯实机 V2-Real 抗光晕精调、两级级联秒级 OCR 与 13 视频真机盲测回归（Step 6 · `ml/train_board_master_v2_real.py` + `ml/tools/benchmark_phase4_v3_stack.py`）**：
     - 新增 `ml/train_board_master_v2_real.py` 在 **`969` 张纯真机/实况盘面（`0` 合成贴图）+ 激光光牢/粒子光晕在线增强**上训练导出 `board_master_v2.onnx`（`2.08 MB FP32`，ORT parity `1.73e-06`），并对 `BoardMasterGridNetV3XL` 与 `BadgeMicroNetXL` 执行真机域 `3.2×` 加权 Stage-2 精调与保守阈值校准（长尾特殊珠 `min_safe_th = 0.92`，激活全部 `25/25` 类，`haz_macro_f1 = 0.9577`；真机【連環光牢】激光盘双主干与融合均达 **`30/30 = 100%`** 且 0 伪特殊珠）；
     - 全栈 9 个未压缩 `.onnx` 模型总计 **`92.99M` 纯 `FP32` 参数 / `355.79 MB`**（零量化算子，全部严格 `< 100 MiB` 单文件上限）；两级级联弹窗 OCR 桌面 4T CPU 端到端延迟降至 **`p50 = 53.77 ms`**（真机 `~180 ms`）；13 段小米 15 实录（`33` 盘 / `990` 格、`33` 顶栏、`15` 弹窗）实现 **0 种族/特殊符石幻觉误报**。
-  - 完整 Python 自动化单测 **`17/17` 通过**（`test_ml_pipeline.py` 4 项 + `test_enemy_skill_cleaner.py` 4 项 + `test_v3_annotator.py` 2 项 + `test_phase4_v3_step2.py` 1 项 + `test_phase4_v3_step4.py` 2 项 + `test_phase4_v3_step5.py` 2 项 + `test_phase4_v3_step6.py` 1 项 + `test_stage_wiki_compiler.py` 1 项）。
+  - 完整 Python 自动化单测 **`20/20` 通过**（神魔 17 项 + P&D 0 `test_pad0_ml_pipeline.py` 3 项）。
 - **严禁提交第三方版权素材或大体积训练中间产物**：`backups/`、`ml/datasets/`、`ml/runs/`、`ml/checkpoints/` 与 `ml/.venv/` 均已配置 `.gitignore` 忽略，Git 仓库仅保留纯训练/导出脚本与轻量化自主/公开端侧推理资产（`assets/models/` 与 `assets/ocr/`）。
+
+---
+
+## 4. 《智龙迷城 0》（Puzzle & Dragons 0）专属端侧 ONNX 管线（`Pad0BoardNetV1`）
+
+与神魔之塔 ONNX 模型严格隔离，专为 P&D 0 构建独立的 21 维多头双帧动态棋盘架构（`ml/pad0_schema.py` + `ml/pad0_board_arch.py` ↔ `Pad0BoardOnnxClassifier.kt`）：
+
+- **输入**：`dual_board` `[B, 6, Rows×64, Cols×64]` Float32 RGB（`[frame_a, frame_b]`，图内拼接 `|frame_b - frame_a|` 9 通道以直接照亮转盘格与闪烁 `+`），单模型原生动态支持 **`5×4` / `6×5` / `7×6`** 及任意 `3..8` 网格。
+- **输出（21 维）**：`is_board` `[0]` (1, Sigmoid) + `element` `[1..13]` (12, Softmax：`水/火/木/光/暗/心/邪魔/毒/猛毒/爆弹/隐藏/未知`) + `flags` `[13..21]` (8, Sigmoid：`ENHANCED + / MINUS - / LOCKED(左上金锁) / BLIND / THORN(对角刺条) / CLOUD / TAPE / ROULETTE`)。
+- **素材采集与零泄漏数据集（`download_pad0_corpus.py` → `build_pad0_dataset.py`）**：
+  - 采集 `20` 部正版 `パズドラゼロ / 龍族拼圖0 / Puzzle & Dragons 0` 高清实况视频（`487` 组真实双帧 / `14,610` 颗真实宝珠 + `114` 组硬负样本，横竖屏与经典/史莱姆/扑克牌三种珠皮全覆盖）+ 小米 15 真机独立盲测视频；
+  - 经时域中值外框定位 + 逐帧 6×5 径向对齐门控（自动将非盘面弹窗转为 `is_board=0` 硬负样本）按 `video_id` 严格零泄漏划分（`train=927` 盘、`val=265` 盘、`val_real=115` 盘纯真机未增强基准）。
+- **RTX 4050 多规格动态训练与实测指标（`train_pad0_board.py` → `assets/models/pad0_board_v1.onnx`, `7.50 MB FP32`, `1.96M` 参数）**：
+  - PyTorch vs ONNX Runtime 跨 `5×4 / 6×5 / 7×6` 最大误差 **`5.96e-07`**；桌面 4 线程 CPU 延迟：**`5×4` `7.88 ms` / `6×5` `11.55 ms` / `7×6` `17.04 ms`**；
+  - 独立未见过视频验证集：**`element_acc = 97.98%`**、**纯实机 `real_basic6 = 98.42%`**、真实锯齿邪魔珠 **`P = 97.11% / R = 94.92%`**、**8 妨碍宏 F1 `95.10%`**；
+  - 未见过的小米 15 真机实盘盲测：**`30/30 = 100.0%`（最低置信度 `0.974`）且 `0` 误报角标**。
+
+```powershell
+# 1) 采集正版 P&D 0 高清双帧素材到 gitignored backups/pad0_training_inbox/
+ml\.venv\Scripts\python.exe ml/tools/download_pad0_corpus.py --max-videos 22 --max-pairs 32
+
+# 2) 零泄漏数据集构建与 QA 拼图生成
+ml\.venv\Scripts\python.exe ml/tools/build_pad0_dataset.py --synth-per-real 2
+
+# 3) RTX 4050 多规格训练、阈值校准并导出纯 FP32 ONNX 至 assets/models/pad0_board_v1.onnx
+ml\.venv\Scripts\python.exe -m ml.train_pad0_board --epochs 40 --batch-size 24
+```

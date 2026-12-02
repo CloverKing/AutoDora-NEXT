@@ -36,7 +36,9 @@ enum class TargetShape(val code: Int) {
     T_SHAPE(13),
     SQUARE_2X2(14),
     CLEAR_ALL(15),
-    SQUARE_3X3(16)
+    SQUARE_3X3(16),
+    CONNECT_10(17),
+    CONNECT_12(18)
 }
 
 @Serializable
@@ -186,6 +188,53 @@ data class ShapeShieldRule(
 )
 
 @Serializable
+enum class Pad0DamageStyle(val code: Int) {
+    /** Split excess orbs cleanly into 3s for maximum combo count & 7C/10C/14C combo awakenings (best baseline without shape awakenings). */
+    COMBO_FIRST(0),
+    /** Build exact 4-orb Two-Pronged Attacks (2体攻撃 3.5x) while keeping high combos. */
+    TPA_4_COMBO(1),
+    /** Make a 5-orb Mass Attack sweep (全体攻撃) for multi-enemy waves + split rest into 3s. */
+    MASS_5_COMBO(2),
+    /** P&D 0 Connect-6 (つなげ消し: >=6 orbs ANY shape -> multiplicative 1.3^N) + split rest for combos. */
+    CONNECT_6_COMBO(3),
+    /** P&D 0 Connect-8 (>=8 orbs ANY shape -> multiplicative 1.3^N + automatic +1 Combo!) + split rest. */
+    CONNECT_8_COMBO(4);
+
+    companion object {
+        fun fromCode(code: Int): Pad0DamageStyle = entries.firstOrNull { it.code == code } ?: COMBO_FIRST
+    }
+}
+
+/**
+ * Puzzle & Dragons 0 (パズドラゼロ) Blind / Full-Dark Board Handling Policy (全黑版/暗闇解盘策略).
+ *
+ * In P&D 0, Normal Blind (暗闇) turns orbs pitch-black until the dragged orb passes through each cell
+ * (exact 1×1 cell reveal upon entry).
+ *  - [OFF]: Standard solver only (no automatic blind sweep).
+ *  - [AUTO_SWEEP_AND_SOLVE]: Default recommended. Automatically activates when >= 4 blind cells are
+ *    detected: performs a brisk serpentine sweep over every blind cell WITHOUT lifting the finger,
+ *    captures & recognizes the newly revealed full-color board while holding at the sweep endpoint,
+ *    runs C++20 Fixed-Start fast solve (~150–220ms), and seamlessly continues dragging to finish a
+ *    high-combo / awakening kill in the SAME turn!
+ *  - [AUTO_SWEEP_ONLY]: Automatically sweeps every blind cell open cleanly and lifts (ideal for
+ *    halved move-time debuffs or ultra-tight 7×6 turns where you prefer opening vision first).
+ *  - [FORCE_SWEEP_AND_SOLVE]: Forces a full-board serpentine sweep + hold-replan regardless of CV
+ *    blind count (manual fallback for custom skins or unusual darkened boards).
+ */
+@Serializable
+enum class Pad0BlindBoardMode(val code: Int) {
+    OFF(0),
+    AUTO_SWEEP_AND_SOLVE(1),
+    AUTO_SWEEP_ONLY(2),
+    FORCE_SWEEP_AND_SOLVE(3);
+
+    companion object {
+        fun fromCode(code: Int): Pad0BlindBoardMode =
+            entries.firstOrNull { it.code == code } ?: AUTO_SWEEP_AND_SOLVE
+    }
+}
+
+@Serializable
 data class RuleConfig(
     val goalMode: StrategyGoalMode = StrategyGoalMode.HIGH_COMBO,
     val goalParamN: Int = 3,                  // N colors (2..6) for N_COLOR_BALANCE / N_COLOR_ALL / MULTI_COLOR_X_ORBS
@@ -287,6 +336,21 @@ data class RuleConfig(
     val prioritizeLuminous: Boolean = true,
     val prioritizeFrozen: Boolean = true,
     val prioritizePetrifiedClear: Boolean = true,
+
+    // Puzzle & Dragons 0 (P&D 0) Dedicated Rules
+    val pad0Mode: Boolean = false,
+    val pad0MustClearBombs: Boolean = true,
+    val pad0AvoidPoison: Boolean = true,
+    val pad0AvoidMortalPoison: Boolean = true,
+    val pad0JammerPolicy: Int = 0, // 0=Ignore, 1=Soft Clear, 2=Hard Clear All
+    val pad0RequireHeartColumnFua: Boolean = false,
+    val pad0RequireHeart3x3Sfua: Boolean = false,
+    val pad0PreferLUnlock: Boolean = true,
+    val pad0AvoidRouletteMatches: Boolean = true,
+    val pad0RouletteExtractEnabled: Boolean = true,
+    val pad0MaxRouletteExtracts: Int = 2,
+    val pad0DamageStyle: Pad0DamageStyle = Pad0DamageStyle.COMBO_FIRST,
+    val pad0BlindBoardMode: Pad0BlindBoardMode = Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE,
 
     val beamWidth: Int = 180,
     val maxTimeMs: Int = 500,

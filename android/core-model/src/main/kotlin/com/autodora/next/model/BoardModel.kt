@@ -12,13 +12,20 @@ enum class Element(val code: Int, val symbol: Char) {
     HEART(5, 'H'),
     HIDDEN(6, '?'),
     UNKNOWN(7, 'U'),
-    EMPTY(8, '.');
+    EMPTY(8, '.'),
+    JAMMER(9, 'J'),
+    POISON(10, 'P'),
+    MORTAL_POISON(11, 'M'),
+    BOMB(12, 'B');
 
-    val isMatchable: Boolean get() = code in 0..5
-    val bitMask: Int get() = if (isMatchable) (1 shl code) else 0
+    val isBasicElement: Boolean get() = code in 0..5
+    val isPadSpecialOrb: Boolean get() = code in 9..12
+    val isMatchable: Boolean get() = isBasicElement || isPadSpecialOrb
+    val bitMask: Int get() = if (isBasicElement) (1 shl code) else 0
 
     companion object {
         val MATCHABLE = listOf(WATER, FIRE, WOOD, LIGHT, DARK, HEART)
+        val PAD0_EXTRA = listOf(JAMMER, POISON, MORTAL_POISON, BOMB)
         fun fromCode(code: Int): Element = entries.firstOrNull { it.code == code } ?: UNKNOWN
     }
 }
@@ -85,6 +92,10 @@ object HazardBits {
     const val MAGIC_ORB = 1 shl 25
     const val BLOOD_THORN = 1 shl 26
     const val THORN = 1 shl 27
+    const val PAD_LOCKED = 1 shl 28
+    const val PAD_BLIND = 1 shl 29
+    const val PAD_MINUS = 1 shl 30
+    const val PAD_SUPER_BLIND = 1 shl 31
 }
 
 object TileFlagBits {
@@ -110,6 +121,9 @@ object TileFlagBits {
     const val CHAR_ORB_END = 1 shl 18
     const val SCORCHING_TILE = 1 shl 19
     const val END_FORBIDDEN = 1 shl 20
+    const val PAD_TAPE = 1 shl 21
+    const val PAD_CLOUD = 1 shl 22
+    const val PAD_ROULETTE = 1 shl 23
 }
 
 @Serializable
@@ -171,7 +185,8 @@ data class BoardState(
     val tileFlags: List<Int> = List(cols * rows) { TileFlagBits.NONE },
     val orderedCheckpoints: List<Int> = emptyList(),
     val startingBuoyCol: Int = -1,
-    val startingBuoyElement: Element = Element.UNKNOWN
+    val startingBuoyElement: Element = Element.UNKNOWN,
+    val rouletteSpecs: List<RouletteCellSpec> = emptyList()
 ) {
     init {
         require(cols in 3..8 && rows in 3..8) { "Board dimensions must be within 3..8, got ${cols}x${rows}" }

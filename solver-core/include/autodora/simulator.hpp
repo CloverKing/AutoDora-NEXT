@@ -86,6 +86,20 @@ struct SimulationResult {
     uint16_t petrifiedAdjacentHits = 0;
     uint16_t coagulatedAdjacentHits = 0; // #5 凝结符石四邻每波解层命中数
 
+    // P&D 0 dedicated simulation metrics
+    uint8_t padJammerCleared = 0;
+    uint8_t padJammerRemaining = 0;
+    uint8_t padPoisonCleared = 0;
+    uint8_t padMortalPoisonCleared = 0;
+    uint8_t padBombCleared = 0;
+    uint8_t padBombRemaining = 0;
+    uint8_t padMinusCleared = 0;
+    uint8_t padLockedCountInitial = 0;
+    bool padLShapeUnlocked = false;
+    uint8_t padHeartColumnFuaCount = 0; // 严格心直排追打 (单列纯心不黏连)
+    uint8_t padHeart3x3SfuaCount = 0;   // 心 3x3 超追打
+    uint8_t padRouletteMatchCells = 0;  // 首批消珠中落在转盘格的格数
+
     uint16_t skyfallRiskPairs = 0;
     BoardState settledBoard;
 };

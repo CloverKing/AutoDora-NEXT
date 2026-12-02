@@ -43,9 +43,17 @@ object AccessibilityServiceBridge {
     private val serviceRef = AtomicReference<AutoDoraAccessibilityService?>(null)
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+    private val _foregroundPackage = MutableStateFlow("")
+    val foregroundPackage: StateFlow<String> = _foregroundPackage.asStateFlow()
 
     val isScreenshotSupported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    internal fun onForegroundPackageChanged(pkg: String) {
+        if (pkg.isNotBlank() && pkg != _foregroundPackage.value) {
+            _foregroundPackage.value = pkg
+        }
+    }
 
     internal fun attach(service: AutoDoraAccessibilityService) {
         serviceRef.set(service)
@@ -89,7 +97,10 @@ class AutoDoraAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Gesture & on-demand screenshot service; no heavy event processing needed
+        val pkg = event?.packageName?.toString()?.trim().orEmpty()
+        if (pkg.isNotEmpty()) {
+            AccessibilityServiceBridge.onForegroundPackageChanged(pkg)
+        }
     }
 
     override fun onInterrupt() {
@@ -175,15 +186,27 @@ class AutoDoraAccessibilityService : AccessibilityService() {
         cancelRequested.set(true)
     }
 
-    suspend fun dispatchTap(x: Float, y: Float, holdMs: Long = 36L): Boolean {
+    suspend fun dispatchTap(
+        x: Float,
+        y: Float,
+        holdMs: Long = 36L,
+        driftPx: Float = 0.5f
+    ): Boolean {
         val sx = x.coerceAtLeast(1f)
         val sy = y.coerceAtLeast(1f)
+        val drift = driftPx.coerceIn(0.5f, 10f)
         val p = Path().apply {
             moveTo(sx, sy)
-            lineTo(sx + 0.5f, sy + 0.5f)
+            lineTo(sx + drift, sy)
         }
-        val stroke = GestureDescription.StrokeDescription(p, 0L, holdMs.coerceIn(16L, 2000L))
-        return dispatchSingleStroke(stroke, false, ScreenPoint(sx, sy))
+        val dur = holdMs.coerceIn(16L, 2000L)
+        val stroke = GestureDescription.StrokeDescription(p, 0L, dur)
+        val t0 = System.currentTimeMillis()
+        val ok = dispatchSingleStroke(stroke, false, ScreenPoint(sx + drift, sy))
+        if (drift > 1f) {
+            Log.i(TAG, "PrimeTap (${sx.toInt()},${sy.toInt()}) drift=${drift}px hold=${dur}ms -> ok=$ok (${System.currentTimeMillis() - t0}ms)")
+        }
+        return ok
     }
 
     suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 260L): Boolean {
@@ -243,8 +266,31 @@ class AutoDoraAccessibilityService : AccessibilityService() {
                 }
             }
 
-            val ok = dispatchSingleStroke(stroke, seg.willContinue, seg.points.last())
+            val segStart = System.currentTimeMillis()
+            val pFirst = seg.points.first()
+            val pLast = seg.points.last()
+            val ok = dispatchSingleStroke(stroke, seg.willContinue, pLast)
+            val segElapsed = System.currentTimeMillis() - segStart
+            Log.i(
+                TAG,
+                "Seg[$dispatched/${segments.size}] pts=${seg.points.size} " +
+                    "(${pFirst.x.toInt()},${pFirst.y.toInt()})->(${pLast.x.toInt()},${pLast.y.toInt()}) " +
+                    "plan=${seg.durationMs}ms actual=${segElapsed}ms cont=${seg.willContinue} ok=$ok"
+            )
             if (!ok) {
+                // Guarantee clean finger lift whenever a chained continuation segment is rejected/cancelled
+                // so Unity / InputSystem is NEVER left with a stuck virtual pointer pressed down!
+                if (activeStroke != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val lastPt = seg.points.first()
+                    runCatching {
+                        val liftPath = Path().apply {
+                            moveTo(lastPt.x, lastPt.y)
+                            lineTo(lastPt.x + 1.0f, lastPt.y)
+                        }
+                        val liftStroke = GestureDescription.StrokeDescription(liftPath, 0L, 16L, false)
+                        dispatchSingleStroke(liftStroke, false, lastPt)
+                    }
+                }
                 return if (cancelRequested.get()) {
                     TouchExecutionResult.Cancelled
                 } else {
@@ -423,6 +469,192 @@ class AutoDoraAccessibilityService : AccessibilityService() {
                 else TouchExecutionResult.Failed("按住重算续滑失败")
             }
             activeStroke = nextStroke
+            curFingerPt = seg.points.last()
+            dispatched++
+        }
+
+        TouchExecutionResult.Success(dispatched, System.currentTimeMillis() - tStart)
+    }
+
+    /**
+     * P&D 0 Blind-Board Sweep-Hold-and-Replan via AccessibilityService (`willContinue = true`):
+     * Sweeps all blind cells open without lifting the finger, holds at the sweep endpoint while capturing &
+     * solving the newly revealed full-color board, and seamlessly continues dragging the solved combo path!
+     */
+    suspend fun dispatchSweepHoldAndReplan(
+        sweepPath: SolutionPath,
+        geometry: BoardGeometry,
+        revealDelayMs: Long,
+        maxHoldWaitMs: Long,
+        sweepConfig: SwipeConfig,
+        continuationConfig: SwipeConfig,
+        onBoardRevealed: suspend (heldCell: CellCoord) -> SolutionPath?
+    ): TouchExecutionResult = coroutineScope {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return@coroutineScope TouchExecutionResult.Failed("破黑按住续解需要 Android 8.0+ 连续手势支持")
+        }
+        if (sweepPath.waypoints.isEmpty()) {
+            return@coroutineScope TouchExecutionResult.Failed("Empty sweep path")
+        }
+        val sweepSegments = PathInterpolator.buildSweepSegmentsForHold(sweepPath, geometry, sweepConfig)
+        if (sweepSegments.isEmpty()) {
+            return@coroutineScope TouchExecutionResult.Failed("Empty sweep segments")
+        }
+
+        cancelRequested.set(false)
+        val tStart = System.currentTimeMillis()
+        var dispatched = 0
+        var activeStroke: GestureDescription.StrokeDescription? = null
+        var curFingerPt = sweepSegments.first().points.first()
+
+        // 1. Dispatch sweep segments with willContinue = true throughout
+        for (seg in sweepSegments) {
+            if (cancelRequested.get()) {
+                if (activeStroke != null) {
+                    val liftPath = Path().apply {
+                        moveTo(curFingerPt.x, curFingerPt.y)
+                        lineTo(curFingerPt.x + 0.5f, curFingerPt.y)
+                    }
+                    dispatchSingleStroke(activeStroke.continueStroke(liftPath, 0L, 12L, false), false, curFingerPt)
+                }
+                return@coroutineScope TouchExecutionResult.Cancelled
+            }
+            val path = Path().apply {
+                val p0 = seg.points.first()
+                moveTo(p0.x, p0.y)
+                for (i in 1 until seg.points.size) {
+                    lineTo(seg.points[i].x, seg.points[i].y)
+                }
+            }
+            val stroke = if (activeStroke == null) {
+                GestureDescription.StrokeDescription(path, 0L, seg.durationMs, true)
+            } else {
+                activeStroke.continueStroke(path, 0L, seg.durationMs, true)
+            }
+            val pLast = seg.points.last()
+            if (!dispatchSingleStroke(stroke, true, pLast)) {
+                runCatching {
+                    val safeLift = Path().apply {
+                        moveTo(curFingerPt.x, curFingerPt.y)
+                        lineTo(curFingerPt.x + 1f, curFingerPt.y)
+                    }
+                    dispatchSingleStroke(GestureDescription.StrokeDescription(safeLift, 0L, 14L, false), false, curFingerPt)
+                }
+                return@coroutineScope if (cancelRequested.get()) TouchExecutionResult.Cancelled
+                else TouchExecutionResult.Failed("破黑扫盘分段中断 (seg=$dispatched)")
+            }
+            activeStroke = stroke
+            curFingerPt = pLast
+            dispatched++
+        }
+
+        val heldStroke = activeStroke ?: return@coroutineScope TouchExecutionResult.Failed("No active sweep stroke")
+        var curStroke = heldStroke
+        val endCell = sweepPath.waypoints.last()
+        val heldPt = curFingerPt
+
+        // 2. Capture & solve the revealed board asynchronously while holding at endCell
+        val replanDeferred = async(Dispatchers.Default) {
+            if (revealDelayMs > 0L) {
+                delay(revealDelayMs.coerceIn(30L, 600L))
+            }
+            onBoardRevealed(endCell)
+        }
+
+        var toggle = false
+        var heartbeatIdx = 0
+        val effectiveWaitCapMs = maxHoldWaitMs.coerceIn(600L, 4000L)
+        val deadline = System.currentTimeMillis() + revealDelayMs.coerceAtLeast(0L) + effectiveWaitCapMs
+        while (!replanDeferred.isCompleted && !cancelRequested.get() && System.currentTimeMillis() < deadline) {
+            val nextPt = if (toggle) ScreenPoint(heldPt.x + 2.0f, heldPt.y) else ScreenPoint(heldPt.x - 2.0f, heldPt.y)
+            toggle = !toggle
+            val holdPath = Path().apply {
+                moveTo(curFingerPt.x, curFingerPt.y)
+                lineTo(nextPt.x, nextPt.y)
+            }
+            val hbMs = if (heartbeatIdx == 0) 110L else 85L
+            heartbeatIdx++
+            val nextStroke = curStroke.continueStroke(holdPath, 0L, hbMs, true)
+            if (!dispatchSingleStroke(nextStroke, true, nextPt)) {
+                replanDeferred.cancel()
+                runCatching {
+                    val safeLift = Path().apply {
+                        moveTo(curFingerPt.x, curFingerPt.y)
+                        lineTo(curFingerPt.x + 1f, curFingerPt.y)
+                    }
+                    dispatchSingleStroke(GestureDescription.StrokeDescription(safeLift, 0L, 14L, false), false, curFingerPt)
+                }
+                return@coroutineScope if (cancelRequested.get()) TouchExecutionResult.Cancelled
+                else TouchExecutionResult.Failed("破黑按住保活中断 (hb=$heartbeatIdx)")
+            }
+            curStroke = nextStroke
+            curFingerPt = nextPt
+            dispatched++
+        }
+
+        val solution = if (replanDeferred.isCompleted && !cancelRequested.get()) {
+            runCatching { replanDeferred.await() }.getOrNull()
+        } else {
+            replanDeferred.cancel()
+            null
+        }
+
+        if (cancelRequested.get()) {
+            val liftPath = Path().apply {
+                moveTo(curFingerPt.x, curFingerPt.y)
+                lineTo(curFingerPt.x + 0.5f, curFingerPt.y)
+            }
+            dispatchSingleStroke(curStroke.continueStroke(liftPath, 0L, 14L, false), false, curFingerPt)
+            return@coroutineScope TouchExecutionResult.Cancelled
+        }
+
+        if (solution == null || solution.moves.isEmpty()) {
+            val liftPath = Path().apply {
+                moveTo(curFingerPt.x, curFingerPt.y)
+                lineTo(curFingerPt.x + 0.5f, curFingerPt.y)
+            }
+            dispatchSingleStroke(curStroke.continueStroke(liftPath, 0L, 14L, false), false, curFingerPt)
+            return@coroutineScope TouchExecutionResult.Success(dispatched, System.currentTimeMillis() - tStart)
+        }
+
+        // 3. Seamlessly continue dragging the solved combo path!
+        val contCfg = continuationConfig.copy(
+            singleAtomicStroke = false,
+            primeStartTapBeforeSwipe = false,
+            parkPointerBottomLeftAfterSwipe = false
+        )
+        val contSegments = PathInterpolator.buildContinuationSegments(solution, geometry, contCfg, curFingerPt)
+        if (contSegments.isEmpty()) {
+            val liftPath = Path().apply {
+                moveTo(curFingerPt.x, curFingerPt.y)
+                lineTo(curFingerPt.x + 0.5f, curFingerPt.y)
+            }
+            dispatchSingleStroke(curStroke.continueStroke(liftPath, 0L, 14L, false), false, curFingerPt)
+            return@coroutineScope TouchExecutionResult.Success(dispatched, System.currentTimeMillis() - tStart)
+        }
+
+        for (seg in contSegments) {
+            if (cancelRequested.get()) {
+                val liftPath = Path().apply {
+                    moveTo(curFingerPt.x, curFingerPt.y)
+                    lineTo(curFingerPt.x + 0.5f, curFingerPt.y)
+                }
+                dispatchSingleStroke(curStroke.continueStroke(liftPath, 0L, 12L, false), false, curFingerPt)
+                return@coroutineScope TouchExecutionResult.Cancelled
+            }
+            val segPath = Path().apply {
+                val p0 = seg.points.first()
+                moveTo(p0.x, p0.y)
+                for (i in 1 until seg.points.size) {
+                    lineTo(seg.points[i].x, seg.points[i].y)
+                }
+            }
+            val nextStroke = curStroke.continueStroke(segPath, 0L, seg.durationMs, seg.willContinue)
+            if (!dispatchSingleStroke(nextStroke, seg.willContinue, seg.points.last())) {
+                return@coroutineScope if (cancelRequested.get()) TouchExecutionResult.Cancelled
+                else TouchExecutionResult.Failed("破黑续解续滑失败")
+            }
+            curStroke = nextStroke
             curFingerPt = seg.points.last()
             dispatched++
         }

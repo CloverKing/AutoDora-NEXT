@@ -884,7 +884,7 @@
     <string name="help_ov_status_title">目前作戰策略與助手狀態</string>
     <string name="help_ov_status_body">【實戰用途】\n總覽目前生效的全域消珠目標、步數預算、滑動速度、波次解盾數量及關卡劇本進度，一鍵啟停懸浮助手。\n\n【工作機制與優先級】\n• 完整輔助流程分為 4 步：辨識版面 → 辨識敵技 → 配對策略 → 解算執行。\n• 參數合成優先級：盤面編排自訂硬約束 &gt; 本波敵技解盾（手動勾選 / ✦AI OCR / 關卡劇本 / 敵區圖示）&gt; 策略覆蓋 &gt; 系統預設。</string>
     <string name="help_ov_perms_title">運行權限與擷取模式說明</string>
-    <string name="help_ov_perms_body">【四項權限實戰用途】\n1. 懸浮視窗權限：於遊戲上方繪製懸浮控制列、轉珠路線預覽與 1:1 盤面編排層。\n2. 無障礙自動轉珠：執行免 Root 八向連續滑動、角色符石下拉與「按住轉」不放手續滑。\n3. 螢幕擷取方式：\n  • 無障礙截圖（推薦小米/HyperOS）：不佔用系統錄影通道，免重複彈窗授權，可邊用助手邊系統錄影。\n  • 高速錄影擷取（MediaProjection）：支援高頻連拍捕獲閃爍起終點與電擊雷光，並內建錄影儲存相簿。\n4. 前景服務通知：防止系統背景清理懸浮服務。</string>
+    <string name="help_ov_perms_body">【運行權限與雙觸控引擎說明】\n1. 懸浮視窗權限：於遊戲上方繪製懸浮控制列、轉珠路線預覽與 1:1 盤面編排層。\n2. 無障礙自動轉珠：免 Root 通用滑動引擎，支援八向連續滑動、角色符石下拉與「按住轉」不放手續滑。\n3. Shizuku 120Hz 高幀觸控（可選·推薦）：免 Root 以單次進程內 120Hz 零分段斷點注入連續觸控流（±2ms 級精度、零丟包、零卡頓），並自動劃完歸零左下角防手點錯位；未 Root 機型受 Android 系統底層限制，進《龍族拼圖 0》新副本首次前仍需輕點一次左下角邊框。可在下方三選一：自動優選 / 僅無障礙 / 僅 Shizuku。\n4. 螢幕擷取方式：\n  • 無障礙截圖（推薦小米/HyperOS）：不佔用系統錄影通道，免重複彈窗授權，可邊用助手邊系統錄影。\n  • 高速錄影擷取（MediaProjection）：支援高頻連拍捕獲閃爍起終點與電擊雷光，並內建錄影儲存相簿。\n5. 前景服務通知：防止系統背景清理懸浮服務。</string>
     <string name="help_ov_guide_title">懸浮膠囊實戰操作指南</string>
     <string name="help_ov_guide_body">【主列按鈕職責】\n• 算 / 行：開啟「試跑確認」時，點「算」識盤算路並畫線預覽，確認後點「行」自動滑珠；關閉「試跑確認」時，點「行」一步完成識盤+算路+滑珠。\n• 停：隨時中斷 C++20 搜尋或正在執行的無障礙手勢。\n• 線 / 結 / 校 / 調參：開關軌跡線、查看 5 組候選解與破盾判定卡片、拖曳四角校準棋盤、展開三籤抽屜。\n\n【膠囊雙向連動】\n• 懸浮列下方的 ✦AI / ✦庫 / 🛡 膠囊均支援點擊 × 單獨移除；移除或新增膠囊會自動同步選取/取消策略頁與單屬性矩陣中的對應選項！</string>
     <string name="help_ov_hyperos_title">Android 13+ / HyperOS 受限設定說明</string>
@@ -906,9 +906,9 @@
     <string name="help_appearance_title">外觀、主題、語言與懸浮列佈局</string>
     <string name="help_appearance_body">• 主題配色：支援跟隨系統、明亮、暗黑三檔，啟動頁與遊戲內懸浮視窗同步切換。\n• 介面語言：支援隨系統、简体中文、繁體中文、English 四檔免重啟即時切換（所有抽屜與彈窗完全同步）。\n• 懸浮列排列與停靠：支援橫排/豎排及靠左/靠右吸附；拖動懸浮球放手後自動吸邊並記憶高度比例。</string>
     <string name="help_speed_title">滑動速度檔位說明</string>
-    <string name="help_speed_body">【檔位選擇建議】\n• 極速 2秒（26ms/步）/ 快轉 3秒（36ms/步）：適合限時 2~4 秒嚴苛轉珠盾或超長 80+ 步路線。\n• 敏捷 4秒（48ms/步）/ 標準 5秒（60ms/步）：日常副本最穩健推薦檔位，兼顧高幀率辨識與零斷觸。\n• 舒緩 6秒 / 穩健 7秒（72~85ms/步）：適合轉珠時間充裕（10秒+）且含複雜斜轉穿插的高難關卡，降低高負載掉幀斷觸風險。</string>
+    <string name="help_speed_body">【檔位選擇建議】\n• 極速 2秒（24ms/步）/ 快轉 3秒（38ms/步）：適合限時 2~4 秒嚴苛轉珠盾或超長 80+ 步路線。\n• 敏捷 4秒（52ms/步）/ 標準 5秒（68ms/步）：日常副本最穩健推薦檔位，兼顧高幀率辨識與零斷觸。\n• 舒緩 6秒 / 穩健 7秒（82~95ms/步）：適合轉珠時間充裕（10秒+）且含複雜斜轉穿插的高難關卡。\n\n【龍族拼圖 0 專屬觸控策略（雙引擎協同）】\n• Shizuku 120Hz 引擎就緒時：跳過起手預點與分段 IPC，直接以 120Hz 零間隙流注入（±2ms 級精度、零卡頓），並同樣支援劃完左下角自動歸零。\n• 純無障礙引擎模式下：執行期間自動隱藏預覽線避開 BLOCK_UNTRUSTED 遮擋，並自動避讓 HyperOS 側邊手勢區與底部延遲區：\n  - 穩健分段（推薦）：85ms/6px 格內對焦預點 + 180ms 落珠穩態 + 平滑單向起手與 ≤18 步分段續滑。\n  - 單筆平滑：單筆原子連續手勢（零折返抖動），適合 52 步以內短路線。\n  - 無預點直劃：跳過起手預點直接分段起滑。\n• 劃完左下角歸零（雙引擎推薦開啟）：未 Root 手機下 Android InputDispatcher 會把全部注入事件重標為 deviceId=-1，劃完自動輕點左下角邊框可徹底防止後續手動點盤面錯位；每次進入新副本首次自動轉珠前，用手指輕點一次左下角邊框即可清零物理螢幕殘留座標，隨後整場所有波次全部絲滑走通。</string>
     <string name="help_modes_title">互動與輔助模式說明</string>
-    <string name="help_modes_body">• 試跑確認模式：開啟後先點「算」畫線核對破盾判定，滿意再點「行」轉珠；關閉後點「行」一鍵算路並直轉。\n• 按住轉珠重算模式（含原地按住 / 微移 1 格）：專破「按住顯形煙霧/風化‧轉」與「移動才翻開的全版問號珠」，按住起手珠顯形後不放手毫秒級重算並無縫續滑！\n• 顛倒方向操控：專破「心鏡迷宮 / 左右顛倒 / 上下顛倒 / 180°反轉」關卡，自動鏡像映射無障礙滑動手勢。\n• 允許八向斜轉：全域預設是否允許 45° 對角穿插移珠（可被單策略覆蓋）。\n• 擬人化微抖動 / 內嵌急停按鈕 / 螢幕擷取方式 / 懸浮錄影按鈕。</string>
+    <string name="help_modes_body">• 試跑確認模式：開啟後先點「算」畫線核對破盾判定，滿意再點「行」轉珠；關閉後點「行」一鍵算路並直轉。\n• 按住轉珠重算模式（含原地按住 / 微移 1 格）：專破「按住顯形煙霧/風化‧轉」與「移動才翻開的全版問號珠」，按住起手珠顯形後不放手毫秒級重算並無縫續滑！\n• 顛倒方向操控：專破「心鏡迷宮 / 左右顛倒 / 上下顛倒 / 180°反轉」關卡，自動鏡像映射滑動手勢。\n• 允許八向斜轉：全域預設是否允許 45° 對角穿插移珠（可被單策略覆蓋）。\n• 觸控執行引擎（自動優選 / 僅無障礙 / 僅 Shizuku）：自動優選會在 Shizuku 授權後無縫切換為硬體同源 120Hz 注入，未開啟或缺少注入權限時自動回退無障礙服務。\n• 擬人化微抖動 / 內嵌急停按鈕 / 螢幕擷取方式 / 懸浮錄影按鈕。</string>
     <string name="help_training_collector_title">端側訓練素材自動擷取說明</string>
     <string name="help_training_collector_body">【實戰用途】\n背景靜默收集靜止清晰盤面雙幀、您在「盤面編排」中手動修正的前後對比真值樣本，以及戰前/戰中敵技彈窗截圖與本機知識庫，一鍵打包匯出 ZIP 用於後續迭代端側 ONNX 模型。所有資料 100% 僅保存在手機本機，隨時可匯出或清空。</string>
     <string name="help_benchmark_title">本機解盤速度測試說明</string>
@@ -929,4 +929,146 @@
     <string name="help_editor_terrain_body">手動標記固定在棋盤格背景上的地形障礙（不隨符石交換移動）：燃燒、灼熱、黑洞、血浴（禁止停手）、碎裂、暴風（不可進入且阻斷連珠）。</string>
     <string name="help_editor_custom_ops_title">自訂戰術操作畫筆說明（最高優先級）</string>
     <string name="help_editor_custom_ops_body">【實戰用途與硬約束原理】\n針對盤面任意單顆符石下達最高優先級的戰術指令（未滿足將直接判為不達標硬罰分，絕不被高連擊稀釋）：\n\n• 必消此珠（必）：追蹤該顆符石在交換移動後的最終落點，強制要求其在首批消除中被消掉（應對指定位置印記珠、倒數珠、隱藏炸彈珠）！\n• 保留不消（留）：追蹤該顆符石移動後的落點，嚴禁其在首批及天降中被消除，並主動排斥同色鄰珠防誤消（應對下回合留心/留強化/留指定珠）！\n• 鎖定不動（定）：該格符石嚴禁被路徑經過或交換移動。\n• 禁碰禁行（禁）：轉珠路徑嚴禁踏入該格（比風化更嚴的自訂禁區）。\n• 順序途經①~④：依點選順序標定最多 4 個必經打卡點，路徑必須依 ①→②→③→④ 順序踩過（應對順序數字地板/軌跡拼字）。\n• 禁止停手 / 格內禁消 / 指定起點 / 指定終點：單格精細路徑與禁消控制。\n• 開啟「跨回合鎖定自訂標記」可在同一波多回合內持續保留自訂格標，過波自動清空。</string>
+
+    <!-- Puzzle & Dragons 0 (P&D 0) Dual-Game Support -->
+    <string name="game_profile_tos">神魔之塔</string>
+    <string name="game_profile_pad0">龍族拼圖 0</string>
+    <string name="game_profile_switch_title">目前適配遊戲</string>
+    <string name="game_auto_switch_title">前景自動切換遊戲</string>
+    <string name="game_auto_switch_sub">偵測到神魔之塔或 Puzzle &amp; Dragons 0 啟動時自動切換對應識盤、校準與策略</string>
+    <string name="nav_pad0_skills">主動技</string>
+    <string name="pad0_board_spec_label">棋盤規格</string>
+    <string name="pad0_spec_auto">自動</string>
+    <string name="pad0_spec_6x5">6×5</string>
+    <string name="pad0_spec_7x6">7×6</string>
+    <string name="pad0_spec_5x4">5×4</string>
+    <string name="pad0_orient_portrait">直向校準</string>
+    <string name="pad0_orient_landscape">橫向校準</string>
+    <string name="pad0_btn_cast_skills_now">一鍵開技</string>
+    <string name="pad0_toast_skills_cast_fmt">已自動施放 %d 個主動技，等待盤面穩定…</string>
+    <string name="pad0_toast_no_skills_triggered">目前無符合條件的就緒主動技</string>
+    <string name="pad0_toast_switched_fmt">已切換至 %s 模式</string>
+    <string name="pad0_shape_connect10">10+連</string>
+    <string name="pad0_shape_connect12">12+豆枝</string>
+    <string name="pad0_sec_awakening">覺醒形態與單色矩陣</string>
+    <string name="pad0_sec_hazards">特殊珠、機關與轉盤</string>
+    <string name="pad0_sec_skill_global">自動主動技總控</string>
+    <string name="pad0_sec_skill_slots">1–5 號位技能觸發規則</string>
+    <string name="pad0_sw_auto_skill">算盤前自動施放主動技</string>
+    <string name="pad0_sw_auto_skill_sub">識盤後依序點放符合條件且就緒的頭像技能，等待轉色穩定再解版</string>
+    <string name="pad0_sw_skill_confirm">自動點擊技能確認框</string>
+    <string name="pad0_sw_skill_confirm_sub">點放頭像後自動點擊「使用」確認彈窗（如遊戲內已關閉確認可關此項）</string>
+    <string name="pad0_skill_settle_fmt">開技後動畫等待：%d ms</string>
+    <string name="pad0_sw_must_clear_bombs">爆彈珠必消</string>
+    <string name="pad0_sw_avoid_poison">避消毒珠</string>
+    <string name="pad0_sw_avoid_mortal_poison">避消猛毒珠</string>
+    <string name="pad0_jammer_policy_label">干擾珠策略</string>
+    <string name="pad0_jammer_ignore">忽略</string>
+    <string name="pad0_jammer_soft">順手清</string>
+    <string name="pad0_jammer_hard">強制全清</string>
+    <string name="pad0_sw_heart_fua">心直排追打 (FUA)</string>
+    <string name="pad0_sw_heart_sfua">心 3×3 超追打</string>
+    <string name="pad0_sw_l_unlock">鎖定珠優先 L 字解鎖</string>
+    <string name="pad0_sw_avoid_roulette">安全避讓轉盤格</string>
+    <string name="pad0_sw_roulette_extract">高階轉盤取珠模式</string>
+    <string name="pad0_roulette_max_fmt">單回合最多轉盤取珠：%d 顆</string>
+    <string name="pad0_slot_title_fmt">%d 號位</string>
+    <string name="pad0_slot_order_fmt">順序 #%d</string>
+    <string name="pad0_trig_none">關閉</string>
+    <string name="pad0_trig_loop">每回合循環</string>
+    <string name="pad0_trig_missing_elem">缺指定色</string>
+    <string name="pad0_trig_missing_heart">缺心珠</string>
+    <string name="pad0_trig_hazard">出現妨礙珠</string>
+    <string name="pad0_trig_wave">指定波次</string>
+    <string name="pad0_haz_any">任意妨礙</string>
+    <string name="pad0_haz_bomb">爆彈</string>
+    <string name="pad0_haz_poison">毒/猛毒</string>
+    <string name="pad0_haz_jammer">干擾</string>
+    <string name="pad0_haz_locked">鎖定</string>
+    <string name="pad0_haz_blind">暗闇</string>
+    <string name="pad0_haz_tape">膠帶</string>
+    <string name="pad0_editor_grp_basic">基本 6 色與加減珠</string>
+    <string name="pad0_editor_grp_special">干擾 / 毒 / 猛毒 / 爆彈</string>
+    <string name="pad0_editor_grp_gimmick">鎖定 / 暗闇 / 荊棘 / 轉盤</string>
+    <string name="pad0_editor_grp_terrain">操作不可膠帶 / 雲遮擋</string>
+    <string name="pad0_orb_jammer">干擾珠</string>
+    <string name="pad0_orb_poison">毒珠</string>
+    <string name="pad0_orb_mortal_poison">猛毒珠</string>
+    <string name="pad0_orb_bomb">爆彈珠</string>
+    <string name="pad0_brush_plus">加珠 +</string>
+    <string name="pad0_brush_minus">減珠 -</string>
+    <string name="pad0_brush_locked">鎖定珠</string>
+    <string name="pad0_brush_blind">暗闇珠</string>
+    <string name="pad0_brush_thorn">荊棘珠</string>
+    <string name="pad0_brush_roulette">轉盤格</string>
+    <string name="pad0_brush_tape">操作不可膠帶</string>
+    <string name="pad0_brush_cloud">雲遮擋</string>
+    <string name="help_pad0_awakening_title">P&amp;D 0 覺醒形態與單色矩陣說明</string>
+    <string name="help_pad0_awakening_body">• 快捷覺醒晶片：一鍵啟用 3×3 無效貫通（5×）、心直排追打 (FUA)、心 3×3 超追打、L 字（4.5× +1C +解鎖）、十字（8× +2C）。\n• 單屬性規則矩陣：為水/火/木/光/暗/心逐一設定目標消珠形態（切3 / 4珠TPA / 5珠全體 / 6+連 / 8+連 / L字 / 十字 / 3×3 / 橫排 / 10+連 / 12+豆枝）與優先權，單色指定形態優先權高於全域火力傾向。</string>
+    <string name="help_pad0_hazards_title">P&amp;D 0 特殊珠、機關與轉盤說明</string>
+    <string name="help_pad0_hazards_body">• 爆彈珠必消：硬約束強制消除盤面所有爆彈珠，防止爆炸炸毀整行整列。\n• 避毒/避猛毒：預設嚴避消除毒與猛毒珠（毒無效隊長可關閉）。\n• 干擾珠策略：可選忽略、順手清除或強制全清。\n• 暗闇/全黑版解盤（應對全黑或局部暗闇）：\n  - 自動破黑續解（預設·推薦）：偵測到 ≥4 格黑珠時，先一筆蛇形極速掃開全部暗闇（約 1.4 秒）且不鬆手，原地實拍顯色盤面並按住極速重算，同回合內無縫繼續劃出高連擊斬殺！\n  - 自動僅掃黑：僅極速蛇形掃開全部黑珠後抬手（適合時間減半或 7×6 極限限時）。\n  - 強掃全黑續解：強制下回合執行全盤蛇形破黑+按住續解（兜底特殊暗化珠皮）。\n• 操作不可膠帶：路徑絕不進入膠帶格，但格內珠仍可參與消除。\n• 高階轉盤取珠模式：當策略缺珠且盤面有轉盤格時，自動依多幀實測週期停頓拉出目標色後無縫續滑解版。</string>
+    <string name="help_pad0_skills_title">P&amp;D 0 自動主動技編排說明</string>
+    <string name="help_pad0_skills_body">• 工作流程：點擊「算/行」前先掃描盤面與 1–5 號位技能亮燈狀態，依設定的施放順序依序點放符合觸發條件的就緒技能，待轉色動畫收斂後再正式識盤解版。\n• 支援條件：每回合循環、缺某色（&lt;N顆）、缺心珠（&lt;N顆）、盤面出現妨礙珠（爆彈/毒/干擾/鎖定/暗闇/膠帶）、或指定波次。\n• 如遊戲內已關閉技能使用確認彈窗，可關閉「自動點擊技能確認框」提速。</string>
+    <string name="help_pad0_editor_special_title">P&amp;D 0 特殊珠畫筆說明</string>
+    <string name="help_pad0_editor_special_body">在 1:1 盤面上手動塗繪干擾珠、毒珠、猛毒珠與爆彈珠，用於糾錯或驗證避毒/全清爆彈解盤。</string>
+    <string name="help_pad0_editor_gimmick_title">P&amp;D 0 盤面機關畫筆說明</string>
+    <string name="help_pad0_editor_gimmick_body">標記鎖定珠（優先 L 字解鎖）、暗闇珠、荊棘珠（避碰）以及轉盤格（啟用轉盤避讓或高階轉盤取珠）。</string>
+    <string name="help_pad0_editor_terrain_title">P&amp;D 0 地形遮擋畫筆說明</string>
+    <string name="help_pad0_editor_terrain_body">標記操作不可膠帶（路徑嚴禁起手或經過，但格內珠仍可消除）與雲遮擋格。</string>
+    <string name="pad0_touch_mode_label">P&amp;D 0 觸控策略（無障礙）</string>
+    <string name="pad0_touch_chained">穩健分段</string>
+    <string name="pad0_touch_atomic">單筆平滑</string>
+    <string name="pad0_touch_direct">無預點直劃</string>
+
+    <!-- Dual-Engine Touch (Shizuku Hardware-Source + Accessibility Zero-Park) -->
+    <string name="touch_engine_title">觸控執行引擎</string>
+    <string name="touch_engine_auto">自動優選</string>
+    <string name="touch_engine_a11y">僅無障礙</string>
+    <string name="touch_engine_shizuku">僅 Shizuku</string>
+    <string name="touch_engine_sub">自動優選在 Shizuku 就緒時採用 120Hz 零分段高幀注入（±2ms 級精度、零卡頓），未啟用時自動回退無障礙服務</string>
+    <string name="touch_engine_active_shizuku_fmt">目前生效：Shizuku 120Hz 觸控（%1$s）</string>
+    <string name="touch_engine_active_a11y">目前生效：無障礙服務（免 Root）</string>
+    <string name="touch_engine_active_none">目前生效：未就緒（請開啟無障礙或授權 Shizuku）</string>
+    <string name="perm_shizuku_title">Shizuku 120Hz 觸控（可選·推薦）</string>
+    <string name="perm_shizuku_ready_fmt">已就緒 · 120Hz 高幀注入（UID %1$d · %2$s）</string>
+    <string name="perm_shizuku_perm_sub">Shizuku 服務已運行，點擊「去授權」一鍵啟用 120Hz 零卡頓觸控</string>
+    <string name="perm_shizuku_stopped_sub">已安裝 Shizuku，請先透過「無線除錯」或電腦 ADB 啟動服務（啟動後可斷 Wi-Fi）</string>
+    <string name="perm_shizuku_not_installed_sub">未安裝 Shizuku（可選）：安裝後可免 Root 啟用 120Hz 零分段絲滑滑珠</string>
+    <string name="perm_shizuku_denied_sub">缺少注入權限：小米/HyperOS 需在開發者選項開啟「USB除錯（安全設定）」後點重試</string>
+    <string name="perm_shizuku_connecting_sub">正在連線 Shizuku 觸控服務…</string>
+    <string name="perm_shizuku_btn_auth">去授權</string>
+    <string name="perm_shizuku_btn_open">開啟</string>
+    <string name="perm_shizuku_btn_guide">設定指南</string>
+    <string name="perm_shizuku_btn_retry">重試</string>
+    <string name="help_shizuku_setup_title">Shizuku 120Hz 觸控設定指南</string>
+    <string name="help_shizuku_setup_body">【為何推薦 Shizuku？】\n普通無障礙手勢每次分段續滑皆有系統 IPC 停頓，於 Android 16–17 / HyperOS 長路徑易卡頓或丟步。啟用 Shizuku 後，本應用免 Root 以 120Hz 零間隙連續流注入（實測 ±2ms 精準對時、零丟包、零卡頓），並於劃完後自動輕點左下角歸零防止手動操作錯位。\n\n【3 步免 Root 開啟（啟動後無需連 Wi-Fi）】\n1. 安裝並開啟 Shizuku，透過「開發者選項 → 無線除錯」或電腦 USB（adb）啟動服務；啟動成功即可關 Wi-Fi 用流量，直到手機重啟；\n2. 小米 / HyperOS 機型務必於「開發者選項」開啟「USB 除錯（安全設定）」（允許模擬點擊）；\n3. 返回 AutoDora-NEXT 點擊「去授權」，在設定保持「自動優選」或「僅 Shizuku」。\n\n【關於《龍族拼圖 0》進新副本首次輕點左下角】\nAndroid 14–17 系統核心（InputDispatcher）基於免 Root 安全策略，會將所有非 Root 注入事件統一重標為 deviceId=-1。因此未 Root 手機每次進入新副本首次自動轉珠前，先用真手指輕點一下最左下角邊框清零物理螢幕座標，隨後整場所有波次皆可 120Hz 全程零偏差自動走通！</string>
+    <string name="pad0_auto_park_title">劃完左下角歸零（雙引擎通用）</string>
+    <string name="pad0_auto_park_sub">劃完自動輕點左下角邊框歸零虛擬指標（deviceId=-1），根治自動轉完後手動點盤面錯位；進新副本首次前輕點一次左下角邊框可清零物理螢幕殘留座標</string>
+    <string name="pad0_shizuku_active_banner">Shizuku 120Hz 引擎已生效 · 零分段卡頓（免 Root 進新副本首次仍需輕點左下角邊框一次）</string>
+    <string name="ov_toast_need_shizuku">Shizuku 觸控未就緒：請先啟動並授權 Shizuku，或在設定切換「自動優選 / 僅無障礙」</string>
+    <string name="ov_toast_shizuku_fallback_fmt">Shizuku 缺少注入權限，已自動切回無障礙引擎（%1$s）</string>
+    <string name="toast_shizuku_not_installed">未偵測到 Shizuku 應用，請先安裝並啟動 Shizuku</string>
+
+    <!-- P&D 0 Damage Focus Style & Strategy Guide -->
+    <string name="pad0_damage_style_label">火力輸出傾向（達標連擊後）</string>
+    <string name="pad0_style_combo_first">切3高連擊</string>
+    <string name="pad0_style_tpa4">4珠TPA</string>
+    <string name="pad0_style_mass5">5珠全體</string>
+    <string name="pad0_style_connect6">6+連消</string>
+    <string name="pad0_style_connect8">8+連+1C</string>
+    <string name="pad0_combo_any">不限</string>
+    <string name="help_pad0_goal_combo_title">P&amp;D 0 目標、連擊與火力傾向說明</string>
+    <string name="help_pad0_goal_combo_body" formatted="false">【《龍族拼圖 0》傷害公式與選擇建議】\n• 基礎規則（無形狀覺醒）：同色多連 1 顆珠僅 +25%（3珠=1.0×，6珠=1.75×），而每多 1 Combo 給全隊 +25%。因此無特殊覺醒時「切 3 高連擊」傷害遠高於合消 6 珠（2×3 珠遠勝 1×6 珠），除非需要 5 珠全體攻擊清多怪。\n• 連擊覺醒：Combo 強化（≥7C 2.5× / ≥14C 5×）、超 Combo 強化（≥10C 6×），優先勾選 ≥7C / ≥10C 作為保底連擊線！\n• 形狀覺醒（在保住連擊底線後，傷害遠高於純切 3）：\n  - 4 珠 TPA（2體攻擊）：嚴格 4 珠 3.5× 且同時打 2 怪；\n  - 5 珠全體 / L 字（4.5× +1C + 解鎖）/ 十字（8× +2C）；\n  - 6+ 連消（つなげ消し）：任意相連 6 珠即觸發全隊覺醒乘算 1.3^N 倍（不限橫排，同色只需 1 組，剩餘拆 3 保連擊）；\n  - 8+ 連消：除 1.3^N 倍外，每組 8+ 額外自動 +1 Combo！\n\n【推薦搭配】\n• 通用/連擊隊：選「切3高連擊」+ ≥7C 或 ≥10C；\n• TPA 隊：選「4珠TPA」+ ≥7C；\n• 連消/橫排隊：選「6+連消」或「8+連+1C」+ ≥7C（餘珠自動切 3 衝連擊）；\n• 特定主色獨立需求：可在下方「覺醒形態與單色矩陣」為單色單獨指定形態（優先權高於全域火力傾向）。</string>
+
+    <!-- P&D 0 Blind / Full-Dark Board Handling -->
+    <string name="pad0_blind_mode_label">暗闇 / 全黑版解盤</string>
+    <string name="pad0_blind_off">關閉</string>
+    <string name="pad0_blind_auto_sweep_solve">自動破黑續解</string>
+    <string name="pad0_blind_auto_sweep_only">自動僅掃黑</string>
+    <string name="pad0_blind_force_sweep_solve">強掃全黑續解</string>
+    <string name="pad0_toast_blind_preview_fmt">偵測到 %1$d 格暗闇：%2$s（點 ▶ 立即執行）</string>
+    <string name="pad0_toast_blind_solved_fmt">破黑續解完成：%1$d 連擊（%2$d 步）</string>
+    <string name="pad0_toast_blind_sweep_done">全黑盤面已掃開（暗闇已揭除）</string>
+    <string name="pad0_brush_super_blind">超暗闇</string>
+    <string name="pad0_unmatchable_label">不可消除色（消せない）</string>
 </resources>

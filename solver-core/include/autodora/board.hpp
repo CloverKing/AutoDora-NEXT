@@ -61,6 +61,9 @@ struct BoardState {
     uint64_t charOrbEndMask = 0;
     uint64_t scorchingTileMask = 0;
     uint64_t endForbiddenMask = 0; // Union of BlackHole (#32) and EndForbidden / 血浴地型 (#31)
+    uint64_t padTapeMask = 0;      // P&D 0: 操作不可胶带 (impassable by drag, still matchable)
+    uint64_t padCloudMask = 0;     // P&D 0: 云遮挡
+    uint64_t padRouletteMask = 0;  // P&D 0: 转盘格
 
     constexpr uint8_t cellCount() const noexcept {
         return static_cast<uint8_t>(cols * rows);

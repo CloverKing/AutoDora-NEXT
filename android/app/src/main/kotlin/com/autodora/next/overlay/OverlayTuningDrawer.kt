@@ -16,7 +16,11 @@ import android.widget.TextView
 import com.autodora.next.R
 import com.autodora.next.data.*
 import com.autodora.next.model.*
+import com.autodora.next.touch.ActiveTouchBackend
+import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
+import com.autodora.next.touch.TouchEngineMode
+import com.autodora.next.touch.shizuku.ShizukuStatus
 import com.autodora.next.ui.LocaleHelper
 import com.autodora.next.ui.OverlayPalette
 import kotlin.math.roundToInt
@@ -42,6 +46,8 @@ class OverlayTuningDrawerController(
     private val onStepStageWave: (Int) -> Unit = {},
     private val onDeactivateStageScript: () -> Unit = {},
     private val onRestoreBypassedSkill: (BypassedEnemySkill) -> Unit = {},
+    private val onSwitchGameProfile: (GameProfile) -> Unit = {},
+    private val onCastPad0SkillsNow: () -> Unit = {},
     private val onShowDrawerHelp: ((String, String) -> Unit)? = null,
     private val onPanelHeightChanged: (() -> Unit)? = null,
     private val onManualHeightDrag: ((totalHeightPx: Int, finished: Boolean) -> Unit)? = null,
@@ -72,6 +78,8 @@ class OverlayTuningDrawerController(
     private var activeVisualHints: BoardVisualHints = BoardVisualHints()
     private var aiEngineStatusLabel: String = ""
     private var collectedTrainingSamples: Int = 0
+    private var shizukuStatus: ShizukuStatus = ShizukuStatus()
+    private var activeTouchBackend: ActiveTouchBackend = ActiveTouchBackend.ACCESSIBILITY
     private var stagePickerPage: Int = 0
     private var stageL1Filter: String = "ALL"
 
@@ -301,7 +309,9 @@ class OverlayTuningDrawerController(
         bypassedGreySkills: List<BypassedEnemySkill> = emptyList(),
         activeVisualHints: BoardVisualHints = BoardVisualHints(),
         aiEngineStatusLabel: String = "",
-        collectedTrainingSamples: Int = 0
+        collectedTrainingSamples: Int = 0,
+        shizukuStatus: ShizukuStatus = ShizukuStatus(),
+        activeTouchBackend: ActiveTouchBackend = ActiveTouchBackend.ACCESSIBILITY
     ) {
         this.lctx = LocaleHelper.localizedContext(context, settings.language)
         this.palette = palette
@@ -317,6 +327,8 @@ class OverlayTuningDrawerController(
         this.activeVisualHints = activeVisualHints
         this.aiEngineStatusLabel = aiEngineStatusLabel
         this.collectedTrainingSamples = collectedTrainingSamples
+        this.shizukuStatus = shizukuStatus
+        this.activeTouchBackend = activeTouchBackend
 
         val byId = activeChips.associateBy { it.id }
         byId["min_combo"]?.paramInt?.let { if (it in 1..15) minTotalComboVal = it }
@@ -437,7 +449,7 @@ class OverlayTuningDrawerController(
         contentHost.removeAllViews()
         when (activeTab) {
             0 -> buildQuickTab(p)
-            1 -> buildUnifiedStrategyTab(p)
+            1 -> if (settings.activeGameProfile == GameProfile.PAD0) buildPad0StrategyTab(p) else buildUnifiedStrategyTab(p)
             2 -> buildSettingsTab(p)
         }
         if (preserveScroll && savedScrollY > 0) {
@@ -447,14 +459,35 @@ class OverlayTuningDrawerController(
         }
     }
 
-    // ==================== TAB 0: 快捷工具 (4 Single-Open Colored Accordions) ====================
+    // ==================== TAB 0: 快捷工具 (Single-Open Colored Accordions) ====================
     private fun buildQuickTab(p: OverlayPalette) {
-        // Card 0 (Indigo): Board Paint, Clear Wave Shields & Manual Enemy Scan
+        val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+
+        // Compact Dual-Game Switcher Strip (identical compact pill style)
+        val gameRow = hRow(bottomMarginDp = 4)
+        gameRow.addView(makeToggle(s(R.string.game_profile_tos), !isPad0, p, weight = 1f) {
+            if (isPad0) onSwitchGameProfile(GameProfile.TOS)
+        })
+        gameRow.addView(makeToggle(s(R.string.game_profile_pad0), isPad0, p, weight = 1f, marginEndDp = 0) {
+            if (!isPad0) onSwitchGameProfile(GameProfile.PAD0)
+        })
+        contentHost.addView(gameRow)
+
+        // Card 0 (Indigo): Board Paint, Clear Shields & Manual Scan / P&D 0 Quick Cast
         val q0Summary = buildList {
             if (boardEditorOpen) add(s(R.string.ov_editor))
             else if (hasSavedBoard) add(s(R.string.ov_saved_board_pill))
-            if (activeChips.isNotEmpty()) add(s(R.string.ov_clear_enemy_short, activeChips.size))
-            if (activeVisualHints.hasMonochrome) add(s(R.string.ov_hint_monochrome_pill))
+            if (isPad0) {
+                add(when (settings.pad0BoardSpec) {
+                    Pad0BoardSpec.AUTO -> s(R.string.pad0_spec_auto)
+                    Pad0BoardSpec.GRID_6X5 -> s(R.string.pad0_spec_6x5)
+                    Pad0BoardSpec.GRID_7X6 -> s(R.string.pad0_spec_7x6)
+                    Pad0BoardSpec.GRID_5X4 -> s(R.string.pad0_spec_5x4)
+                })
+            } else {
+                if (activeChips.isNotEmpty()) add(s(R.string.ov_clear_enemy_short, activeChips.size))
+                if (activeVisualHints.hasMonochrome) add(s(R.string.ov_hint_monochrome_pill))
+            }
         }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
         addAccordionGroupCard(0, s(R.string.ov_tab_quick), q0Summary, boardEditorOpen || hasSavedBoard || activeChips.isNotEmpty() || activeVisualHints.hasAny(), ACCENT_INDIGO, p, R.string.help_quick_tools_title, R.string.help_quick_tools_body)?.let { quickBody ->
             val editorBtnLabel = if (hasSavedBoard && !boardEditorOpen) {
@@ -466,30 +499,80 @@ class OverlayTuningDrawerController(
             actRow.addView(makeToggle(editorBtnLabel, boardEditorOpen || hasSavedBoard, p, weight = 1f) {
                 onToggleBoardEditor()
             })
-            actRow.addView(makeChip(s(R.string.ov_clear_enemy_short, activeChips.size), weight = 1f, marginEndDp = 0) {
-                onClearWaveChips()
-            }.also {
-                styleChip(it, p.errorContainer, p.onErrorContainer, null)
-            })
-            quickBody.addView(actRow)
+            if (isPad0) {
+                actRow.addView(makeChip("⚡ ${s(R.string.pad0_btn_cast_skills_now)}", weight = 1f, marginEndDp = 0) {
+                    onCastPad0SkillsNow()
+                }.also {
+                    styleChip(it, p.primaryContainer, p.onPrimaryContainer, p.primary)
+                })
+                quickBody.addView(actRow)
 
-            val scanRow = hRow(bottomMarginDp = 0)
-            scanRow.addView(makeChip("✦ ${s(R.string.ov_btn_scan_enemy_now)}", weight = 1f, marginEndDp = 0) {
-                onManualScanEnemyNow()
-            }.also {
-                styleChip(it, p.primaryContainer, p.onPrimaryContainer, p.primary)
-            })
-            quickBody.addView(scanRow)
+                quickBody.addView(makeSubLabel(s(R.string.pad0_board_spec_label), p))
+                val specRow = hRow(bottomMarginDp = 0)
+                listOf(
+                    Pad0BoardSpec.AUTO to R.string.pad0_spec_auto,
+                    Pad0BoardSpec.GRID_6X5 to R.string.pad0_spec_6x5,
+                    Pad0BoardSpec.GRID_7X6 to R.string.pad0_spec_7x6,
+                    Pad0BoardSpec.GRID_5X4 to R.string.pad0_spec_5x4
+                ).forEachIndexed { idx, (spec, resId) ->
+                    specRow.addView(makeToggle(s(resId), settings.pad0BoardSpec == spec, p, weight = 1f, marginEndDp = if (idx == 3) 0 else 3) {
+                        onUpdateSettings { it.copy(pad0BoardSpec = spec) }
+                    })
+                }
+                quickBody.addView(specRow)
+            } else {
+                actRow.addView(makeChip(s(R.string.ov_clear_enemy_short, activeChips.size), weight = 1f, marginEndDp = 0) {
+                    onClearWaveChips()
+                }.also {
+                    styleChip(it, p.errorContainer, p.onErrorContainer, null)
+                })
+                quickBody.addView(actRow)
+
+                val scanRow = hRow(bottomMarginDp = 0)
+                scanRow.addView(makeChip("✦ ${s(R.string.ov_btn_scan_enemy_now)}", weight = 1f, marginEndDp = 0) {
+                    onManualScanEnemyNow()
+                }.also {
+                    styleChip(it, p.primaryContainer, p.onPrimaryContainer, p.primary)
+                })
+                quickBody.addView(scanRow)
+            }
         }
 
-        // Card 1 (Purple): Stage Wave Scripts (L1 Filter + 6/Page), Stepper & Bypassed Grey Skill Restore
+        if (isPad0) {
+            val skCfg = settings.pad0SkillConfig
+            val p1Summary = buildList {
+                if (skCfg.autoCastEnabled) add(s(R.string.nav_pad0_skills))
+                if (activePreset.baseConfig.pad0RouletteExtractEnabled) add(s(R.string.pad0_brush_roulette))
+                if (settings.autoSwitchGameByForeground) add(s(R.string.pad0_spec_auto))
+            }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
+            addAccordionGroupCard(1, s(R.string.pad0_sec_skill_global), p1Summary, skCfg.autoCastEnabled || activePreset.baseConfig.pad0RouletteExtractEnabled, ACCENT_PURPLE, p, R.string.help_pad0_skills_title, R.string.help_pad0_skills_body)?.let { pb ->
+                val r1 = hRow(bottomMarginDp = 3)
+                r1.addView(makeToggle(s(R.string.pad0_sw_auto_skill), skCfg.autoCastEnabled, p, weight = 1f) {
+                    onUpdateSettings { it.copy(pad0SkillConfig = it.pad0SkillConfig.copy(autoCastEnabled = !skCfg.autoCastEnabled)) }
+                })
+                r1.addView(makeToggle(s(R.string.pad0_sw_skill_confirm), skCfg.autoTapConfirmDialog, p, weight = 1f, marginEndDp = 0) {
+                    onUpdateSettings { it.copy(pad0SkillConfig = it.pad0SkillConfig.copy(autoTapConfirmDialog = !skCfg.autoTapConfirmDialog)) }
+                })
+                pb.addView(r1)
+                val r2 = hRow(bottomMarginDp = 0)
+                r2.addView(makeToggle(s(R.string.pad0_sw_roulette_extract), activePreset.baseConfig.pad0RouletteExtractEnabled, p, weight = 1f) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0RouletteExtractEnabled = !it.pad0RouletteExtractEnabled) }
+                })
+                r2.addView(makeToggle(s(R.string.game_auto_switch_title), settings.autoSwitchGameByForeground, p, weight = 1f, marginEndDp = 0) {
+                    onUpdateSettings { it.copy(autoSwitchGameByForeground = !it.autoSwitchGameByForeground) }
+                })
+                pb.addView(r2)
+            }
+        }
+
+        // Card 1 (Purple, TOS only): Stage Wave Scripts (L1 Filter + 6/Page), Stepper & Bypassed Grey Skill Restore
         val curScript = activeStageScript
         val q1ScriptSummary = if (curScript != null) {
             "${curScript.stageName} · W$activeStageWaveIndex/${curScript.waves.size}"
         } else {
             s(R.string.stage_scripts_badge_fmt, savedStageScripts.size)
         }
-        addAccordionGroupCard(1, s(R.string.ov_card_stage_scripts), q1ScriptSummary, curScript != null || bypassedGreySkills.isNotEmpty(), ACCENT_PURPLE, p, R.string.help_stage_scripts_title, R.string.help_stage_scripts_body)?.let { stBody ->
+        if (!isPad0) addAccordionGroupCard(1, s(R.string.ov_card_stage_scripts), q1ScriptSummary, curScript != null || bypassedGreySkills.isNotEmpty(), ACCENT_PURPLE, p, R.string.help_stage_scripts_title, R.string.help_stage_scripts_body)?.let { stBody ->
             if (curScript != null && curScript.waves.isNotEmpty()) {
                 val totalW = curScript.waves.lastOrNull()?.waveIndex ?: curScript.waves.size
                 val stepRow = hRow(bottomMarginDp = 4)
@@ -590,24 +673,344 @@ class OverlayTuningDrawerController(
             }
         }
 
-        // Card 2 (Teal): Battle Assist Modes (1:1 parity with Launch App Settings!)
+        // Card 2 (Teal): Battle Assist Modes (1:1 parity with Launch App Settings + P&D 0 Quick Blind Board Mode!)
         val invLabel = invertSummaryLabel()
+        val pad0BlindMode = activePreset.baseConfig.pad0BlindBoardMode
         val q2ModeSummary = buildList {
+            if (isPad0 && pad0BlindMode != Pad0BlindBoardMode.OFF) {
+                add(LocaleHelper.pad0BlindBoardModeLabel(lctx, pad0BlindMode))
+            }
             if (settings.holdReplanEnabled) {
                 val trig = s(if (settings.holdReplanNudge) R.string.mode_hold_trigger_nudge else R.string.mode_hold_trigger_inplace)
                 add("${s(R.string.ov_hold)}($trig)")
             }
             if (invLabel != null) add(invLabel)
         }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
-        addAccordionGroupCard(2, s(R.string.section_modes), q2ModeSummary, settings.holdReplanEnabled || invLabel != null, ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { modeBody ->
+        addAccordionGroupCard(2, s(R.string.section_modes), q2ModeSummary, settings.holdReplanEnabled || invLabel != null || (isPad0 && pad0BlindMode != Pad0BlindBoardMode.OFF), ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { modeBody ->
+            if (isPad0) {
+                modeBody.addView(makeSubLabel(s(R.string.pad0_blind_mode_label), p))
+                val qb1 = hRow(bottomMarginDp = 3)
+                listOf(Pad0BlindBoardMode.OFF, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                    qb1.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), pad0BlindMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                    })
+                }
+                modeBody.addView(qb1)
+                val qb2 = hRow(bottomMarginDp = 4)
+                listOf(Pad0BlindBoardMode.AUTO_SWEEP_ONLY, Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                    qb2.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), pad0BlindMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                    })
+                }
+                modeBody.addView(qb2)
+                modeBody.addView(makeSubDivider(p))
+            }
             populateHoldAndInvertControls(modeBody, p)
         }
 
-        // Card 3 (Amber): Unified 6-Tier Swipe Speed Presets (2s..7s)
+        // Card 3 (Amber): Unified 6-Tier Swipe Speed Presets (2s..7s) + P&D 0 Touch Strategy
         val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
-        val q3Summary = "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)}"
+        val q3Summary = if (isPad0) {
+            "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)} · ${LocaleHelper.pad0TouchModeLabel(lctx, settings.pad0TouchMode)}"
+        } else {
+            "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)}"
+        }
         addAccordionGroupCard(3, s(R.string.section_speed), q3Summary, true, ACCENT_AMBER, p, R.string.help_speed_title, R.string.help_speed_body)?.let { spdBody ->
             populateSpeedPresetSection(spdBody, p)
+        }
+    }
+
+    // ==================== TAB 1 (P&D 0): NATIVE P&D 0 STRATEGY WORKBENCH (Same Compact Style!) ====================
+    private fun buildPad0StrategyTab(p: OverlayPalette) {
+        val cfg = activePreset.baseConfig
+        val goalLabel = LocaleHelper.goalSummary(lctx, cfg)
+        val topBg = if (p.isDark) Color.rgb(34, 30, 48) else Color.rgb(242, 236, 255)
+        val topStroke = if (p.isDark) Color.argb(185, 148, 124, 224) else Color.argb(120, 123, 31, 162)
+        val topTitleFg = if (p.isDark) Color.rgb(234, 226, 255) else Color.rgb(52, 24, 118)
+        val topCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(topBg, dp(10).toFloat(), topStroke)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        val topBar = hRow(bottomMarginDp = 0)
+        topBar.addView(TextView(context).apply {
+            text = "${s(R.string.game_profile_pad0)} · $goalLabel"
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 2
+            setTextColor(topTitleFg)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        })
+        topBar.addView(makeChip(s(R.string.btn_reset_strategy), padH = 7, marginEndDp = 4) {
+            onResetStrategy()
+        }.also { styleChip(it, p.chipOffBg, p.onSurface, p.outline) })
+        topBar.addView(makeHelpCircleView(p, ACCENT_PURPLE) {
+            onShowDrawerHelp?.invoke(s(R.string.help_pad0_awakening_title), s(R.string.help_pad0_awakening_body))
+        })
+        topCard.addView(topBar)
+        contentHost.addView(topCard)
+
+        // Card 0 (Indigo): 目标、连击与火力倾向
+        val c0Summary = buildList {
+            add(goalLabel)
+            add(LocaleHelper.pad0DamageStyleLabel(lctx, cfg.pad0DamageStyle))
+            if (cfg.minTotalCombo > 0) add("≥${cfg.minTotalCombo}C")
+            if (cfg.exactTotalCombo >= 0) add("=${cfg.exactTotalCombo}C")
+        }.joinToString(" · ")
+        addAccordionGroupCard(0, s(R.string.ov_card_goal_combo), c0Summary, true, ACCENT_INDIGO, p, R.string.help_pad0_goal_combo_title, R.string.help_pad0_goal_combo_body)?.let { body ->
+            val gRow = hRow(bottomMarginDp = 4)
+            val group = cfg.goalMode.normalizedGroup()
+            gRow.addView(makeToggle(s(R.string.goal_high_combo), group == StrategyGoalMode.HIGH_COMBO, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalMode = StrategyGoalMode.HIGH_COMBO, minDistinctElements = 0) }
+            })
+            gRow.addView(makeToggle(s(R.string.goal_group_n_balance), group == StrategyGoalMode.N_COLOR_BALANCE, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalMode = StrategyGoalMode.N_COLOR_BALANCE, goalParamN = it.goalParamN.coerceIn(3, 5), minDistinctElements = it.goalParamN.coerceIn(3, 5)) }
+            })
+            gRow.addView(makeToggle(s(R.string.goal_group_single_x), group == StrategyGoalMode.SINGLE_COLOR_X_ORBS, p, weight = 1f, marginEndDp = 0) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = it.goalParamX.coerceIn(4, 9)) }
+            })
+            body.addView(gRow)
+
+            if (group == StrategyGoalMode.N_COLOR_BALANCE) {
+                val nRow = hRow(bottomMarginDp = 4)
+                listOf(3, 4, 5, 6).forEachIndexed { idx, n ->
+                    nRow.addView(makeToggle("${n}色", cfg.goalParamN == n, p, weight = 1f, marginEndDp = if (idx == 3) 0 else 3) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalParamN = n, minDistinctElements = n) }
+                    })
+                }
+                body.addView(nRow)
+            }
+
+            if (group == StrategyGoalMode.SINGLE_COLOR_X_ORBS) {
+                val xRow = hRow(bottomMarginDp = 3)
+                listOf(4, 5, 6, 8, 9).forEachIndexed { idx, x ->
+                    xRow.addView(makeToggle(s(R.string.goal_unit_orbs, x), cfg.goalParamX == x, p, weight = 1f, marginEndDp = if (idx == 4) 0 else 3) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = x) }
+                    })
+                }
+                body.addView(xRow)
+
+                val elRow = hRow(bottomMarginDp = 4)
+                elRow.addView(makeToggle(s(R.string.puzzle_elem_any), cfg.goalTargetElement !in 0..5, p, weight = 1.45f, marginEndDp = 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalTargetElement = -1) }
+                })
+                for (e in 0..5) {
+                    elRow.addView(makeElementBtn(e, cfg.goalTargetElement == e, p, weight = 1f, marginEndDp = if (e == 5) 0 else 2) {
+                        onUpdateActivePresetConfig { it.copy(pad0Mode = true, goalTargetElement = e) }
+                    })
+                }
+                body.addView(elRow)
+            }
+
+            val comboRow = hRow(bottomMarginDp = 4)
+            listOf(
+                0 to s(R.string.pad0_combo_any),
+                7 to "≥7C",
+                10 to "≥10C",
+                12 to "≥12C"
+            ).forEach { (c, lbl) ->
+                comboRow.addView(makeToggle(lbl, cfg.minTotalCombo == c && cfg.exactTotalCombo < 0, p, weight = 1f, marginEndDp = 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, minTotalCombo = c, exactTotalCombo = -1) }
+                })
+            }
+            comboRow.addView(makeToggle(s(R.string.combo_type_zero), cfg.exactTotalCombo == 0, p, weight = 1f, marginEndDp = 0) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, exactTotalCombo = if (it.exactTotalCombo == 0) -1 else 0, minTotalCombo = 0) }
+            })
+            body.addView(comboRow)
+
+            body.addView(makeSubDivider(p))
+            body.addView(makeSubLabel(s(R.string.pad0_damage_style_label), p))
+            val styleRow1 = hRow(bottomMarginDp = 3)
+            listOf(
+                Pad0DamageStyle.COMBO_FIRST,
+                Pad0DamageStyle.TPA_4_COMBO,
+                Pad0DamageStyle.MASS_5_COMBO
+            ).forEachIndexed { idx, style ->
+                styleRow1.addView(makeToggle(LocaleHelper.pad0DamageStyleLabel(lctx, style), cfg.pad0DamageStyle == style, p, weight = 1f, marginEndDp = if (idx == 2) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0DamageStyle = style) }
+                })
+            }
+            body.addView(styleRow1)
+
+            val styleRow2 = hRow(bottomMarginDp = 0)
+            listOf(
+                Pad0DamageStyle.CONNECT_6_COMBO,
+                Pad0DamageStyle.CONNECT_8_COMBO
+            ).forEachIndexed { idx, style ->
+                styleRow2.addView(makeToggle(LocaleHelper.pad0DamageStyleLabel(lctx, style), cfg.pad0DamageStyle == style, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0DamageStyle = style) }
+                })
+            }
+            body.addView(styleRow2)
+        }
+
+        // Card 1 (Teal): 觉醒形态与单色矩阵
+        val c1Summary = buildList {
+            if (cfg.shapeShield.requireSquare3x3Count > 0) add("3×3")
+            if (cfg.pad0RequireHeartColumnFua) add("FUA")
+            if (cfg.pad0RequireHeart3x3Sfua) add("SFUA")
+            if (cfg.shapeShield.requireLCount > 0) add("L字")
+            if (cfg.crossShield.requiredCount > 0) add("十字")
+            val customShapes = cfg.elementRules.count { it.targetShape != TargetShape.ANY }
+            if (customShapes > 0) add("矩阵×$customShapes")
+        }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
+        addAccordionGroupCard(1, s(R.string.pad0_sec_awakening), c1Summary, c1Summary != s(R.string.ov_card_none_set), ACCENT_TEAL, p, R.string.help_pad0_awakening_title, R.string.help_pad0_awakening_body)?.let { body ->
+            val r1 = hRow(bottomMarginDp = 3)
+            r1.addView(makeToggle(s(R.string.shape_sq3x3), cfg.shapeShield.requireSquare3x3Count > 0, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, shapeShield = it.shapeShield.copy(requireSquare3x3Count = if (it.shapeShield.requireSquare3x3Count > 0) 0 else 1)) }
+            })
+            r1.addView(makeToggle(s(R.string.pad0_sw_heart_fua), cfg.pad0RequireHeartColumnFua, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0RequireHeartColumnFua = !it.pad0RequireHeartColumnFua) }
+            })
+            r1.addView(makeToggle(s(R.string.pad0_sw_heart_sfua), cfg.pad0RequireHeart3x3Sfua, p, weight = 1f, marginEndDp = 0) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0RequireHeart3x3Sfua = !it.pad0RequireHeart3x3Sfua) }
+            })
+            body.addView(r1)
+
+            val r2 = hRow(bottomMarginDp = 4)
+            r2.addView(makeToggle(s(R.string.shape_l), cfg.shapeShield.requireLCount > 0, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, shapeShield = it.shapeShield.copy(requireLCount = if (it.shapeShield.requireLCount > 0) 0 else 1)) }
+            })
+            r2.addView(makeToggle(s(R.string.shape_cross), cfg.crossShield.requiredCount > 0, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, crossShield = it.crossShield.copy(requiredCount = if (it.crossShield.requiredCount > 0) 0 else 1)) }
+            })
+            r2.addView(makeToggle(s(R.string.pad0_sw_l_unlock), cfg.pad0PreferLUnlock, p, weight = 1f, marginEndDp = 0) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0PreferLUnlock = !it.pad0PreferLUnlock) }
+            })
+            body.addView(r2)
+
+            // Compact 6-color Awakening Shape cycler (Any -> Split3 -> TPA4 -> Mass5 -> 6+ -> 8+ -> L -> Cross -> 3x3 -> Row -> 10+ -> 12+ -> Any)
+            val padShapes = listOf(
+                TargetShape.ANY, TargetShape.SPLIT_3, TargetShape.COUNT_4, TargetShape.COUNT_5,
+                TargetShape.COUNT_6, TargetShape.COUNT_8, TargetShape.L_SHAPE, TargetShape.CROSS,
+                TargetShape.SQUARE_3X3, TargetShape.ROW, TargetShape.CONNECT_10, TargetShape.CONNECT_12
+            )
+            for (e in 0..5) {
+                val er = cfg.elementRules.getOrElse(e) { ElementRule() }
+                val erow = hRow(bottomMarginDp = if (e == 5) 0 else 2)
+                erow.addView(TextView(context).apply {
+                    text = LocaleHelper.elementLabel(lctx, e)
+                    textSize = 9.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    background = roundedBg(PathOverlayView.elementColor(Element.fromCode(e)), dp(5).toFloat(), null)
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(22)).apply { marginEnd = dp(4) }
+                })
+                erow.addView(makeToggle(LocaleHelper.targetShapeLabel(lctx, er.targetShape), er.targetShape != TargetShape.ANY, p, weight = 1.2f) {
+                    val nextIdx = (padShapes.indexOf(er.targetShape) + 1) % padShapes.size
+                    val nextShape = padShapes[nextIdx]
+                    onUpdateActivePresetConfig { prev ->
+                        val nextList = prev.elementRules.toMutableList()
+                        nextList[e] = nextList[e].copy(targetShape = nextShape)
+                        prev.copy(pad0Mode = true, elementRules = nextList)
+                    }
+                })
+                erow.addView(makeToggle(LocaleHelper.elementPriorityLabel(lctx, er.priority), er.priority != ElementPriority.NORMAL, p, weight = 0.85f, marginEndDp = 0) {
+                    val nextPrio = when (er.priority) {
+                        ElementPriority.NORMAL -> ElementPriority.HIGH
+                        ElementPriority.HIGH -> ElementPriority.RESERVE
+                        else -> ElementPriority.NORMAL
+                    }
+                    onUpdateActivePresetConfig { prev ->
+                        val nextList = prev.elementRules.toMutableList()
+                        nextList[e] = nextList[e].copy(priority = nextPrio)
+                        prev.copy(pad0Mode = true, elementRules = nextList)
+                    }
+                })
+                body.addView(erow)
+            }
+        }
+
+        // Card 2 (Amber): 特殊珠、机关与转盘
+        val c2Summary = buildList {
+            if (cfg.pad0BlindBoardMode != Pad0BlindBoardMode.OFF) {
+                add(LocaleHelper.pad0BlindBoardModeLabel(lctx, cfg.pad0BlindBoardMode))
+            }
+            if (cfg.pad0MustClearBombs) add(s(R.string.pad0_orb_bomb))
+            if (cfg.pad0AvoidPoison) add(s(R.string.pad0_sw_avoid_poison))
+            if (cfg.pad0RouletteExtractEnabled) add(s(R.string.pad0_brush_roulette))
+        }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
+        addAccordionGroupCard(2, s(R.string.pad0_sec_hazards), c2Summary, true, ACCENT_AMBER, p, R.string.help_pad0_hazards_title, R.string.help_pad0_hazards_body)?.let { body ->
+            body.addView(makeSubLabel(s(R.string.pad0_blind_mode_label), p))
+            val bRow1 = hRow(bottomMarginDp = 3)
+            listOf(Pad0BlindBoardMode.OFF, Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                bRow1.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), cfg.pad0BlindBoardMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                })
+            }
+            body.addView(bRow1)
+            val bRow2 = hRow(bottomMarginDp = 4)
+            listOf(Pad0BlindBoardMode.AUTO_SWEEP_ONLY, Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE).forEachIndexed { idx, mode ->
+                bRow2.addView(makeToggle(LocaleHelper.pad0BlindBoardModeLabel(lctx, mode), cfg.pad0BlindBoardMode == mode, p, weight = 1f, marginEndDp = if (idx == 1) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0BlindBoardMode = mode) }
+                })
+            }
+            body.addView(bRow2)
+            body.addView(makeSubDivider(p))
+
+            val h1 = hRow(bottomMarginDp = 3)
+            h1.addView(makeToggle(s(R.string.pad0_sw_must_clear_bombs), cfg.pad0MustClearBombs, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0MustClearBombs = !it.pad0MustClearBombs) }
+            })
+            h1.addView(makeToggle(s(R.string.pad0_sw_avoid_poison), cfg.pad0AvoidPoison, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0AvoidPoison = !it.pad0AvoidPoison) }
+            })
+            h1.addView(makeToggle(s(R.string.pad0_sw_avoid_mortal_poison), cfg.pad0AvoidMortalPoison, p, weight = 1f, marginEndDp = 0) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0AvoidMortalPoison = !it.pad0AvoidMortalPoison) }
+            })
+            body.addView(h1)
+
+            body.addView(makeSubLabel(s(R.string.pad0_jammer_policy_label), p))
+            val jRow = hRow(bottomMarginDp = 4)
+            listOf(0 to R.string.pad0_jammer_ignore, 1 to R.string.pad0_jammer_soft, 2 to R.string.pad0_jammer_hard).forEachIndexed { idx, (pol, res) ->
+                jRow.addView(makeToggle(s(res), cfg.pad0JammerPolicy == pol, p, weight = 1f, marginEndDp = if (idx == 2) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0JammerPolicy = pol) }
+                })
+            }
+            body.addView(jRow)
+
+            body.addView(makeSubLabel(s(R.string.pad0_unmatchable_label), p))
+            val uRow = hRow(bottomMarginDp = 4)
+            for (e in 0..5) {
+                val bit = 1 shl e
+                val on = (cfg.unmatchableElementsMask and bit) != 0
+                uRow.addView(makeElementBtn(e, on, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3) {
+                    onUpdateActivePresetConfig { it.copy(pad0Mode = true, unmatchableElementsMask = it.unmatchableElementsMask xor bit) }
+                })
+            }
+            body.addView(uRow)
+
+            val rRow = hRow(bottomMarginDp = 0)
+            rRow.addView(makeToggle(s(R.string.pad0_sw_avoid_roulette), cfg.pad0AvoidRouletteMatches, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0AvoidRouletteMatches = !it.pad0AvoidRouletteMatches) }
+            })
+            rRow.addView(makeToggle(s(R.string.pad0_sw_roulette_extract), cfg.pad0RouletteExtractEnabled, p, weight = 1f, marginEndDp = 0) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, pad0RouletteExtractEnabled = !it.pad0RouletteExtractEnabled) }
+            })
+            body.addView(rRow)
+        }
+
+        // Card 3 (Blue): 步数、斜转与算力
+        val effSteps = if (cfg.useSystemSteps) settings.pad0MaxSteps else cfg.maxSteps
+        val effBeam = if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth
+        val c3Summary = "${effSteps}步 · 算力$effBeam"
+        addAccordionGroupCard(3, s(R.string.ov_card_budget_start), c3Summary, false, ACCENT_BLUE, p, R.string.ov_card_budget_start, R.string.help_budget_start_full_body)?.let { body ->
+            val dRow = hRow(bottomMarginDp = 0)
+            dRow.addView(makeToggle(s(R.string.diag_follow_system), cfg.useSystemDiagonal, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, useSystemDiagonal = true) }
+            })
+            dRow.addView(makeToggle(s(R.string.diag_force_on), !cfg.useSystemDiagonal && cfg.allowDiagonalMove, p, weight = 1f) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, useSystemDiagonal = false, allowDiagonalMove = true) }
+            })
+            dRow.addView(makeToggle(s(R.string.diag_force_off), !cfg.useSystemDiagonal && !cfg.allowDiagonalMove, p, weight = 1f, marginEndDp = 0) {
+                onUpdateActivePresetConfig { it.copy(pad0Mode = true, useSystemDiagonal = false, allowDiagonalMove = false) }
+            })
+            body.addView(dRow)
         }
     }
 
@@ -2134,14 +2537,17 @@ class OverlayTuningDrawerController(
     private fun buildSettingsTab(p: OverlayPalette) {
         addInfoBanner(s(R.string.priority_tier_hint_settings), p)
 
-        // Card 0 (Blue): Solver Engine & System Steps
-        val s0Summary = "${settings.maxSteps}${s(R.string.unit_steps)} · ${s(R.string.tag_beam_fmt, settings.beamWidth)}"
+        // Card 0 (Blue): Solver Engine & System Steps (game-isolated TOS maxSteps vs P&D 0 pad0MaxSteps!)
+        val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+        val activeSteps = settings.maxStepsFor(settings.activeGameProfile)
+        val s0Summary = "${activeSteps}${s(R.string.unit_steps)} · ${s(R.string.tag_beam_fmt, settings.beamWidth)}"
         addAccordionGroupCard(0, s(R.string.section_engine_steps), s0Summary, true, ACCENT_BLUE, p, R.string.help_engine_settings_title, R.string.help_engine_settings_body)?.let { engBody ->
-            engBody.addView(makeSubLabel(s(R.string.ov_steps_hdr_fmt, settings.maxSteps), p))
+            engBody.addView(makeSubLabel(s(R.string.ov_steps_hdr_fmt, activeSteps), p))
+            val stepPresets = if (isPad0) listOf(28, 40, 52, 64, 80) else listOf(30, 60, 100, 150, 200)
             val stepRow = hRow(bottomMarginDp = 5)
-            listOf(30, 60, 100, 150, 200).forEachIndexed { idx, st ->
-                stepRow.addView(makeToggle("$st", settings.maxSteps == st, p, weight = 1f, marginEndDp = if (idx == 4) 0 else 4) {
-                    onUpdateSettings { it.copy(maxSteps = st) }
+            stepPresets.forEachIndexed { idx, st ->
+                stepRow.addView(makeToggle("$st", activeSteps == st, p, weight = 1f, marginEndDp = if (idx == 4) 0 else 4) {
+                    onUpdateSettings { it.withMaxStepsFor(it.activeGameProfile, st) }
                 })
             }
             engBody.addView(stepRow)
@@ -2216,7 +2622,11 @@ class OverlayTuningDrawerController(
 
         // Card 2 (Amber): Unified 6-Tier Swipe Speed Presets (2s..7s, matches Launch App Settings Amber card!)
         val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
-        val sSpeedSummary = "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)}"
+        val sSpeedSummary = if (isPad0) {
+            "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)} · ${LocaleHelper.pad0TouchModeLabel(lctx, settings.pad0TouchMode)}"
+        } else {
+            "${LocaleHelper.speedLabel(lctx, activeSpeed)} · ${settings.stepDurationMs}${s(R.string.unit_ms)}"
+        }
         addAccordionGroupCard(2, s(R.string.section_speed), sSpeedSummary, true, ACCENT_AMBER, p, R.string.help_speed_title, R.string.help_speed_body)?.let { spdBody ->
             populateSpeedPresetSection(spdBody, p)
         }
@@ -2230,16 +2640,21 @@ class OverlayTuningDrawerController(
                 add("${s(R.string.ov_hold)}($trig)")
             }
             if (sInvLabel != null) add(sInvLabel)
-            if (settings.allowDiagonalMove) add(s(R.string.ov_diag_move))
+            val activeDiag = if (settings.activeGameProfile == GameProfile.PAD0) settings.pad0AllowDiagonal else settings.allowDiagonalMove
+            if (activeDiag) add(s(R.string.ov_diag_move))
             if (settings.humanMode) add(s(R.string.mode_human_title).take(4))
         }.joinToString(" · ").ifEmpty { s(R.string.ov_card_none_set) }
-        addAccordionGroupCard(3, s(R.string.section_modes), s1Summary, settings.testModeOnlyDraw || settings.holdReplanEnabled || sInvLabel != null || settings.allowDiagonalMove, ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { swBody ->
+        val activeDiagForCard = if (settings.activeGameProfile == GameProfile.PAD0) settings.pad0AllowDiagonal else settings.allowDiagonalMove
+        addAccordionGroupCard(3, s(R.string.section_modes), s1Summary, settings.testModeOnlyDraw || settings.holdReplanEnabled || sInvLabel != null || activeDiagForCard, ACCENT_TEAL, p, R.string.help_modes_title, R.string.help_modes_body)?.let { swBody ->
             val swRow1 = hRow(bottomMarginDp = 4)
             swRow1.addView(makeToggle(s(R.string.ov_preview_confirm), settings.testModeOnlyDraw, p, weight = 1f) {
                 onUpdateSettings { it.copy(testModeOnlyDraw = !it.testModeOnlyDraw) }
             })
-            swRow1.addView(makeToggle(s(R.string.ov_diag_move), settings.allowDiagonalMove, p, weight = 1f) {
-                onUpdateSettings { it.copy(allowDiagonalMove = !it.allowDiagonalMove) }
+            swRow1.addView(makeToggle(s(R.string.ov_diag_move), activeDiagForCard, p, weight = 1f) {
+                onUpdateSettings {
+                    if (it.activeGameProfile == GameProfile.PAD0) it.copy(pad0AllowDiagonal = !it.pad0AllowDiagonal)
+                    else it.copy(allowDiagonalMove = !it.allowDiagonalMove)
+                }
             })
             swRow1.addView(makeToggle(s(R.string.mode_human_title), settings.humanMode, p, weight = 1f, marginEndDp = 0) {
                 onUpdateSettings { it.copy(humanMode = !it.humanMode) }
@@ -2261,7 +2676,7 @@ class OverlayTuningDrawerController(
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 swBody.addView(makeSubDivider(p))
                 swBody.addView(makeSubLabel(s(R.string.capture_mode_title), p))
-                val capRow = hRow(bottomMarginDp = 0)
+                val capRow = hRow(bottomMarginDp = 4)
                 capRow.addView(
                     makeToggle(
                         s(R.string.capture_mode_a11y),
@@ -2286,6 +2701,37 @@ class OverlayTuningDrawerController(
                 )
                 swBody.addView(capRow)
             }
+
+            swBody.addView(makeSubDivider(p))
+            swBody.addView(makeSubLabel(s(R.string.touch_engine_title), p))
+            val teRow = hRow(bottomMarginDp = 3)
+            TouchEngineMode.entries.forEachIndexed { idx, mode ->
+                teRow.addView(
+                    makeToggle(
+                        LocaleHelper.touchEngineModeLabel(lctx, mode),
+                        settings.touchEngineMode == mode,
+                        p,
+                        weight = 1f,
+                        marginEndDp = if (idx == TouchEngineMode.entries.lastIndex) 0 else 4
+                    ) {
+                        onUpdateSettings { it.copy(touchEngineMode = mode) }
+                    }
+                )
+            }
+            swBody.addView(teRow)
+            swBody.addView(
+                TextView(context).apply {
+                    text = LocaleHelper.activeTouchBackendLabel(lctx, activeTouchBackend, shizukuStatus)
+                    textSize = 9.5f
+                    setTextColor(
+                        when (activeTouchBackend) {
+                            ActiveTouchBackend.SHIZUKU -> if (p.isDark) Color.rgb(129, 199, 132) else Color.rgb(46, 125, 50)
+                            ActiveTouchBackend.ACCESSIBILITY -> p.onSurfaceVariant
+                            ActiveTouchBackend.NONE -> ACCENT_ROSE
+                        }
+                    )
+                }
+            )
         }
 
         // Card 4 (Rose): On-Device Training Collector Toggle (matches Launch App Settings Rose card!)
@@ -2493,6 +2939,50 @@ class OverlayTuningDrawerController(
                 }
             })
         })
+
+        if (settings.activeGameProfile == GameProfile.PAD0) {
+            body.addView(makeSubDivider(p))
+            if (activeTouchBackend == ActiveTouchBackend.SHIZUKU) {
+                body.addView(
+                    TextView(context).apply {
+                        text = s(R.string.pad0_shizuku_active_banner)
+                        textSize = 9.5f
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(if (p.isDark) Color.rgb(129, 199, 132) else Color.rgb(46, 125, 50))
+                        setPadding(0, 0, 0, dp(3))
+                    }
+                )
+            }
+            body.addView(makeSubLabel(s(R.string.pad0_touch_mode_label), p))
+            val modeRow = hRow(bottomMarginDp = 4)
+            Pad0TouchMode.entries.forEachIndexed { idx, mode ->
+                modeRow.addView(
+                    makeToggle(
+                        LocaleHelper.pad0TouchModeLabel(lctx, mode),
+                        settings.pad0TouchMode == mode,
+                        p,
+                        weight = 1f,
+                        marginEndDp = if (idx == Pad0TouchMode.entries.lastIndex) 0 else 4
+                    ) {
+                        onUpdateSettings { it.copy(pad0TouchMode = mode) }
+                    }
+                )
+            }
+            body.addView(modeRow)
+            val parkRow = hRow(bottomMarginDp = 0)
+            parkRow.addView(
+                makeToggle(
+                    s(R.string.pad0_auto_park_title),
+                    settings.pad0AutoParkBottomLeft,
+                    p,
+                    weight = 1f,
+                    marginEndDp = 0
+                ) {
+                    onUpdateSettings { it.copy(pad0AutoParkBottomLeft = !it.pad0AutoParkBottomLeft) }
+                }
+            )
+            body.addView(parkRow)
+        }
     }
 
     // ==================== Visually Distinct Bordered Group Card Builders ====================

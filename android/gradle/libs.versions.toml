@@ -12,6 +12,7 @@ composeBom = "2025.01.01"
 room = "2.6.1"
 datastore = "1.1.2"
 onnxruntimeAndroid = "1.32.0"
+shizuku = "13.1.5"
 junit = "4.13.2"
 
 [libraries]
@@ -40,6 +41,9 @@ room-compiler = { group = "androidx.room", name = "room-compiler", version.ref =
 datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 
 onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntimeAndroid" }
+
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
