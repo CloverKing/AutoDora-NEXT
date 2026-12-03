@@ -36,6 +36,9 @@ import com.autodora.next.model.*
 import com.autodora.next.overlay.OverlayControllerService
 import com.autodora.next.overlay.OverlayServiceState
 import com.autodora.next.touch.AccessibilityServiceBridge
+import com.autodora.next.touch.DualEngineTouchExecutor
+import com.autodora.next.touch.shizuku.ShizukuAvailability
+import com.autodora.next.touch.shizuku.ShizukuBridge
 import com.autodora.next.ui.AiModelsStatus
 import com.autodora.next.ui.AutoDoraTheme
 import com.autodora.next.ui.DashboardScreen
@@ -52,6 +55,8 @@ import com.autodora.next.vision.EnemySkillParseStatus
 import com.autodora.next.vision.HotReloadEnemySkillParser
 import com.autodora.next.vision.HybridBoardRecognizer
 import com.autodora.next.vision.LocalCapturedSkillRecord
+import com.autodora.next.vision.Pad0BoardRecognizer
+import com.autodora.next.vision.PadClassicBoardRecognizer
 import com.autodora.next.vision.PaddleOcrOnnxEngine
 import com.autodora.next.vision.StageWaveScriptParser
 import com.autodora.next.vision.TosEnemySkillParserV2
@@ -72,8 +77,11 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var enemySkillParserHolder: HotReloadEnemySkillParser
     @Inject lateinit var stageWaveScriptRepository: StageWaveScriptRepository
     @Inject lateinit var boardRecognizer: BoardRecognizer
+    @Inject lateinit var pad0BoardRecognizer: Pad0BoardRecognizer
+    @Inject lateinit var padClassicBoardRecognizer: PadClassicBoardRecognizer
     @Inject lateinit var enemyIconOnnxClassifier: EnemyIconOnnxClassifier
     @Inject lateinit var knowledgeMatcher: EnemySkillKnowledgeMatcher
+    @Inject lateinit var dualEngineTouchExecutor: DualEngineTouchExecutor
 
     private val overlayGrantedState = MutableStateFlow(false)
     private val notificationsGrantedState = MutableStateFlow(true)
@@ -176,6 +184,11 @@ class MainActivity : ComponentActivity() {
                     val notifGranted by notificationsGrantedState.collectAsState()
                     val a11yListedInSettings by accessibilityEnabledInSettingsState.collectAsState()
                     val a11yConnected by AccessibilityServiceBridge.isConnected.collectAsState()
+                    val shizukuStatus by ShizukuBridge.status.collectAsState()
+                    val activeTouchBackend by dualEngineTouchExecutor.activeBackend.collectAsState()
+                    LaunchedEffect(settings.touchEngineMode) {
+                        dualEngineTouchExecutor.setMode(settings.touchEngineMode)
+                    }
                     val capturer by ScreenCaptureSession.capturer.collectAsState()
                     val mediaReady by (capturer?.isReady ?: remember { MutableStateFlow(false) }).collectAsState()
                     val effectiveCaptureMode = CaptureRouter.effectiveMode(settings.captureMode)
@@ -227,17 +240,27 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         autoSeedBuiltInStageScriptsOnce()
                     }
-                    val aiModelsStatus = remember(settings.useAiRecognizer) {
-                        val hasBm = (boardRecognizer as? HybridBoardRecognizer)?.hasAiModel() ?: runCatching {
-                            assets.list("models")?.contains("board_master_v3.onnx") == true
-                        }.getOrDefault(false)
+                    val aiModelsStatus = remember(settings.useAiRecognizer, settings.activeGameProfile) {
+                        pad0BoardRecognizer.useAiModel = settings.useAiRecognizer
+                        padClassicBoardRecognizer.useAiModel = settings.useAiRecognizer
+                        val hasBm = when (settings.activeGameProfile) {
+                            GameProfile.PAD0 -> pad0BoardRecognizer.hasAiModel()
+                            GameProfile.PAD_CLASSIC -> padClassicBoardRecognizer.hasAiModel()
+                            GameProfile.TOS -> (boardRecognizer as? HybridBoardRecognizer)?.hasAiModel() ?: runCatching {
+                                assets.list("models")?.contains("board_master_v3.onnx") == true
+                            }.getOrDefault(false)
+                        }
                         val hasIcon = enemyIconOnnxClassifier.hasModel()
                         val hasOcr = runCatching {
                             val ocrList = assets.list("ocr")?.toSet() ?: emptySet()
                             "ch_PP-OCRv5_rec_server.onnx" in ocrList || "ch_PP-OCRv5_rec_mobile.onnx" in ocrList
                         }.getOrDefault(false)
-                        val engineLbl = (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
-                            ?: boardRecognizer.name
+                        val engineLbl = when (settings.activeGameProfile) {
+                            GameProfile.PAD0 -> pad0BoardRecognizer.modelDisplayStatus()
+                            GameProfile.PAD_CLASSIC -> padClassicBoardRecognizer.modelDisplayStatus()
+                            GameProfile.TOS -> (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
+                                ?: boardRecognizer.name
+                        }
                         AiModelsStatus(
                             boardEngineLabel = engineLbl,
                             hasBoardMasterOnnx = hasBm,
@@ -253,7 +276,9 @@ class MainActivity : ComponentActivity() {
                             accessibilityFaulted = a11yListedInSettings && !a11yConnected,
                             mediaProjectionReady = captureReady,
                             notificationsGranted = notifGranted,
-                            overlayRunning = overlayRunning
+                            overlayRunning = overlayRunning,
+                            shizukuStatus = shizukuStatus,
+                            activeTouchBackend = activeTouchBackend
                         ),
                         settings = settings,
                         presets = presets,
@@ -266,6 +291,7 @@ class MainActivity : ComponentActivity() {
                         updateCheckState = updateState,
                         onRequestOverlay = { requestOverlayPermission() },
                         onOpenAccessibility = { openAccessibilitySettings() },
+                        onActionShizuku = { handleShizukuAction() },
                         onOpenAppDetails = { openAppDetailsSettings() },
                         onRequestMediaProjection = {
                             if (effectiveCaptureMode == CaptureMode.ACCESSIBILITY) {
@@ -407,6 +433,31 @@ class MainActivity : ComponentActivity() {
                 PackageManager.PERMISSION_GRANTED
         } else {
             true
+        }
+        ShizukuBridge.refreshStatus(this)
+    }
+
+    private fun handleShizukuAction() {
+        ShizukuBridge.refreshStatus(this)
+        when (ShizukuBridge.status.value.availability) {
+            ShizukuAvailability.PERMISSION_REQUIRED -> {
+                ShizukuBridge.requestPermission(this)
+            }
+            ShizukuAvailability.SERVICE_STOPPED -> {
+                if (!ShizukuBridge.launchShizukuApp(this)) {
+                    Toast.makeText(this, lctx().getString(R.string.toast_shizuku_not_installed), Toast.LENGTH_SHORT).show()
+                }
+            }
+            ShizukuAvailability.NOT_INSTALLED -> {
+                if (!ShizukuBridge.launchShizukuApp(this)) {
+                    Toast.makeText(this, lctx().getString(R.string.toast_shizuku_not_installed), Toast.LENGTH_SHORT).show()
+                }
+            }
+            ShizukuAvailability.CONNECTING,
+            ShizukuAvailability.INJECT_DENIED,
+            ShizukuAvailability.READY -> {
+                ShizukuBridge.refreshStatus(this)
+            }
         }
     }
 

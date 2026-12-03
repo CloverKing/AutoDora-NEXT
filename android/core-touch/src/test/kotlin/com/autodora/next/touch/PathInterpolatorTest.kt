@@ -353,4 +353,63 @@ class PathInterpolatorTest {
         assertEquals("Pull passes through board topPx", geom.topPx, turboSegs[1].points[1].y, 0.5f)
         assertEquals("Pull lands at cell (0,5) center Y", geom.cellCenterY(0), turboSegs[1].points.last().y, 0.5f)
     }
+
+    @Test
+    fun `diagonal corner-jump snap enforces zero jitter at both endpoints and crisp 22-32ms crossing`() {
+        val geom = BoardGeometry(leftPx = 0f, topPx = 1542f, rightPx = 1200f, bottomPx = 2542f, cols = 6, rows = 5)
+        // Mirrors real Classic P&D back-to-back diagonal crossing: (1,3)->(1,4)->(0,5)->(1,4)->(1,3)
+        val sol = SolutionPath(
+            start = CellCoord(1, 3),
+            usedCharacterOrb = false,
+            characterOrbCol = 0,
+            moves = listOf(Direction.RIGHT, Direction.UP_RIGHT, Direction.DOWN_LEFT, Direction.LEFT),
+            waypoints = listOf(
+                CellCoord(1, 3),
+                CellCoord(1, 4),
+                CellCoord(0, 5),
+                CellCoord(1, 4),
+                CellCoord(1, 3)
+            ),
+            stepCount = 4,
+            firstWaveCombo = 8,
+            totalCombo = 8,
+            firstWaveOrbs = 24,
+            totalOrbs = 24,
+            allHardConstraintsMet = true,
+            satisfiedFlags = 0,
+            failedFlags = 0,
+            score = 1200.0,
+            tag = "ClassicDiag",
+            groups = emptyList()
+        )
+        // Even with humanMode=true, endpoints touching a diagonal MUST stay at exact 0px center!
+        val cfg = SwipeConfig(
+            stepDurationMs = 54L,
+            diagonalSpeedFactor = 0.48f,
+            startHoldMs = 55L,
+            endHoldMs = 45L,
+            humanMode = true
+        )
+        val segs = PathInterpolator.buildSegments(sol, geom, cfg)
+        // Expected: startHold -> RIGHT -> UP_RIGHT (snap) -> DOWN_LEFT (snap) -> LEFT -> endHold
+        assertEquals(6, segs.size)
+
+        val diag1 = segs[2]
+        val diag2 = segs[3]
+        assertEquals("Crisp corner-jump diagonal must use direct 2-point line", 2, diag1.points.size)
+        assertEquals("Crisp corner-jump diagonal must use direct 2-point line", 2, diag2.points.size)
+        assertTrue("Diagonal duration (${diag1.durationMs}ms) must be in 22..32ms", diag1.durationMs in 22L..32L)
+        assertTrue("Diagonal duration (${diag2.durationMs}ms) must be in 22..32ms", diag2.durationMs in 22L..32L)
+
+        // Exact 0.001px center precision at both start (1,4) and end (0,5) of diagonal 1
+        assertEquals(geom.cellCenterX(4), diag1.points.first().x, 0.01f)
+        assertEquals(geom.cellCenterY(1), diag1.points.first().y, 0.01f)
+        assertEquals(geom.cellCenterX(5), diag1.points.last().x, 0.01f)
+        assertEquals(geom.cellCenterY(0), diag1.points.last().y, 0.01f)
+        // Exact 0.001px center precision at both start (0,5) and end (1,4) of diagonal 2
+        assertEquals(geom.cellCenterX(5), diag2.points.first().x, 0.01f)
+        assertEquals(geom.cellCenterY(0), diag2.points.first().y, 0.01f)
+        assertEquals(geom.cellCenterX(4), diag2.points.last().x, 0.01f)
+        assertEquals(geom.cellCenterY(1), diag2.points.last().y, 0.01f)
+    }
 }

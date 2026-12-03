@@ -13,7 +13,8 @@ data class TeamPresetEntity(
     val description: String,
     val ruleConfigJson: String,
     val isBuiltIn: Boolean = false,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val gameProfile: String = "TOS"
 )
 
 @Entity(tableName = "collected_training_samples")
@@ -76,7 +77,7 @@ interface TeamPresetDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(entities: List<TeamPresetEntity>)
 
-    @Query("DELETE FROM team_presets WHERE id = :id AND id != 'builtin_general'")
+    @Query("DELETE FROM team_presets WHERE id = :id AND isBuiltIn = 0")
     suspend fun deleteCustom(id: String)
 
     @Query("DELETE FROM team_presets WHERE id IN (:ids)")
@@ -91,10 +92,10 @@ interface TrainingSampleDao {
     @Query("SELECT COUNT(*) FROM collected_training_samples")
     fun observeTotalCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('BOARD_SOLVE', 'BOARD_EDITOR_CORRECTION', 'BOARD_AUTO_IDLE')")
+    @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('BOARD_SOLVE', 'BOARD_EDITOR_CORRECTION', 'BOARD_AUTO_IDLE', 'PAD0_BOARD_SOLVE', 'PAD0_BOARD_EDITOR_CORRECTION', 'PAD_CLASSIC_BOARD_SOLVE', 'PAD_CLASSIC_BOARD_EDITOR_CORRECTION')")
     fun observeBoardCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain = 'BOARD_EDITOR_CORRECTION'")
+    @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('BOARD_EDITOR_CORRECTION', 'PAD0_BOARD_EDITOR_CORRECTION', 'PAD_CLASSIC_BOARD_EDITOR_CORRECTION')")
     fun observeEditorCorrectionCount(): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('ENEMY_POPUP_LONG_PRESS', 'STAGE_INFO_MODAL')")
@@ -174,7 +175,7 @@ interface StageWaveScriptDao {
         CapturedEnemySkillEntity::class,
         StageWaveScriptEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AutoDoraDatabase : RoomDatabase() {
@@ -254,6 +255,12 @@ abstract class AutoDoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `team_presets` ADD COLUMN `gameProfile` TEXT NOT NULL DEFAULT 'TOS'")
+            }
+        }
+
         fun getInstance(context: Context): AutoDoraDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -261,7 +268,7 @@ abstract class AutoDoraDatabase : RoomDatabase() {
                     AutoDoraDatabase::class.java,
                     "autodora_next.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

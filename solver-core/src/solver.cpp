@@ -28,14 +28,14 @@ constexpr uint64_t splitmix64(uint64_t x) noexcept {
 }
 
 struct ZobristTable {
-    std::array<std::array<uint64_t, 1024>, kMaxCells> cellKey{};
+    std::array<std::array<uint64_t, 2048>, kMaxCells> cellKey{};
     std::array<uint64_t, kMaxCells> cursorKey{};
 
     ZobristTable() {
         uint64_t seed = 0xA070D04A20260001ULL;
         for (uint8_t i = 0; i < kMaxCells; ++i) {
             cursorKey[i] = splitmix64(seed++);
-            for (uint16_t s = 0; s < 1024; ++s) {
+            for (uint16_t s = 0; s < 2048; ++s) {
                 cellKey[i][s] = splitmix64(seed++);
             }
         }
@@ -43,14 +43,14 @@ struct ZobristTable {
 
     static inline uint16_t cellSig(const Cell& c) noexcept {
         const uint16_t el = static_cast<uint16_t>(c.element) & 0x0Fu;
-        const uint16_t var = static_cast<uint16_t>(c.variant) & 0x03u;
+        const uint16_t var = static_cast<uint16_t>(c.variant) & 0x07u;
         const uint16_t prio = ((c.hazards & HazardBits::Priority) != 0) ? 1u : 0u;
         const uint16_t resv = ((c.hazards & HazardBits::Reserve) != 0) ? 1u : 0u;
         const uint16_t slp  = ((c.hazards & HazardBits::Sleep) != 0) ? 1u : 0u;
         const uint16_t oth  = ((c.hazards & ~(HazardBits::Priority | HazardBits::Reserve | HazardBits::Sleep)) != 0) ? 1u : 0u;
         return static_cast<uint16_t>(
-            el | (var << 4) | (prio << 6) | (resv << 7) | (slp << 8) | (oth << 9)
-        ) & 0x3FFu;
+            el | (var << 4) | (prio << 7) | (resv << 8) | (slp << 9) | (oth << 10)
+        ) & 0x7FFu;
     }
 
     uint64_t hashBoardOnly(const BoardState& b) const noexcept {
@@ -118,7 +118,8 @@ inline bool canEnterCell(const BoardState& board, uint8_t idx, const RuleConfig&
     const uint64_t b = bitOf(idx);
     if ((b & board.validMask) == 0) return false;
     // Note: BlackHole (#32) & EndForbidden (#31) ARE passable during movement and only forbidden as final endpoint!
-    if ((b & (board.stormMask | board.noPassMask)) != 0) return false;
+    // P&D 0 PadTape (操作不可胶带): cannot start on, enter, or drag out of taped cells, though taped orbs can still match!
+    if ((b & (board.stormMask | board.noPassMask | board.padTapeMask)) != 0) return false;
     // Skill #78 (角色符石通行地型): only Character Runestone can traverse CharOrbPass terrain!
     if (!usedCharacterOrb && (b & board.charOrbPassMask) != 0) return false;
     const Cell& c = board.cells[idx];

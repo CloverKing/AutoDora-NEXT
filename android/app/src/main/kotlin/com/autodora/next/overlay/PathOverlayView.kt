@@ -527,8 +527,35 @@ class PathOverlayView(context: Context) : View(context) {
                 if ((flags and TileFlagBits.SHATTERED) != 0) {
                     drawBottomRightHazardTag(Color.argb(225, 144, 164, 174), Color.argb(235, 55, 71, 79), "碎", Color.argb(72, 24, 30, 36))
                 }
+                if ((flags and TileFlagBits.PAD_TAPE) != 0) {
+                    drawBottomRightHazardTag(Color.argb(245, 255, 214, 0), Color.argb(240, 33, 33, 33), "胶", Color.argb(76, 255, 214, 0))
+                }
+                if ((flags and TileFlagBits.PAD_CLOUD) != 0) {
+                    drawBottomRightHazardTag(Color.argb(230, 236, 239, 241), Color.argb(235, 96, 125, 139), "云", Color.argb(96, 255, 255, 255))
+                }
+                if ((flags and TileFlagBits.PAD_ROULETTE) != 0) {
+                    drawBottomRightHazardTag(Color.argb(245, 0, 229, 255), Color.argb(235, 21, 101, 192), "⟳", Color.argb(42, 0, 229, 255))
+                }
 
                 // Auto-detected & edited runestone statuses
+                if ((cell.hazards and HazardBits.PAD_LOCKED) != 0) {
+                    drawBottomRightHazardTag(Color.argb(240, 255, 193, 7), Color.argb(235, 245, 127, 23), "锁")
+                }
+                if ((cell.hazards and HazardBits.PAD_BLIND) != 0) {
+                    drawBottomRightHazardTag(Color.argb(220, 97, 97, 97), Color.argb(240, 33, 33, 33), "暗", Color.argb(92, 0, 0, 0))
+                }
+                if ((cell.hazards and HazardBits.PAD_SUPER_BLIND) != 0) {
+                    drawBottomRightHazardTag(Color.argb(240, 229, 57, 53), Color.argb(245, 24, 24, 34), "超", Color.argb(104, 10, 10, 18))
+                }
+                if ((cell.hazards and HazardBits.PAD_MINUS) != 0) {
+                    drawBottomRightHazardTag(Color.argb(230, 66, 165, 245), Color.argb(235, 21, 101, 192), "-")
+                }
+                if (cell.variant == Variant.NAIL) {
+                    drawBottomRightHazardTag(Color.argb(235, 207, 216, 220), Color.argb(240, 69, 90, 100), "钉")
+                }
+                if (cell.variant == Variant.COMBO_DROP) {
+                    drawBottomRightHazardTag(Color.argb(235, 139, 195, 74), Color.argb(240, 51, 105, 30), "豆")
+                }
                 if ((cell.hazards and HazardBits.ELECTRIFIED) != 0) {
                     drawBottomRightHazardTag(Color.argb(245, 0, 229, 255), Color.argb(240, 0, 131, 143), "电", Color.argb(48, 0, 229, 255))
                 }
@@ -582,6 +609,9 @@ class PathOverlayView(context: Context) : View(context) {
                 }
                 if ((flags and TileFlagBits.SEALED_STONE) != 0) {
                     drawBottomRightHazardTag(Color.argb(240, 124, 77, 255), Color.argb(235, 69, 39, 160), "封")
+                }
+                if ((flags and TileFlagBits.BLESSED_SHIELD) != 0) {
+                    drawBottomRightHazardTag(Color.argb(242, 128, 222, 234), Color.argb(240, 0, 131, 143), "护", Color.argb(34, 178, 235, 242))
                 }
                 val cpOrder = b.orderedCheckpoints.indexOf(idx)
                 if (cpOrder >= 0) {
@@ -769,6 +799,8 @@ class PathOverlayView(context: Context) : View(context) {
         if ((hazards and HazardBits.MAGIC_ORB) != 0) parts.add("魔")
         if ((hazards and HazardBits.LUMINOUS) != 0) parts.add("光")
         if ((hazards and HazardBits.LOCKED_HURT) != 0) parts.add("锁")
+        if ((hazards and HazardBits.PAD_BLIND) != 0) parts.add("暗")
+        if ((hazards and HazardBits.PAD_SUPER_BLIND) != 0) parts.add("超")
         return parts.take(3).joinToString("")
     }
 
@@ -884,6 +916,10 @@ class PathOverlayView(context: Context) : View(context) {
             Element.LIGHT -> Color.rgb(255, 214, 0)
             Element.DARK -> Color.rgb(156, 39, 176)
             Element.HEART -> Color.rgb(236, 64, 122)
+            Element.JAMMER -> Color.rgb(117, 117, 117)
+            Element.POISON -> Color.rgb(142, 36, 170)
+            Element.MORTAL_POISON -> Color.rgb(94, 24, 110)
+            Element.BOMB -> Color.rgb(62, 39, 35)
             Element.HIDDEN, Element.UNKNOWN -> Color.rgb(120, 144, 156)
             Element.EMPTY -> Color.DKGRAY
         }
@@ -895,6 +931,10 @@ class PathOverlayView(context: Context) : View(context) {
             Element.LIGHT -> "光"
             Element.DARK -> "暗"
             Element.HEART -> "心"
+            Element.JAMMER -> "邪"
+            Element.POISON -> "毒"
+            Element.MORTAL_POISON -> "猛"
+            Element.BOMB -> "炸"
             else -> "?"
         }
 

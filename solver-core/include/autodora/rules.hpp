@@ -38,7 +38,9 @@ enum class TargetShape : uint8_t {
     TShape = 13,
     Square2x2 = 14,
     ClearAll = 15,
-    Square3x3 = 16
+    Square3x3 = 16,
+    Connect10 = 17, // P&D 0: 10+ 超连结
+    Connect12 = 18  // P&D 0: 12+ 豆枝超连结
 };
 
 enum class NotEnoughPolicy : uint8_t {
@@ -233,6 +235,25 @@ struct RuleConfig {
     bool prioritizeLuminous = true;        // 光晕符石高优消除
     bool prioritizeFrozen = true;          // 冻结珠高优清除
     bool prioritizePetrifiedClear = true;  // 石化/冰封珠四邻消除解层加权
+
+    // --- Puzzle & Dragons 0 (P&D 0) Dedicated Rules ---
+    bool pad0Mode = false;                 // 启用 P&D 0 评分与觉醒语义
+    bool pad0MustClearBombs = true;        // 爆弹珠必消 (未消爆炸硬罚)
+    bool pad0AvoidPoison = true;           // 避消毒珠 (毒无效队长可关)
+    bool pad0AvoidMortalPoison = true;     // 避消猛毒珠
+    uint8_t pad0JammerPolicy = 0;          // 0=忽略, 1=顺手清除(软加分), 2=强制全清(硬约束)
+    bool pad0RequireHeartColumnFua = false; // 心直排追打 (纵一列纯心珠不黏连)
+    bool pad0RequireHeart3x3Sfua = false;  // 心 3x3 超追打
+    bool pad0PreferLUnlock = true;         // 盘面存在锁定珠时优先 L 字解锁
+    bool pad0AvoidRouletteMatches = true;  // 默认避免关键消珠依赖转盘格
+    uint8_t pad0DamageStyle = 0;           // 0=切3高连击, 1=4珠TPA+连击, 2=5珠全体+连击, 3=6+连消(1.3^N)+连击, 4=8+连消(+1C)+连击
+
+    // --- Classic Puzzle & Dragons (パズル＆ドラゴンズ) Dedicated Rules ---
+    bool padClassicMode = false;                 // 启用经典 P&D 觉醒与倍率语义 (严格隔离于 ToS & P&D 0)
+    uint8_t padClassicDamageStyle = 0;           // 0=切3高C, 1=4珠TPA(2.2x), 2=满横排列强(+20%), 3=12+超连结(12x), 4=3x3贯通(3.5x), 5=T字(8x), 6=L字(2.2x)
+    bool padClassicRequireHeartL = false;        // 回復L字消し (严格5心L字: 5%减伤+解封+SB++)
+    bool padClassicCrossClearSuperBlind = true;  // 盘面存在超暗闇时优先5珠十字削减3回合超暗闇天降
+    bool padClassicPrioritizeNail = true;        // 优先消除钉珠 (1%重力压血/破超根性)
 
     // --- Search Budget & Output ---
     uint32_t beamWidth = 180;              // 算力档位 (16 ~ 1000)

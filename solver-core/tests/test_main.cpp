@@ -2253,6 +2253,500 @@ void testMustClearBurningAndMultiElectrifiedFocus() {
 
 } // namespace
 
+void testPad0BombClearAndPoisonAvoidance() {
+    BoardState b = BoardState::fromString(
+        "BFWGLD"
+        "FWBGLD"
+        "GLDWFH"
+        "PMPFWG"
+        "WFGLDH",
+        6, 5
+    );
+    // Add 3rd bomb at (0, 5)
+    b.at(0, 5).element = Element::Bomb;
+    b.rebuildMasks();
+
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.pad0MustClearBombs = true;
+    rules.pad0AvoidPoison = true;
+    rules.pad0AvoidMortalPoison = true;
+    rules.maxSteps = 22;
+    rules.beamWidth = 180;
+    rules.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 bomb+poison board should return a solution");
+    if (!out.solutions.empty()) {
+        const auto& best = out.solutions.front();
+        require(best.simulation.padBombRemaining == 0, "All 3 P&D 0 Bomb orbs must be cleared");
+        require(best.simulation.padBombCleared >= 3, "At least 3 Bomb orbs cleared");
+        require(best.simulation.padPoisonCleared == 0, "Poison orbs must not be matched");
+        require(best.simulation.padMortalPoisonCleared == 0, "Mortal Poison orbs must not be matched");
+        require((best.evaluation.failedFlags & ShieldStatusBits::Pad0HazardRule) == 0,
+              "Pad0HazardRule flag should be satisfied");
+    }
+}
+
+void testPad0TapeImpassableYetMatchable() {
+    BoardState b = BoardState::fromString(
+        "FFWGLD"
+        "FWFGLD"
+        "GLDWFH"
+        "LDHWFG"
+        "WFGLDH",
+        6, 5
+    );
+    // Tape entire row 0: path cannot start on or enter row 0, yet orbs in row 0 can still match!
+    for (uint8_t c = 0; c < 6; ++c) {
+        b.setTileFlag(0, c, TileFlagBits::PadTape);
+    }
+    b.rebuildMasks();
+
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.maxSteps = 16;
+    rules.beamWidth = 140;
+    rules.maxTimeMs = 1000;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 taped board should return a solution");
+    if (!out.solutions.empty()) {
+        const auto& best = out.solutions.front();
+        bool touchedTape = false;
+        for (const auto& wp : best.waypoints) {
+            if (wp.row == 0) touchedTape = true;
+        }
+        require(!touchedTape, "Swipe path must never start on or enter PadTape row 0");
+        require(best.simulation.totalCombo >= 3, "Solver should still produce combos around taped row");
+    }
+}
+
+void testPad0HeartColumnFuaAndLUnlock() {
+    BoardState b = BoardState::fromString(
+        "HWFGLD"
+        "FHGWLD"
+        "GHWFLD"
+        "FLHGDW"
+        "WFLGHW",
+        6, 5
+    );
+    // Mark a locked orb so L-shape unlock bonus is also exercised
+    b.at(0, 5).hazards |= HazardBits::PadLocked;
+    b.rebuildMasks();
+
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.pad0RequireHeartColumnFua = true;
+    rules.pad0PreferLUnlock = true;
+    rules.maxSteps = 28;
+    rules.beamWidth = 220;
+    rules.maxTimeMs = 2000;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 Heart Column FUA board should return a solution");
+    if (!out.solutions.empty()) {
+        const auto& best = out.solutions.front();
+        require(best.simulation.padHeartColumnFuaCount >= 1,
+              "Solver should form a strict vertical 5-Heart FUA column");
+        require((best.evaluation.failedFlags & ShieldStatusBits::Pad0AwakeningShape) == 0,
+              "Pad0AwakeningShape flag should be satisfied");
+    }
+}
+
+void testPad07x6BoardConnect12AndJammerClear() {
+    BoardState b = BoardState::fromString(
+        "FFFFFFF"
+        "FFFFFGG"
+        "JJJGLDH"
+        "WGLDHWF"
+        "LDHWFGL"
+        "WFGLDHW",
+        7, 6
+    );
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.pad0JammerPolicy = 2; // Hard clear all Jammers
+    rules.elementRules[static_cast<uint8_t>(Element::Fire)].targetShape = TargetShape::Connect12;
+    rules.maxSteps = 18;
+    rules.beamWidth = 140;
+    rules.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 7x6 board should return a solution");
+    if (!out.solutions.empty()) {
+        const auto& best = out.solutions.front();
+        require(best.simulation.padJammerRemaining == 0, "All Jammers should be cleared under policy=2");
+        require(best.simulation.totalElementOrbs[static_cast<uint8_t>(Element::Fire)] >= 12,
+              "Fire should achieve >=12 orbs cleared for Connect12");
+    }
+}
+
+void testPad0DamageStyleConnect6VsComboFirst() {
+    // Realistic 6x5 P&D 0 board: 9 Fire + 5 Water + 4 Wood + 4 Light + 4 Dark + 4 Heart
+    // Allows >= 6C BOTH by splitting Fire into 3x3 (ComboFirst -> 7C-8C) AND by building
+    // a >=6-orb Fire Connect blob + 3-orb splits (Connect6Combo -> >=6C with >=6-orb Fire)!
+    BoardState b = BoardState::fromString(
+        "FFWGLD"
+        "FFWGDF"
+        "FGLDWF"
+        "FHDWGL"
+        "HHWHFL",
+        6, 5
+    );
+
+    // 1) Connect6Combo (pad0DamageStyle = 3) with minTotalCombo = 6
+    RuleConfig rConn;
+    rConn.pad0Mode = true;
+    rConn.pad0DamageStyle = 3; // Connect6Combo (6+ any shape)
+    rConn.minTotalCombo = 6;
+    rConn.allowDiagonalMove = false;
+    rConn.maxSteps = 36;
+    rConn.beamWidth = 220;
+    rConn.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput outConn = solver.solve(b, rConn);
+    require(!outConn.solutions.empty(), "Connect6Combo should produce a solution");
+    const auto& solConn = outConn.solutions.front();
+    require(solConn.simulation.totalCombo >= 6, "Connect6Combo should still satisfy >=6C");
+    bool hasSixPlusGroup = false;
+    for (uint8_t g = 0; g < solConn.simulation.groupCount; ++g) {
+        const auto& grp = solConn.simulation.groups[g];
+        if (grp.element != Element::Heart && grp.orbCount >= 6) {
+            hasSixPlusGroup = true;
+            break;
+        }
+    }
+    require(hasSixPlusGroup, "Connect6Combo should build a >=6-orb connected attack group");
+
+    // 2) ComboFirst (pad0DamageStyle = 0) on the same board: should achieve >= combos
+    //    by splitting Fire into 3-orb matches
+    RuleConfig rCombo = rConn;
+    rCombo.pad0DamageStyle = 0; // ComboFirst
+    SolveOutput outCombo = solver.solve(b, rCombo);
+    require(!outCombo.solutions.empty(), "ComboFirst should produce a solution");
+    const auto& solCombo = outCombo.solutions.front();
+    require(solCombo.simulation.totalCombo >= solConn.simulation.totalCombo,
+          "ComboFirst should achieve at least as many combos as Connect6Combo");
+}
+
+void testPad0DamageStyleTpa4AndConnect8() {
+    // Board with 4 Fire + 4 Water + 8 Wood + others:
+    // Verify Tpa4Combo (style=1) builds exact 4-orb groups, and Connect8Combo (style=4) builds an >=8-orb group!
+    BoardState bTpa = BoardState::fromString(
+        "FFWWGG"
+        "FWWGGL"
+        "FDLGDL"
+        "DLFDHH"
+        "HHGLDF",
+        6, 5
+    );
+    RuleConfig rTpa;
+    rTpa.pad0Mode = true;
+    rTpa.pad0DamageStyle = 1; // Tpa4Combo (exact 4-orb TPA)
+    rTpa.allowDiagonalMove = false;
+    rTpa.maxSteps = 24;
+    rTpa.beamWidth = 200;
+    rTpa.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput outTpa = solver.solve(bTpa, rTpa);
+    require(!outTpa.solutions.empty(), "Tpa4Combo should return a solution");
+    int exact4AttackGroups = 0;
+    for (uint8_t g = 0; g < outTpa.solutions.front().simulation.groupCount; ++g) {
+        const auto& grp = outTpa.solutions.front().simulation.groups[g];
+        if (grp.element != Element::Heart && grp.orbCount == 4) {
+            ++exact4AttackGroups;
+        }
+    }
+    require(exact4AttackGroups >= 1, "Tpa4Combo should form at least one exact 4-orb TPA attack group");
+
+    // Board with 8 Fire orbs + 3+ of other colors for Connect8Combo (style=4)
+    BoardState bConn8 = BoardState::fromString(
+        "FFFWWG"
+        "FFWWGG"
+        "FFFLDG"
+        "WLDHHH"
+        "LDLLDD",
+        6, 5
+    );
+    RuleConfig rConn8;
+    rConn8.pad0Mode = true;
+    rConn8.pad0DamageStyle = 4; // Connect8Combo (8+ orb +1C)
+    rConn8.allowDiagonalMove = false;
+    rConn8.maxSteps = 24;
+    rConn8.beamWidth = 200;
+    rConn8.maxTimeMs = 1500;
+
+    SolveOutput outConn8 = solver.solve(bConn8, rConn8);
+    require(!outConn8.solutions.empty(), "Connect8Combo should return a solution");
+    bool hasEightPlusGroup = false;
+    for (uint8_t g = 0; g < outConn8.solutions.front().simulation.groupCount; ++g) {
+        const auto& grp = outConn8.solutions.front().simulation.groups[g];
+        if (grp.element != Element::Heart && grp.orbCount >= 8) {
+            hasEightPlusGroup = true;
+            break;
+        }
+    }
+    require(hasEightPlusGroup, "Connect8Combo should build an >=8-orb connected attack group");
+}
+
+void testPad0PoisonAvoidSuperBlindPassAndUnmatchable() {
+    // Reproduces real Xiaomi 15 P&D 0 boards:
+    //  - 3 Poison orbs ('P') that must NEVER be matched under pad0AvoidPoison=true
+    //  - 2 Super Blind ('?' + PadSuperBlind) orbs that are freely passable (no Thorn penalty!) yet never falsely matched
+    //  - Unmatchable Heart (unmatchableElementsMask = Heart bit) so Hearts cannot match
+    BoardState b = BoardState::fromString(
+        "PFWGLH"
+        "PFWGLH"
+        "P?WGLH"
+        "F?WGLD"
+        "FWGLDD",
+        6, 5
+    );
+    b.at(2, 1).hazards |= HazardBits::PadSuperBlind;
+    b.at(3, 1).hazards |= HazardBits::PadSuperBlind;
+    b.rebuildMasks();
+
+    RuleConfig rules;
+    rules.pad0Mode = true;
+    rules.pad0AvoidPoison = true;
+    rules.unmatchableElementsMask = elementBit(Element::Heart);
+    rules.allowDiagonalMove = false;
+    rules.maxSteps = 26;
+    rules.beamWidth = 200;
+    rules.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, rules);
+    require(!out.solutions.empty(), "P&D 0 Poison+SuperBlind+Unmatchable board should return a solution");
+    const auto& best = out.solutions.front();
+    require(best.simulation.padPoisonCleared == 0, "Solver must avoid matching Poison orbs");
+    require(best.simulation.totalElementOrbs[static_cast<uint8_t>(Element::Heart)] == 0,
+          "Unmatchable Hearts must never be matched");
+    require(best.simulation.totalCombo >= 4, "Solver should still build strong combos around Super Blind & Poison");
+}
+
+// -----------------------------------------------------------------------------
+// 64. Classic P&D: Strict Full Horizontal Row Enhance (Row6Combo) & Connect-12 (12x)
+// -----------------------------------------------------------------------------
+void testPadClassicRowEnhanceAndConnect12() {
+    // 1) Row6Combo (padClassicDamageStyle = 2): MUST prefer a full horizontal 6-Fire row!
+    BoardState bRow = BoardState::fromString(
+        "FFWFFF"
+        "WGLFHD"
+        "GLDHWL"
+        "LDHWGD"
+        "DHWGLH",
+        6, 5
+    );
+    RuleConfig rRow;
+    rRow.padClassicMode = true;
+    rRow.padClassicDamageStyle = 2; // Row6Combo (strict full horizontal row!)
+    rRow.allowDiagonalMove = true;
+    rRow.maxSteps = 22;
+    rRow.beamWidth = 220;
+    rRow.maxTimeMs = 1500;
+
+    PuzzleSolver solver;
+    SolveOutput outRow = solver.solve(bRow, rRow);
+    require(!outRow.solutions.empty(), "Classic P&D Row6Combo must return a solution");
+    bool hasFullFireRow = false;
+    for (uint8_t i = 0; i < outRow.solutions[0].simulation.groupCount; ++i) {
+        const auto& g = outRow.solutions[0].simulation.groups[i];
+        if (g.element == Element::Fire && g.fullRowMask != 0) hasFullFireRow = true;
+    }
+    require(hasFullFireRow, "Classic P&D Row6Combo must form a strict full horizontal Fire row");
+
+    // 2) Connect12Combo (padClassicDamageStyle = 3): connects >=12 Fire orbs into 12x blob!
+    BoardState b12 = BoardState::fromString(
+        "FFWFFG"
+        "FFGFFL"
+        "FFHFFW"
+        "GLDHWD"
+        "LDHWGL",
+        6, 5
+    );
+    RuleConfig r12;
+    r12.padClassicMode = true;
+    r12.padClassicDamageStyle = 3; // Connect12Combo
+    r12.allowDiagonalMove = true;
+    r12.maxSteps = 24;
+    r12.beamWidth = 240;
+    r12.maxTimeMs = 1500;
+    SolveOutput out12 = solver.solve(b12, r12);
+    require(!out12.solutions.empty(), "Classic P&D Connect12Combo must return a solution");
+    bool hasConn12 = false;
+    for (uint8_t i = 0; i < out12.solutions[0].simulation.groupCount; ++i) {
+        const auto& g = out12.solutions[0].simulation.groups[i];
+        if (g.element == Element::Fire && g.orbCount >= 12) hasConn12 = true;
+    }
+    require(hasConn12, "Classic P&D Connect12Combo must connect >= 12 Fire orbs");
+}
+
+// -----------------------------------------------------------------------------
+// 65. Classic P&D: Heart-L Shield (回復L字 5%盾) & T-Shape 5-Orb Attack (8x)
+// -----------------------------------------------------------------------------
+void testPadClassicHeartLAndTShape5() {
+    // 1) Heart-L hard requirement: 5 Hearts arranged cleanly into an exact 5-orb L-shape
+    BoardState bHL = BoardState::fromString(
+        "HFWGLD"
+        "HGLDWF"
+        "HWHFDL"
+        "LDWGFH"
+        "FWGLDF",
+        6, 5
+    );
+    RuleConfig rHL;
+    rHL.padClassicMode = true;
+    rHL.padClassicRequireHeartL = true;
+    rHL.allowDiagonalMove = true;
+    rHL.maxSteps = 24;
+    rHL.beamWidth = 260;
+    rHL.maxTimeMs = 1800;
+
+    PuzzleSolver solver;
+    SolveOutput outHL = solver.solve(bHL, rHL);
+    require(!outHL.solutions.empty() && outHL.solutions[0].evaluation.allHardConstraintsMet,
+            "Classic P&D Heart-L Shield must satisfy hard constraint");
+    require(outHL.solutions[0].simulation.padHeartLCount >= 1,
+            "Classic P&D Heart-L Shield must contain an exact 5-orb Heart L-shape");
+
+    // 2) T-Shape 5-Orb Attack (padClassicDamageStyle = 5): 5 Fire orbs form exact T-shape (8x!)
+    BoardState bT = BoardState::fromString(
+        "FFWGLD"
+        "WFGLDW"
+        "GFHDLF"
+        "LDWGFH"
+        "GWLDHG",
+        6, 5
+    );
+    RuleConfig rT;
+    rT.padClassicMode = true;
+    rT.padClassicDamageStyle = 5; // TShape5Combo
+    rT.allowDiagonalMove = true;
+    rT.maxSteps = 22;
+    rT.beamWidth = 260;
+    rT.maxTimeMs = 1800;
+
+    SolveOutput outT = solver.solve(bT, rT);
+    require(!outT.solutions.empty(), "Classic P&D TShape5Combo must return a solution");
+    bool hasFireT = false;
+    for (uint8_t i = 0; i < outT.solutions[0].simulation.groupCount; ++i) {
+        const auto& g = outT.solutions[0].simulation.groups[i];
+        if (g.element == Element::Fire && g.isTShape && g.orbCount == 5) hasFireT = true;
+    }
+    require(hasFireT, "Classic P&D TShape5Combo must form an exact 5-orb Fire T-shape");
+}
+
+// -----------------------------------------------------------------------------
+// 66. Classic P&D: Nail Orb (1% Gravity), Edamame (+1C), & Cross Clears Super Blind
+// -----------------------------------------------------------------------------
+void testPadClassicNailEdamameAndSuperBlindCross() {
+    // 1) Direct simulation check: Nail & ComboDrop (Edamame +1C)
+    BoardState bSim = BoardState::fromString(
+        "FFFGLD"
+        "WGLDWH"
+        "GLDWHF"
+        "LDWHFG"
+        "DWHFGL",
+        6, 5
+    );
+    bSim.at(0, 0).variant = Variant::Nail;
+    bSim.at(0, 1).variant = Variant::ComboDrop;
+    bSim.at(0, 2).variant = Variant::ComboDrop;
+    RuleConfig rSim;
+    rSim.padClassicMode = true;
+    auto sim = simulateBoard(bSim, rSim);
+    require(sim.padNailCleared == 1, "Variant::Nail must count in padNailCleared");
+    require(sim.padComboDropCleared == 2, "Variant::ComboDrop must count in padComboDropCleared");
+    require(sim.firstWaveCombo == 1 && sim.totalCombo == 3,
+            "2 cleared Edamame ComboDrop orbs must add +2 Combo (1 + 2 = 3C)");
+
+    // 2) Cross clears Super Blind: when board has Super Blind, solver builds a 5-orb Cross!
+    BoardState bCross = BoardState::fromString(
+        "WFGLD?"
+        "FFGLDW"
+        "FWHDFG"
+        "LDWGFH"
+        "GWLDHG",
+        6, 5
+    );
+    bCross.at(0, 5).hazards |= HazardBits::PadSuperBlind;
+    bCross.rebuildMasks();
+
+    RuleConfig rCross;
+    rCross.padClassicMode = true;
+    rCross.padClassicCrossClearSuperBlind = true;
+    rCross.allowDiagonalMove = true;
+    rCross.maxSteps = 22;
+    rCross.beamWidth = 260;
+    rCross.maxTimeMs = 1800;
+
+    PuzzleSolver solver;
+    SolveOutput outC = solver.solve(bCross, rCross);
+    require(!outC.solutions.empty(), "Classic P&D SuperBlind Cross test must return a solution");
+    require(outC.solutions[0].simulation.padCrossCount >= 1,
+            "Classic P&D solver must build an exact 5-orb Cross when Super Blind is present");
+}
+
+static void testPadClassicClearAllVsFirstWaveForbidAndFixedStart() {
+    // 1. TargetShape::ClearAll (total clear across cascades, clearAllFirstWave=false) + ForbidAll (Attribute Absorb)
+    //    + Fixed Starting Position (TileFlagBits::StartAllowed at (2, 2))!
+    BoardState b = BoardState::fromString(
+        "FFGGLD"
+        "WWHHGD"
+        "WGLDFH"
+        "DHGLWF"
+        "GHWDHL",
+        6, 5
+    );
+    b.tileFlags[b.index(2, 2)] |= TileFlagBits::StartAllowed;
+    b.rebuildMasks();
+
+    RuleConfig r;
+    r.padClassicMode = true;
+    r.allowDiagonalMove = true;
+    r.maxSteps = 45;
+    r.beamWidth = 140;
+    r.maxTimeMs = 450;
+    // Clear ALL Fire orbs (settled == 0) while strictly forbidding Dark (Attribute Absorb!)
+    r.elementRules[static_cast<int>(Element::Fire)].targetShape = TargetShape::ClearAll;
+    r.elementRules[static_cast<int>(Element::Fire)].clearAllFirstWave = false;
+    r.elementRules[static_cast<int>(Element::Dark)].timing = MatchTiming::ForbidAll;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, r);
+    require(!out.solutions.empty(), "Classic P&D ClearAll + ForbidAll + FixedStart must return a solution");
+    const auto& best = out.solutions[0];
+    require(best.start.row == 2 && best.start.col == 2,
+            "Classic P&D Fixed Starting Position (StartAllowed at (2,2)) must strictly anchor start cell");
+    require(best.simulation.settledElementCounts[static_cast<int>(Element::Fire)] == 0,
+            "TargetShape::ClearAll must eliminate all Fire orbs by end of cascades");
+    require((best.simulation.totalElementsMask & (1u << static_cast<int>(Element::Dark))) == 0,
+            "ForbidAll must never eliminate Dark orbs");
+
+    // 2. Strict Wave-1 ClearAll (clearAllFirstWave=true) must clear all Water orbs in Wave 1!
+    RuleConfig r2;
+    r2.padClassicMode = true;
+    r2.allowDiagonalMove = true;
+    r2.maxSteps = 45;
+    r2.beamWidth = 140;
+    r2.maxTimeMs = 450;
+    r2.elementRules[static_cast<int>(Element::Water)].targetShape = TargetShape::ClearAll;
+    r2.elementRules[static_cast<int>(Element::Water)].clearAllFirstWave = true;
+
+    SolveOutput out2 = solver.solve(b, r2);
+    require(!out2.solutions.empty(), "Classic P&D clearAllFirstWave must return a solution");
+    require(out2.solutions[0].simulation.remainingAfterFirstWave[static_cast<int>(Element::Water)] == 0,
+            "clearAllFirstWave must clear all Water orbs strictly in Wave 1");
+}
+
 int main() {
     std::cout << "=== AutoDora-NEXT C++20 Solver Core Test Suite ===\n";
 
@@ -2312,6 +2806,17 @@ int main() {
     runTest("54. Square 3x3 Shield (正方3x3) & Forbid Cross (十之詛咒)", testSquare3x3AndForbidCrossShields);
     runTest("55. KeepAtLeastOne (符石加護留底>=1) & MaxTotalOrbs (<=N粒)", testKeepAtLeastOneAndMaxElementOrbs);
     runTest("56. Must-Clear Burning (燃烧/炼狱必消) & Multi-Electrified Focus", testMustClearBurningAndMultiElectrifiedFocus);
+    runTest("57. P&D 0 Bomb Must-Clear & Poison/MortalPoison Avoidance", testPad0BombClearAndPoisonAvoidance);
+    runTest("58. P&D 0 Tape (操作不可胶带) Impassable Yet Matchable", testPad0TapeImpassableYetMatchable);
+    runTest("59. P&D 0 Heart Column FUA (心直排追打) & L-Shape Unlock", testPad0HeartColumnFuaAndLUnlock);
+    runTest("60. P&D 0 7x6 Board Connect-12 & Hard Jammer Clear", testPad07x6BoardConnect12AndJammerClear);
+    runTest("61. P&D 0 Damage Style Connect6Combo vs ComboFirst", testPad0DamageStyleConnect6VsComboFirst);
+    runTest("62. P&D 0 Damage Style Tpa4Combo (4-orb) & Connect8Combo (8+ orb +1C)", testPad0DamageStyleTpa4AndConnect8);
+    runTest("63. P&D 0 Poison Avoidance + SuperBlind Pass-Through + Unmatchable", testPad0PoisonAvoidSuperBlindPassAndUnmatchable);
+    runTest("64. Classic P&D Strict Full Row Enhance & Connect-12 (12x)", testPadClassicRowEnhanceAndConnect12);
+    runTest("65. Classic P&D Heart-L Shield (5% DR) & T-Shape 5-Orb Attack (8x)", testPadClassicHeartLAndTShape5);
+    runTest("66. Classic P&D Nail Orb, Edamame (+1C) & Cross Clears Super Blind", testPadClassicNailEdamameAndSuperBlindCross);
+    runTest("67. Classic P&D Total ClearAll vs Wave-1 ClearAll, ForbidAll & Fixed Start", testPadClassicClearAllVsFirstWaveForbidAndFixedStart);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

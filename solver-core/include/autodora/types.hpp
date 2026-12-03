@@ -20,15 +20,29 @@ enum class Element : uint8_t {
     Heart = 5,
     Hidden = 6,
     Unknown = 7,
-    Empty = 8
+    Empty = 8,
+    Jammer = 9,        // P&D 0: 邪魔珠
+    Poison = 10,       // P&D 0: 毒珠
+    MortalPoison = 11, // P&D 0: 猛毒珠
+    Bomb = 12          // P&D 0: 爆弹珠 (未消爆炸)
 };
 
-constexpr bool isMatchableElement(Element e) noexcept {
+constexpr bool isBasicElement(Element e) noexcept {
     return static_cast<uint8_t>(e) < kNumElements;
 }
 
+constexpr bool isPadSpecialOrb(Element e) noexcept {
+    const uint8_t code = static_cast<uint8_t>(e);
+    return code >= static_cast<uint8_t>(Element::Jammer) &&
+           code <= static_cast<uint8_t>(Element::Bomb);
+}
+
+constexpr bool isMatchableElement(Element e) noexcept {
+    return isBasicElement(e) || isPadSpecialOrb(e);
+}
+
 constexpr uint8_t elementBit(Element e) noexcept {
-    return isMatchableElement(e) ? static_cast<uint8_t>(1u << static_cast<uint8_t>(e)) : 0u;
+    return isBasicElement(e) ? static_cast<uint8_t>(1u << static_cast<uint8_t>(e)) : 0u;
 }
 
 constexpr char elementToChar(Element e) noexcept {
@@ -42,18 +56,26 @@ constexpr char elementToChar(Element e) noexcept {
         case Element::Hidden: return '?';
         case Element::Unknown: return 'U';
         case Element::Empty: return '.';
+        case Element::Jammer: return 'J';
+        case Element::Poison: return 'P';
+        case Element::MortalPoison: return 'M';
+        case Element::Bomb: return 'B';
     }
     return 'U';
 }
 
 constexpr Element charToElement(char ch) noexcept {
     switch (ch) {
-        case 'W': case 'w': case 'b': case 'B': return Element::Water;
+        case 'W': case 'w': case 'b': return Element::Water;
         case 'F': case 'f': case 'r': case 'R': return Element::Fire;
         case 'G': case 'g': case 'E': case 'e': return Element::Wood;
         case 'L': case 'l': case 'y': case 'Y': return Element::Light;
-        case 'D': case 'd': case 'p': case 'P': return Element::Dark;
+        case 'D': case 'd': case 'p': return Element::Dark;
         case 'H': case 'h': case 'c': case 'C': return Element::Heart;
+        case 'J': case 'j': return Element::Jammer;
+        case 'P': return Element::Poison;
+        case 'M': case 'm': return Element::MortalPoison;
+        case 'B': return Element::Bomb;
         case '?': return Element::Hidden;
         case '.': case '_': return Element::Empty;
         default:  return Element::Unknown;
@@ -62,9 +84,11 @@ constexpr Element charToElement(char ch) noexcept {
 
 enum class Variant : uint8_t {
     Normal = 0,
-    Enchanted = 1, // 强化符石
-    Race = 2,      // 种族符石
-    Weakened = 3   // 弱化符石
+    Enchanted = 1, // 强化符石 (+)
+    Race = 2,      // 种族符石 (ToS)
+    Weakened = 3,  // 弱化符石
+    Nail = 4,      // 经典 P&D: 钉珠 (釘ドロップ, 每消1颗扣敌1%最大HP)
+    ComboDrop = 5  // 经典 P&D: 枝豆/连击珠 (コンボドロップ, 消除+1C)
 };
 
 // Official 7 Tower of Saviors Races (神魔之塔 7 大种族符石)
@@ -115,6 +139,10 @@ constexpr uint32_t EvilEnergy    = 1u << 24; // 邪恶能量符石 (#12 不可�
 constexpr uint32_t MagicOrb      = 1u << 25; // 魔力符石 (#17 每消1粒+3 Combo、2倍攻/回满血)
 constexpr uint32_t BloodThorn    = 1u << 26; // 刺血符石 (#20 每消除扣除召唤师生命力)
 constexpr uint32_t Thorn         = 1u << 27; // 荆棘符石/钢线符石 (可移动可消除, 不能转化, 移动时每触碰1次依敌攻扣血 -> 默认0触碰严避)
+constexpr uint32_t PadLocked     = 1u << 28; // P&D 0: 锁定珠 (可移动可消除, L字可解锁)
+constexpr uint32_t PadBlind      = 1u << 29; // P&D 0: 普通暗闇珠 (可移动可消除, 划过即显色)
+constexpr uint32_t PadMinus      = 1u << 30; // P&D 0: 减珠 '-' (可移动可消除, 降低伤害)
+constexpr uint32_t PadSuperBlind = 1u << 31; // P&D 0: 超暗闇珠 (带墨镜与红倒数, 划过不显色, 自由穿行不视作荆棘)
 } // namespace HazardBits
 
 // Fixed terrain / shield markers attached to grid coordinate (r, c) (do NOT move with orbs)
@@ -141,6 +169,9 @@ constexpr uint32_t CharOrbPass          = 1u << 17; // 角色符石通行地型 
 constexpr uint32_t CharOrbEnd           = 1u << 18; // 角色符石停放地型 (#54: 结束时角色符石须停放于此)
 constexpr uint32_t ScorchingTile        = 1u << 19; // 灼热地型 (#28/#96: 可安全经过, 格内消除符石扣血)
 constexpr uint32_t EndForbidden         = 1u << 20; // 血浴地型 (#31: 可经过, 禁止在此格结束转珠)
+constexpr uint32_t PadTape              = 1u << 21; // P&D 0: 操作不可胶带 (不可起手/移入/拉出, 格内珠仍可消除)
+constexpr uint32_t PadCloud             = 1u << 22; // P&D 0: 云遮挡地形 (可移动可消除)
+constexpr uint32_t PadRoulette          = 1u << 23; // P&D 0: 转盘格 (固定坐标按周期换色)
 } // namespace TileFlagBits
 
 enum class Direction : uint8_t {

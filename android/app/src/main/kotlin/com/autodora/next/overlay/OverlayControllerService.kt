@@ -47,11 +47,19 @@ import com.autodora.next.data.*
 import com.autodora.next.jni.NativeCancelToken
 import com.autodora.next.jni.NativeSolver
 import com.autodora.next.model.*
+import com.autodora.next.touch.AccessibilityServiceBridge
+import com.autodora.next.touch.ActiveTouchBackend
+import com.autodora.next.touch.DualEngineTouchExecutor
 import com.autodora.next.touch.HoldReplanTrigger
+import com.autodora.next.touch.Pad0RouletteExecutor
+import com.autodora.next.touch.Pad0SkillAutomator
+import com.autodora.next.touch.PadClassicSkillAutomator
 import com.autodora.next.touch.PathInterpolator
 import com.autodora.next.touch.SwipeSpeedPreset
+import com.autodora.next.touch.TouchEngineMode
 import com.autodora.next.touch.TouchExecutionResult
 import com.autodora.next.touch.TouchExecutor
+import com.autodora.next.touch.shizuku.ShizukuBridge
 import com.autodora.next.ui.LocaleHelper
 import com.autodora.next.ui.OverlayPalette
 import com.autodora.next.ui.OverlayThemeResolver
@@ -67,6 +75,8 @@ import com.autodora.next.vision.FlashRevealMemoryTracker
 import com.autodora.next.vision.HotReloadEnemySkillParser
 import com.autodora.next.vision.HybridBoardRecognizer
 import com.autodora.next.vision.LocalCapturedSkillRecord
+import com.autodora.next.vision.Pad0BoardRecognizer
+import com.autodora.next.vision.PadClassicBoardRecognizer
 import com.autodora.next.vision.PaddleOcrOnnxEngine
 import com.autodora.next.vision.RecognitionResult
 import com.autodora.next.vision.StabilityDecision
@@ -105,6 +115,8 @@ class OverlayControllerService : Service() {
     @Inject lateinit var enemySkillParserHolder: HotReloadEnemySkillParser
     @Inject lateinit var knowledgeMatcher: EnemySkillKnowledgeMatcher
     @Inject lateinit var stageWaveScriptRepository: StageWaveScriptRepository
+    @Inject lateinit var pad0Recognizer: Pad0BoardRecognizer
+    @Inject lateinit var padClassicRecognizer: PadClassicBoardRecognizer
 
     private lateinit var windowManager: WindowManager
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -121,7 +133,55 @@ class OverlayControllerService : Service() {
     private var activeStageWaveIndex: Int = 1
     private var savedStageScripts: List<StageWaveScript> = emptyList()
     private var totalCollectedTrainingSamples: Int = 0
+    private var lastRoulettePlan: RouletteExtractionPlan? = null
+    private var pendingPad0BlindMode: Pad0BlindBoardMode? = null
+    private var pendingPad0BlindRules: RuleConfig? = null
     private lateinit var palette: OverlayPalette
+
+    private fun isLandscapeScreen(): Boolean {
+        resolvePhysicalScreenSize()
+        return screenW > screenH
+    }
+
+    private fun pad0GridDims(): Pair<Int, Int> = when (settings.pad0BoardSpec) {
+        Pad0BoardSpec.GRID_7X6 -> 7 to 6
+        Pad0BoardSpec.GRID_5X4 -> 5 to 4
+        Pad0BoardSpec.GRID_6X5, Pad0BoardSpec.AUTO -> 6 to 5
+    }
+
+    private fun padClassicGridDims(): Pair<Int, Int> = when (settings.padClassicBoardSpec) {
+        Pad0BoardSpec.GRID_7X6 -> 7 to 6
+        Pad0BoardSpec.GRID_5X4 -> 5 to 4
+        Pad0BoardSpec.GRID_6X5, Pad0BoardSpec.AUTO -> 6 to 5
+    }
+
+    private fun padGridDimsFor(profile: GameProfile): Pair<Int, Int> = when (profile) {
+        GameProfile.PAD0 -> pad0GridDims()
+        GameProfile.PAD_CLASSIC -> padClassicGridDims()
+        GameProfile.TOS -> 6 to 5
+    }
+
+    private fun computePad0Geometry(): BoardGeometry {
+        val land = isLandscapeScreen()
+        val cal = settings.calibrationFor(GameProfile.PAD0, land)
+        val (cols, rows) = pad0GridDims()
+        val base = cal.toBase6x5Geometry(screenW, screenH)
+        return base.copy(cols = cols, rows = rows, isWeijianExpanded = false)
+    }
+
+    private fun computePadClassicGeometry(): BoardGeometry {
+        resolvePhysicalScreenSize()
+        val cal = settings.calibrationFor(GameProfile.PAD_CLASSIC, isLandscape = false)
+        val (cols, rows) = padClassicGridDims()
+        val base = cal.toBase6x5Geometry(screenW, screenH)
+        return base.copy(cols = cols, rows = rows, isWeijianExpanded = false)
+    }
+
+    private fun computeGeometryFor(profile: GameProfile): BoardGeometry = when (profile) {
+        GameProfile.PAD0 -> computePad0Geometry()
+        GameProfile.PAD_CLASSIC -> computePadClassicGeometry()
+        GameProfile.TOS -> settings.calibration.toBase6x5Geometry(screenW, screenH)
+    }
 
     // Overlay views
     private lateinit var pathOverlayView: PathOverlayView
@@ -258,6 +318,23 @@ class OverlayControllerService : Service() {
             runCatching { paddleOcrOnnxEngine.warmup() }
         }
 
+        // Dual-engine touch bridge: keep Shizuku status live and notify cleanly if AUTO mode falls back on HyperOS Security Debugging
+        ShizukuBridge.refreshStatus(this)
+        (touchExecutor as? DualEngineTouchExecutor)?.onShizukuFallbackToAccessibility = { reason ->
+            serviceScope.launch(Dispatchers.Main) {
+                toast(lctx.getString(R.string.ov_toast_shizuku_fallback_fmt, reason))
+                syncDrawerData()
+            }
+        }
+        serviceScope.launch {
+            ShizukuBridge.status.collectLatest {
+                syncDrawerData()
+                if (lastSolveOutput != null) {
+                    updateSummaryStrip()
+                }
+            }
+        }
+
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { latest ->
                 val isFirstEmission = !hasRestoredPosition
@@ -266,14 +343,20 @@ class OverlayControllerService : Service() {
                 val emergencyBtnChanged = settings.showEmergencyStop != latest.showEmergencyStop
                 val recordBtnChanged = settings.showFloatingRecordButton != latest.showFloatingRecordButton
                 val solverSettingChanged = settings.allowDiagonalMove != latest.allowDiagonalMove ||
+                    settings.pad0AllowDiagonal != latest.pad0AllowDiagonal ||
                     settings.maxSteps != latest.maxSteps ||
+                    settings.pad0MaxSteps != latest.pad0MaxSteps ||
                     settings.beamWidth != latest.beamWidth
                 val verticalChanged = settings.floatingBarVertical != latest.floatingBarVertical
                 val dockChanged = settings.floatingBarDockRight != latest.floatingBarDockRight
                 val captureModeChanged = settings.captureMode != latest.captureMode
                 val swipeTimingChanged = settings.stepDurationMs != latest.stepDurationMs ||
+                    settings.pad0TouchMode != latest.pad0TouchMode ||
+                    settings.touchEngineMode != latest.touchEngineMode ||
+                    settings.pad0AutoParkBottomLeft != latest.pad0AutoParkBottomLeft ||
                     settings.humanMode != latest.humanMode
                 settings = latest
+                (touchExecutor as? DualEngineTouchExecutor)?.setMode(latest.touchEngineMode)
                 if (::boardEditor.isInitialized) {
                     boardEditor.setLockCustomOpsState(latest.lockCustomBoardOpsAcrossTurns)
                 }
@@ -281,6 +364,7 @@ class OverlayControllerService : Service() {
                     lockedCustomOpsTemplate = null
                 }
                 (boardRecognizer as? com.autodora.next.vision.HybridBoardRecognizer)?.useAiModel = latest.useAiRecognizer
+                pad0Recognizer.useAiModel = latest.useAiRecognizer
                 if (CaptureRouter.effectiveMode(latest.captureMode) == CaptureMode.ACCESSIBILITY &&
                     ScreenCaptureSession.capturer.value != null
                 ) {
@@ -309,9 +393,22 @@ class OverlayControllerService : Service() {
                     }
                 }
                 ensureAlwaysOnBackgroundWatcher()
+                boardEditor.setGameProfile(latest.activeGameProfile)
+                pad0Recognizer.useAiModel = latest.useAiRecognizer
+                padClassicRecognizer.useAiModel = latest.useAiRecognizer
                 if (calibrationMode) {
-                    currentGeometry = latest.calibration.toBase6x5Geometry(screenW, screenH)
+                    currentGeometry = computeGeometryFor(latest.activeGameProfile)
                     refreshPathCanvas()
+                }
+            }
+        }
+        serviceScope.launch {
+            AccessibilityServiceBridge.foregroundPackage.collectLatest { pkg ->
+                if (!settings.autoSwitchGameByForeground || pkg.isBlank()) return@collectLatest
+                val detected = GamePackageRegistry.detectProfile(pkg) ?: return@collectLatest
+                if (detected != settings.activeGameProfile) {
+                    settingsRepository.update { it.copy(activeGameProfile = detected) }
+                    toast(lctx.getString(R.string.pad0_toast_switched_fmt, LocaleHelper.gameProfileLabel(lctx, detected)))
                 }
             }
         }
@@ -501,10 +598,12 @@ class OverlayControllerService : Service() {
         hudBannerHideJob?.cancel()
         hudBannerHideJob = null
         backgroundWatchJob?.cancel()
+        (touchExecutor as? DualEngineTouchExecutor)?.onShizukuFallbackToAccessibility = null
         triggerEmergencyStop()
         clearLastBoardSnapshot()
         resetIdleBoardStabilityCache()
         runCatching { (boardRecognizer as? com.autodora.next.vision.HybridBoardRecognizer)?.close() }
+        runCatching { pad0Recognizer.close() }
         runCatching { enemyIconOnnxClassifier.close() }
         runCatching { paddleOcrOnnxEngine.release() }
         dismissOverlayHelpPopup()
@@ -559,8 +658,11 @@ class OverlayControllerService : Service() {
     }
 
     private fun activeTeamPreset(): TeamBasePreset {
-        return presetRecords.firstOrNull { it.preset.id == settings.activePresetId }?.preset
-            ?: presetRecords.firstOrNull()?.preset
+        val profile = settings.activeGameProfile
+        val targetId = settings.activePresetIdFor(profile)
+        return presetRecords.firstOrNull { it.preset.id == targetId && it.preset.gameProfile == profile }?.preset
+            ?: presetRecords.firstOrNull { it.preset.gameProfile == profile }?.preset
+            ?: TeamPresetRepository.defaultBuiltInPresetsForGame(profile).firstOrNull()
             ?: TeamPresetRepository.defaultBuiltInPresets().first()
     }
 
@@ -704,22 +806,24 @@ class OverlayControllerService : Service() {
         // 1. Full-screen PathOverlayView (click-through normally; touchable in Calibration or Board Editor Mode!)
         pathOverlayView = PathOverlayView(this)
         pathOverlayView.onCalibrationBoundsChanged = { l, t, r, b, finished ->
+            val land = isLandscapeScreen()
             val bw = (r - l).coerceAtLeast(120f)
             val bh = (b - t).coerceAtLeast(100f)
-            val cellW = bw / 6f
-            val cellH = bh / 5f
-            currentGeometry = BoardGeometry(l, t, r, b, 6, 5, false)
+            val (cols, rows) = padGridDimsFor(settings.activeGameProfile)
+            val cellW = bw / cols.toFloat()
+            val cellH = bh / rows.toFloat()
+            currentGeometry = BoardGeometry(l, t, r, b, cols, rows, false)
             if (finished) {
                 serviceScope.launch {
                     settingsRepository.update { s ->
-                        s.copy(
-                            calibration = s.calibration.copy(
-                                leftRatio = (l / screenW).coerceIn(0f, 0.35f),
-                                rightRatio = (r / screenW).coerceIn(0.65f, 1f),
-                                bottomRatio = (b / screenH).coerceIn(0.45f, 1f),
-                                heightScale = (cellH / cellW).coerceIn(0.75f, 1.25f)
-                            )
+                        val curCal = s.calibrationFor(s.activeGameProfile, land)
+                        val updated = curCal.copy(
+                            leftRatio = (l / screenW).coerceIn(0f, if (land) 0.65f else 0.45f),
+                            rightRatio = (r / screenW).coerceIn(if (land) 0.35f else 0.55f, 1f),
+                            bottomRatio = (b / screenH).coerceIn(0.45f, 1f),
+                            heightScale = (cellH / cellW).coerceIn(0.65f, 1.35f)
                         )
+                        s.withCalibrationFor(s.activeGameProfile, land, updated)
                     }
                 }
             }
@@ -743,7 +847,7 @@ class OverlayControllerService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            alpha = 0.80f // Android 12+ clean touch passthrough
+            alpha = 0.72f // Safely below Android 12-17 0.80f MaximumObscuringOpacityForTouch threshold
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -909,6 +1013,7 @@ class OverlayControllerService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            alpha = 0.72f // Stay safely below Android 12-17 0.80f untrusted touch-occlusion ceiling
             x = 0
             y = computeHudFloatingY()
         }
@@ -1093,7 +1198,11 @@ class OverlayControllerService : Service() {
                         lowConfidenceIndices = lastRawBoardLowConf,
                         activeWaveChips = activeWaveChips,
                         captureMode = settings.captureMode.name,
-                        domain = TrainingSampleDomains.BOARD_EDITOR_CORRECTION,
+                        domain = when (settings.activeGameProfile) {
+                            GameProfile.PAD0 -> TrainingSampleDomains.PAD0_BOARD_EDITOR_CORRECTION
+                            GameProfile.PAD_CLASSIC -> TrainingSampleDomains.PAD_CLASSIC_BOARD_EDITOR_CORRECTION
+                            GameProfile.TOS -> TrainingSampleDomains.BOARD_EDITOR_CORRECTION
+                        },
                         userCorrectedBoard = cur,
                         calibrationSource = lastRawBoardCalibSource
                     )
@@ -1214,6 +1323,14 @@ class OverlayControllerService : Service() {
                 val restored = ActiveStrategyStore.restoreBypassedSkill(sk)
                 toast(lctx.getString(R.string.ov_toast_bypassed_restored_fmt, restored))
             },
+            onSwitchGameProfile = { targetProfile ->
+                serviceScope.launch {
+                    settingsRepository.update { it.copy(activeGameProfile = targetProfile) }
+                    invalidateLastSolution()
+                    toast(lctx.getString(R.string.pad0_toast_switched_fmt, LocaleHelper.gameProfileLabel(lctx, targetProfile)))
+                }
+            },
+            onCastPad0SkillsNow = { triggerPad0ManualSkillCast() },
             onShowDrawerHelp = { hTitle, hBody -> showOverlayHelpPopup(hTitle, hBody) },
             onPanelHeightChanged = { clampControlWindowToScreen(currentRightAnchorIfPinned()) },
             onManualHeightDrag = { totalPx, finished -> handleManualPanelHeightDrag(totalPx, finished) },
@@ -1368,6 +1485,10 @@ class OverlayControllerService : Service() {
                 refreshActiveShieldStrip()
             }
             setBoardEditorMode(false)
+        }
+        if (settings.activeGameProfile.isPadFamily) {
+            solvePad0Board(autoExecuteAfterSolve)
+            return
         }
         if (tuningDrawerOpen) setTuningDrawerOpen(false)
         resetIdleBoardStabilityCache()
@@ -1537,19 +1658,35 @@ class OverlayControllerService : Service() {
                     return@launch
                 }
 
-                // Same-frame collaborative Stage 2B EnemyIconNetV2 + Keypoint Badge OCR (~4-6ms) BEFORE board
+                // Same-frame collaborative Stage 2B EnemyIconNetV3 + Keypoint Badge OCR (~4-6ms) BEFORE board
                 // recognition & solving so parameterized shields (e.g. >=5 COM, NUM 17) & monochrome priors guide this solve!
+                // For high-impact structural chips (traffic_light / char_orb_terrain / starting_buoy_shield / puzzle_shield),
+                // require 2-frame agreement whenever >= 2 frames were captured so single-frame animation sparks never FP!
                 if (settings.autoEnemyIconDetectEnabled) {
                     val uiExclude = computeControlRootScreenRect()
-                    val (iconRes, badgeChips) = withContext(Dispatchers.Default) {
+                    val (iconRes, badgeChips, secondFrameClasses) = withContext(Dispatchers.Default) {
                         val ir = enemyIconOnnxClassifier.classifyBitmap(frames.first(), uiExclude)
                         val bc = if (ir != null && !ir.usedDedicatedDigitModel) {
                             paddleOcrOnnxEngine.recognizeEnemyNumericBadges(frames, ir)
                         } else emptyList()
-                        ir to bc
+                        val f2Cls = if (ir != null && frames.size >= 2 && ir.detectedClasses.isNotEmpty()) {
+                            enemyIconOnnxClassifier.classifyBitmap(frames[1], uiExclude)?.detectedClasses?.toSet()
+                        } else null
+                        Triple(ir, bc, f2Cls)
                     }
                     if (iconRes != null) {
-                        val combinedIconChips = (badgeChips + iconRes.chips).distinctBy { it.id }
+                        val structuralChipToIcon = mapOf(
+                            "traffic_light" to "ICON_TRAFFIC_LIGHT",
+                            "char_orb_terrain" to "ICON_CHAR_ORB_TERRAIN",
+                            "starting_buoy_shield" to "ICON_STARTING_BUOY",
+                            "puzzle_shield" to "ICON_PUZZLE"
+                        )
+                        val combinedIconChips = (badgeChips + iconRes.chips)
+                            .distinctBy { it.id }
+                            .filter { chip ->
+                                val reqIcon = structuralChipToIcon[chip.id]
+                                reqIcon == null || secondFrameClasses == null || reqIcon in secondFrameClasses
+                            }
                         if (combinedIconChips.isNotEmpty() || iconRes.hints.hasAny()) {
                             ActiveStrategyStore.mergeCollaborativeIconDetections(combinedIconChips, iconRes.hints)
                             activeWaveChips = ActiveStrategyStore.activeChips.value
@@ -1817,7 +1954,7 @@ class OverlayControllerService : Service() {
             return
         }
         if (!touchExecutor.isAvailable.value) {
-            toast(lctx.getString(R.string.ov_toast_need_a11y))
+            toast(touchNotReadyMessage())
             return
         }
         if (calibrationMode) setCalibrationMode(false)
@@ -1834,6 +1971,10 @@ class OverlayControllerService : Service() {
                 refreshActiveShieldStrip()
             }
             setBoardEditorMode(false)
+        }
+        if (settings.activeGameProfile.isPadFamily) {
+            solvePad0Board(autoExecuteAfterSolve = true)
+            return
         }
         if (tuningDrawerOpen) setTuningDrawerOpen(false)
         resetIdleBoardStabilityCache()
@@ -2109,6 +2250,332 @@ class OverlayControllerService : Service() {
         }
     }
 
+    // ==================== P&D 0 & Classic P&D Dedicated Solve, Roulette Extraction & Auto-Skill Pipeline ====================
+    private fun triggerPad0ManualSkillCast() {
+        if (currentPhase != OverlayPhase.IDLE) return
+        val capturer = activeCapturer() ?: return
+        val isClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+        activeJob = serviceScope.launch {
+            setPhase(OverlayPhase.MOVING)
+            try {
+                val geom = computeGeometryFor(settings.activeGameProfile)
+                val frame = capturer.captureSingleFrame() ?: return@launch
+                val land = isLandscapeScreen()
+                val cast = if (isClassic) {
+                    val rec = padClassicRecognizer.recognize(listOf(frame), geom)
+                    val ready = padClassicRecognizer.detectReadySkillSlots(DirectBitmapVisionFrame(frame), geom)
+                    val slots = PadClassicSkillAutomator.evaluateTriggeredSlots(
+                        config = settings.padClassicSkillConfig,
+                        board = rec.board,
+                        readySlots = ready,
+                        currentWave = activeStageWaveIndex,
+                        ignoreReadyCheck = true
+                    )
+                    if (slots.isEmpty()) 0 else PadClassicSkillAutomator.executeTriggeredSkills(
+                        touchExecutor = touchExecutor,
+                        config = settings.padClassicSkillConfig,
+                        slotsToCast = slots,
+                        geometry = geom,
+                        screenWidthPx = screenW,
+                        screenHeightPx = screenH
+                    )
+                } else {
+                    val rec = pad0Recognizer.recognize(listOf(frame), geom)
+                    val ready = pad0Recognizer.detectReadySkillSlots(DirectBitmapVisionFrame(frame), geom, land)
+                    val slots = Pad0SkillAutomator.evaluateTriggeredSlots(
+                        config = settings.pad0SkillConfig,
+                        board = rec.board,
+                        readySlots = ready,
+                        currentWave = activeStageWaveIndex,
+                        ignoreReadyCheck = true
+                    )
+                    if (slots.isEmpty()) 0 else Pad0SkillAutomator.executeTriggeredSkills(
+                        touchExecutor = touchExecutor,
+                        config = settings.pad0SkillConfig,
+                        slotsToCast = slots,
+                        geometry = geom,
+                        screenWidthPx = screenW,
+                        screenHeightPx = screenH,
+                        isLandscape = land
+                    )
+                }
+                if (cast == 0) {
+                    toast(lctx.getString(R.string.pad0_toast_no_skills_triggered))
+                } else {
+                    toast(lctx.getString(R.string.pad0_toast_skills_cast_fmt, cast))
+                }
+            } finally {
+                setPhase(OverlayPhase.IDLE)
+                refreshMainToggleChips()
+            }
+        }
+    }
+
+    private fun solvePad0Board(autoExecuteAfterSolve: Boolean) {
+        val capturer = activeCapturer()
+        if (capturer == null || !capturer.isReady.value) {
+            toast(lctx.getString(R.string.ov_toast_capture_stalled))
+            return
+        }
+        val activeProfile = settings.activeGameProfile
+        val isClassic = activeProfile == GameProfile.PAD_CLASSIC
+        val editedToSolve = savedEditedBoard
+        activeJob = serviceScope.launch {
+            setPhase(OverlayPhase.CALCULATING)
+            lastRoulettePlan = null
+            pendingPad0BlindMode = null
+            pendingPad0BlindRules = null
+            try {
+                val land = isLandscapeScreen()
+                var geom = computeGeometryFor(activeProfile)
+                currentGeometry = geom
+
+                // Hide our own path/grid overlay cleanly BEFORE capturing frames so old strokes never pollute CV!
+                val hadVisibleOverlay = pathOverlayView.visibility == View.VISIBLE && pathOverlayView.hasVisibleDrawing()
+                pathOverlayView.visibility = View.INVISIBLE
+                if (hadVisibleOverlay) {
+                    capturer.clearCachedFrame()
+                    delay(85L)
+                }
+
+                var autoUnmatchableMask = 0
+                val effectiveBoard: BoardState
+                if (editedToSolve != null && editedToSolve.cols == geom.cols && editedToSolve.rows == geom.rows) {
+                    effectiveBoard = editedToSolve
+                } else {
+                    // 1. Optional pre-solve Active Skill Automation (1-5 slots for P&D 0, 1-6 slots for Classic P&D!)
+                    val skillAutoOn = if (isClassic) settings.padClassicSkillConfig.autoCastEnabled else settings.pad0SkillConfig.autoCastEnabled
+                    if (skillAutoOn && touchExecutor.isAvailable.value) {
+                        val preFrame = capturer.captureSingleFrame()
+                        if (preFrame != null) {
+                            val castCnt = if (isClassic) {
+                                val preRec = padClassicRecognizer.recognize(listOf(preFrame), geom)
+                                val ready = padClassicRecognizer.detectReadySkillSlots(DirectBitmapVisionFrame(preFrame), geom)
+                                val triggered = PadClassicSkillAutomator.evaluateTriggeredSlots(
+                                    config = settings.padClassicSkillConfig,
+                                    board = preRec.board,
+                                    readySlots = ready,
+                                    currentWave = activeStageWaveIndex
+                                )
+                                if (triggered.isNotEmpty()) {
+                                    PadClassicSkillAutomator.executeTriggeredSkills(
+                                        touchExecutor = touchExecutor,
+                                        config = settings.padClassicSkillConfig,
+                                        slotsToCast = triggered,
+                                        geometry = geom,
+                                        screenWidthPx = screenW,
+                                        screenHeightPx = screenH
+                                    )
+                                } else 0
+                            } else {
+                                val preRec = pad0Recognizer.recognize(listOf(preFrame), geom)
+                                val ready = pad0Recognizer.detectReadySkillSlots(DirectBitmapVisionFrame(preFrame), geom, land)
+                                val triggered = Pad0SkillAutomator.evaluateTriggeredSlots(
+                                    config = settings.pad0SkillConfig,
+                                    board = preRec.board,
+                                    readySlots = ready,
+                                    currentWave = activeStageWaveIndex
+                                )
+                                if (triggered.isNotEmpty()) {
+                                    Pad0SkillAutomator.executeTriggeredSkills(
+                                        touchExecutor = touchExecutor,
+                                        config = settings.pad0SkillConfig,
+                                        slotsToCast = triggered,
+                                        geometry = geom,
+                                        screenWidthPx = screenW,
+                                        screenHeightPx = screenH,
+                                        isLandscape = land
+                                    )
+                                } else 0
+                            }
+                            if (castCnt > 0) {
+                                toast(lctx.getString(R.string.pad0_toast_skills_cast_fmt, castCnt))
+                            }
+                        }
+                    }
+
+                    // 2. Multi-frame strictly isolated ONNX + CV recognition (3 frames for Roulette period measurement)
+                    val presetCfg = activeTeamPreset().baseConfig
+                    val burstCnt = if (presetCfg.pad0RouletteExtractEnabled) 3 else settings.multiFrameCount.coerceIn(1, 3)
+                    val frames = ArrayList<android.graphics.Bitmap>(burstCnt)
+                    val timestamps = ArrayList<Long>(burstCnt)
+                    for (i in 0 until burstCnt) {
+                        if (i > 0) delay(240L)
+                        capturer.captureSingleFrame()?.let {
+                            frames.add(it)
+                            timestamps.add(System.currentTimeMillis())
+                        }
+                    }
+                    if (frames.isEmpty()) {
+                        toast(lctx.getString(R.string.ov_toast_no_board))
+                        setPhase(OverlayPhase.IDLE)
+                        return@launch
+                    }
+                    val vFrames = frames.map { DirectBitmapVisionFrame(it) }
+                    val (cols, rows) = padGridDimsFor(activeProfile)
+                    val autoGeom = withContext(Dispatchers.Default) {
+                        if (isClassic) padClassicRecognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
+                        else pad0Recognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
+                    }
+                    if (autoGeom != null) {
+                        geom = autoGeom
+                        currentGeometry = geom
+                    }
+                    val rec = withContext(Dispatchers.Default) {
+                        if (isClassic) {
+                            padClassicRecognizer.autoDetectFixedStart = presetCfg.padClassicAutoFixedStart
+                            padClassicRecognizer.recognizeFromFrames(vFrames, geom, timestamps)
+                        } else {
+                            pad0Recognizer.recognizeFromFrames(vFrames, geom, timestamps)
+                        }
+                    }
+                    if (isClassic) {
+                        autoUnmatchableMask = padClassicRecognizer.lastDetectedUnmatchableMask
+                        val fsIdx = padClassicRecognizer.lastDetectedFixedStartIdx
+                        if (fsIdx >= 0) {
+                            val fr = fsIdx / geom.cols + 1
+                            val fc = fsIdx % geom.cols + 1
+                            toast(lctx.getString(R.string.pad_classic_toast_fixed_start_fmt, fr, fc))
+                        }
+                    }
+                    effectiveBoard = rec.board
+
+                    if (settings.trainingDataCollectionEnabled) {
+                        trainingDataRepository.recordBoardSample(
+                            rawFrameA = frames.first(),
+                            rawFrameB = frames.getOrNull(1),
+                            geometry = geom,
+                            aiBoard = rec.board,
+                            userCorrectedBoard = null,
+                            avgConfidence = rec.averageConfidence,
+                            lowConfidenceIndices = rec.lowConfidenceIndices,
+                            activeWaveChips = emptyList(),
+                            captureMode = settings.captureMode.name,
+                            domain = if (isClassic) TrainingSampleDomains.PAD_CLASSIC_BOARD_SOLVE else TrainingSampleDomains.PAD0_BOARD_SOLVE,
+                            calibrationSource = when {
+                                isClassic -> "PAD_CLASSIC_PORTRAIT"
+                                land -> "PAD0_LANDSCAPE"
+                                else -> "PAD0_PORTRAIT"
+                            }
+                        )
+                    }
+                }
+
+                // 3. Compose P&D 0 or Classic P&D rules & plan Roulette Extraction if missing required orbs
+                val preset = activeTeamPreset()
+                val baseCfg = preset.baseConfig
+                val effMaxSteps = if (baseCfg.useSystemSteps) settings.maxStepsFor(activeProfile) else baseCfg.maxSteps
+                val effBeam = if (baseCfg.useSystemBeam) settings.beamWidth else baseCfg.beamWidth
+                val effDiag = if (baseCfg.useSystemDiagonal) {
+                    if (isClassic) settings.padClassicAllowDiagonal else settings.pad0AllowDiagonal
+                } else baseCfg.allowDiagonalMove
+                val composedBase = RuleComposer.compose(preset, emptyList(), effectiveBoard)
+                val effectiveRules = composedBase.copy(
+                    pad0Mode = !isClassic,
+                    padClassicMode = isClassic,
+                    unmatchableElementsMask = composedBase.unmatchableElementsMask or autoUnmatchableMask,
+                    maxSteps = effMaxSteps.coerceIn(8, 200),
+                    beamWidth = effBeam.coerceIn(32, 800),
+                    allowDiagonalMove = effDiag
+                )
+
+                val activeRecognizerName = if (isClassic) padClassicRecognizer.name else pad0Recognizer.name
+
+                // 3B. P&D Blind / Full-Dark Board Sweep Planning (Normal Blind reveals on touch in both P&D 0 & Classic P&D!)
+                // Note: If the user explicitly saved an editedBoard with START_ALLOWED/END_REQUIRED (e.g., Fixed Start),
+                // do NOT override it into a 0-combo sweep unless FORCE_SWEEP_AND_SOLVE is explicitly chosen.
+                val blindMode = effectiveRules.pad0BlindBoardMode
+                val editedHasExplicitStartEnd = (editedBoard != null) && effectiveBoard.tileFlags.any {
+                    (it and (TileFlagBits.START_ALLOWED or TileFlagBits.END_REQUIRED)) != 0
+                }
+                val allowBlindSweep = !editedHasExplicitStartEnd || blindMode == Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE
+                if (allowBlindSweep && Pad0BlindSweepPlanner.shouldTriggerBlindSweep(effectiveBoard, blindMode)) {
+                    val blindCnt = Pad0BlindSweepPlanner.countBlindCells(effectiveBoard)
+                    val sweepSol = Pad0BlindSweepPlanner.planSweepPath(
+                        board = effectiveBoard,
+                        forceFullBoard = (blindMode == Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE)
+                    )
+                    if (sweepSol != null) {
+                        pendingPad0BlindMode = blindMode
+                        pendingPad0BlindRules = effectiveRules
+                        val sweepOut = SolveOutput(
+                            solutions = listOf(sweepSol),
+                            statesExpanded = 0,
+                            statesEvaluated = 0,
+                            elapsedMs = 0.0,
+                            interrupted = false,
+                            timedOut = false
+                        )
+                        lastRecognition = RecognitionResult(
+                            board = effectiveBoard,
+                            averageConfidence = 0.90f,
+                            lowConfidenceIndices = emptyList(),
+                            puzzleCellsDetected = 0,
+                            engineName = activeRecognizerName,
+                            elapsedMs = 0.0
+                        )
+                        lastSolveOutput = sweepOut
+                        selectedSolutionIdx = 0
+                        showPath = true
+                        updateSummaryStrip()
+                        refreshPathCanvas()
+                        setPhase(OverlayPhase.IDLE)
+                        if (autoExecuteAfterSolve) {
+                            executeSelectedSolution()
+                        } else {
+                            toast(
+                                lctx.getString(
+                                    R.string.pad0_toast_blind_preview_fmt,
+                                    blindCnt.coerceAtLeast(sweepSol.totalOrbs),
+                                    LocaleHelper.pad0BlindBoardModeLabel(lctx, blindMode)
+                                )
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
+                val rPlan = Pad0RoulettePlanner.planExtraction(effectiveBoard, effectiveRules)
+                lastRoulettePlan = rPlan
+                val boardForSolver = rPlan.projectedBoard
+
+                activeCancelToken?.close()
+                val token = NativeSolver.createCancelToken()
+                activeCancelToken = token
+                val solveOut = NativeSolver.solve(boardForSolver, effectiveRules, token)
+
+                lastRecognition = RecognitionResult(
+                    board = effectiveBoard,
+                    averageConfidence = 0.92f,
+                    lowConfidenceIndices = emptyList(),
+                    puzzleCellsDetected = 0,
+                    engineName = activeRecognizerName,
+                    elapsedMs = solveOut.elapsedMs
+                )
+                lastSolveOutput = solveOut
+                selectedSolutionIdx = 0
+                showPath = true
+                updateSummaryStrip()
+                refreshPathCanvas()
+                setPhase(OverlayPhase.IDLE)
+
+                if (autoExecuteAfterSolve && solveOut.solutions.isNotEmpty()) {
+                    executeSelectedSolution()
+                }
+            } catch (e: CancellationException) {
+                setPhase(OverlayPhase.IDLE)
+            } catch (e: Exception) {
+                Log.e(TAG, "P&D solve failed (${activeProfile.code})", e)
+                toast("${LocaleHelper.gameProfileLabel(lctx, activeProfile)} 求解失败: ${e.message}")
+                setPhase(OverlayPhase.IDLE)
+            } finally {
+                pathOverlayView.visibility = View.VISIBLE
+                refreshPathCanvas()
+                refreshMainToggleChips()
+            }
+        }
+    }
+
     // ==================== Standard Path Execution ====================
     private fun executeSelectedSolution() {
         if (currentPhase != OverlayPhase.IDLE) return
@@ -2118,7 +2585,7 @@ class OverlayControllerService : Service() {
             return
         }
         if (!touchExecutor.isAvailable.value) {
-            toast(lctx.getString(R.string.ov_toast_need_a11y))
+            toast(touchNotReadyMessage())
             return
         }
 
@@ -2133,10 +2600,112 @@ class OverlayControllerService : Service() {
                 refreshPathCanvas(countdown = null)
             }
 
+            val isPad0Exec = settings.activeGameProfile == GameProfile.PAD0
+            val isPadClassicExec = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+            val isPadFamilyExec = settings.activeGameProfile.isPadFamily
+            if (isPad0Exec) {
+                // CRITICAL Android 12-17 / HyperOS BLOCK_UNTRUSTED fix:
+                // `jp.gungho.hangerss` sets `touchOcclusionMode=BLOCK_UNTRUSTED`. Completely removing
+                // full-screen untrusted overlay surfaces (View.GONE -> InputDispatcher NOT_VISIBLE) and
+                // hiding the HUD pill BEFORE dispatching gestures guarantees zero untrusted occlusion
+                // and lets MiInputDispatcher finish tearing down the user's physical finger tap on ▶!
+                hideHudBannerImmediate()
+                pathOverlayView.visibility = View.GONE
+            }
             setControlBarTouchable(!overlapsBoard(geom))
             try {
-                delay(35)
-                val result = touchExecutor.executePath(sol, geom, settings.toSwipeConfig())
+                delay(if (isPad0Exec) 150L else 35L)
+                val swipeCfg = settings.toSwipeConfigFor(settings.activeGameProfile, screenW, screenH)
+                Log.i(
+                    TAG,
+                    "Executing ${settings.activeGameProfile.code} path: engine=${touchExecutor.engineName} " +
+                        "engineMode=${settings.touchEngineMode.name} start=${sol.start} steps=${sol.stepCount} " +
+                        "stepMs=${swipeCfg.stepDurationMs} mode=${settings.pad0TouchMode.name} " +
+                        "atomic=${swipeCfg.singleAtomicStroke} prime=${swipeCfg.primeStartTapBeforeSwipe} " +
+                        "parkBL=${swipeCfg.parkPointerBottomLeftAfterSwipe} " +
+                        "leadPx=${swipeCfg.startHoldLeadPx} edgeGuard=${swipeCfg.safeEdgeMarginPx.toInt()}/${swipeCfg.safeBottomInsetPx.toInt()}"
+                )
+                val rPlan = lastRoulettePlan
+                val blindMode = pendingPad0BlindMode
+                val blindRules = pendingPad0BlindRules
+                pendingPad0BlindMode = null
+                pendingPad0BlindRules = null
+
+                var blindPostSolution: SolutionPath? = null
+                val result = when {
+                    isPadFamilyExec && blindMode != null && blindRules != null -> {
+                        val sweepCfg = swipeCfg.copy(
+                            stepDurationMs = swipeCfg.stepDurationMs.coerceIn(48L, 56L),
+                            startHoldMs = 65L,
+                            endHoldMs = if (blindMode == Pad0BlindBoardMode.AUTO_SWEEP_ONLY) 45L else 0L,
+                            humanMode = false
+                        )
+                        if (blindMode == Pad0BlindBoardMode.AUTO_SWEEP_ONLY) {
+                            touchExecutor.executePath(sol, geom, sweepCfg)
+                        } else {
+                            val capturer = activeCapturer()
+                            val contCfg = swipeCfg.copy(
+                                stepDurationMs = swipeCfg.stepDurationMs.coerceIn(48L, 68L),
+                                startHoldMs = 0L,
+                                primeStartTapBeforeSwipe = false,
+                                singleAtomicStroke = false
+                            )
+                            touchExecutor.executeSweepHoldAndReplan(
+                                sweepPath = sol,
+                                geometry = geom,
+                                revealDelayMs = 95L,
+                                maxHoldWaitMs = 1800L,
+                                sweepConfig = sweepCfg,
+                                continuationConfig = contCfg
+                            ) { heldCell ->
+                                capturer?.clearCachedFrame()
+                                val bmp = capturer?.captureSingleFrame() ?: return@executeSweepHoldAndReplan null
+                                val revRec = withContext(Dispatchers.Default) {
+                                    if (isPadClassicExec) padClassicRecognizer.recognizeFromFrames(listOf(DirectBitmapVisionFrame(bmp)), geom)
+                                    else pad0Recognizer.recognizeFromFrames(listOf(DirectBitmapVisionFrame(bmp)), geom)
+                                }
+                                val postBlind = Pad0BlindSweepPlanner.countBlindCells(revRec.board)
+                                if (postBlind >= (geom.cols * geom.rows * 0.65f).toInt()) {
+                                    Log.i(TAG, "P&D post-sweep board still blind ($postBlind cells); lifting safely")
+                                    return@executeSweepHoldAndReplan null
+                                }
+                                val postMaxSteps = (blindRules.maxSteps - sol.stepCount / 2).coerceIn(22, 34)
+                                val fixedIdx = heldCell.row * geom.cols + heldCell.col
+                                val postRules = blindRules.copy(
+                                    pad0Mode = !isPadClassicExec,
+                                    padClassicMode = isPadClassicExec,
+                                    unmatchableElementsMask = blindRules.unmatchableElementsMask or
+                                        if (isPadClassicExec) padClassicRecognizer.lastDetectedUnmatchableMask else 0,
+                                    fixedStartCell = fixedIdx,
+                                    maxSteps = postMaxSteps,
+                                    beamWidth = blindRules.beamWidth.coerceIn(96, 220),
+                                    maxTimeMs = 220,
+                                    earlyStopOnGoal = false
+                                )
+                                activeCancelToken?.close()
+                                val postToken = NativeSolver.createCancelToken()
+                                activeCancelToken = postToken
+                                val postOut = NativeSolver.solve(revRec.board, postRules, postToken)
+                                val best = postOut.solutions.firstOrNull()
+                                blindPostSolution = best
+                                Log.i(
+                                    TAG,
+                                    "P&D Blind Replan (${settings.activeGameProfile.code}) from $heldCell: blindAfter=$postBlind " +
+                                        "combo=${best?.totalCombo ?: 0}C steps=${best?.stepCount ?: 0} " +
+                                        "solveMs=${postOut.elapsedMs.toInt()}"
+                                )
+                                best
+                            }
+                        }
+                    }
+                    isPadFamilyExec && rPlan != null && rPlan.steps.isNotEmpty() -> {
+                        Pad0RouletteExecutor.executePlanAndSolution(touchExecutor, rPlan, sol, geom, swipeCfg)
+                    }
+                    else -> {
+                        touchExecutor.executePath(sol, geom, swipeCfg)
+                    }
+                }
+                lastRoulettePlan = null
                 when (result) {
                     is TouchExecutionResult.Success -> {
                         flashMemoryTracker.clearLock()
@@ -2146,18 +2715,33 @@ class OverlayControllerService : Service() {
                         refreshActiveShieldStrip()
                         syncDrawerData()
                         invalidateLastSolution()
+                        if (blindMode != null) {
+                            val solved = blindPostSolution
+                            if (solved != null) {
+                                toast(lctx.getString(R.string.pad0_toast_blind_solved_fmt, solved.totalCombo, solved.stepCount))
+                            } else {
+                                toast(lctx.getString(R.string.pad0_toast_blind_sweep_done))
+                            }
+                        }
                         Log.i(TAG, "Auto-swipe completed in ${result.elapsedMs}ms (${result.segmentsDispatched} segs)")
                     }
                     is TouchExecutionResult.Cancelled -> {
                         hidePathOverlay()
                         toast(lctx.getString(R.string.ov_toast_stopped))
                     }
-                    is TouchExecutionResult.Failed -> Log.w(TAG, "Auto-swipe failed: ${result.reason}")
+                    is TouchExecutionResult.Failed -> {
+                        Log.w(TAG, "Auto-swipe failed: ${result.reason}")
+                        toast("自动转珠中断：${result.reason}")
+                    }
                 }
             } finally {
+                if (isPad0Exec && pathOverlayView.visibility != View.VISIBLE) {
+                    pathOverlayView.visibility = View.VISIBLE
+                }
                 setControlBarTouchable(true)
                 setPhase(OverlayPhase.IDLE)
                 refreshMainToggleChips()
+                refreshPathCanvas()
             }
         }
     }
@@ -2182,6 +2766,9 @@ class OverlayControllerService : Service() {
         activeJob = null
         editorScanJob?.cancel()
         editorScanJob = null
+        if (::pathOverlayView.isInitialized && pathOverlayView.visibility != View.VISIBLE) {
+            pathOverlayView.visibility = View.VISIBLE
+        }
         setControlBarTouchable(true)
         setPhase(OverlayPhase.IDLE)
         hidePathOverlay()
@@ -2214,7 +2801,7 @@ class OverlayControllerService : Service() {
         calibrationBar.visibility = if (calibrationMode) View.VISIBLE else View.GONE
         updatePathOverlayTouchability()
         if (calibrationMode) {
-            currentGeometry = settings.calibration.toBase6x5Geometry(screenW, screenH)
+            currentGeometry = computeGeometryFor(settings.activeGameProfile)
         }
         refreshMainToggleChips()
         refreshPathCanvas()
@@ -2236,7 +2823,7 @@ class OverlayControllerService : Service() {
             editorScanJob = null
             boardEditor.setScanningState(false)
         } else {
-            val geom = currentGeometry ?: settings.calibration.toBase6x5Geometry(screenW, screenH)
+            val geom = currentGeometry ?: computeGeometryFor(settings.activeGameProfile)
             currentGeometry = geom
             val saved = savedEditedBoard
             if (saved != null && saved.cols == geom.cols && saved.rows == geom.rows) {
@@ -2324,6 +2911,48 @@ class OverlayControllerService : Service() {
                     if (explicitTrigger) {
                         toast(lctx.getString(R.string.ov_toast_capture_blank))
                     }
+                    return@launch
+                }
+
+                if (settings.activeGameProfile.isPadFamily) {
+                    val isClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+                    val (cols, rows) = padGridDimsFor(settings.activeGameProfile)
+                    val vFrames = frames.map { DirectBitmapVisionFrame(it) }
+                    val padGeom = withContext(Dispatchers.Default) {
+                        if (isClassic) padClassicRecognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
+                        else pad0Recognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
+                    } ?: computeGeometryFor(settings.activeGameProfile)
+                    val padRec = withContext(Dispatchers.Default) {
+                        if (isClassic) {
+                            padClassicRecognizer.autoDetectFixedStart = activeTeamPreset().baseConfig.padClassicAutoFixedStart
+                            padClassicRecognizer.recognizeFromFrames(vFrames, padGeom)
+                        } else {
+                            pad0Recognizer.recognizeFromFrames(vFrames, padGeom)
+                        }
+                    }
+                    if (!boardEditorMode) return@launch
+                    currentGeometry = padGeom
+                    lastRecognition = padRec
+                    editedBoard = padRec.board
+                    cacheLastBoardSnapshot(
+                        frameA = frames.first(),
+                        frameB = frames.getOrNull(1),
+                        geom = padGeom,
+                        aiBoard = padRec.board,
+                        avgConf = padRec.averageConfidence,
+                        lowConf = padRec.lowConfidenceIndices,
+                        calibSource = when {
+                            isClassic -> "PAD_CLASSIC_PORTRAIT"
+                            isLandscapeScreen() -> "PAD0_LANDSCAPE"
+                            else -> "PAD0_PORTRAIT"
+                        }
+                    )
+                    if (clearSavedFirst) {
+                        savedEditedBoard = null
+                        boardEditor.setSavedState(false)
+                        refreshActiveShieldStrip()
+                    }
+                    refreshPathCanvas()
                     return@launch
                 }
 
@@ -2447,18 +3076,18 @@ class OverlayControllerService : Service() {
         sideInsetDelta: Float = 0f,
         heightScaleDelta: Float = 0f
     ) {
+        val land = isLandscapeScreen()
         serviceScope.launch {
             settingsRepository.update { s ->
-                val c = s.calibration
+                val c = s.calibrationFor(s.activeGameProfile, land)
                 val curBottom = c.effectiveBottomRatio(screenW, screenH)
-                s.copy(
-                    calibration = c.copy(
-                        leftRatio = (c.leftRatio + sideInsetDelta).coerceIn(0f, 0.25f),
-                        rightRatio = (c.rightRatio - sideInsetDelta).coerceIn(0.75f, 1f),
-                        bottomRatio = (curBottom + bottomDelta).coerceIn(0.50f, 1f),
-                        heightScale = (c.heightScale + heightScaleDelta).coerceIn(0.80f, 1.20f)
-                    )
+                val updated = c.copy(
+                    leftRatio = (c.leftRatio + sideInsetDelta).coerceIn(0f, if (land) 0.65f else 0.35f),
+                    rightRatio = (c.rightRatio - sideInsetDelta).coerceIn(if (land) 0.35f else 0.65f, 1f),
+                    bottomRatio = (curBottom + bottomDelta).coerceIn(0.45f, 1f),
+                    heightScale = (c.heightScale + heightScaleDelta).coerceIn(0.65f, 1.35f)
                 )
+                s.withCalibrationFor(s.activeGameProfile, land, updated)
             }
         }
     }
@@ -2488,26 +3117,46 @@ class OverlayControllerService : Service() {
                 return@launch
             }
             try {
+                val land = isLandscapeScreen()
+                val activeProf = settings.activeGameProfile
                 val detected = withContext(Dispatchers.Default) {
-                    val frame = com.autodora.next.capture.BitmapPixelFrame(bmp)
-                    AutoGridDetector.autoCalibrateFromRealScreen(frame)
-                        ?: AutoGridDetector.detectArbitraryGrid(frame)
+                    when (activeProf) {
+                        GameProfile.PAD0 -> {
+                            val (cols, rows) = pad0GridDims()
+                            pad0Recognizer.autoDetectBoardBounds(DirectBitmapVisionFrame(bmp), cols, rows)
+                        }
+                        GameProfile.PAD_CLASSIC -> {
+                            val (cols, rows) = padClassicGridDims()
+                            padClassicRecognizer.autoDetectBoardBounds(DirectBitmapVisionFrame(bmp), cols, rows)
+                        }
+                        GameProfile.TOS -> {
+                            val frame = com.autodora.next.capture.BitmapPixelFrame(bmp)
+                            AutoGridDetector.autoCalibrateFromRealScreen(frame)
+                                ?: AutoGridDetector.detectArbitraryGrid(frame)
+                        }
+                    }
                 }
                 if (detected != null) {
                     currentGeometry = detected
                     settingsRepository.update { s ->
-                        s.copy(
-                            calibration = s.calibration.copy(
-                                leftRatio = detected.leftPx / bmp.width,
-                                rightRatio = detected.rightPx / bmp.width,
-                                bottomRatio = detected.bottomPx / bmp.height,
-                                heightScale = detected.cellHeight / detected.cellWidth
-                            )
+                        val cur = s.calibrationFor(s.activeGameProfile, land)
+                        val updated = cur.copy(
+                            leftRatio = detected.leftPx / bmp.width,
+                            rightRatio = detected.rightPx / bmp.width,
+                            bottomRatio = detected.bottomPx / bmp.height,
+                            heightScale = detected.cellHeight / detected.cellWidth
                         )
+                        s.withCalibrationFor(s.activeGameProfile, land, updated)
                     }
                     pathOverlayView.visibility = View.VISIBLE
                     refreshPathCanvas()
-                    toast("血条锚定成功：${detected.cols}×${detected.rows} 棋盘")
+                    toast(
+                        when (activeProf) {
+                            GameProfile.PAD0 -> "P&D 0 自动框定成功：${detected.cols}×${detected.rows} 棋盘"
+                            GameProfile.PAD_CLASSIC -> "经典 P&D 自动框定成功：${detected.cols}×${detected.rows} 棋盘"
+                            GameProfile.TOS -> "血条锚定成功：${detected.cols}×${detected.rows} 棋盘"
+                        }
+                    )
                 } else {
                     pathOverlayView.visibility = View.VISIBLE
                     refreshPathCanvas()
@@ -2521,9 +3170,19 @@ class OverlayControllerService : Service() {
     }
 
     private fun resetCalibration() {
+        val land = isLandscapeScreen()
         serviceScope.launch {
-            settingsRepository.update { it.copy(calibration = BoardCalibration()) }
-            toast("已恢复自动 9:16 比例校准")
+            settingsRepository.update { s ->
+                val defaultCal = AppSettings().calibrationFor(s.activeGameProfile, land)
+                s.withCalibrationFor(s.activeGameProfile, land, defaultCal)
+            }
+            toast(
+                when (settings.activeGameProfile) {
+                    GameProfile.PAD0 -> "已恢复 P&D 0 默认精准校准"
+                    GameProfile.PAD_CLASSIC -> "已恢复经典 P&D 默认精准校准"
+                    GameProfile.TOS -> "已恢复自动 9:16 比例校准"
+                }
+            )
         }
     }
 
@@ -2549,6 +3208,11 @@ class OverlayControllerService : Service() {
                     else -> 290L
                 }
                 delay(loopDelayMs)
+                if (settings.activeGameProfile.isPadFamily) {
+                    consecutiveNonBattleTicks = 0
+                    resetIdleBoardStabilityCache()
+                    continue
+                }
                 if (currentPhase != OverlayPhase.IDLE || calibrationMode || boardEditorMode || tuningDrawerOpen) {
                     consecutiveNonBattleTicks = 0
                     resetIdleBoardStabilityCache()
@@ -2614,17 +3278,30 @@ class OverlayControllerService : Service() {
                                     r.petrifiedOrbsDetected +
                                     r.shatteredTilesDetected +
                                     r.bloodbathTilesDetected +
-                                    r.evilEnergyOrbsDetected
+                                    r.evilEnergyOrbsDetected +
+                                    r.blackWhiteOrbsDetected
+                                val prevSpecialDarkCount = lastRecognition?.let { prev ->
+                                    prev.bloodDrainOrbsDetected +
+                                        prev.petrifiedOrbsDetected +
+                                        prev.shatteredTilesDetected +
+                                        prev.bloodbathTilesDetected +
+                                        prev.evilEnergyOrbsDetected +
+                                        prev.blackWhiteOrbsDetected
+                                } ?: 0
                                 val hasActiveBuoyPreview = lastSolveOutput != null &&
                                     showPath &&
                                     ((lastRecognition?.startingBuoyCol ?: -1) >= 0 || currentSolution()?.usedCharacterOrb == true)
+                                val hasActiveDarkBoardPreview = lastSolveOutput != null &&
+                                    showPath &&
+                                    prevSpecialDarkCount >= 10
                                 if (r.startingBuoyCol < 0 &&
                                     !hasActiveBuoyPreview &&
+                                    !hasActiveDarkBoardPreview &&
                                     AutoGridDetector.isDimmedTransitionBoard(bmp, g, r.questionOrbsDetected, specialDarkCount)
                                 ) {
                                     WatchFrameEval(null, null, 3, hasHp) // 3 = dimmed VICTORY / wave-walk transition veil
                                 } else {
-                                    WatchFrameEval(g, r, 0, hasHp) // 0 = genuine active battle board (including dimmed 【起動浮標】!)
+                                    WatchFrameEval(g, r, 0, hasHp) // 0 = genuine active battle board (including dimmed 【起動浮標】 & 30/30 化血!)
                                 }
                             }
                         }
@@ -2638,6 +3315,7 @@ class OverlayControllerService : Service() {
                             consecutiveMassQuestionTicks = 0
                             resetIdleBoardStabilityCache()
                             consecutiveEnemyModalTicks++
+                            val justHidPathOverlay = !enemyPopupCoveringBoard && (showPath || lastSolveOutput != null)
                             if (!enemyPopupCoveringBoard) {
                                 enemyPopupCoveringBoard = true
                                 refreshPathCanvas()
@@ -2651,196 +3329,231 @@ class OverlayControllerService : Service() {
                                 consecutiveStableModalTicks++
                             }
 
-                            val ocrFeatureEnabled = settings.trainingDataCollectionEnabled || settings.autoEnemySkillOcrEnabled
                             val sameAlreadyRecognized = lastOcrModalHash != 0L && modalHash == lastOcrModalHash
-                            // Show immediate Stage-1 persistent status ("开始识别敌技…") on Tick 1 as soon as a new dark modal appears!
-                            if (ocrFeatureEnabled && !isEnemyOcrRunning && !sameAlreadyRecognized && consecutiveEnemyModalTicks == 1) {
-                                val quickKind = withContext(Dispatchers.Default) {
-                                    FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
-                                }
-                                if (quickKind != DarkModalKind.NONE) {
-                                    showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
-                                }
-                            }
+                            val allowPreBattleStageOcr = settings.autoCapturePreBattleStageInfo
+                            val allowInBattleEnemyOcr = settings.autoCaptureInBattleEnemyInfo
+                            val anyModalOcrEnabled = allowPreBattleStageOcr || allowInBattleEnemyOcr
 
-                            val readyForOcr = if (capturer.isAccessibilityBased) {
-                                consecutiveEnemyModalTicks >= 1
-                            } else {
-                                consecutiveEnemyModalTicks >= 2 && consecutiveStableModalTicks >= 1
-                            }
-                            if (readyForOcr && !isEnemyOcrRunning && ocrFeatureEnabled && !sameAlreadyRecognized) {
+                            if (anyModalOcrEnabled && !isEnemyOcrRunning && !sameAlreadyRecognized) {
                                 val modalKind = withContext(Dispatchers.Default) {
                                     FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
                                 }
-                                if (modalKind != DarkModalKind.NONE) {
-                                    val bmpCopy = runCatching {
-                                        bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                                    }.getOrNull()
-                                    if (bmpCopy != null) {
-                                        isEnemyOcrRunning = true
-                                        lastOcrModalHash = modalHash
-                                        lastOcrModalTimeMs = System.currentTimeMillis()
-                                        showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
-                                        val captureSamplesNow = settings.trainingDataCollectionEnabled
-                                        val allowPreBattleStageOcr = settings.autoCapturePreBattleStageInfo
-                                        val allowInBattleEnemyOcr = settings.autoCaptureInBattleEnemyInfo
-                                        val captureModeName = settings.captureMode.name
-                                        val snapshotWaveChips = activeWaveChips
-                                        serviceScope.launch(Dispatchers.Default) {
-                                            try {
-                                                val parser = enemySkillParserHolder.current()
-                                                val ocrRes = paddleOcrOnnxEngine.recognize(
-                                                    screenBitmap = bmpCopy,
-                                                    modalKind = modalKind,
-                                                    onStageRecognizing = {
-                                                        showPersistentHud(lctx.getString(R.string.ov_ocr_stage_running))
+                                // Strictly independent switch gate: Pre-Battle Stage Info vs In-Battle Enemy Skills!
+                                val allowThisModalOcr = FlashRevealMemoryTracker.isModalOcrAllowed(
+                                    modalKind = modalKind,
+                                    allowPreBattleStageInfo = allowPreBattleStageOcr,
+                                    allowInBattleEnemyInfo = allowInBattleEnemyOcr
+                                )
+                                if (allowThisModalOcr) {
+                                    val startingHudRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) {
+                                        R.string.ov_ocr_pre_battle_starting
+                                    } else {
+                                        R.string.ov_ocr_in_battle_starting
+                                    }
+                                    val runningHudRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) {
+                                        R.string.ov_ocr_pre_battle_running
+                                    } else {
+                                        R.string.ov_ocr_in_battle_running
+                                    }
+                                    val noSkillRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) {
+                                        R.string.ov_ocr_pre_battle_no_skill
+                                    } else {
+                                        R.string.ov_ocr_in_battle_no_skill
+                                    }
+
+                                    // If we JUST hid our own PathOverlayView over the popup on this tick, show the
+                                    // distinct starting HUD immediately and wait 1 short tick (~130ms) so PaddleOCR
+                                    // captures a 100% unobstructed enemy skill card! Otherwise launch right away on Tick 1!
+                                    val readyForOcr = !justHidPathOverlay && (
+                                        capturer.isAccessibilityBased ||
+                                            consecutiveEnemyModalTicks >= 1
+                                        )
+                                    if (!readyForOcr) {
+                                        showPersistentHud(lctx.getString(startingHudRes))
+                                    } else {
+                                        val bmpCopy = runCatching {
+                                            bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                                        }.getOrNull()
+                                        if (bmpCopy != null) {
+                                            isEnemyOcrRunning = true
+                                            lastOcrModalHash = modalHash
+                                            lastOcrModalTimeMs = System.currentTimeMillis()
+                                            showPersistentHud(lctx.getString(startingHudRes))
+                                            val captureSamplesNow = settings.trainingDataCollectionEnabled
+                                            val captureModeName = settings.captureMode.name
+                                            val snapshotWaveChips = activeWaveChips
+                                            serviceScope.launch(Dispatchers.Default) {
+                                                try {
+                                                    val parser = enemySkillParserHolder.current()
+                                                    val ocrRes = paddleOcrOnnxEngine.recognize(
+                                                        screenBitmap = bmpCopy,
+                                                        modalKind = modalKind,
+                                                        onStageRecognizing = {
+                                                            showPersistentHud(lctx.getString(runningHudRes))
+                                                        }
+                                                    )
+                                                    val rawParseRes = parser.parseLines(ocrRes.lines)
+                                                    val parseRes = knowledgeMatcher.enrichParseResult(rawParseRes, parser)
+                                                    val authentic = TosEnemySkillParserV2.isAuthenticEnemySkillScreen(
+                                                        ocrLines = ocrRes.lines,
+                                                        modalKind = modalKind,
+                                                        parseRes = parseRes
+                                                    )
+                                                    if (!authentic) {
+                                                        unauthenticModalRetries++
+                                                        if (unauthenticModalRetries <= 1) {
+                                                            // Mid-fade partial frame: unlock hash once so the next settled tick retries cleanly!
+                                                            lastOcrModalHash = 0L
+                                                            lastOcrModalTimeMs = 0L
+                                                            withContext(Dispatchers.Main) {
+                                                                hidePersistentHudIfActive()
+                                                            }
+                                                        } else {
+                                                            withContext(Dispatchers.Main) {
+                                                                if (parseRes.hasNoSkillBanner) {
+                                                                    toast(lctx.getString(noSkillRes), durationMs = 1700L)
+                                                                } else {
+                                                                    hidePersistentHudIfActive()
+                                                                }
+                                                            }
+                                                        }
+                                                        return@launch
                                                     }
-                                                )
-                                                val rawParseRes = parser.parseLines(ocrRes.lines)
-                                                val parseRes = knowledgeMatcher.enrichParseResult(rawParseRes, parser)
-                                                val authentic = TosEnemySkillParserV2.isAuthenticEnemySkillScreen(
-                                                    ocrLines = ocrRes.lines,
-                                                    modalKind = modalKind,
-                                                    parseRes = parseRes
-                                                )
-                                                if (!authentic) {
-                                                    unauthenticModalRetries++
-                                                    if (unauthenticModalRetries <= 1) {
-                                                        // Mid-fade partial frame: unlock hash once so the next settled tick retries cleanly!
-                                                        lastOcrModalHash = 0L
-                                                        lastOcrModalTimeMs = 0L
+                                                    unauthenticModalRetries = 0
+                                                    if (captureSamplesNow) {
+                                                        trainingDataRepository.recordEnemyModalSample(
+                                                            rawFrame = bmpCopy,
+                                                            domain = modalKind.name,
+                                                            activeWaveChips = snapshotWaveChips,
+                                                            captureMode = captureModeName
+                                                        )
+                                                    }
+                                                    if (parseRes.allBlocks.isNotEmpty()) {
+                                                        // Archive every genuine skill block (including greyed-out bypassed skills)
+                                                        trainingDataRepository.recordCapturedEnemySkills(
+                                                            parseRes.allBlocks.map { blk ->
+                                                                CapturedEnemySkillInput(
+                                                                    skillHash = blk.skillHash,
+                                                                    titleZhTw = blk.titleZhTw,
+                                                                    rawBodyZhTw = blk.rawBodyZhTw,
+                                                                    sourceType = modalKind.name,
+                                                                    parseStatus = blk.parseStatus,
+                                                                    mappedChips = blk.chips
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+
+                                                    if (modalKind == DarkModalKind.STAGE_INFO_MODAL) {
+                                                        // Strictly Pre-Battle Stage Info route (never bleeds into In-Battle route)
+                                                        val stageParsed = StageWaveScriptParser.parseStageInfoLines(ocrRes.lines, parser)
+                                                        if (stageParsed != null) {
+                                                            stageWaveScriptRepository.saveScript(stageParsed.script)
+                                                            val entry = ActiveStageScriptStore.activateScript(
+                                                                stageParsed.script,
+                                                                stageParsed.detectedCurrentWave ?: 1
+                                                            )
+                                                            waveTransitionDetector.reset()
+                                                            lastAnnouncedAutoStrategySig = currentAutoStrategySignature()
+                                                            withContext(Dispatchers.Main) {
+                                                                toast(
+                                                                    lctx.getString(
+                                                                        R.string.ov_toast_stage_script_loaded_fmt,
+                                                                        stageParsed.script.waves.size,
+                                                                        entry?.waveIndex ?: 1
+                                                                    ),
+                                                                    durationMs = 2600L
+                                                                )
+                                                            }
+                                                        } else if (parseRes.allBlocks.isNotEmpty()) {
+                                                            val summaryTitles = parseRes.allBlocks
+                                                                .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
+                                                                .distinct()
+                                                                .take(3)
+                                                                .joinToString(" / ")
+                                                            withContext(Dispatchers.Main) {
+                                                                if (summaryTitles.isNotBlank()) {
+                                                                    toast(lctx.getString(R.string.ov_ocr_pre_battle_done_fmt, summaryTitles), durationMs = 2400L)
+                                                                } else {
+                                                                    toast(lctx.getString(R.string.ov_toast_ocr_stage_archived_fmt, parseRes.allBlocks.size), durationMs = 2400L)
+                                                                }
+                                                            }
+                                                        } else if (parseRes.hasNoSkillBanner) {
+                                                            withContext(Dispatchers.Main) {
+                                                                toast(lctx.getString(R.string.ov_ocr_pre_battle_no_skill), durationMs = 1700L)
+                                                            }
+                                                        } else {
+                                                            withContext(Dispatchers.Main) {
+                                                                hidePersistentHudIfActive()
+                                                            }
+                                                        }
                                                     } else {
+                                                        // Strictly In-Battle Enemy Skill route (ENEMY_LONG_PRESS_POPUP)
+                                                        val bypassedInputs = parseRes.bypassedBlocks
+                                                            .filter { it.chips.isNotEmpty() }
+                                                            .map { BypassedEnemySkill(it.titleZhTw, it.chips) }
+                                                        val applied = ActiveStrategyStore.applyAutoDetectedChips(
+                                                            incoming = parseRes.activeChips,
+                                                            bypassed = bypassedInputs
+                                                        )
+                                                        ActiveStrategyStore.setActiveVisualHints(parseRes.combinedHints)
+                                                        waveTransitionDetector.reset()
+                                                        val nextSig = currentAutoStrategySignature()
+                                                        val sigChanged = nextSig != lastAnnouncedAutoStrategySig
+                                                        lastAnnouncedAutoStrategySig = nextSig
                                                         withContext(Dispatchers.Main) {
-                                                            if (parseRes.hasNoSkillBanner) {
-                                                                toast(lctx.getString(R.string.ov_ocr_stage_no_skill), durationMs = 1700L)
+                                                            val summaryTitles = parseRes.allBlocks
+                                                                .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
+                                                                .distinct()
+                                                                .take(3)
+                                                                .joinToString(" / ")
+                                                            if (currentPhase != OverlayPhase.IDLE) {
+                                                                hidePersistentHudIfActive()
+                                                            } else if ((applied > 0 || bypassedInputs.isNotEmpty() || parseRes.combinedHints.hasMonochrome || parseRes.combinedHints.hasSticky || parseRes.combinedHints.hasOrbProtection) && sigChanged) {
+                                                                val detail = buildString {
+                                                                    if (applied > 0) {
+                                                                        append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
+                                                                    }
+                                                                    if (bypassedInputs.isNotEmpty()) {
+                                                                        append(lctx.getString(R.string.ov_toast_ocr_bypassed_fmt, bypassedInputs.size))
+                                                                    }
+                                                                    if (parseRes.combinedHints.hasMonochrome) {
+                                                                        if (isNotEmpty()) append(' ')
+                                                                        append(lctx.getString(R.string.ov_toast_monochrome_ai_boost))
+                                                                    }
+                                                                    if (applied == 0 && parseRes.combinedHints.hasSticky) {
+                                                                        if (isNotEmpty()) append(' ')
+                                                                        append(summaryTitles.ifBlank { lctx.getString(R.string.ov_hint_sticky_pill) })
+                                                                    }
+                                                                    if (isEmpty() && summaryTitles.isNotBlank()) {
+                                                                        append(summaryTitles)
+                                                                    }
+                                                                }.trim()
+                                                                toast(lctx.getString(R.string.ov_ocr_in_battle_done_fmt, detail), durationMs = 2600L)
+                                                            } else if (!sigChanged && (parseRes.activeChips.isNotEmpty() || parseRes.combinedHints.hasSticky || parseRes.combinedHints.hasMonochrome || parseRes.combinedHints.hasOrbProtection)) {
+                                                                toast(lctx.getString(R.string.ov_ocr_in_battle_unchanged), durationMs = 1700L)
+                                                            } else if (summaryTitles.isNotBlank()) {
+                                                                toast(lctx.getString(R.string.ov_ocr_in_battle_done_fmt, summaryTitles), durationMs = 2400L)
+                                                            } else if (parseRes.hasNoSkillBanner) {
+                                                                toast(lctx.getString(R.string.ov_ocr_in_battle_no_skill), durationMs = 1700L)
                                                             } else {
                                                                 hidePersistentHudIfActive()
                                                             }
                                                         }
                                                     }
-                                                    return@launch
-                                                }
-                                                unauthenticModalRetries = 0
-                                                if (captureSamplesNow) {
-                                                    trainingDataRepository.recordEnemyModalSample(
-                                                        rawFrame = bmpCopy,
-                                                        domain = modalKind.name,
-                                                        activeWaveChips = snapshotWaveChips,
-                                                        captureMode = captureModeName
-                                                    )
-                                                }
-                                                if (parseRes.allBlocks.isNotEmpty() &&
-                                                    ((modalKind == DarkModalKind.ENEMY_LONG_PRESS_POPUP && allowInBattleEnemyOcr) ||
-                                                        (modalKind == DarkModalKind.STAGE_INFO_MODAL && allowPreBattleStageOcr) ||
-                                                        captureSamplesNow)
-                                                ) {
-                                                    // Always archive EVERY genuine skill block (including greyed-out bypassed skills!)
-                                                    trainingDataRepository.recordCapturedEnemySkills(
-                                                        parseRes.allBlocks.map { blk ->
-                                                            CapturedEnemySkillInput(
-                                                                skillHash = blk.skillHash,
-                                                                titleZhTw = blk.titleZhTw,
-                                                                rawBodyZhTw = blk.rawBodyZhTw,
-                                                                sourceType = modalKind.name,
-                                                                parseStatus = blk.parseStatus,
-                                                                mappedChips = blk.chips
-                                                            )
-                                                        }
-                                                    )
-                                                }
-                                                val stageParsed = if (modalKind == DarkModalKind.STAGE_INFO_MODAL && allowPreBattleStageOcr) {
-                                                    StageWaveScriptParser.parseStageInfoLines(ocrRes.lines, parser)
-                                                } else null
-
-                                                if (stageParsed != null) {
-                                                    stageWaveScriptRepository.saveScript(stageParsed.script)
-                                                    val entry = ActiveStageScriptStore.activateScript(
-                                                        stageParsed.script,
-                                                        stageParsed.detectedCurrentWave ?: 1
-                                                    )
-                                                    waveTransitionDetector.reset()
-                                                    lastAnnouncedAutoStrategySig = currentAutoStrategySignature()
+                                                } catch (_: Throwable) {
                                                     withContext(Dispatchers.Main) {
-                                                        toast(
-                                                            lctx.getString(
-                                                                R.string.ov_toast_stage_script_loaded_fmt,
-                                                                stageParsed.script.waves.size,
-                                                                entry?.waveIndex ?: 1
-                                                            ),
-                                                            durationMs = 2600L
-                                                        )
-                                                    }
-                                                } else if (modalKind == DarkModalKind.ENEMY_LONG_PRESS_POPUP ||
-                                                    (allowInBattleEnemyOcr && (parseRes.activeChips.isNotEmpty() || parseRes.bypassedBlocks.isNotEmpty() || parseRes.combinedHints.hasAny()))
-                                                ) {
-                                                    if (!allowInBattleEnemyOcr) {
                                                         hidePersistentHudIfActive()
-                                                        return@launch
                                                     }
-                                                    val bypassedInputs = parseRes.bypassedBlocks
-                                                        .filter { it.chips.isNotEmpty() }
-                                                        .map { BypassedEnemySkill(it.titleZhTw, it.chips) }
-                                                    val applied = ActiveStrategyStore.applyAutoDetectedChips(
-                                                        incoming = parseRes.activeChips,
-                                                        bypassed = bypassedInputs
-                                                    )
-                                                    ActiveStrategyStore.setActiveVisualHints(parseRes.combinedHints)
-                                                    waveTransitionDetector.reset()
-                                                    val nextSig = currentAutoStrategySignature()
-                                                    val sigChanged = nextSig != lastAnnouncedAutoStrategySig
-                                                    lastAnnouncedAutoStrategySig = nextSig
-                                                    withContext(Dispatchers.Main) {
-                                                        // If user already started Calculate/Move, do not emit a late duplicate toast!
-                                                        val summaryTitles = parseRes.allBlocks
-                                                            .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
-                                                            .distinct()
-                                                            .take(3)
-                                                            .joinToString(" / ")
-                                                        if (currentPhase != OverlayPhase.IDLE) {
-                                                            hidePersistentHudIfActive()
-                                                        } else if ((applied > 0 || bypassedInputs.isNotEmpty() || parseRes.combinedHints.hasMonochrome || parseRes.combinedHints.hasSticky) && sigChanged) {
-                                                            val detail = buildString {
-                                                                if (applied > 0) {
-                                                                    append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
-                                                                }
-                                                                if (bypassedInputs.isNotEmpty()) {
-                                                                    append(lctx.getString(R.string.ov_toast_ocr_bypassed_fmt, bypassedInputs.size))
-                                                                }
-                                                                if (parseRes.combinedHints.hasMonochrome) {
-                                                                    if (isNotEmpty()) append(' ')
-                                                                    append(lctx.getString(R.string.ov_toast_monochrome_ai_boost))
-                                                                }
-                                                                if (applied == 0 && parseRes.combinedHints.hasSticky) {
-                                                                    if (isNotEmpty()) append(' ')
-                                                                    append(summaryTitles.ifBlank { lctx.getString(R.string.ov_hint_sticky_pill) })
-                                                                }
-                                                            }.trim()
-                                                            toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, detail), durationMs = 2600L)
-                                                        } else if (!sigChanged && (parseRes.activeChips.isNotEmpty() || parseRes.combinedHints.hasSticky || parseRes.combinedHints.hasMonochrome)) {
-                                                            toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1700L)
-                                                        } else if (summaryTitles.isNotBlank()) {
-                                                            toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, summaryTitles), durationMs = 2400L)
-                                                        } else if (parseRes.hasNoSkillBanner) {
-                                                            toast(lctx.getString(R.string.ov_ocr_stage_no_skill), durationMs = 1700L)
-                                                        } else {
-                                                            hidePersistentHudIfActive()
-                                                        }
-                                                    }
-                                                } else if (allowPreBattleStageOcr && parseRes.allBlocks.isNotEmpty()) {
-                                                    withContext(Dispatchers.Main) {
-                                                        toast(lctx.getString(R.string.ov_toast_ocr_stage_archived_fmt, parseRes.allBlocks.size), durationMs = 2400L)
-                                                    }
-                                                } else {
-                                                    hidePersistentHudIfActive()
+                                                } finally {
+                                                    if (!bmpCopy.isRecycled) bmpCopy.recycle()
+                                                    isEnemyOcrRunning = false
                                                 }
-                                            } catch (_: Throwable) {
-                                                hidePersistentHudIfActive()
-                                            } finally {
-                                                if (!bmpCopy.isRecycled) bmpCopy.recycle()
-                                                isEnemyOcrRunning = false
                                             }
                                         }
                                     }
+                                } else {
+                                    hidePersistentHudIfActive()
                                 }
                             }
                         }
@@ -3742,8 +4455,11 @@ class OverlayControllerService : Service() {
 
     private fun syncDrawerData() {
         if (!::tuningDrawer.isInitialized || !::palette.isInitialized) return
-        val engineStatus = (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
-            ?: boardRecognizer.name
+        val engineStatus = when (settings.activeGameProfile) {
+            GameProfile.PAD0 -> pad0Recognizer.modelDisplayStatus()
+            GameProfile.PAD_CLASSIC -> padClassicRecognizer.modelDisplayStatus()
+            GameProfile.TOS -> (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus() ?: boardRecognizer.name
+        }
         tuningDrawer.updateData(
             palette = palette,
             settings = settings,
@@ -3757,9 +4473,19 @@ class OverlayControllerService : Service() {
             bypassedGreySkills = bypassedGreySkills,
             activeVisualHints = activeVisualHints,
             aiEngineStatusLabel = engineStatus,
-            collectedTrainingSamples = totalCollectedTrainingSamples
+            collectedTrainingSamples = totalCollectedTrainingSamples,
+            shizukuStatus = ShizukuBridge.status.value,
+            activeTouchBackend = (touchExecutor as? DualEngineTouchExecutor)?.currentActiveBackend()
+                ?: if (touchExecutor.isAvailable.value) ActiveTouchBackend.ACCESSIBILITY else ActiveTouchBackend.NONE
         )
     }
+
+    private fun touchNotReadyMessage(): String =
+        if (settings.touchEngineMode == TouchEngineMode.SHIZUKU) {
+            lctx.getString(R.string.ov_toast_need_shizuku)
+        } else {
+            lctx.getString(R.string.ov_toast_need_a11y)
+        }
 
     private fun triggerManualEnemyScan() {
         val cap = activeCapturer()
@@ -3778,18 +4504,21 @@ class OverlayControllerService : Service() {
                 FlashRevealMemoryTracker.isDarkModalCoveringBoard(DirectBitmapVisionFrame(bmp))
             }
             if (isDarkModal) {
-                showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
                 val modalKind = withContext(Dispatchers.Default) {
                     val k = FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
                     if (k == DarkModalKind.NONE) DarkModalKind.ENEMY_LONG_PRESS_POPUP else k
                 }
+                val startRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) R.string.ov_ocr_pre_battle_starting else R.string.ov_ocr_in_battle_starting
+                val runRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) R.string.ov_ocr_pre_battle_running else R.string.ov_ocr_in_battle_running
+                val doneFmtRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) R.string.ov_ocr_pre_battle_done_fmt else R.string.ov_ocr_in_battle_done_fmt
+                showPersistentHud(lctx.getString(startRes))
                 val parser = enemySkillParserHolder.current()
                 val ocrRes = withContext(Dispatchers.Default) {
                     paddleOcrOnnxEngine.recognize(
                         screenBitmap = bmp,
                         modalKind = modalKind,
                         onStageRecognizing = {
-                            showPersistentHud(lctx.getString(R.string.ov_ocr_stage_running))
+                            showPersistentHud(lctx.getString(runRes))
                         }
                     )
                 }
@@ -3846,15 +4575,15 @@ class OverlayControllerService : Service() {
                             if (applied > 0) append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
                             if (bypassedInputs.isNotEmpty()) append(lctx.getString(R.string.ov_toast_ocr_bypassed_fmt, bypassedInputs.size))
                         }.trim()
-                        if (msg.isNotEmpty()) toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, msg), durationMs = 2600L)
-                        else toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1800L)
+                        if (msg.isNotEmpty()) toast(lctx.getString(doneFmtRes, msg), durationMs = 2600L)
+                        else toast(lctx.getString(R.string.ov_ocr_in_battle_unchanged), durationMs = 1800L)
                     }
                     parseRes.activeChips.isNotEmpty() -> {
-                        toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1800L)
+                        toast(lctx.getString(R.string.ov_ocr_in_battle_unchanged), durationMs = 1800L)
                     }
                     parseRes.allBlocks.isNotEmpty() -> {
                         val titles = parseRes.allBlocks.mapNotNull { it.titleZhTw.takeIf(String::isNotBlank) }.distinct().take(3).joinToString(" / ")
-                        if (titles.isNotBlank()) toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, titles), durationMs = 2400L)
+                        if (titles.isNotBlank()) toast(lctx.getString(doneFmtRes, titles), durationMs = 2400L)
                         else hidePersistentHudIfActive()
                     }
                     else -> toast(lctx.getString(R.string.ov_toast_manual_scan_none))
@@ -3917,7 +4646,14 @@ class OverlayControllerService : Service() {
             else -> "!"
         }
         val solveSecText = String.format(java.util.Locale.US, "%.2f", out.elapsedMs / 1000.0)
-        val estSwipeMs = PathInterpolator.estimateSwipeDurationMs(sol, geom, settings.toSwipeConfig())
+        val rawSwipeCfg = settings.toSwipeConfigFor(settings.activeGameProfile, screenW, screenH)
+        val activeBackend = (touchExecutor as? DualEngineTouchExecutor)?.currentActiveBackend()
+        val estSwipeCfg = if (activeBackend == ActiveTouchBackend.SHIZUKU) {
+            rawSwipeCfg.copy(primeStartTapBeforeSwipe = false, singleAtomicStroke = false)
+        } else {
+            rawSwipeCfg
+        }
+        val estSwipeMs = PathInterpolator.estimateSwipeDurationMs(sol, geom, estSwipeCfg)
         val swipeSecText = String.format(java.util.Locale.US, "%.2f", estSwipeMs / 1000.0)
         val coreSummary = lctx.getString(
             R.string.ov_summary_fmt,
@@ -4229,6 +4965,7 @@ class OverlayControllerService : Service() {
     }
 
     private fun getTopSafeInsetPx(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return dp(30)
         return runCatching {
             val insets = windowManager.currentWindowMetrics.windowInsets
                 .getInsetsIgnoringVisibility(

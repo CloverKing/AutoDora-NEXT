@@ -8,6 +8,9 @@ import com.autodora.next.data.AppLanguage
 import com.autodora.next.data.ThemeMode
 import com.autodora.next.model.ElementPriority
 import com.autodora.next.model.MatchTiming
+import com.autodora.next.model.Pad0BlindBoardMode
+import com.autodora.next.model.Pad0DamageStyle
+import com.autodora.next.model.PadClassicDamageStyle
 import com.autodora.next.model.RaceType
 import com.autodora.next.model.RuleConfig
 import com.autodora.next.model.ShieldVerdict
@@ -16,7 +19,11 @@ import com.autodora.next.model.StrategyGoalMode
 import com.autodora.next.model.TargetShape
 import com.autodora.next.model.TeamBasePreset
 import com.autodora.next.model.WaveShieldChip
+import com.autodora.next.touch.ActiveTouchBackend
+import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
+import com.autodora.next.touch.TouchEngineMode
+import com.autodora.next.touch.shizuku.ShizukuStatus
 import com.autodora.next.vision.BoardAutoPolicyItem
 import java.util.Locale
 
@@ -46,6 +53,10 @@ object LocaleHelper {
         3 -> ctx.getString(R.string.elem_light)
         4 -> ctx.getString(R.string.elem_dark)
         5 -> ctx.getString(R.string.elem_heart)
+        6 -> ctx.getString(R.string.pad0_orb_jammer)
+        7 -> ctx.getString(R.string.pad0_orb_poison)
+        8 -> ctx.getString(R.string.pad0_orb_mortal_poison)
+        9 -> ctx.getString(R.string.pad0_orb_bomb)
         else -> "?"
     }
 
@@ -80,6 +91,56 @@ object LocaleHelper {
         SwipeSpeedPreset.STANDARD -> ctx.getString(R.string.speed_standard)
         SwipeSpeedPreset.SMOOTH_6S -> ctx.getString(R.string.speed_smooth)
         SwipeSpeedPreset.STEADY -> ctx.getString(R.string.speed_steady)
+    }
+
+    fun pad0TouchModeLabel(ctx: Context, mode: Pad0TouchMode): String = when (mode) {
+        Pad0TouchMode.CHAINED_SMOOTH -> ctx.getString(R.string.pad0_touch_chained)
+        Pad0TouchMode.SINGLE_ATOMIC_SMOOTH -> ctx.getString(R.string.pad0_touch_atomic)
+        Pad0TouchMode.DIRECT_NO_PRIME -> ctx.getString(R.string.pad0_touch_direct)
+    }
+
+    fun pad0DamageStyleLabel(ctx: Context, style: Pad0DamageStyle): String = when (style) {
+        Pad0DamageStyle.COMBO_FIRST -> ctx.getString(R.string.pad0_style_combo_first)
+        Pad0DamageStyle.TPA_4_COMBO -> ctx.getString(R.string.pad0_style_tpa4)
+        Pad0DamageStyle.MASS_5_COMBO -> ctx.getString(R.string.pad0_style_mass5)
+        Pad0DamageStyle.CONNECT_6_COMBO -> ctx.getString(R.string.pad0_style_connect6)
+        Pad0DamageStyle.CONNECT_8_COMBO -> ctx.getString(R.string.pad0_style_connect8)
+    }
+
+    fun padClassicDamageStyleLabel(ctx: Context, style: PadClassicDamageStyle): String = when (style) {
+        PadClassicDamageStyle.COMBO_FIRST -> ctx.getString(R.string.pad0_style_combo_first)
+        PadClassicDamageStyle.TPA_4_COMBO -> ctx.getString(R.string.pad_classic_style_tpa4)
+        PadClassicDamageStyle.ROW_6_COMBO -> ctx.getString(R.string.pad_classic_style_row6)
+        PadClassicDamageStyle.CONNECT_12_COMBO -> ctx.getString(R.string.pad_classic_style_connect12)
+        PadClassicDamageStyle.VDP_3X3_COMBO -> ctx.getString(R.string.pad_classic_style_vdp3x3)
+        PadClassicDamageStyle.T_SHAPE_5_COMBO -> ctx.getString(R.string.pad_classic_style_t5)
+        PadClassicDamageStyle.L_SHAPE_5_COMBO -> ctx.getString(R.string.pad_classic_style_l5)
+    }
+
+    fun pad0BlindBoardModeLabel(ctx: Context, mode: Pad0BlindBoardMode): String = when (mode) {
+        Pad0BlindBoardMode.OFF -> ctx.getString(R.string.pad0_blind_off)
+        Pad0BlindBoardMode.AUTO_SWEEP_AND_SOLVE -> ctx.getString(R.string.pad0_blind_auto_sweep_solve)
+        Pad0BlindBoardMode.AUTO_SWEEP_ONLY -> ctx.getString(R.string.pad0_blind_auto_sweep_only)
+        Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE -> ctx.getString(R.string.pad0_blind_force_sweep_solve)
+    }
+
+    fun touchEngineModeLabel(ctx: Context, mode: TouchEngineMode): String = when (mode) {
+        TouchEngineMode.AUTO_PREFER_SHIZUKU -> ctx.getString(R.string.touch_engine_auto)
+        TouchEngineMode.ACCESSIBILITY -> ctx.getString(R.string.touch_engine_a11y)
+        TouchEngineMode.SHIZUKU -> ctx.getString(R.string.touch_engine_shizuku)
+    }
+
+    fun activeTouchBackendLabel(
+        ctx: Context,
+        backend: ActiveTouchBackend,
+        shizukuStatus: ShizukuStatus
+    ): String = when (backend) {
+        ActiveTouchBackend.SHIZUKU -> {
+            val info = shizukuStatus.deviceSummary.ifBlank { "deviceId=${shizukuStatus.touchDeviceId}" }
+            ctx.getString(R.string.touch_engine_active_shizuku_fmt, info)
+        }
+        ActiveTouchBackend.ACCESSIBILITY -> ctx.getString(R.string.touch_engine_active_a11y)
+        ActiveTouchBackend.NONE -> ctx.getString(R.string.touch_engine_active_none)
     }
 
     fun goalModeLabel(ctx: Context, mode: StrategyGoalMode): String = when (mode) {
@@ -307,6 +368,12 @@ object LocaleHelper {
             "builtin_column_ameliorate" -> ctx.getString(R.string.preset_col_name)
             "builtin_char_orb" -> ctx.getString(R.string.preset_char_name)
             "builtin_weijian_burst" -> ctx.getString(R.string.preset_weijian_name)
+            "pad_classic_general" -> ctx.getString(R.string.preset_pad_classic_general_name)
+            "pad_classic_connect12" -> ctx.getString(R.string.preset_pad_classic_connect12_name)
+            "pad_classic_row6" -> ctx.getString(R.string.preset_pad_classic_row6_name)
+            "pad_classic_vdp_heartl" -> ctx.getString(R.string.preset_pad_classic_vdp_heartl_name)
+            "pad_classic_multicolor" -> ctx.getString(R.string.preset_pad_classic_multicolor_name)
+            "pad_classic_tpa_t" -> ctx.getString(R.string.preset_pad_classic_tpa_t_name)
             else -> preset.name
         }
     }
@@ -319,8 +386,20 @@ object LocaleHelper {
             "builtin_column_ameliorate" -> ctx.getString(R.string.preset_col_desc)
             "builtin_char_orb" -> ctx.getString(R.string.preset_char_desc)
             "builtin_weijian_burst" -> ctx.getString(R.string.preset_weijian_desc)
+            "pad_classic_general" -> ctx.getString(R.string.preset_pad_classic_general_desc)
+            "pad_classic_connect12" -> ctx.getString(R.string.preset_pad_classic_connect12_desc)
+            "pad_classic_row6" -> ctx.getString(R.string.preset_pad_classic_row6_desc)
+            "pad_classic_vdp_heartl" -> ctx.getString(R.string.preset_pad_classic_vdp_heartl_desc)
+            "pad_classic_multicolor" -> ctx.getString(R.string.preset_pad_classic_multicolor_desc)
+            "pad_classic_tpa_t" -> ctx.getString(R.string.preset_pad_classic_tpa_t_desc)
             else -> preset.description
         }
+    }
+
+    fun gameProfileLabel(ctx: Context, profile: com.autodora.next.model.GameProfile): String = when (profile) {
+        com.autodora.next.model.GameProfile.TOS -> ctx.getString(R.string.game_profile_tos)
+        com.autodora.next.model.GameProfile.PAD0 -> ctx.getString(R.string.game_profile_pad0)
+        com.autodora.next.model.GameProfile.PAD_CLASSIC -> ctx.getString(R.string.game_profile_pad_classic)
     }
 
     fun targetShapeLabel(ctx: Context, shape: TargetShape): String = when (shape) {
@@ -341,6 +420,8 @@ object LocaleHelper {
         TargetShape.SQUARE_2X2 -> ctx.getString(R.string.shape_sq2x2)
         TargetShape.SQUARE_3X3 -> ctx.getString(R.string.shape_sq3x3)
         TargetShape.CLEAR_ALL -> ctx.getString(R.string.shape_all)
+        TargetShape.CONNECT_10 -> ctx.getString(R.string.pad0_shape_connect10)
+        TargetShape.CONNECT_12 -> ctx.getString(R.string.pad0_shape_connect12)
     }
 
     fun elementPriorityLabel(ctx: Context, prio: ElementPriority): String = when (prio) {

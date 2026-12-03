@@ -10,6 +10,7 @@ namespace {
 
 inline bool areElementsCompatible(Element a, Element b, const RuleConfig& rules) noexcept {
     if (!isMatchableElement(a) || !isMatchableElement(b)) return false;
+    if (isPadSpecialOrb(a) || isPadSpecialOrb(b)) return a == b;
     const uint8_t ia = static_cast<uint8_t>(a);
     const uint8_t ib = static_cast<uint8_t>(b);
     return ((rules.compatibleLinkMask[ia] & (1u << ib)) != 0) &&
@@ -18,6 +19,7 @@ inline bool areElementsCompatible(Element a, Element b, const RuleConfig& rules)
 
 inline uint8_t requiredRunForElement(Element e, const RuleConfig& rules) noexcept {
     if (!isMatchableElement(e)) return 255;
+    if (isPadSpecialOrb(e)) return 3;
     const uint8_t m = rules.elementRules[static_cast<uint8_t>(e)].minMatchCount;
     return (m >= 1 && m <= 6) ? m : 3;
 }
@@ -243,8 +245,12 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
         const bool canElim = canCellEliminate(cur, i, rules, 1);
         if (canElim) {
             res.matchableCellsAtStart++;
-            res.initialElementCounts[static_cast<uint8_t>(c.element)]++;
+            if (isBasicElement(c.element)) {
+                res.initialElementCounts[static_cast<uint8_t>(c.element)]++;
+            }
         }
+        if (c.hazards & HazardBits::PadLocked)     res.padLockedCountInitial++;
+        if (c.hazards & HazardBits::PadSuperBlind) res.padSuperBlindCountInitial++;
         if (c.hazards & HazardBits::Electrified)   initialElectrifiedMask |= b;
         if (c.hazards & HazardBits::BloodDrain)    initialBloodDrainMask |= b;
         if (c.hazards & (HazardBits::PurgatoryFire | HazardBits::BurningOrb)) initialBurningOrbMask |= b;
@@ -418,21 +424,51 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
             res.totalCombo++;
             res.totalOrbsEliminated += g.orbCount;
             res.totalElementsMask |= elMask;
-            res.totalElementCombos[elIdx]++;
-            res.totalElementOrbs[elIdx] += g.orbCount;
+            if (isBasicElement(g.element)) {
+                res.totalElementCombos[elIdx]++;
+                res.totalElementOrbs[elIdx] += g.orbCount;
+            } else {
+                if (g.element == Element::Jammer)       res.padJammerCleared += g.orbCount;
+                else if (g.element == Element::Poison)  res.padPoisonCleared += g.orbCount;
+                else if (g.element == Element::MortalPoison) res.padMortalPoisonCleared += g.orbCount;
+                else if (g.element == Element::Bomb)    res.padBombCleared += g.orbCount;
+            }
             res.totalEnchantedElementsMask |= groupEnchMask;
+
+            if (g.isLShape) {
+                res.padLShapeUnlocked = true;
+            }
+            if (g.isExactCross5) {
+                res.padCrossCount++;
+            }
+            if (g.element == Element::Heart) {
+                if (g.fullColMask != 0 && g.orbCount == rows) {
+                    res.padHeartColumnFuaCount++;
+                }
+                if (g.isSquare3x3) {
+                    res.padHeart3x3SfuaCount++;
+                }
+                if (g.isLShape && g.orbCount == 5) {
+                    res.padHeartLCount++;
+                }
+            }
 
             if (wave == 1) {
                 res.firstWaveCombo++;
                 res.firstWaveOrbsTotal += g.orbCount;
                 res.firstWaveElementsMask |= elMask;
-                res.firstWaveElementCombos[elIdx]++;
-                res.firstWaveElementOrbs[elIdx] += g.orbCount;
+                if (isBasicElement(g.element)) {
+                    res.firstWaveElementCombos[elIdx]++;
+                    res.firstWaveElementOrbs[elIdx] += g.orbCount;
+                }
                 res.firstWaveEnchantedElementsMask |= groupEnchMask;
                 res.firstWaveRaceElementsMask |= groupRaceMask;
                 res.firstWaveRaceTypesMask |= groupRaceTypesMask;
                 res.totalRaceOrbsFirstWave += g.raceCount;
                 res.firstWaveClearedMask |= g.cellMask;
+                if (cur.padRouletteMask != 0 && (g.cellMask & cur.padRouletteMask) != 0) {
+                    res.padRouletteMatchCells += static_cast<uint8_t>(std::popcount(g.cellMask & cur.padRouletteMask));
+                }
             } else if (wave == 2) {
                 res.secondWaveCombo++;
                 res.secondWaveElementsMask |= elMask;
@@ -485,7 +521,10 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
             if (hz & HazardBits::MagicOrb)      res.magicOrbsCleared++;
             if (hz & HazardBits::Priority)      clearedPriority |= origBit;
             if (hz & HazardBits::Reserve)       brokenReserve |= origBit;
-            if (cur.cells[i].variant == Variant::Weakened) res.weakenedEliminated++;
+            if (hz & HazardBits::PadMinus)      res.padMinusCleared++;
+            if (cur.cells[i].variant == Variant::Weakened)  res.weakenedEliminated++;
+            if (cur.cells[i].variant == Variant::Nail)      res.padNailCleared++;
+            if (cur.cells[i].variant == Variant::ComboDrop) res.padComboDropCleared++;
             if ((bitOf(i) & cur.scorchingTileMask) != 0) res.scorchingOrbsCleared++;
             if (wave == 1) {
                 if (hz & HazardBits::LockedHurt) clearedLockedHurtFirst |= origBit;
@@ -495,7 +534,7 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
 
         if (wave == 1) {
             for (uint8_t i = 0; i < totalCells; ++i) {
-                if (canCellEliminate(cur, i, rules, 1)) {
+                if (canCellEliminate(cur, i, rules, 1) && isBasicElement(cur.cells[i].element)) {
                     res.remainingAfterFirstWave[static_cast<uint8_t>(cur.cells[i].element)]++;
                 }
             }
@@ -552,6 +591,11 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
         const int boosted = static_cast<int>(res.totalCombo) + static_cast<int>(res.magicOrbsCleared) * 3;
         res.totalCombo = static_cast<uint8_t>(std::min(boosted, 255));
     }
+    if (res.padComboDropCleared > 0) {
+        // Classic P&D 枝豆 (Combo Drop): 每消除 1 颗连击珠自动 +1 Combo!
+        const int boosted = static_cast<int>(res.totalCombo) + static_cast<int>(res.padComboDropCleared);
+        res.totalCombo = static_cast<uint8_t>(std::min(boosted, 255));
+    }
 
     res.electrifiedRemaining = static_cast<uint8_t>(std::popcount(initialElectrifiedMask & ~clearedElectrified));
     res.bloodDrainRemainingFirstWave = static_cast<uint8_t>(std::popcount(initialBloodDrainMask & ~clearedBloodFirst));
@@ -569,8 +613,12 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
     for (uint8_t i = 0; i < totalCells; ++i) {
         if ((bitOf(i) & cur.validMask) == 0) continue;
         const Element se = cur.cells[i].element;
-        if (isMatchableElement(se)) {
+        if (isBasicElement(se)) {
             res.settledElementCounts[static_cast<uint8_t>(se)]++;
+        } else if (se == Element::Bomb) {
+            res.padBombRemaining++;
+        } else if (se == Element::Jammer) {
+            res.padJammerRemaining++;
         }
     }
     res.settledBoard = cur;

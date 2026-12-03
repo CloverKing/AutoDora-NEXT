@@ -12,7 +12,8 @@ data class TeamBasePreset(
     val id: String,
     val name: String,
     val description: String = "",
-    val baseConfig: RuleConfig = RuleConfig()
+    val baseConfig: RuleConfig = RuleConfig(),
+    val gameProfile: GameProfile = GameProfile.TOS
 )
 
 @Serializable
@@ -103,7 +104,11 @@ object RuleComposer {
                 val targetIdx = if (cfg.goalTargetElement in 0..5) {
                     cfg.goalTargetElement
                 } else {
-                    elemRules.indexOfFirst { it.priority == ElementPriority.HIGH }.takeIf { it >= 0 } ?: 0
+                    elemRules.indexOfFirst { it.priority == ElementPriority.HIGH }.takeIf { it >= 0 }
+                        ?: board?.let { b ->
+                            (0..4).maxByOrNull { e -> b.cells.count { it.element.code == e } }
+                        }
+                        ?: 0
                 }
                 if (elemRules[targetIdx].targetShape == TargetShape.ANY) {
                     elemRules[targetIdx] = elemRules[targetIdx].copy(

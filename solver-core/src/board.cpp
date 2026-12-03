@@ -27,6 +27,9 @@ void BoardState::rebuildMasks() noexcept {
     charOrbEndMask = 0;
     scorchingTileMask = 0;
     endForbiddenMask = 0;
+    padTapeMask = 0;
+    padCloudMask = 0;
+    padRouletteMask = 0;
 
     const uint8_t n = cellCount();
     for (uint8_t i = 0; i < n; ++i) {
@@ -56,6 +59,9 @@ void BoardState::rebuildMasks() noexcept {
         if (f & TileFlagBits::CharOrbEnd)           charOrbEndMask |= b;
         if (f & TileFlagBits::ScorchingTile)        scorchingTileMask |= b;
         if (f & TileFlagBits::EndForbidden)         endForbiddenMask |= b;
+        if (f & TileFlagBits::PadTape)              padTapeMask |= b;
+        if (f & TileFlagBits::PadCloud)             padCloudMask |= b;
+        if (f & TileFlagBits::PadRoulette)          padRouletteMask |= b;
     }
 }
 

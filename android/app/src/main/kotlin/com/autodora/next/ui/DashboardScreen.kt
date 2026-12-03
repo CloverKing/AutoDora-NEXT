@@ -49,7 +49,12 @@ import com.autodora.next.R
 import com.autodora.next.capture.CaptureRouter
 import com.autodora.next.data.*
 import com.autodora.next.model.*
+import com.autodora.next.touch.ActiveTouchBackend
+import com.autodora.next.touch.Pad0TouchMode
 import com.autodora.next.touch.SwipeSpeedPreset
+import com.autodora.next.touch.TouchEngineMode
+import com.autodora.next.touch.shizuku.ShizukuAvailability
+import com.autodora.next.touch.shizuku.ShizukuStatus
 import com.autodora.next.vision.EnemySkillParseResult
 import com.autodora.next.vision.EnemySkillParseStatus
 import java.util.Locale
@@ -62,7 +67,9 @@ data class PermissionHealthState(
     val mediaProjectionReady: Boolean,
     val notificationsGranted: Boolean,
     val overlayRunning: Boolean,
-    val accessibilityFaulted: Boolean = false
+    val accessibilityFaulted: Boolean = false,
+    val shizukuStatus: ShizukuStatus = ShizukuStatus(),
+    val activeTouchBackend: ActiveTouchBackend = ActiveTouchBackend.NONE
 )
 
 data class AiModelsStatus(
@@ -121,6 +128,7 @@ fun DashboardScreen(
     updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     onRequestOverlay: () -> Unit,
     onOpenAccessibility: () -> Unit,
+    onActionShizuku: () -> Unit = {},
     onOpenAppDetails: () -> Unit,
     onRequestMediaProjection: () -> Unit,
     onRequestNotifications: () -> Unit,
@@ -142,7 +150,13 @@ fun DashboardScreen(
     var activeTab by remember { mutableStateOf(HomeTab.OVERVIEW) }
     var helpPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val activePresetRecord = presets.firstOrNull { it.preset.id == settings.activePresetId }
+    val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+    val isPadClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+    val isPadFamily = settings.activeGameProfile.isPadFamily
+    val activePresetRecord = presets.firstOrNull {
+        it.preset.id == settings.activePresetIdFor(settings.activeGameProfile) &&
+            it.preset.gameProfile == settings.activeGameProfile
+    } ?: presets.firstOrNull { it.preset.gameProfile == settings.activeGameProfile }
         ?: presets.firstOrNull()
     val activeCfg = activePresetRecord?.preset?.baseConfig ?: RuleConfig()
     val activeGoalSummary = LocaleHelper.goalSummary(ctx, activeCfg)
@@ -205,6 +219,47 @@ fun DashboardScreen(
                                 }
                             }
                         }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            CompactChoicePill(
+                                label = stringResource(R.string.game_profile_tos),
+                                selected = settings.activeGameProfile == GameProfile.TOS,
+                                onClick = {
+                                    if (settings.activeGameProfile != GameProfile.TOS) {
+                                        onUpdateSettings { it.copy(activeGameProfile = GameProfile.TOS) }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactChoicePill(
+                                label = stringResource(R.string.game_profile_pad0),
+                                selected = isPad0,
+                                onClick = {
+                                    if (!isPad0) onUpdateSettings { it.copy(activeGameProfile = GameProfile.PAD0) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactChoicePill(
+                                label = stringResource(R.string.game_profile_pad_classic),
+                                selected = isPadClassic,
+                                onClick = {
+                                    if (!isPadClassic) onUpdateSettings { it.copy(activeGameProfile = GameProfile.PAD_CLASSIC) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactChoicePill(
+                                label = stringResource(R.string.game_auto_switch_title),
+                                selected = settings.autoSwitchGameByForeground,
+                                onClick = {
+                                    onUpdateSettings { it.copy(autoSwitchGameByForeground = !it.autoSwitchGameByForeground) }
+                                }
+                            )
+                        }
                         HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
@@ -225,11 +280,15 @@ fun DashboardScreen(
                         ) {
                             HomeTab.entries.forEach { tab ->
                                 val selected = activeTab == tab
-                                val label = stringResource(tab.labelRes)
+                                val label = if (tab == HomeTab.ENEMY_HUB && isPadFamily) {
+                                    stringResource(R.string.nav_pad0_skills)
+                                } else {
+                                    stringResource(tab.labelRes)
+                                }
                                 val icon = when (tab) {
                                     HomeTab.OVERVIEW -> Icons.Outlined.Dashboard
                                     HomeTab.STRATEGIES -> Icons.Outlined.Tune
-                                    HomeTab.ENEMY_HUB -> Icons.AutoMirrored.Outlined.MenuBook
+                                    HomeTab.ENEMY_HUB -> if (isPadFamily) Icons.Outlined.AutoAwesome else Icons.AutoMirrored.Outlined.MenuBook
                                     HomeTab.SETTINGS -> Icons.Outlined.Settings
                                 }
                                 val fgColor = if (selected) {
@@ -302,6 +361,7 @@ fun DashboardScreen(
                     aiModelsStatus = aiModelsStatus,
                     onRequestOverlay = onRequestOverlay,
                     onOpenAccessibility = onOpenAccessibility,
+                    onActionShizuku = onActionShizuku,
                     onOpenAppDetails = onOpenAppDetails,
                     onRequestMediaProjection = onRequestMediaProjection,
                     onRequestNotifications = onRequestNotifications,
@@ -313,48 +373,79 @@ fun DashboardScreen(
                     onShowHelp = { title, body -> helpPopup = title to body }
                 )
 
-                HomeTab.STRATEGIES -> UnifiedStrategyTab(
-                    settings = settings,
-                    presets = presets,
-                    activeWaveChips = activeWaveChips,
-                    bypassedGreySkills = bypassedGreySkills,
-                    activeVisualHints = activeVisualHints,
-                    onRestoreBypassedSkill = onRestoreBypassedSkill,
-                    onUpdateSettings = onUpdateSettings,
-                    onSavePreset = onSavePreset,
-                    onResetStrategy = onResetStrategy,
-                    onToggleWaveChip = onToggleWaveChip,
-                    onClearWaveChips = onClearWaveChips,
-                    onShowHelp = { title, body -> helpPopup = title to body }
-                )
+                HomeTab.STRATEGIES -> when (settings.activeGameProfile) {
+                    GameProfile.PAD0 -> Pad0StrategyTab(
+                        settings = settings,
+                        presets = presets,
+                        onUpdateSettings = onUpdateSettings,
+                        onSavePreset = onSavePreset,
+                        onResetStrategy = onResetStrategy,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                    GameProfile.PAD_CLASSIC -> PadClassicStrategyTab(
+                        settings = settings,
+                        presets = presets,
+                        onUpdateSettings = onUpdateSettings,
+                        onSavePreset = onSavePreset,
+                        onResetStrategy = onResetStrategy,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                    GameProfile.TOS -> UnifiedStrategyTab(
+                        settings = settings,
+                        presets = presets,
+                        activeWaveChips = activeWaveChips,
+                        bypassedGreySkills = bypassedGreySkills,
+                        activeVisualHints = activeVisualHints,
+                        onRestoreBypassedSkill = onRestoreBypassedSkill,
+                        onUpdateSettings = onUpdateSettings,
+                        onSavePreset = onSavePreset,
+                        onResetStrategy = onResetStrategy,
+                        onToggleWaveChip = onToggleWaveChip,
+                        onClearWaveChips = onClearWaveChips,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                }
 
-                HomeTab.ENEMY_HUB -> EnemySkillHubTab(
-                    capturedEnemySkills = capturedEnemySkills,
-                    savedStageScripts = savedStageScripts,
-                    activeStageScript = activeStageScript,
-                    activeStageWaveIndex = activeStageWaveIndex,
-                    rulesVersionLabel = rulesVersionLabel,
-                    hasCustomRulesOverride = hasCustomRulesOverride,
-                    onEvaluateRuleTestText = onEvaluateRuleTestText,
-                    onImportCustomRulesJson = onImportCustomRulesJson,
-                    onResetCustomRulesJson = onResetCustomRulesJson,
-                    onImportStageWikiJson = onImportStageWikiJson,
-                    onImportBuiltInStageBundle = onImportBuiltInStageBundle,
-                    onImportBuiltInAuthoritativeSkills = onImportBuiltInAuthoritativeSkills,
-                    onActivateStageScript = onActivateStageScript,
-                    onDeactivateStageScript = onDeactivateStageScript,
-                    onStepStageWave = onStepStageWave,
-                    onDeleteStageScript = onDeleteStageScript,
-                    onClearAllStageScripts = onClearAllStageScripts,
-                    onUpsertEnemySkill = onUpsertEnemySkill,
-                    onDeleteEnemySkill = onDeleteEnemySkill,
-                    onCleanNoiseEnemySkills = onCleanNoiseEnemySkills,
-                    onReparseAllEnemySkills = onReparseAllEnemySkills,
-                    onClearAllEnemySkills = onClearAllEnemySkills,
-                    onShowHelp = { title, body -> helpPopup = title to body }
-                )
+                HomeTab.ENEMY_HUB -> when (settings.activeGameProfile) {
+                    GameProfile.PAD0 -> Pad0ActiveSkillTab(
+                        settings = settings,
+                        onUpdateSettings = onUpdateSettings,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                    GameProfile.PAD_CLASSIC -> PadClassicActiveSkillTab(
+                        settings = settings,
+                        onUpdateSettings = onUpdateSettings,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                    GameProfile.TOS -> EnemySkillHubTab(
+                        capturedEnemySkills = capturedEnemySkills,
+                        savedStageScripts = savedStageScripts,
+                        activeStageScript = activeStageScript,
+                        activeStageWaveIndex = activeStageWaveIndex,
+                        rulesVersionLabel = rulesVersionLabel,
+                        hasCustomRulesOverride = hasCustomRulesOverride,
+                        onEvaluateRuleTestText = onEvaluateRuleTestText,
+                        onImportCustomRulesJson = onImportCustomRulesJson,
+                        onResetCustomRulesJson = onResetCustomRulesJson,
+                        onImportStageWikiJson = onImportStageWikiJson,
+                        onImportBuiltInStageBundle = onImportBuiltInStageBundle,
+                        onImportBuiltInAuthoritativeSkills = onImportBuiltInAuthoritativeSkills,
+                        onActivateStageScript = onActivateStageScript,
+                        onDeactivateStageScript = onDeactivateStageScript,
+                        onStepStageWave = onStepStageWave,
+                        onDeleteStageScript = onDeleteStageScript,
+                        onClearAllStageScripts = onClearAllStageScripts,
+                        onUpsertEnemySkill = onUpsertEnemySkill,
+                        onDeleteEnemySkill = onDeleteEnemySkill,
+                        onCleanNoiseEnemySkills = onCleanNoiseEnemySkills,
+                        onReparseAllEnemySkills = onReparseAllEnemySkills,
+                        onClearAllEnemySkills = onClearAllEnemySkills,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                }
 
                 HomeTab.SETTINGS -> SettingsTab(
+                    health = health,
                     settings = settings,
                     aiModelsStatus = aiModelsStatus,
                     benchmarkReport = benchmarkReport,
@@ -364,6 +455,7 @@ fun DashboardScreen(
                     onExportTrainingData = onExportTrainingData,
                     onClearTrainingData = onClearTrainingData,
                     updateCheckState = updateCheckState,
+                    onActionShizuku = onActionShizuku,
                     onUpdateSettings = onUpdateSettings,
                     onRunNativeBenchmark = onRunNativeBenchmark,
                     onOpenGitHub = onOpenGitHub,
@@ -402,6 +494,7 @@ private fun OverviewTab(
     aiModelsStatus: AiModelsStatus,
     onRequestOverlay: () -> Unit,
     onOpenAccessibility: () -> Unit,
+    onActionShizuku: () -> Unit = {},
     onOpenAppDetails: () -> Unit,
     onRequestMediaProjection: () -> Unit,
     onRequestNotifications: () -> Unit,
@@ -414,10 +507,15 @@ private fun OverviewTab(
 ) {
     val ctx = LocalContext.current
     val speedPreset = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
+    val touchReady = when (settings.touchEngineMode) {
+        TouchEngineMode.SHIZUKU -> health.shizukuStatus.isReadyForTouch
+        TouchEngineMode.ACCESSIBILITY -> health.accessibilityConnected
+        TouchEngineMode.AUTO_PREFER_SHIZUKU -> health.shizukuStatus.isReadyForTouch || health.accessibilityConnected
+    }
     val totalPerms = if (health.notificationsGranted) 3 else 4
     val readyPerms = listOf(
         health.overlayGranted,
-        health.accessibilityConnected,
+        touchReady,
         health.mediaProjectionReady
     ).count { it }
 
@@ -465,7 +563,7 @@ private fun OverviewTab(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 InfoPill(
-                    label = stringResource(R.string.overview_pill_steps, settings.maxSteps),
+                    label = stringResource(R.string.overview_pill_steps, settings.maxStepsFor(settings.activeGameProfile)),
                     onClick = { onNavigateTab(HomeTab.SETTINGS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -612,6 +710,58 @@ private fun OverviewTab(
                     allowAlwaysClick = true,
                     onAction = onOpenAccessibility
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val shizukuSt = health.shizukuStatus
+                val shizukuSub = when (shizukuSt.availability) {
+                    ShizukuAvailability.READY -> stringResource(
+                        R.string.perm_shizuku_ready_fmt,
+                        shizukuSt.uid,
+                        shizukuSt.deviceSummary.ifBlank { "deviceId=${shizukuSt.touchDeviceId}" }
+                    )
+                    ShizukuAvailability.PERMISSION_REQUIRED -> stringResource(R.string.perm_shizuku_perm_sub)
+                    ShizukuAvailability.SERVICE_STOPPED -> stringResource(R.string.perm_shizuku_stopped_sub)
+                    ShizukuAvailability.NOT_INSTALLED -> stringResource(R.string.perm_shizuku_not_installed_sub)
+                    ShizukuAvailability.CONNECTING -> stringResource(R.string.perm_shizuku_connecting_sub)
+                    ShizukuAvailability.INJECT_DENIED -> stringResource(R.string.perm_shizuku_denied_sub)
+                }
+                val shizukuActionLbl = when (shizukuSt.availability) {
+                    ShizukuAvailability.PERMISSION_REQUIRED -> stringResource(R.string.perm_shizuku_btn_auth)
+                    ShizukuAvailability.SERVICE_STOPPED -> stringResource(R.string.perm_shizuku_btn_open)
+                    ShizukuAvailability.NOT_INSTALLED -> stringResource(R.string.perm_shizuku_btn_guide)
+                    ShizukuAvailability.CONNECTING,
+                    ShizukuAvailability.INJECT_DENIED,
+                    ShizukuAvailability.READY -> stringResource(R.string.perm_shizuku_btn_retry)
+                }
+                PermissionItemRow(
+                    title = stringResource(R.string.perm_shizuku_title),
+                    subtitle = shizukuSub,
+                    granted = shizukuSt.isReadyForTouch,
+                    actionLabel = shizukuActionLbl,
+                    allowAlwaysClick = true,
+                    onAction = {
+                        if (shizukuSt.availability == ShizukuAvailability.NOT_INSTALLED) {
+                            onShowHelp(
+                                ctx.getString(R.string.help_shizuku_setup_title),
+                                ctx.getString(R.string.help_shizuku_setup_body)
+                            )
+                        } else {
+                            onActionShizuku()
+                        }
+                    }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    TouchEngineMode.entries.forEach { mode ->
+                        CompactChoicePill(
+                            label = LocaleHelper.touchEngineModeLabel(ctx, mode),
+                            selected = settings.touchEngineMode == mode,
+                            onClick = { onUpdateSettings { it.copy(touchEngineMode = mode) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val useA11yCapture = CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.ACCESSIBILITY
                 PermissionItemRow(
@@ -1619,6 +1769,7 @@ private fun EnemySkillHubTab(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTab(
+    health: PermissionHealthState,
     settings: AppSettings,
     aiModelsStatus: AiModelsStatus,
     benchmarkReport: String?,
@@ -1628,6 +1779,7 @@ private fun SettingsTab(
     onExportTrainingData: () -> Unit,
     onClearTrainingData: () -> Unit,
     updateCheckState: UpdateCheckState,
+    onActionShizuku: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRunNativeBenchmark: () -> Unit,
     onOpenGitHub: () -> Unit,
@@ -1641,24 +1793,38 @@ private fun SettingsTab(
     val context = LocalContext.current
     val overlayPalette = remember(settings.themeMode) { OverlayThemeResolver.resolve(context, settings.themeMode) }
 
-    var maxStepsInput by remember { mutableStateOf(settings.maxSteps.toString()) }
-    LaunchedEffect(settings.maxSteps) {
-        if (maxStepsInput.toIntOrNull() != settings.maxSteps) {
-            maxStepsInput = settings.maxSteps.toString()
+    val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+    val isPadClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+    val isPadFamily = settings.activeGameProfile.isPadFamily
+    val activeMaxSteps = settings.maxStepsFor(settings.activeGameProfile)
+    val maxStepsUpperBound = when (settings.activeGameProfile) {
+        GameProfile.PAD0 -> 120
+        GameProfile.PAD_CLASSIC -> 160
+        GameProfile.TOS -> 300
+    }
+    var maxStepsInput by remember { mutableStateOf(activeMaxSteps.toString()) }
+    LaunchedEffect(activeMaxSteps, settings.activeGameProfile) {
+        if (maxStepsInput.toIntOrNull() != activeMaxSteps) {
+            maxStepsInput = activeMaxSteps.toString()
         }
     }
     val parsedSteps = maxStepsInput.toIntOrNull()
-    val maxStepsError = maxStepsInput.isNotEmpty() && (parsedSteps == null || parsedSteps !in 8..300)
+    val maxStepsError = maxStepsInput.isNotEmpty() && (parsedSteps == null || parsedSteps !in 8..maxStepsUpperBound)
     var showClearTrainingConfirm by remember { mutableStateOf(false) }
 
     val msUnit = stringResource(R.string.unit_ms)
     val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
     val invertActive = settings.invertDragX || settings.invertDragY
+    val activeDiagAllowed = when (settings.activeGameProfile) {
+        GameProfile.PAD0 -> settings.pad0AllowDiagonal
+        GameProfile.PAD_CLASSIC -> settings.padClassicAllowDiagonal
+        GameProfile.TOS -> settings.allowDiagonalMove
+    }
     val enabledModesCount = listOf(
         settings.testModeOnlyDraw,
         settings.holdReplanEnabled,
         invertActive,
-        settings.allowDiagonalMove,
+        activeDiagAllowed,
         settings.humanMode,
         settings.showEmergencyStop,
         settings.showFloatingRecordButton
@@ -1843,11 +2009,16 @@ private fun SettingsTab(
             Text(stringResource(R.string.floating_bar_memory_hint), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        // 2. Amber Drawer: Swipe Speed Presets + Slim Native Slider
+        // 2. Amber Drawer: Swipe Speed Presets + Slim Native Slider (+ P&D 0 Touch Mode when in P&D 0!)
+        val speedSummaryText = if (isPad0) {
+            "${LocaleHelper.speedLabel(context, activeSpeed)} · ${settings.stepDurationMs} $msUnit · ${LocaleHelper.pad0TouchModeLabel(context, settings.pad0TouchMode)}"
+        } else {
+            "${LocaleHelper.speedLabel(context, activeSpeed)} · ${settings.stepDurationMs} $msUnit"
+        }
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_speed),
             accentColor = DrawerAccentColors.Amber,
-            summaryText = "${LocaleHelper.speedLabel(context, activeSpeed)} · ${settings.stepDurationMs} $msUnit",
+            summaryText = speedSummaryText,
             highlighted = true,
             initialExpanded = true,
             onHelp = {
@@ -1908,13 +2079,46 @@ private fun SettingsTab(
                 onValueChange = { v -> onUpdateSettings { it.copy(stepDurationMs = v.roundToLong()) } },
                 valueRange = 20f..120f
             )
+            if (isPad0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (health.activeTouchBackend == ActiveTouchBackend.SHIZUKU) {
+                    Text(
+                        text = stringResource(R.string.pad0_shizuku_active_banner),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF2E7D32)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.pad0_touch_mode_label),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Pad0TouchMode.entries.forEach { mode ->
+                        CompactChoicePill(
+                            label = LocaleHelper.pad0TouchModeLabel(context, mode),
+                            selected = settings.pad0TouchMode == mode,
+                            onClick = { onUpdateSettings { it.copy(pad0TouchMode = mode) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                SwitchSettingRow(
+                    title = stringResource(R.string.pad0_auto_park_title),
+                    subtitle = stringResource(R.string.pad0_auto_park_sub),
+                    checked = settings.pad0AutoParkBottomLeft,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(pad0AutoParkBottomLeft = v) } }
+                )
+            }
         }
 
         // 3. Blue Drawer: Solver Budget, Hold-Replan Budgets & Pre-Swipe Countdown Pills
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_engine_steps),
             accentColor = DrawerAccentColors.Blue,
-            summaryText = "${settings.maxSteps}${stringResource(R.string.unit_steps)} · ${settings.beamWidth}",
+            summaryText = "${activeMaxSteps}${stringResource(R.string.unit_steps)} · ${settings.beamWidth}",
             highlighted = true,
             initialExpanded = true,
             onHelp = {
@@ -1931,8 +2135,8 @@ private fun SettingsTab(
                     val digits = raw.filter { it.isDigit() }.take(3)
                     maxStepsInput = digits
                     val v = digits.toIntOrNull()
-                    if (v != null && v in 8..300) {
-                        onUpdateSettings { it.copy(maxSteps = v) }
+                    if (v != null && v in 8..maxStepsUpperBound) {
+                        onUpdateSettings { it.withMaxStepsFor(it.activeGameProfile, v) }
                     }
                 },
                 placeholder = stringResource(R.string.field_max_steps),
@@ -1941,18 +2145,23 @@ private fun SettingsTab(
                 isError = maxStepsError
             )
             Text(
-                text = if (maxStepsError) stringResource(R.string.error_max_steps) else stringResource(R.string.support_max_steps, settings.maxSteps),
+                text = if (maxStepsError) stringResource(R.string.error_max_steps) else stringResource(R.string.support_max_steps, activeMaxSteps),
                 fontSize = 10.5.sp,
                 color = if (maxStepsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
+            val stepPresets = when (settings.activeGameProfile) {
+                GameProfile.PAD0 -> listOf(28, 40, 52, 64, 80)
+                GameProfile.PAD_CLASSIC -> listOf(30, 45, 60, 80, 120)
+                GameProfile.TOS -> listOf(30, 60, 100, 150, 200)
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (stepVal in listOf(30, 60, 100, 150, 200)) {
+                for (stepVal in stepPresets) {
                     CompactChoicePill(
                         label = "$stepVal",
-                        selected = settings.maxSteps == stepVal,
+                        selected = activeMaxSteps == stepVal,
                         onClick = {
                             maxStepsInput = stepVal.toString()
-                            onUpdateSettings { it.copy(maxSteps = stepVal) }
+                            onUpdateSettings { it.withMaxStepsFor(it.activeGameProfile, stepVal) }
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -2102,8 +2311,16 @@ private fun SettingsTab(
                 SwitchSettingRow(
                     title = stringResource(R.string.mode_diag_title),
                     subtitle = stringResource(R.string.mode_diag_sub),
-                    checked = settings.allowDiagonalMove,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(allowDiagonalMove = v) } }
+                    checked = activeDiagAllowed,
+                    onCheckedChange = { v ->
+                        onUpdateSettings {
+                            when (it.activeGameProfile) {
+                                GameProfile.PAD0 -> it.copy(pad0AllowDiagonal = v)
+                                GameProfile.PAD_CLASSIC -> it.copy(padClassicAllowDiagonal = v)
+                                GameProfile.TOS -> it.copy(allowDiagonalMove = v)
+                            }
+                        }
+                    }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Column(modifier = Modifier.padding(vertical = 3.dp)) {
@@ -2145,6 +2362,60 @@ private fun SettingsTab(
                         }
                         Text(stringResource(R.string.capture_mode_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(R.string.touch_engine_title), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        val shSt = health.shizukuStatus
+                        val btnLbl = when (shSt.availability) {
+                            ShizukuAvailability.PERMISSION_REQUIRED -> stringResource(R.string.perm_shizuku_btn_auth)
+                            ShizukuAvailability.SERVICE_STOPPED -> stringResource(R.string.perm_shizuku_btn_open)
+                            ShizukuAvailability.NOT_INSTALLED -> stringResource(R.string.perm_shizuku_btn_guide)
+                            ShizukuAvailability.INJECT_DENIED,
+                            ShizukuAvailability.CONNECTING -> stringResource(R.string.perm_shizuku_btn_retry)
+                            ShizukuAvailability.READY -> stringResource(R.string.perm_ready)
+                        }
+                        CompactActionButton(
+                            label = btnLbl,
+                            filled = shSt.availability == ShizukuAvailability.PERMISSION_REQUIRED,
+                            onClick = {
+                                if (shSt.availability == ShizukuAvailability.NOT_INSTALLED) {
+                                    onShowHelp(
+                                        context.getString(R.string.help_shizuku_setup_title),
+                                        context.getString(R.string.help_shizuku_setup_body)
+                                    )
+                                } else {
+                                    onActionShizuku()
+                                }
+                            }
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        TouchEngineMode.entries.forEach { mode ->
+                            CompactChoicePill(
+                                label = LocaleHelper.touchEngineModeLabel(context, mode),
+                                selected = settings.touchEngineMode == mode,
+                                onClick = { onUpdateSettings { it.copy(touchEngineMode = mode) } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = LocaleHelper.activeTouchBackendLabel(context, health.activeTouchBackend, health.shizukuStatus),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = when (health.activeTouchBackend) {
+                            ActiveTouchBackend.SHIZUKU -> Color(0xFF2E7D32)
+                            ActiveTouchBackend.ACCESSIBILITY -> MaterialTheme.colorScheme.primary
+                            ActiveTouchBackend.NONE -> MaterialTheme.colorScheme.error
+                        }
+                    )
+                    Text(stringResource(R.string.touch_engine_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchSettingRow(
