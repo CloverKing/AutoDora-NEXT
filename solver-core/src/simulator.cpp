@@ -250,6 +250,7 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
             }
         }
         if (c.hazards & HazardBits::PadLocked)     res.padLockedCountInitial++;
+        if (c.hazards & HazardBits::PadSuperBlind) res.padSuperBlindCountInitial++;
         if (c.hazards & HazardBits::Electrified)   initialElectrifiedMask |= b;
         if (c.hazards & HazardBits::BloodDrain)    initialBloodDrainMask |= b;
         if (c.hazards & (HazardBits::PurgatoryFire | HazardBits::BurningOrb)) initialBurningOrbMask |= b;
@@ -437,12 +438,18 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
             if (g.isLShape) {
                 res.padLShapeUnlocked = true;
             }
+            if (g.isExactCross5) {
+                res.padCrossCount++;
+            }
             if (g.element == Element::Heart) {
                 if (g.fullColMask != 0 && g.orbCount == rows) {
                     res.padHeartColumnFuaCount++;
                 }
                 if (g.isSquare3x3) {
                     res.padHeart3x3SfuaCount++;
+                }
+                if (g.isLShape && g.orbCount == 5) {
+                    res.padHeartLCount++;
                 }
             }
 
@@ -515,7 +522,9 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
             if (hz & HazardBits::Priority)      clearedPriority |= origBit;
             if (hz & HazardBits::Reserve)       brokenReserve |= origBit;
             if (hz & HazardBits::PadMinus)      res.padMinusCleared++;
-            if (cur.cells[i].variant == Variant::Weakened) res.weakenedEliminated++;
+            if (cur.cells[i].variant == Variant::Weakened)  res.weakenedEliminated++;
+            if (cur.cells[i].variant == Variant::Nail)      res.padNailCleared++;
+            if (cur.cells[i].variant == Variant::ComboDrop) res.padComboDropCleared++;
             if ((bitOf(i) & cur.scorchingTileMask) != 0) res.scorchingOrbsCleared++;
             if (wave == 1) {
                 if (hz & HazardBits::LockedHurt) clearedLockedHurtFirst |= origBit;
@@ -580,6 +589,11 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
     if (res.magicOrbsCleared > 0) {
         // Official #17 魔力: 每消除 1 粒魔力符石 ⇒ 增加 3 連擊 (Combo)
         const int boosted = static_cast<int>(res.totalCombo) + static_cast<int>(res.magicOrbsCleared) * 3;
+        res.totalCombo = static_cast<uint8_t>(std::min(boosted, 255));
+    }
+    if (res.padComboDropCleared > 0) {
+        // Classic P&D 枝豆 (Combo Drop): 每消除 1 颗连击珠自动 +1 Combo!
+        const int boosted = static_cast<int>(res.totalCombo) + static_cast<int>(res.padComboDropCleared);
         res.totalCombo = static_cast<uint8_t>(std::min(boosted, 255));
     }
 

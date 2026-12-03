@@ -151,6 +151,8 @@ fun DashboardScreen(
     var helpPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+    val isPadClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+    val isPadFamily = settings.activeGameProfile.isPadFamily
     val activePresetRecord = presets.firstOrNull {
         it.preset.id == settings.activePresetIdFor(settings.activeGameProfile) &&
             it.preset.gameProfile == settings.activeGameProfile
@@ -222,13 +224,15 @@ fun DashboardScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             CompactChoicePill(
                                 label = stringResource(R.string.game_profile_tos),
-                                selected = !isPad0,
+                                selected = settings.activeGameProfile == GameProfile.TOS,
                                 onClick = {
-                                    if (isPad0) onUpdateSettings { it.copy(activeGameProfile = GameProfile.TOS) }
+                                    if (settings.activeGameProfile != GameProfile.TOS) {
+                                        onUpdateSettings { it.copy(activeGameProfile = GameProfile.TOS) }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -237,6 +241,14 @@ fun DashboardScreen(
                                 selected = isPad0,
                                 onClick = {
                                     if (!isPad0) onUpdateSettings { it.copy(activeGameProfile = GameProfile.PAD0) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactChoicePill(
+                                label = stringResource(R.string.game_profile_pad_classic),
+                                selected = isPadClassic,
+                                onClick = {
+                                    if (!isPadClassic) onUpdateSettings { it.copy(activeGameProfile = GameProfile.PAD_CLASSIC) }
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -268,7 +280,7 @@ fun DashboardScreen(
                         ) {
                             HomeTab.entries.forEach { tab ->
                                 val selected = activeTab == tab
-                                val label = if (tab == HomeTab.ENEMY_HUB && isPad0) {
+                                val label = if (tab == HomeTab.ENEMY_HUB && isPadFamily) {
                                     stringResource(R.string.nav_pad0_skills)
                                 } else {
                                     stringResource(tab.labelRes)
@@ -276,7 +288,7 @@ fun DashboardScreen(
                                 val icon = when (tab) {
                                     HomeTab.OVERVIEW -> Icons.Outlined.Dashboard
                                     HomeTab.STRATEGIES -> Icons.Outlined.Tune
-                                    HomeTab.ENEMY_HUB -> if (isPad0) Icons.Outlined.AutoAwesome else Icons.AutoMirrored.Outlined.MenuBook
+                                    HomeTab.ENEMY_HUB -> if (isPadFamily) Icons.Outlined.AutoAwesome else Icons.AutoMirrored.Outlined.MenuBook
                                     HomeTab.SETTINGS -> Icons.Outlined.Settings
                                 }
                                 val fgColor = if (selected) {
@@ -361,8 +373,8 @@ fun DashboardScreen(
                     onShowHelp = { title, body -> helpPopup = title to body }
                 )
 
-                HomeTab.STRATEGIES -> if (isPad0) {
-                    Pad0StrategyTab(
+                HomeTab.STRATEGIES -> when (settings.activeGameProfile) {
+                    GameProfile.PAD0 -> Pad0StrategyTab(
                         settings = settings,
                         presets = presets,
                         onUpdateSettings = onUpdateSettings,
@@ -370,8 +382,15 @@ fun DashboardScreen(
                         onResetStrategy = onResetStrategy,
                         onShowHelp = { title, body -> helpPopup = title to body }
                     )
-                } else {
-                    UnifiedStrategyTab(
+                    GameProfile.PAD_CLASSIC -> PadClassicStrategyTab(
+                        settings = settings,
+                        presets = presets,
+                        onUpdateSettings = onUpdateSettings,
+                        onSavePreset = onSavePreset,
+                        onResetStrategy = onResetStrategy,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                    GameProfile.TOS -> UnifiedStrategyTab(
                         settings = settings,
                         presets = presets,
                         activeWaveChips = activeWaveChips,
@@ -387,14 +406,18 @@ fun DashboardScreen(
                     )
                 }
 
-                HomeTab.ENEMY_HUB -> if (isPad0) {
-                    Pad0ActiveSkillTab(
+                HomeTab.ENEMY_HUB -> when (settings.activeGameProfile) {
+                    GameProfile.PAD0 -> Pad0ActiveSkillTab(
                         settings = settings,
                         onUpdateSettings = onUpdateSettings,
                         onShowHelp = { title, body -> helpPopup = title to body }
                     )
-                } else {
-                    EnemySkillHubTab(
+                    GameProfile.PAD_CLASSIC -> PadClassicActiveSkillTab(
+                        settings = settings,
+                        onUpdateSettings = onUpdateSettings,
+                        onShowHelp = { title, body -> helpPopup = title to body }
+                    )
+                    GameProfile.TOS -> EnemySkillHubTab(
                         capturedEnemySkills = capturedEnemySkills,
                         savedStageScripts = savedStageScripts,
                         activeStageScript = activeStageScript,
@@ -1771,10 +1794,16 @@ private fun SettingsTab(
     val overlayPalette = remember(settings.themeMode) { OverlayThemeResolver.resolve(context, settings.themeMode) }
 
     val isPad0 = settings.activeGameProfile == GameProfile.PAD0
+    val isPadClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+    val isPadFamily = settings.activeGameProfile.isPadFamily
     val activeMaxSteps = settings.maxStepsFor(settings.activeGameProfile)
-    val maxStepsUpperBound = if (isPad0) 120 else 300
+    val maxStepsUpperBound = when (settings.activeGameProfile) {
+        GameProfile.PAD0 -> 120
+        GameProfile.PAD_CLASSIC -> 160
+        GameProfile.TOS -> 300
+    }
     var maxStepsInput by remember { mutableStateOf(activeMaxSteps.toString()) }
-    LaunchedEffect(activeMaxSteps, isPad0) {
+    LaunchedEffect(activeMaxSteps, settings.activeGameProfile) {
         if (maxStepsInput.toIntOrNull() != activeMaxSteps) {
             maxStepsInput = activeMaxSteps.toString()
         }
@@ -1786,7 +1815,11 @@ private fun SettingsTab(
     val msUnit = stringResource(R.string.unit_ms)
     val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
     val invertActive = settings.invertDragX || settings.invertDragY
-    val activeDiagAllowed = if (settings.activeGameProfile == GameProfile.PAD0) settings.pad0AllowDiagonal else settings.allowDiagonalMove
+    val activeDiagAllowed = when (settings.activeGameProfile) {
+        GameProfile.PAD0 -> settings.pad0AllowDiagonal
+        GameProfile.PAD_CLASSIC -> settings.padClassicAllowDiagonal
+        GameProfile.TOS -> settings.allowDiagonalMove
+    }
     val enabledModesCount = listOf(
         settings.testModeOnlyDraw,
         settings.holdReplanEnabled,
@@ -2116,7 +2149,11 @@ private fun SettingsTab(
                 fontSize = 10.5.sp,
                 color = if (maxStepsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
-            val stepPresets = if (isPad0) listOf(28, 40, 52, 64, 80) else listOf(30, 60, 100, 150, 200)
+            val stepPresets = when (settings.activeGameProfile) {
+                GameProfile.PAD0 -> listOf(28, 40, 52, 64, 80)
+                GameProfile.PAD_CLASSIC -> listOf(30, 45, 60, 80, 120)
+                GameProfile.TOS -> listOf(30, 60, 100, 150, 200)
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 for (stepVal in stepPresets) {
                     CompactChoicePill(
@@ -2277,8 +2314,11 @@ private fun SettingsTab(
                     checked = activeDiagAllowed,
                     onCheckedChange = { v ->
                         onUpdateSettings {
-                            if (it.activeGameProfile == GameProfile.PAD0) it.copy(pad0AllowDiagonal = v)
-                            else it.copy(allowDiagonalMove = v)
+                            when (it.activeGameProfile) {
+                                GameProfile.PAD0 -> it.copy(pad0AllowDiagonal = v)
+                                GameProfile.PAD_CLASSIC -> it.copy(padClassicAllowDiagonal = v)
+                                GameProfile.TOS -> it.copy(allowDiagonalMove = v)
+                            }
                         }
                     }
                 )

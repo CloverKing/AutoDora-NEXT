@@ -19,7 +19,7 @@ object Pad0RoulettePlanner {
         rules: RuleConfig,
         nowMs: Long = System.currentTimeMillis()
     ): RouletteExtractionPlan {
-        if (!rules.pad0Mode || !rules.pad0RouletteExtractEnabled || rules.pad0MaxRouletteExtracts <= 0) {
+        if ((!rules.pad0Mode && !rules.padClassicMode) || !rules.pad0RouletteExtractEnabled || rules.pad0MaxRouletteExtracts <= 0) {
             return RouletteExtractionPlan(emptyList(), board)
         }
         val rouletteSpecs = resolveRouletteSpecs(board)
@@ -117,11 +117,13 @@ object Pad0RoulettePlanner {
     private fun computeElementDeficits(counts: IntArray, rules: RuleConfig, rows: Int): List<Element> {
         val needed = ArrayList<Element>()
 
-        // 1. Heart FUA / SFUA deficits
+        // 1. Heart FUA / SFUA / Classic P&D Heart-L deficits
         if (rules.pad0RequireHeart3x3Sfua && counts[Element.HEART.code] < 9) {
             repeat((9 - counts[Element.HEART.code]).coerceAtMost(3)) { needed.add(Element.HEART) }
         } else if (rules.pad0RequireHeartColumnFua && counts[Element.HEART.code] < rows) {
             repeat((rows - counts[Element.HEART.code]).coerceAtMost(3)) { needed.add(Element.HEART) }
+        } else if (rules.padClassicRequireHeartL && counts[Element.HEART.code] < 5) {
+            repeat((5 - counts[Element.HEART.code]).coerceAtMost(3)) { needed.add(Element.HEART) }
         }
 
         // 2. 3x3 VDP / Shape Shield specific color deficits

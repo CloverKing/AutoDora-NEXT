@@ -550,6 +550,12 @@ class PathOverlayView(context: Context) : View(context) {
                 if ((cell.hazards and HazardBits.PAD_MINUS) != 0) {
                     drawBottomRightHazardTag(Color.argb(230, 66, 165, 245), Color.argb(235, 21, 101, 192), "-")
                 }
+                if (cell.variant == Variant.NAIL) {
+                    drawBottomRightHazardTag(Color.argb(235, 207, 216, 220), Color.argb(240, 69, 90, 100), "钉")
+                }
+                if (cell.variant == Variant.COMBO_DROP) {
+                    drawBottomRightHazardTag(Color.argb(235, 139, 195, 74), Color.argb(240, 51, 105, 30), "豆")
+                }
                 if ((cell.hazards and HazardBits.ELECTRIFIED) != 0) {
                     drawBottomRightHazardTag(Color.argb(245, 0, 229, 255), Color.argb(240, 0, 131, 143), "电", Color.argb(48, 0, 229, 255))
                 }
@@ -603,6 +609,9 @@ class PathOverlayView(context: Context) : View(context) {
                 }
                 if ((flags and TileFlagBits.SEALED_STONE) != 0) {
                     drawBottomRightHazardTag(Color.argb(240, 124, 77, 255), Color.argb(235, 69, 39, 160), "封")
+                }
+                if ((flags and TileFlagBits.BLESSED_SHIELD) != 0) {
+                    drawBottomRightHazardTag(Color.argb(242, 128, 222, 234), Color.argb(240, 0, 131, 143), "护", Color.argb(34, 178, 235, 242))
                 }
                 val cpOrder = b.orderedCheckpoints.indexOf(idx)
                 if (cpOrder >= 0) {

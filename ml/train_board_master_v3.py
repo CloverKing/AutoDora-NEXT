@@ -38,6 +38,11 @@ if str(REPO_ROOT) not in sys.path:
 
 from ml.board_master_v3_arch import BoardMasterGridNetV3XL  # noqa: E402
 from ml.export_onnx import export_board_master_v3_to_onnx  # noqa: E402
+from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
+from ml.supplement_loader import (  # noqa: E402
+    DEFAULT_MAX_SUPPLEMENT_SHARE,
+    load_cumulative_tos_board_supplements,
+)
 from ml.schema import (  # noqa: E402
     ELEMENT_NAMES,
     HAZARD_NAMES,
@@ -205,6 +210,9 @@ class V3DualBoardDataset(Dataset):
         real_only: bool = False,
         real_domain_boost: float = 1.0,
         synth_domain_scale: float = 1.0,
+        supplements_data_dir: Path | None = None,
+        extra_weight: float = 5.0,
+        max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
     ) -> None:
         with np.load(npz_path, allow_pickle=False) as d:
             fa = d["frame_a"]
@@ -226,6 +234,25 @@ class V3DualBoardDataset(Dataset):
             is_real = is_real[is_real]
         else:
             weights = np.where(is_real, weights * real_domain_boost, weights * synth_domain_scale).astype(np.float32)
+
+        self.supplement_audit: dict[str, Any] = {"packs_loaded": [], "total_supp_samples": 0}
+        if supplements_data_dir is not None:
+            bundle, self.supplement_audit = load_cumulative_tos_board_supplements(
+                data_dir=supplements_data_dir,
+                base_weights=weights,
+                rows=rows,
+                cols=cols,
+                default_extra_weight=extra_weight,
+                real_domain_boost=real_domain_boost,
+                max_share=max_supplement_share,
+            )
+            if bundle is not None:
+                fa = np.concatenate([fa, bundle["frame_a"]], axis=0)
+                fb = np.concatenate([fb, bundle["frame_b"]], axis=0)
+                targets = np.concatenate([targets, bundle["targets"]], axis=0)
+                masks = np.concatenate([masks, bundle["masks"]], axis=0)
+                weights = np.concatenate([weights, bundle["weights"]], axis=0)
+                is_real = np.concatenate([is_real, bundle["is_real"]], axis=0)
 
         self.fa = fa
         self.fb = fb
@@ -571,6 +598,9 @@ def train_and_export_board_master_v3(
     lr: float = 9.0e-4,
     stage2_finetune: bool = False,
     resume_ckpt: Path | None = None,
+    max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
+    force_promote: bool = False,
+    skip_gate: bool = False,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -590,6 +620,9 @@ def train_and_export_board_master_v3(
         seed=101,
         real_domain_boost=real_boost,
         synth_domain_scale=synth_scale,
+        supplements_data_dir=data_dir,
+        extra_weight=6.5,
+        max_supplement_share=max_supplement_share,
     )
     va65 = V3DualBoardDataset(data_dir / "boards_6x5_val.npz", rows=5, augment=False, seed=102)
     tr68 = V3DualBoardDataset(
@@ -600,7 +633,11 @@ def train_and_export_board_master_v3(
         seed=201,
         real_domain_boost=real_boost,
         synth_domain_scale=synth_scale,
+        supplements_data_dir=data_dir,
+        extra_weight=6.5,
+        max_supplement_share=max_supplement_share,
     )
+    print(f"[Supplements 6x5] {json.dumps(tr65.supplement_audit, ensure_ascii=False)}", flush=True)
     va68 = V3DualBoardDataset(data_dir / "boards_6x8_val.npz", rows=8, augment=False, seed=202)
 
     # Compute balanced class weights from `tr65` + `tr68`
@@ -875,14 +912,15 @@ def train_and_export_board_master_v3(
     active_haz = sum(1 for m in haz_metrics.values() if not m["fail_safe"])
     active_ovl = sum(1 for m in ovl_metrics.values() if not m["fail_safe"])
 
-    parity_diff = export_board_master_v3_to_onnx(export_net, onnx_out, rows=5, cols=6)
-    onnx_bytes = onnx_out.stat().st_size
+    candidate_onnx = run_dir / "candidate_board_master_v3.onnx"
+    parity_diff = export_board_master_v3_to_onnx(export_net, candidate_onnx, rows=5, cols=6)
+    onnx_bytes = candidate_onnx.stat().st_size
     onnx_mb = round(onnx_bytes / (1024 * 1024), 2)
 
     so = ort.SessionOptions()
     so.intra_op_num_threads = 4
     so.enable_mem_pattern = False
-    sess = ort.InferenceSession(str(onnx_out), sess_options=so, providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(str(candidate_onnx), sess_options=so, providers=["CPUExecutionProvider"])
     x5 = np.random.default_rng(0).random((1, 6, 320, 384), dtype=np.float32)
     x8 = np.random.default_rng(0).random((1, 6, 512, 384), dtype=np.float32)
     for _ in range(2):
@@ -916,18 +954,28 @@ def train_and_export_board_master_v3(
         "tile_overlay_thresholds": ovl_ths,
         "best_epoch": best_st["epoch"],
         "val_summary": best_st["metrics"],
+        "supplement_audit": {"6x5": tr65.supplement_audit, "6x8": tr68.supplement_audit},
         "production_safety_metrics": {
             "hazards": haz_metrics,
             "tile_overlay": ovl_metrics,
         },
     }
-    meta_out.parent.mkdir(parents=True, exist_ok=True)
-    meta_out.write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     (run_dir / "train_history.json").write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
     (run_dir / "eval_report.json").write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    evaluate_and_promote_candidate(
+        model_key="tos_board_master_v3",
+        candidate_onnx=candidate_onnx,
+        candidate_meta=meta_payload,
+        prod_onnx=onnx_out,
+        prod_meta=meta_out,
+        run_dir=run_dir,
+        force_promote=force_promote,
+        skip_gate=skip_gate,
+    )
+
     print(
-        f"[OK] Exported {onnx_out} ({onnx_mb} MB FP32, parity={parity_diff:.2e}, 6x5={ms5}ms, 6x8={ms8}ms)\n"
+        f"[OK] Exported & Promoted {onnx_out} ({onnx_mb} MB FP32, parity={parity_diff:.2e}, 6x5={ms5}ms, 6x8={ms8}ms)\n"
         f"  best_ep={best_st['epoch']} | clean6={best_st['metrics']['val_clean6_elem_acc']*100:.2f}% | "
         f"mono={best_st['metrics']['val_mono_elem_acc']*100:.2f}% | "
         f"race_mac={best_st['metrics']['val_race_macro_recall']*100:.2f}% | "
@@ -943,12 +991,18 @@ def main() -> int:
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--lr", type=float, default=9.0e-4)
     ap.add_argument("--stage2-finetune", action="store_true", help="Resume from best ckpt for real-domain + laser/glare Stage-2 fine-tuning")
+    ap.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
+    ap.add_argument("--force-promote", action="store_true", help="Override A/B regression gate block (still writes report & backup)")
+    ap.add_argument("--skip-gate", action="store_true", help="Skip A/B golden gate check")
     args = ap.parse_args()
     train_and_export_board_master_v3(
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
         stage2_finetune=args.stage2_finetune,
+        max_supplement_share=args.max_supplement_share,
+        force_promote=args.force_promote,
+        skip_gate=args.skip_gate,
     )
     return 0
 

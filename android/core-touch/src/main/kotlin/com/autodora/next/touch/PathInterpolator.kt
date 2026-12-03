@@ -279,7 +279,11 @@ object PathInterpolator {
         //    - At slower speeds (> 46ms/step), isolate 45° diagonals into dedicated brisk 22..52ms segments so
         //      slow steps never linger at 4-cell corners.
         val maxOrthoSteps = config.maxStepsPerSegment.coerceIn(6, 20)
-        val packDiagonalsInline = config.stepDurationMs <= 46L
+        // When diagonalSpeedFactor <= 0.55f (e.g. Classic P&D crisp corner-jumping 45° snap),
+        // ALWAYS isolate diagonals into dedicated dead-center 20..34ms segments so 120Hz sampling
+        // steps cleanly over the 4-cell intersection without clipping orthogonal neighbors!
+        val crispCornerSnap = config.diagonalSpeedFactor <= 0.55f
+        val packDiagonalsInline = config.stepDurationMs <= 46L && !crispCornerSnap
         val maxJitter = if (config.humanMode) (geometry.cellWidth * 0.03f).coerceAtMost(4f) else 0f
 
         var orthoPts = ArrayList<ScreenPoint>()
@@ -295,28 +299,41 @@ object PathInterpolator {
 
         for (i in solution.moves.indices) {
             val move = solution.moves[i]
+            val nextMove = solution.moves.getOrNull(i + 1)
             val targetCell = solution.waypoints[i + 1]
             val isLastMove = (i == solution.moves.lastIndex)
 
-            val jx = if (!isLastMove && !move.isDiagonal && maxJitter > 0f) (rng.nextFloat() * 2f - 1f) * maxJitter else 0f
-            val jy = if (!isLastMove && !move.isDiagonal && maxJitter > 0f) (rng.nextFloat() * 2f - 1f) * maxJitter else 0f
+            // Guarantee strictly ZERO jitter on BOTH start and end vertices of every 45° diagonal move!
+            val touchesDiagonal = move.isDiagonal || (nextMove?.isDiagonal == true)
+            val jx = if (!isLastMove && !touchesDiagonal && maxJitter > 0f) (rng.nextFloat() * 2f - 1f) * maxJitter else 0f
+            val jy = if (!isLastMove && !touchesDiagonal && maxJitter > 0f) (rng.nextFloat() * 2f - 1f) * maxJitter else 0f
             val logicalPt = ScreenPoint(
                 geometry.cellCenterX(targetCell.col) + jx,
                 geometry.cellCenterY(targetCell.row) + jy
             )
             val targetPt = mapInverted(logicalPt)
 
-            val speedVar = if (config.humanMode) (0.92f + rng.nextFloat() * 0.16f) else 1.0f
+            val speedVar = if (config.humanMode && !touchesDiagonal) (0.92f + rng.nextFloat() * 0.16f) else 1.0f
 
             if (move.isDiagonal && !packDiagonalsInline) {
                 flushOrtho()
-                // Brisk 45° diagonal crossing (22..52ms) minimizes samples lingering at the 4-cell corner boundary
-                // so ToS cleanly performs the diagonal swap without orthogonal neighbor bounce!
-                val diagMs = (config.stepDurationMs * config.diagonalSpeedFactor * speedVar)
-                    .roundToLong()
-                    .coerceIn(22L, 52L)
-                val midPt = ScreenPoint((prevPt.x + targetPt.x) * 0.5f, (prevPt.y + targetPt.y) * 0.5f)
-                draftSegments.add(listOf(prevPt, midPt, targetPt) to diagMs)
+                if (crispCornerSnap) {
+                    // Classic P&D 120Hz corner-jumping 45° snap (22..32ms direct center-to-center):
+                    // At 8.33ms/sample, t=0.33 stays strictly inside start cell and t=0.67 lands strictly
+                    // inside the diagonal target cell — ZERO samples touch the 0.50 4-cell corner!
+                    val diagMs = (config.stepDurationMs * config.diagonalSpeedFactor)
+                        .roundToLong()
+                        .coerceIn(22L, 32L)
+                    draftSegments.add(listOf(prevPt, targetPt) to diagMs)
+                } else {
+                    // Brisk 45° diagonal crossing (22..52ms) minimizes samples lingering at the 4-cell corner boundary
+                    // so ToS cleanly performs the diagonal swap without orthogonal neighbor bounce!
+                    val diagMs = (config.stepDurationMs * config.diagonalSpeedFactor * speedVar)
+                        .roundToLong()
+                        .coerceIn(22L, 52L)
+                    val midPt = ScreenPoint((prevPt.x + targetPt.x) * 0.5f, (prevPt.y + targetPt.y) * 0.5f)
+                    draftSegments.add(listOf(prevPt, midPt, targetPt) to diagMs)
+                }
             } else {
                 val arcScale = if (move.isDiagonal) 1.414f else 1.0f
                 val stepMs = (config.stepDurationMs * arcScale * speedVar).roundToLong().coerceAtLeast(16L)

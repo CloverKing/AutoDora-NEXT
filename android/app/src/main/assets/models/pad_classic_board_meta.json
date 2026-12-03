@@ -1,0 +1,436 @@
+{
+  "schema_version": 1,
+  "model_name": "PadClassicBoardNetV1",
+  "output_dim": 25,
+  "is_board_threshold": 0.5,
+  "flag_thresholds": {
+    "ENHANCED": 0.89,
+    "MINUS": 0.8,
+    "LOCKED": 0.72,
+    "BLIND": 0.72,
+    "SUPER_BLIND": 0.72,
+    "THORN": 0.88,
+    "NAIL": 0.72,
+    "COMBO_DROP": 0.65,
+    "UNMATCHABLE": 0.72,
+    "CLOUD": 0.72,
+    "TAPE": 0.72,
+    "ROULETTE": 0.65
+  },
+  "flag_audit": {
+    "ENHANCED": {
+      "pos": 78,
+      "neg": 2020,
+      "tp": 73,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 0.9359,
+      "f1": 0.9669
+    },
+    "MINUS": {
+      "pos": 75,
+      "neg": 2023,
+      "tp": 70,
+      "fp": 2,
+      "precision": 0.9722,
+      "recall": 0.9333,
+      "f1": 0.9524
+    },
+    "LOCKED": {
+      "pos": 75,
+      "neg": 2023,
+      "tp": 75,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "BLIND": {
+      "pos": 82,
+      "neg": 2016,
+      "tp": 69,
+      "fp": 2,
+      "precision": 0.9718,
+      "recall": 0.8415,
+      "f1": 0.902
+    },
+    "SUPER_BLIND": {
+      "pos": 34,
+      "neg": 2064,
+      "tp": 34,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "THORN": {
+      "pos": 31,
+      "neg": 2067,
+      "tp": 30,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 0.9677,
+      "f1": 0.9836
+    },
+    "NAIL": {
+      "pos": 42,
+      "neg": 2056,
+      "tp": 42,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "COMBO_DROP": {
+      "pos": 43,
+      "neg": 2055,
+      "tp": 39,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 0.907,
+      "f1": 0.9512
+    },
+    "UNMATCHABLE": {
+      "pos": 44,
+      "neg": 2054,
+      "tp": 44,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "CLOUD": {
+      "pos": 56,
+      "neg": 2042,
+      "tp": 52,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 0.9286,
+      "f1": 0.963
+    },
+    "TAPE": {
+      "pos": 63,
+      "neg": 2035,
+      "tp": 63,
+      "fp": 3,
+      "precision": 0.9545,
+      "recall": 1.0,
+      "f1": 0.9767
+    },
+    "ROULETTE": {
+      "pos": 153,
+      "neg": 1945,
+      "tp": 0,
+      "fp": 0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    }
+  },
+  "trained_epochs": 40,
+  "best_epoch": 24,
+  "val_metrics": {
+    "is_board_acc": 0.9833,
+    "element_acc": 0.9709,
+    "basic6_acc": 0.9834,
+    "flag_macro_f1": 0.9375,
+    "per_element": {
+      "WATER": {
+        "n": 216,
+        "recall": 0.9583,
+        "precision": 0.9764
+      },
+      "FIRE": {
+        "n": 222,
+        "recall": 0.9775,
+        "precision": 0.9476
+      },
+      "WOOD": {
+        "n": 445,
+        "recall": 1.0,
+        "precision": 0.9716
+      },
+      "LIGHT": {
+        "n": 334,
+        "recall": 0.979,
+        "precision": 0.9939
+      },
+      "DARK": {
+        "n": 263,
+        "recall": 0.981,
+        "precision": 0.9847
+      },
+      "HEART": {
+        "n": 330,
+        "recall": 0.9879,
+        "precision": 0.9819
+      },
+      "JAMMER": {
+        "n": 43,
+        "recall": 0.7209,
+        "precision": 0.6739
+      },
+      "POISON": {
+        "n": 25,
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "MORTAL_POISON": {
+        "n": 18,
+        "recall": 1.0,
+        "precision": 0.9474
+      },
+      "BOMB": {
+        "n": 30,
+        "recall": 0.9333,
+        "precision": 1.0
+      },
+      "HIDDEN": {
+        "n": 172,
+        "recall": 0.9012,
+        "precision": 0.981
+      }
+    },
+    "per_flag": {
+      "ENHANCED": {
+        "pos": 78,
+        "tp": 76,
+        "fp": 8,
+        "fn": 2,
+        "f1": 0.9383
+      },
+      "MINUS": {
+        "pos": 75,
+        "tp": 75,
+        "fp": 9,
+        "fn": 0,
+        "f1": 0.9434
+      },
+      "LOCKED": {
+        "pos": 75,
+        "tp": 75,
+        "fp": 0,
+        "fn": 0,
+        "f1": 1.0
+      },
+      "BLIND": {
+        "pos": 82,
+        "tp": 71,
+        "fp": 3,
+        "fn": 11,
+        "f1": 0.9103
+      },
+      "SUPER_BLIND": {
+        "pos": 34,
+        "tp": 34,
+        "fp": 0,
+        "fn": 0,
+        "f1": 1.0
+      },
+      "THORN": {
+        "pos": 31,
+        "tp": 30,
+        "fp": 4,
+        "fn": 1,
+        "f1": 0.9231
+      },
+      "NAIL": {
+        "pos": 42,
+        "tp": 42,
+        "fp": 0,
+        "fn": 0,
+        "f1": 1.0
+      },
+      "COMBO_DROP": {
+        "pos": 43,
+        "tp": 39,
+        "fp": 1,
+        "fn": 4,
+        "f1": 0.9398
+      },
+      "UNMATCHABLE": {
+        "pos": 44,
+        "tp": 44,
+        "fp": 0,
+        "fn": 0,
+        "f1": 1.0
+      },
+      "CLOUD": {
+        "pos": 56,
+        "tp": 52,
+        "fp": 0,
+        "fn": 4,
+        "f1": 0.963
+      },
+      "TAPE": {
+        "pos": 63,
+        "tp": 63,
+        "fp": 6,
+        "fn": 0,
+        "f1": 0.9545
+      },
+      "ROULETTE": {
+        "pos": 153,
+        "tp": 106,
+        "fp": 54,
+        "fn": 47,
+        "f1": 0.6773
+      }
+    }
+  },
+  "real_val_metrics": {
+    "is_board_acc": 1.0,
+    "element_acc": 0.9714,
+    "basic6_acc": 0.9842,
+    "flag_macro_f1": 0.3259,
+    "per_element": {
+      "WATER": {
+        "n": 122,
+        "recall": 0.9508,
+        "precision": 0.9831
+      },
+      "FIRE": {
+        "n": 125,
+        "recall": 0.976,
+        "precision": 0.9606
+      },
+      "WOOD": {
+        "n": 247,
+        "recall": 1.0,
+        "precision": 0.9724
+      },
+      "LIGHT": {
+        "n": 189,
+        "recall": 0.9841,
+        "precision": 0.9947
+      },
+      "DARK": {
+        "n": 145,
+        "recall": 0.9862,
+        "precision": 0.9795
+      },
+      "HEART": {
+        "n": 182,
+        "recall": 0.989,
+        "precision": 0.989
+      },
+      "JAMMER": {
+        "n": 11,
+        "recall": 0.5455,
+        "precision": 0.4286
+      },
+      "BOMB": {
+        "n": 1,
+        "recall": 0.0,
+        "precision": 0.0
+      },
+      "HIDDEN": {
+        "n": 27,
+        "recall": 0.7037,
+        "precision": 0.95
+      }
+    },
+    "per_flag": {
+      "ENHANCED": {
+        "pos": 1,
+        "tp": 1,
+        "fp": 4,
+        "fn": 0,
+        "f1": 0.3333
+      },
+      "MINUS": {
+        "pos": 2,
+        "tp": 2,
+        "fp": 4,
+        "fn": 0,
+        "f1": 0.5
+      },
+      "LOCKED": {
+        "pos": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "f1": 0.0
+      },
+      "BLIND": {
+        "pos": 25,
+        "tp": 20,
+        "fp": 2,
+        "fn": 5,
+        "f1": 0.8511
+      },
+      "SUPER_BLIND": {
+        "pos": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "f1": 0.0
+      },
+      "THORN": {
+        "pos": 1,
+        "tp": 0,
+        "fp": 1,
+        "fn": 1,
+        "f1": 0.0
+      },
+      "NAIL": {
+        "pos": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "f1": 0.0
+      },
+      "COMBO_DROP": {
+        "pos": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "f1": 0.0
+      },
+      "UNMATCHABLE": {
+        "pos": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "f1": 0.0
+      },
+      "CLOUD": {
+        "pos": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "f1": 0.0
+      },
+      "TAPE": {
+        "pos": 0,
+        "tp": 0,
+        "fp": 3,
+        "fn": 0,
+        "f1": 0.0
+      },
+      "ROULETTE": {
+        "pos": 65,
+        "tp": 40,
+        "fp": 29,
+        "fn": 25,
+        "f1": 0.597
+      }
+    }
+  },
+  "real_multigrid_eval": {
+    "7x6": {
+      "boards": 64,
+      "basic6_acc": 0.979,
+      "element_acc": 0.9709,
+      "is_board_acc": 0.9836
+    },
+    "5x4": {
+      "boards": 37,
+      "basic6_acc": 0.9606,
+      "element_acc": 0.9473,
+      "is_board_acc": 0.9622
+    }
+  },
+  "onnx_size_mb": 7.5,
+  "onnx_max_abs_diff": 1.0728836059570312e-06
+}

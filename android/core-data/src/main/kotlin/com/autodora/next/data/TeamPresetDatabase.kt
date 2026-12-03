@@ -92,10 +92,10 @@ interface TrainingSampleDao {
     @Query("SELECT COUNT(*) FROM collected_training_samples")
     fun observeTotalCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('BOARD_SOLVE', 'BOARD_EDITOR_CORRECTION', 'BOARD_AUTO_IDLE', 'PAD0_BOARD_SOLVE', 'PAD0_BOARD_EDITOR_CORRECTION')")
+    @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('BOARD_SOLVE', 'BOARD_EDITOR_CORRECTION', 'BOARD_AUTO_IDLE', 'PAD0_BOARD_SOLVE', 'PAD0_BOARD_EDITOR_CORRECTION', 'PAD_CLASSIC_BOARD_SOLVE', 'PAD_CLASSIC_BOARD_EDITOR_CORRECTION')")
     fun observeBoardCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('BOARD_EDITOR_CORRECTION', 'PAD0_BOARD_EDITOR_CORRECTION')")
+    @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('BOARD_EDITOR_CORRECTION', 'PAD0_BOARD_EDITOR_CORRECTION', 'PAD_CLASSIC_BOARD_EDITOR_CORRECTION')")
     fun observeEditorCorrectionCount(): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM collected_training_samples WHERE domain IN ('ENEMY_POPUP_LONG_PRESS', 'STAGE_INFO_MODAL')")

@@ -1,11 +1,11 @@
 # AutoDora-NEXT
 
-> **面向《神魔之塔》（Tower of Saviors）与《智龙迷城 0》（Puzzle & Dragons 0）双游戏架构及现代 Android 设备（Android 10 ~ Android 16+）的免 Root、动态棋盘自适应、全组合解盾与觉醒、高阶转盘取珠、自动主动技编排、1:1 盘面编排、C++20 本地高速引擎驱动的新一代智能转珠辅助工程。**
+> **面向《神魔之塔》（Tower of Saviors）、《智龙迷城 0》（Puzzle & Dragons 0）与经典《智龙迷城》（パズル＆ドラゴンズ / Puzzle & Dragons）三游戏隔离架构及现代 Android 设备（Android 10 ~ Android 16+）的免 Root、动态棋盘自适应、全组合解盾与觉醒、高阶转盘取珠、自动主动技编排、1:1 盘面编排、C++20 本地高速引擎驱动的新一代智能转珠辅助工程。**
 
 [![Version](https://img.shields.io/badge/version-v0.10.2-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-63%20C%2B%2B%20%2B%20165%20JVM%20%2B%2020%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-67%20C%2B%2B%20%2B%20184%20JVM%20%2B%2027%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -45,7 +45,12 @@
   - **C++20 10 色珠种 + 全觉醒形态 + 5 档火力输出倾向 + 盘面机关**：向后兼容扩展 **邪魔 / 毒 / 猛毒 / 爆弹** 4 种 P&D 专属可消珠（爆弹必消 `-180,000` 硬约束、默认避毒/猛毒、邪魔三态策略）、**不可消除色（消せない）** 6 色一键屏蔽、**操作不可胶带（不可起手/经过但可消除）**、**普通暗闇（划过即显色，自动破黑续解）vs 超暗闇（黑圈+墨镜+居中红倒数，自由穿行零荆棘误罚、绝不误触发扫盘）**、锁定（L 字优先解锁）、云、荆棘与减珠；完整支持 **5 档《智龙迷城 0》全局火力输出倾向（`Pad0DamageStyle`：`切3高连击 / 4珠TPA / 5珠全体 / 6+连消 / 8+连+1C`，在保住 `≥7C / ≥10C` 连击底线后按官方觉醒倍率自动构建最优形状并把余珠切 3 保连击）**、**单色多珠（4/5/6/8/9 珠 + 目标色/自动最丰色）**、12 形态单色觉醒矩阵，以及 **TPA 4 珠（3.5×）、L 字（4.5× +1C +解锁）、十字（8× +2C）、3×3 无效贯通（5×）、心直排追打（FUA）、心 3×3 超追打（SFUA）、横排列强、10+/12+ 超连结豆枝**。
   - **高阶转盘取珠 & 暗闇全黑版一笔破黑续解（`Pad0RoulettePlanner` + `Pad0BlindSweepPlanner` + `executeSweepHoldAndReplan`）**：多帧测算转盘变色周期并在缺珠时自动停顿取珠续滑；遇到全黑版/局部暗闇（`≥4` 格黑珠）时提供 **关闭 / 自动破黑续解（默认）/ 自动仅扫黑 / 强扫全黑续解** 四态解盘——「破黑续解」在单回合内一笔蛇形极速扫开全部黑珠（`6×5` 仅 `29` 步约 `1.4s`）且不松手，原地实拍显色盘面并触发 C++20 固定起点极速重算，无缝继续拖珠打满高连击/觉醒斩杀。
   - **1–5 号位全自动主动技释放编排（`Pad0SkillAutomator`）**：适配 P&D 0 真实 5 怪兽卡槽，支持每回合循环、缺指定色、缺心珠、出现妨碍珠、指定波次等条件触发与优先级顺序宏，自动检测技能亮灯头像并可选自动点击确认框，待转色稳定后再解版。
-  - **绝对隔离的 P&D 0 专用视觉 & 风格统一 UI**：`GameRecognizerRouter` 确保神魔 ONNX 与敌技 OCR 绝不干扰 P&D 0；独立 `pad0/` 训练采集域；启动页、悬浮调参抽屉与 5 抽屉 P&D 0 盘面编排 100% 复用与神魔一致的紧凑组件、零 `...` 约束与全抽屉 `(?)` 帮助。
+  - **绝对隔离的 P&D 0 专用视觉 & 对标神魔 6 抽屉统一 UI**：`GameRecognizerRouter` 确保神魔 ONNX 与敌技 OCR 绝不干扰 P&D 0；独立 `pad0/` 训练采集域；启动页与游戏内悬浮调参抽屉完全对齐神魔 6 色抽屉分组（`① 目标与连击 → ② 属性与珠数 [含 5 列单色矩阵：禁消/全消/首次全消/叠珠/留底≥1/条件▾/全矩阵重置] → ③ 觉醒与形态 → ④ 机关与妨碍 → ⑤ 预算与起手 → ⑥ 预设与棋盘`），全面补齐通用基础选项（5 组目标、精确/奇偶/上限连击+禁天降、至少消色/首消必含、步数/算力/斜转/起手覆写、强制切 3/首波/4 珠策略），零括号冗余文案，全 10 处抽屉配备对标神魔标准的 `(?)` 深度实战帮助。
+- **三游戏扩展：经典《智龙迷城》（パズル＆ドラゴンズ / Puzzle & Dragons · `feat/pad-classic-support`）**：
+  - **四区服包名自动识别 & 绝对隔离三游戏切换 & 亚像素 2D 锁框防算 C 偏差**：自动识别日服 `jp.gungho.pad`、美服 `jp.gungho.padEN`、港台服 `jp.gungho.padHT` 与韩服 `jp.gungho.padKO` 并自动切换至 `GameProfile.PAD_CLASSIC`（启动页与悬浮栏支持 `神魔之塔 / 智龙迷城 0 / 智龙迷城` 一键热切）；独立校准槽、独立 `padClassicMaxSteps`（默认 `60` 步）、原生 OpenGL 引擎默认开启 **8 向斜转** 且免 Unity 归零停泊；`PadClassicBoardRecognizer.autoDetectBoardBounds` 升级为 **2D 珠心/格缝相关匹配 + HP 血条黑分隔谷值对齐（全 7 帧实机误差 `±0.5px`，免疫第 5 行亮珠下缘导致的 `-12px` 上偏与全面屏边界）**，并结合 `PathInterpolator` **45° 斜转起/终点零抖动与 `22–32ms` 跨角直跃（`diagonalSpeedFactor = 0.48f`, `humanMode = false`）**，彻底消除斜滑擦边触发邻格误换导致的算 C 与实消不符；`training_inbox/pad_classic/` 端侧采集域与神魔/P&D 0 完全隔离。
+  - **C++20 经典 P&D 专属觉醒、控伤上限、固定起手与对标神魔 6 抽屉统一策略工作台**：新增 **`Variant::Nail`（钉珠，每消 1 颗追加敌方 1% 最大 HP 固定重力）** 与 **`Variant::ComboDrop`（枝豆，消除自动 +1C）**；完整落地 **7 档经典 P&D 觉醒火力倾向（`PadClassicDamageStyle`：`切3高连击 / 4珠TPA 2.2× / 严格整横排列强 +20% / 12连超连结 12× / 3×3无效贯通 3.5× / 5珠T字 8× / 5珠L字 2.2×`）**、**伤害吸收控伤上限（`≤5C / ≤7C / ≤9C` + `禁天降`）**、**固定起手位置（`操作開始位置固定`）自动识别 + 高光保护软膝提亮（自动锚定白色手指亮格为 `START_ALLOWED` 并还原暗化 29 格，且同时存在全黑时从固定起点展开扫黑）**、**心 L 字 5% 减伤盾（`padClassicRequireHeartL`，缺心自动联动转盘抽补第 5 颗心珠）**、**十字消自动解除超暗闇目觉（`padClassicCrossClearSuperBlind`）**、**钉珠优先消除** 与经典 P&D 实值 **4% 荆棘触碰严避**；启动页（[`PadClassicUiPanels.kt`](./android/app/src/main/kotlin/com/autodora/next/ui/PadClassicUiPanels.kt) 统一组件 `PadUnifiedStrategyTab`）与游戏内悬浮调参抽屉（`OverlayTuningDrawer`）1:1 对齐神魔 **6 色抽屉分组**、**5 列全功能单色规则矩阵**（形态 19 项含「全消 / 首次全消」× 优先 4 态含「留底≥1」× 时机 4 态含「禁消 / 叠珠」× 条件▾内联微面板 + 一键 `全矩阵重置`）、零括号简洁标签及全 10 处抽屉神魔级 `(?)` 帮助说明。
+  - **专属 25 维纯 `FP32` ONNX 模型（`PadClassicBoardNetV1` v1.1 · `pad_classic_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：基于精选 24 部正版经典 P&D YouTube 语料计划（已实采 `16` 部多珠皮/多规格高清实况视频 `480` 组双帧）并结合真机小米 15 实录样本精确标定本家白骷髅毒珠、暗青锯齿妨碍珠、右上角枝豆、左上角金锁、四角白金轮盘环与暗化强化心（零视频泄漏，`train = 686 / val = 102`），原生动态支持 **`6×5 / 7×6 / 5×4`**，统一输出 12 珠种 + 12 标记（含 `SUPER_BLIND / NAIL / COMBO_DROP / UNMATCHABLE`），在端侧自动汇总盘面红 `×` 不可消除色并实时同步至求解器；`6×5` 独立验证集 **`is_board = 98.33%` / `basic6 = 98.34%`（纯实拍 `98.42%`）/ 12 标记宏 F1 `93.75%`**，零样本多规格纯实拍 **`7×6` `97.90%` / `5×4` `96.06%`**，实机盲测未见录屏 `201313` 与 Boss 固定起手暗化局 `201420` 均达 **`30/30`（`is_board = 0.9997–0.9999`）**，PyTorch vs ORT 误差 `1.07e-06`。
+  - **6 格队长+4 队员+战友主动技自动化 & 风格统一三游戏 UI**：专属 [`PadClassicSkillAutomator`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/PadClassicSkillAutomator.kt) 支持 `1–6` 号位亮灯检测、变身/循环/缺珠/妨碍触发与先后顺序宏；新增 [`PadClassicUiPanels.kt`](./android/app/src/main/kotlin/com/autodora/next/ui/PadClassicUiPanels.kt)、6 套经典 P&D 内置预设、全抽屉 `(?)` 深度说明与 `钉珠 / 枝豆` 1:1 盘面编排画笔。
 
 ### 2. 免 Root 零拷贝采集与多帧融合 CV 识盘（`core-capture` + `core-vision`）
 
@@ -65,8 +70,9 @@
     - **关前全波次剧本 & Wiki 联动（`StageWaveScript`）**：识别「关卡资讯」时自动按 `WAVE 1..N / BOSS` 切分剧本存入 Room `AutoDoraDatabase v3` 并一键激活，支持悬浮窗 **`‹ W2/5 › ×`** 波次步进器与导入外部爬库 Wiki JSON（自动按现行规则编译解版芯片），实现进关看一次资讯、全程免逐波长按敌人。
     - **`BoardVisualHints` 视觉反哺**：识别「幽闭空间」时自动切换 `HybridFusionPolicy` 灰度判色增强通道（悬浮栏同步显示 `◐ 幽闭AI`）；识别「移形换影」时显示可点击的 **`⚠ 移形换影·编排`** 一键直达 1:1 盘面编排。
     - **主控台「敌技知识库、热更新与离线试算器」**：实时浏览与筛选本地已采集敌技（`已解析 / 非盘面 / 待补规则`）、一键复制待补新敌技文本、导入/恢复 **`tos_enemy_skill_rules_v2.json` 规则热更新**，并内置离线文案试算器实时预览生成盾牌；PC 端同步补齐 [ml/](./ml/README.md) ZIP 回流加权（P0=4.0×）、视频双帧去重及 Stage 2A `BoardMasterGridNet` / Stage 2B `EnemyIconNet` ONNX 训练导出管线。
-  - **全量明显符石状态自动识别（全 6 色笛卡尔积通用去色偏）**：**电击符石（`电`，支持闪光峰值与低亮弱电弧全 6 色双相检测、剥离电光还原底层珠色并豁免红绿灯误起手，永不误判为 `?`）**、**冻结（`冻`）与冰封（`冰`）颜色无关方形晶格检测（6 色全覆盖且与暗珠冰封清晰解耦，同时豁免木/火冻结误报红绿灯）**、**爆破炸弹（`炸`，中心红核+金属灰环+外缘底色还原）**、**邪恶能量（`邪`，放宽至光/心较亮暗化底珠通用）**、**炼狱之火（`狱`，洋红火环主导保护防底色干扰）**、**石化符石（`石`）**、**化血 / 全版 30 颗锁定符石（`血`）**、**荆棘符石（`棘`）**。
-  - **盘面地形与盾框自动识别**：**燃烧地形（`燃`，去除光珠高亮偏置全 6 色通用，并收紧拼图金框至纯黄金色 `35°–64°` 彻底杜绝连续 `1×6` 燃烧横行/围城被误判为拼图盾）**、**血浴地形（`浴`）**、**碎裂地形（`碎`，优先区分于暴风雾气）**、暴风区域（`暴风`）、经典金色与现代金属拼图框、**起结有序 V4 识别**（24 角度外环绿芒扫描突破种族角标遮挡、火珠邻格红溢抑制与官方单点绿/红漩涡约束）；所有自动检出状态与地形均在路径预览层同步渲染高对比角标。
+  - **全量明显符石状态自动识别（全 6 色笛卡尔积通用去色偏 + 2026-12-03 真机标定加固）**：**加护符石（`护`，`TileFlagBits.BLESSED_SHIELD`：CV 外环白青金属框 `4/4` + `BadgeMicroV3` `4/4` + `EnemyIconV3` 无色青盾 `ICON_ORB_PROTECTION` 联检，自动按加护珠主属挂载 `keep_element_at_least_one` 留底≥1 策略并在清盘/编排改动时自动剥离）**、**全版 30/30 暗化化血 / 锁定符石（`血`，低饱和暗化水/光珠 30/30 零漏检 + `BoardMasterV3-XL` 暗化心珠 `30/30 = 100%` 复色 + `strict` 防石壳误判种族 + `AutoGridDetector.isDimmedTransitionBoard` 中位饱和度守卫与暗盘预览豁免防求解后 1.3s 路径误清）**、**电击符石（`电`，支持闪光峰值与低亮弱电弧全 6 色双相检测、剥离电光还原底层珠色并豁免红绿灯误起手，永不误判为 `?`）**、**冻结（`冻`）与冰封（`冰`）颜色无关方形晶格检测（6 色全覆盖且与暗珠冰封清晰解耦，同时豁免木/火冻结误报红绿灯）**、**爆破炸弹（`炸`，中心红核+金属灰环+外缘底色还原）**、**邪恶能量（`邪`，放宽至光/心较亮暗化底珠通用）**、**炼狱之火（`狱`，洋红火环主导保护防底色干扰）**、**石化符石（`石`）**、**荆棘符石（`棘`）**。
+  - **盘面地形与盾框自动识别**：**燃烧地形（`燃`，去除光珠高亮偏置全 6 色通用，并收紧拼图金框至纯黄金色 `35°–64°` 彻底杜绝连续 `1×6` 燃烧横行/围城被误判为拼图盾）**、**血浴地形（`浴`）**、**碎裂地形（`碎`，优先区分于暴风雾气）**、暴风区域（`暴风`）、经典金色与现代金属拼图框、**起结有序 V4 零误报识别**（24 角度外环绿芒扫描突破种族角标遮挡、豁免加护白边与纯木珠误判绿灯起手、收紧无绿灯独立红灯门控防普通火珠误判，并叠加结构性敌技图标 2 帧一致门控与 `EnemyIconV3` `≥ 0.85/0.94` 零误报底线）；所有自动检出状态与地形均在路径预览层同步渲染高对比角标。
+  - **严格独立的战前/战中双采集开关、差异化 4 语言实时提示与无阻塞战中弹窗识别**：在「设置 → 敌技识别与采集」彻底解耦 **「实时采集战前关卡资讯（`autoCapturePreBattleStageInfo`）」** 与 **「实时采集战中敌人技能（`autoCaptureInBattleEnemyInfo`）」**（不再受训练素材录制开关劫持，关闭战前采集时战中长按敌技识别 100% 独立生效）；`FlashRevealMemoryTracker` V3 通过左右露出盘面边珠与头像条精确区分「战前关卡资讯」与「战中长按敌技弹窗」（暗背景关卡与水珠底行 `38/38 = 100%` 准确分离），并在路径预览遮挡弹窗时自动先隐藏路径再瞬时 OCR；全程分离 **战前（`📋 正在采集战前关卡资讯…`）** 与 **战中（`🔍 正在识别战中敌人技能…`）** 四语言 HUD/Toast 提示文案。
   - 结界地形兼容识别，以及非战斗活动列表（强制校验盘面上方血条隔离带，根除自身半透明记忆圆圈自激反馈循环）、关卡转场、`VICTORY` 结算画面与敌技详情弹窗的自动静默拦截，彻底消除非战斗残留浮动识别层。
 - **全屏问号珠双模破局**：
   - **先露后藏记忆快照（`FlashRevealMemoryTracker`）**：后台静默锁定翻面前的清晰盘面，全版变 `?` 后自动透视叠画并直接求解。
@@ -106,7 +112,7 @@
 
 ### 5. 多语言、主题与应用内更新
 
-- **四套资源三语实时热切**：内置 **简体中文 / 繁體中文 / English / 跟随系统**（`1008` 项面向玩家的纯终态文案词条 100% 四语言对齐，含全界面抽屉 `(?)` 深度实战指南，且弹窗独立绑定选定语言上下文），无需重启应用实时刷新主界面与悬浮窗。
+- **四套资源三语实时热切**：内置 **简体中文 / 繁體中文 / English / 跟随系统**（`1101` 项面向玩家的纯终态文案词条 100% 四语言对齐，含三游戏全界面抽屉 `(?)` 深度实战指南、战前采集与战中敌技识别差异化实时提示、P&D / P&D 0 零括号精炼标签，且弹窗独立绑定选定语言上下文），无需重启应用实时刷新主界面与悬浮窗。
 - **Material You 双主题联动与暗色高对比适配**：支持 **跟随系统 / 明亮 / 黑暗** 三态，主控台与游戏内悬浮栏/调参面板/编排面板同步换肤，并对暗色模式下的「本波已启用解盾」激活条与彩色抽屉摘要徽章进行独立高对比度适配（彻底杜绝动态取色下浅底浅字问题）。
 - **应用内双通道检更与自动安装**：在「设置 → 关于与版本」内置 GitHub 仓库入口与检查更新，采用 **`api.github.com` → `github.com/releases.atom` + `expanded_assets` 免限流自动降级双通道**（彻底规避共享 IP/代理环境下的匿名 API `HTTP 403` 限流）；发现新版本后点击 **「下载并安装」** 直接在 App 内流式下载 GitHub Release 安装包（自动跟随 CDN 重定向、实时 MB/百分比进度条、随时取消、旧缓存自动清理、`PK\x03\x04` 完整校验），下载完成自动通过 `FileProvider` 拉起 Android 系统安装器完成升级（若尚未允许「安装未知应用」，自动引导授权并在返回后无缝续接安装）。
 
@@ -116,7 +122,8 @@
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | **v3.0 系统架构与分阶段规划手册**：动态棋盘、多帧 CV、C++20 求解引擎、悬浮交互、1:1 编排、应用内更新与 Phase 1–4 演进路线图 |
+| [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | **v3.0 系统架构与分阶段规划手册**：动态棋盘、多帧 CV、C++20 求解引擎、三游戏隔离架构、悬浮交互、1:1 编排、应用内更新与 Phase 1–4 演进路线图 |
+| [docs/PAD_CLASSIC_MECHANICS_CATALOG.md](./docs/PAD_CLASSIC_MECHANICS_CATALOG.md) | **经典《智龙迷城》（パズル＆ドラゴンズ）2025–2026 全机制深度调研与 24 部 YouTube 训练语料清单**：对照 TOS / P&D 0 / Classic P&D 差异、四区服包名、觉醒倍率与语料来源 |
 | [docs/TOS_COMPLETE_MECHANICS_CATALOG.md](./docs/TOS_COMPLETE_MECHANICS_CATALOG.md) | **《神魔之塔》13 年（2013–2026）全机制全景手册**：实时追踪全谱系敌技、特殊符石、地形与队伍机制的当前落地状态 |
 | [docs/enemy_skill_audit.md](./docs/enemy_skill_audit.md) | **《神魔百科 · 敵人技能》98 项全量结构化审计报告**：逐项核验官方正/误示例与引擎落地详情 |
 | [docs/runestone_status_audit.md](./docs/runestone_status_audit.md) | **全量 22 项「符石狀態」物理核验报告**（官方百科 20 项 + 百科外经典锁定/荆棘 2 项）：逐项核验物理细节、CV 标定与编绘画笔映射 |
@@ -190,10 +197,15 @@ AutoDora-NEXT/
 - [x] **双游戏引擎拓展 — 《智龙迷城 0》（Puzzle & Dragons 0 / `jp.gungho.hangerss` · `feat/pad0-support`）**：
   - **独立双游戏架构与 100% 同款 UI 风格**：单 APK 支持启动页/悬浮栏手动热切与无障碍前台包名自动切换（`com.madhead.tos.* ↔ jp.gungho.hangerss`），竖屏/横屏校准槽、6 套 P&D 0 内置预设（新增「4珠TPA高连击」与「6+连消保连击」）、5 档全局火力输出倾向、5 槽主动技自动化、高阶转盘取珠、`training_inbox/pad0/` 端侧采集域均与神魔严格隔离。
   - **C++20 完整 P&D 0 机制（`63/63` 单测）**：向后兼容 10 消珠种（水火木光暗心 + 邪魔/毒/猛毒/爆弹）、`PadLocked/PadBlind/PadSuperBlind/PadMinus/Thorn` 与 `PadTape`（禁穿可消）/`PadCloud`/`PadRoulette`、不可消除色（`unmatchableElementsMask`）、5 档官方倍率校准的全局火力输出倾向（`Pad0DamageStyle`：`切3高连击 / 4珠TPA 3.5× / 5珠全体 / 6+连消 1.3^N / 8+连消 +1C`）与 12 形态单色觉醒矩阵（TPA 4 消、5 珠全体、6+/8+ 连消、L 形+解锁、十字、3×3 贯通、心纵追打 FUA、心 3×3 超追打 SFUA、横排、10/12 连消）及爆弹必清/避毒/邪魔三态策略。
-  - **专属 `Pad0BoardNetV1` 纯 `FP32` ONNX 端侧模型（`pad0_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：基于 `20` 部正版 `パズドラゼロ / 龍族拼圖0 / Puzzle & Dragons 0` 实况高清视频（跨经典/史莱姆/扑克牌三种珠皮、暗/亮双主题棋盘与横竖屏，`zero_video_leakage == True`）构建双帧数据集并完成 RTX 4050 多规格动态训练（单模型动态支持 **`5×4` `7.88 ms` / `6×5` `11.55 ms` / `7×6` `17.04 ms`**，ORT parity **`5.96e-07`**）；未见过视频独立纯实机验证 **`basic6 = 98.42%`**、真实锯齿邪魔珠 **`P=97.11% / R=94.92%`**、全 10 珠准确率 **`97.98%`**、8 妨碍宏 F1 **`95.10%`**，未见过的小米 15 真机盲测 **`30/30 = 100%` 且 0 误报角标**；通过 [`Pad0BoardOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardOnnxClassifier.kt) 零拷贝 `mmap` 接入 [`Pad0BoardRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardRecognizer.kt) 并与神魔 ONNX 完全隔离。
+  - **专属 `Pad0BoardNetV1` v1.1 纯 `FP32` ONNX 端侧模型（`pad0_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：融合 `20` 部正版 YouTube 高清实况与 **小米 15 全量 `10` 段真机实录无遮挡盘面**（`--real-device-dir` `3.5×` 加权 + Row-0 Toast 拦截 + 紫角白骷髅毒珠与暗青锯齿妨碍珠像素标定，严格按 `video_id` 零视频泄漏划分：`train = 1,050 / val = 275 / val_real = 124`，11 部 YT + 8 段真机训练、4 部 YT + 2 段真机独立验证），RTX 4050 完成 40 轮动态重训导出（ORT parity **`6.56e-07`**）；零泄漏验证集 **`is_board = 97.01%` / `element = 97.51%` / `basic6 = 97.81%` / `real_basic6 = 97.40%` / 8 妨碍宏 F1 `93.41%`**（`MINUS 99.53% / LOCKED 99.11% / CLOUD 100% / BLIND 96.18% / TAPE 93.94% / ENHANCED 93.01%`），**`10` 盘完全未见小米 15 真机盲测 `300/300 is_board = 100%`（常规盘与 `30/30` 全黑暗闇盘均零错判）**；通过 [`Pad0BoardOnnxClassifier`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardOnnxClassifier.kt) 零拷贝 `mmap` 接入 [`Pad0BoardRecognizer`](./android/core-vision/src/main/kotlin/com/autodora/next/vision/Pad0BoardRecognizer.kt) 并与神魔 ONNX 完全隔离。
   - **P&D 0 双引擎触控（Shizuku 120Hz 高帧注入 + 双引擎左下角归零与 `BLOCK_UNTRUSTED` 零遮挡直通）**：
     - **Shizuku 120Hz 零分段高帧流**：通过 [`ShizukuInputUserService`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuInputUserService.kt) 与 [`ShizukuTouchExecutor`](./android/core-touch/src/main/kotlin/com/autodora/next/touch/shizuku/ShizukuTouchExecutor.kt) 在单次进程内以 `120Hz`（`8ms` 节拍）连续注入轨迹，彻底消除 Android 16–17 / HyperOS 无障碍分段 IPC 卡顿（小米 15 实测 10/10 轮 `±1–4ms` 精度、0 丢包）；并在概览权限页、主控台设置与游戏内悬浮抽屉提供 **`自动优选 / 仅无障碍 / 仅 Shizuku`** 三态切换及一键授权/配置指南。
     - **双引擎划完左下角归零与 `BLOCK_UNTRUSTED` 零遮挡直通**：执行期间自动隐藏全屏预览线与 HUD 胶囊（`View.GONE` 彻底零遮挡 + `alpha=0.72f` + `150ms` 物理触控收尾），提供 **稳健分段 / 单笔平滑 / 无预点直划** 三策略切换、HyperOS 侧边/底边 `≤14%` 格心安全避让、独立 P&D 0 步数上限（`pad0MaxSteps`，默认 `52` 步）、Unity 60Hz 安全步速曲线（`≥48ms/格`），以及双引擎通用的 **「划完左下角归零（`pad0AutoParkBottomLeft`）」**（由于未 Root Android `InputDispatcher` 会将所有注入事件重标为 `deviceId=-1`，划完自动轻点左下角边框归零虚拟指针，根治自动转完后手动点击盘面错位；进新副本首次轻点一次左下角边框后整场全部波次零偏差走通）。
+
+- [x] **三游戏引擎扩展 — 经典《智龙迷城》（パズル＆ドラゴンズ / `jp.gungho.pad*` · `feat/pad-classic-support`）**：
+  - **四区服自动识别 + 绝对隔离架构 + 固定起手自动提亮**：自动识别 `jp.gungho.pad / padEN / padHT / padKO`，三游戏启动台/悬浮栏热切、原生 OpenGL 8 向斜转（免 Unity 归零停泊）、20:9 屏自适应校准槽（`bottomRatio = 0.953`）与 `padClassicMaxSteps`（默认 `60` 步）、**Boss 固定起手位置（`操作開始位置固定`）自动识别与软膝高光保护提亮**、6 套经典 P&D 内置预设、6 格（队长+4队员+战友）`PadClassicSkillAutomator` 主动技自动化与 `training_inbox/pad_classic/` 隔离采集域。
+  - **C++20 经典 P&D 专属机制（`67/67` 单测）+ 双端 5 列对标神魔单色矩阵**：新增 `Variant::Nail`（钉珠 1% 重力）与 `Variant::ComboDrop`（枝豆 +1C）、7 档 `PadClassicDamageStyle`（含严格整横排列强 / 12连超连结 12× / 3×3 VDP 3.5× / 5珠T字 8× / 5珠L字 2.2× / 4珠TPA 2.2×）、伤害吸收控伤上限（`≤5C/≤7C/≤9C` + 禁天降）、心 L 字 5% 减伤盾（联动转盘补第 5 颗心）、十字消自动解除超暗闇目觉、4% 荆棘触碰惩罚，以及 **严格分离的总全消（`ClearAll` 允许叠消）vs 首次全消（`clearAllFirstWave`）+ 禁消/留底≥1/叠珠 5 列单色矩阵（启动页与悬浮抽屉 1:1 同步）**。
+  - **专属 25 维 `PadClassicBoardNetV1` v1.1 纯 `FP32` ONNX（`pad_classic_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：融合 16 部高清多规格 YouTube 实况与真机小米 15 实录标定样本（精确区分白骷髅毒珠、暗青锯齿妨碍珠、枝豆、金锁、四角白金轮盘环与暗化强化心），在 RTX 4050 完成零视频泄漏重训（`6×5` 独立验证 `basic6 = 98.34%` / 纯实拍 `98.42%` / 12 标记宏 F1 `93.75%`；零样本实拍 `7×6 = 97.90%`、`5×4 = 96.06%`；实机盲测 `30/30`；ORT parity `1.07e-06`），并自动将检出的红 `×` 不可消除色实时同步至求解器。
 
 ---
 
@@ -206,13 +218,13 @@ AutoDora-NEXT/
 2. 若在 Android 13+ / HyperOS / One UI / ColorOS 遇到无障碍开关受限，按概览页「无障碍受限设置指引」点击「应用详情 → 右上角 `⋮` → 允许受限设置」后即可开启；
 3. 后续版本可直接在 App 内「设置 → 关于与版本 → 检查更新 → 下载并安装」一键原地升级。
 
-### 2. C++20 解盘引擎单元测试（63/63）
+### 2. C++20 解盘引擎单元测试（67/67）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（165/165）与 APK 构建
+### 3. Android 全模块 JVM 单测（184/184）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK
@@ -222,10 +234,14 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、半自动标定工作台与双游戏 ML 管线单测（20/20）
+### 4. PC 端权威库清洗、三游戏防回退门禁与 ML 管线单测（27/27）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
+
+# 构建三游戏独立黄金真机回归库（神魔 144 + P&D 0 42 + 经典 P&D 60 = 246 条）并执行 A/B 门禁体检
+ml\.venv\Scripts\python.exe ml/tools/build_golden_regression_suites.py --game all
+ml\.venv\Scripts\python.exe ml/tools/run_regression_gate.py --game all
 
 # 启动 V3 四视图半自动标定与主动学习工作台 (http://127.0.0.1:7870)
 powershell -ExecutionPolicy Bypass -File ml/start-annotator.ps1 -OpenBrowser
@@ -238,4 +254,9 @@ ml\.venv\Scripts\python.exe ml/tools/build_phase4_v3_dataset.py
 ml\.venv\Scripts\python.exe ml/tools/download_pad0_corpus.py
 ml\.venv\Scripts\python.exe ml/tools/build_pad0_dataset.py
 ml\.venv\Scripts\python.exe -m ml.train_pad0_board --epochs 40
+
+# 经典 P&D 专属高清素材采集、多规格零泄漏数据集构建与 PadClassicBoardNetV1 ONNX 训练导出
+ml\.venv\Scripts\python.exe ml/tools/download_pad_classic_corpus.py
+ml\.venv\Scripts\python.exe ml/tools/build_pad_classic_dataset.py
+ml\.venv\Scripts\python.exe -m ml.train_pad_classic_board --epochs 40
 ```

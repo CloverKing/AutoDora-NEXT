@@ -473,18 +473,21 @@ object HybridFusionPolicy {
             val pVarRace = pred.variantProbs[Variant.RACE.code]
             val flashHazardMask = HazardBits.ELECTRIFIED or HazardBits.PURGATORY_FIRE or
                 HazardBits.FROZEN or HazardBits.ICE_SEALED or HazardBits.PETRIFIED
+            val isBloodDrainCell = (fusedHazards and (HazardBits.BLOOD_DRAIN or HazardBits.LOCKED_HURT)) != 0
+            val isBlessedShieldCell = (fusedFlags and TileFlagBits.BLESSED_SHIELD) != 0
             val cleanBrightOrb = !cvResult.isDimmedBoard &&
                 !isMono &&
                 (fusedHazards and (flashHazardMask or unmatchableBlockerMask or HazardBits.EVIL_ENERGY)) == 0
+            val strictNoRacePrior = (config.requireCvRaceGateOnCleanBrightOrbs && cleanBrightOrb) ||
+                isBloodDrainCell || isBlessedShieldCell
             val effectiveRaceTh = when {
                 cvCell.variant == Variant.RACE -> minOf(config.acceptRaceProb, 0.62f)
-                config.requireCvRaceGateOnCleanBrightOrbs && cleanBrightOrb -> 0.95f
+                strictNoRacePrior -> 0.96f
                 else -> config.acceptRaceProb
             }
-            val raceVariantGateOk = !config.requireCvRaceGateOnCleanBrightOrbs ||
-                !cleanBrightOrb ||
+            val raceVariantGateOk = !strictNoRacePrior ||
                 cvCell.variant == Variant.RACE ||
-                pVarRace >= 0.90f
+                pVarRace >= 0.92f
             val fusedRace = if (cnnRace != RaceType.NONE && cnnRaceProb >= effectiveRaceTh && raceVariantGateOk) {
                 cnnRace
             } else {
@@ -550,7 +553,9 @@ object HybridFusionPolicy {
             },
             bloodbathTilesDetected = outFlags.count { (it and TileFlagBits.END_FORBIDDEN) != 0 },
             shatteredTilesDetected = outFlags.count { (it and TileFlagBits.SHATTERED) != 0 },
-            blackWhiteOrbsDetected = fusedBoard.cells.count { (it.hazards and HazardBits.BLACK_WHITE) != 0 }
+            blackWhiteOrbsDetected = fusedBoard.cells.count { (it.hazards and HazardBits.BLACK_WHITE) != 0 },
+            blessedShieldOrbsDetected = outFlags.count { (it and TileFlagBits.BLESSED_SHIELD) != 0 },
+            blessedShieldElementsMask = fusedBoard.blessedShieldElementMask()
         )
     }
 }

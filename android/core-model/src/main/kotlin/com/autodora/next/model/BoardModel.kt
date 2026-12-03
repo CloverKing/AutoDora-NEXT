@@ -35,7 +35,9 @@ enum class Variant(val code: Int) {
     NORMAL(0),
     ENCHANTED(1),
     RACE(2),
-    WEAKENED(3);
+    WEAKENED(3),
+    NAIL(4),       // Classic P&D: 钉珠 (釘ドロップ, 1% enemy max HP gravity dmg per matched orb)
+    COMBO_DROP(5); // Classic P&D: 枝豆/连击珠 (コンボドロップ, +1C per matched orb)
 
     companion object {
         fun fromCode(code: Int): Variant = entries.firstOrNull { it.code == code } ?: NORMAL
@@ -124,6 +126,7 @@ object TileFlagBits {
     const val PAD_TAPE = 1 shl 21
     const val PAD_CLOUD = 1 shl 22
     const val PAD_ROULETTE = 1 shl 23
+    const val BLESSED_SHIELD = 1 shl 24
 }
 
 @Serializable
@@ -196,4 +199,14 @@ data class BoardState(
 
     fun index(row: Int, col: Int): Int = row * cols + col
     fun cellAt(row: Int, col: Int): CellState = cells[index(row, col)]
+
+    fun blessedShieldElementMask(): Int {
+        var mask = 0
+        for (i in cells.indices) {
+            if ((tileFlags[i] and TileFlagBits.BLESSED_SHIELD) != 0 && cells[i].element.isBasicElement) {
+                mask = mask or cells[i].element.bitMask
+            }
+        }
+        return mask
+    }
 }

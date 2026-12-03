@@ -194,4 +194,19 @@ class BoardEditorBrushTest {
         assertNotEquals(0, cleaned.cells[0].hazards and HazardBits.WEATHERED)
         assertEquals(emptyList<Int>(), cleaned.orderedCheckpoints)
     }
+
+    @Test
+    fun padClassicNailAndComboDropBrushesToggleVariantsCleanly() {
+        var b = empty6x5Board()
+        b = OverlayBoardEditorController.applyBrushToBoard(b, BoardBrush.ToggleNail, 0, 0)
+        assertEquals(Variant.NAIL, b.cells[0].variant)
+
+        // Switching same cell to ComboDrop replaces NAIL directly
+        b = OverlayBoardEditorController.applyBrushToBoard(b, BoardBrush.ToggleComboDrop, 0, 0)
+        assertEquals(Variant.COMBO_DROP, b.cells[0].variant)
+
+        // Tapping ComboDrop again toggles cleanly back to NORMAL
+        b = OverlayBoardEditorController.applyBrushToBoard(b, BoardBrush.ToggleComboDrop, 0, 0)
+        assertEquals(Variant.NORMAL, b.cells[0].variant)
+    }
 }

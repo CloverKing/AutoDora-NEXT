@@ -1016,7 +1016,8 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             norm.contains("反首消符石盾") || norm.contains("符石连击零化") ||
             norm.contains("步数盾") || norm.contains("步数限制") ||
             norm.contains("累积符石盾") || norm.contains("符石禁咒") ||
-            norm.contains("二属盾") || norm.contains("四属盾") || norm.contains("凝护")
+            norm.contains("二属盾") || norm.contains("四属盾") || norm.contains("凝护"),
+        hasOrbProtection = norm.contains("加护符石") || norm.contains("符石加护")
     )
 
     private fun hasAnyVisualHint(h: BoardVisualHints): Boolean = h.hasAny()

@@ -642,23 +642,43 @@ object AutoGridDetector {
         val cw = geometry.cellWidth
         val ch = geometry.cellHeight
         val centerVs = FloatArray(total)
+        val cellMedSats = FloatArray(total)
         val offs = arrayOf(0f to 0f, 0.24f to 0f, -0.24f to 0f, 0f to 0.24f, 0f to -0.24f)
+        val satBuf = FloatArray(5)
         var idx = 0
         for (r in 0 until rows) {
             for (c in 0 until cols) {
                 val cx = geometry.cellCenterX(c)
                 val cy = geometry.cellCenterY(r)
                 var vSum = 0f
-                for ((dx, dy) in offs) {
+                for (oi in offs.indices) {
+                    val (dx, dy) = offs[oi]
                     val px = (cx + dx * cw).roundToInt().coerceIn(0, frame.width - 1)
                     val py = (cy + dy * ch).roundToInt().coerceIn(0, frame.height - 1)
                     val argb = frame.getArgb(px, py)
-                    vSum += max((argb ushr 16) and 0xFF, max((argb ushr 8) and 0xFF, argb and 0xFF)) / 255f
+                    val rr = ((argb ushr 16) and 0xFF) / 255f
+                    val gg = ((argb ushr 8) and 0xFF) / 255f
+                    val bb = (argb and 0xFF) / 255f
+                    val mx = max(rr, max(gg, bb))
+                    val mn = min(rr, min(gg, bb))
+                    vSum += mx
+                    satBuf[oi] = if (mx > 1e-4f) (mx - mn) / mx else 0f
                 }
-                centerVs[idx++] = vSum * 0.2f
+                satBuf.sort()
+                centerVs[idx] = vSum * 0.2f
+                cellMedSats[idx] = satBuf[2]
+                idx++
             }
         }
         centerVs.sort()
+        cellMedSats.sort()
+        // Desaturated stone-wrapped full boards (30/30 Blood-Drain 化血 / Stone-Locked / Monochrome / '?')
+        // have naturally low saturation (median S <= 0.38) EVEN WHEN AutoDora's thin path lines are painted
+        // on top of them, whereas dimmed VICTORY / wave-transition veils multiply vivid normal orbs by ~0.5
+        // and preserve HIGH saturation (median S >= 0.55)! Never wipe a live dark Blood-Drain board!
+        val medianSat = cellMedSats[total / 2]
+        if (medianSat <= 0.40f) return false
+
         val p90Idx = ((total - 1) * 0.90f).roundToInt().coerceIn(0, total - 1)
         val p90V = centerVs[p90Idx]
         val maxV = centerVs[total - 1]

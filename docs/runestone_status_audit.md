@@ -9,8 +9,8 @@
 | 分类 | 数量 | 说明 |
 |---|---:|---|
 | **FULL（原有机制完全吻合）** | 7 | 電擊、風化、淡化印記、淨化印記、消炎印記、除雷印記 等核心机制与官方完全一致 |
-| **UPGRADED（按官方规范修正/补全）** | 10 | 修正 5 处物理模拟细节错误 + 新增 4 种官方符石状态位 + 补齐全部盘面编绘画笔与官方术语 |
-| **INFO_ONLY（技能限制/计数型，已有通用位映射）** | 3 | 加護（不可引爆）、音樂（不可轉化）、虛之印記（10 層即死计数，可用「保留不消」避消） |
+| **UPGRADED（按官方规范修正/补全）** | 11 | 修正 5 处物理模拟细节错误 + 新增 4 种官方符石状态位 + 补齐全部盘面编绘画笔与官方术语 + 实装 **#6 加護符石**（`TileFlagBits.BLESSED_SHIELD`）CV+AI 检出与自动挂载 `keep_element_at_least_one`（留底≥1） |
+| **INFO_ONLY（技能限制/计数型，已有通用位映射）** | 2 | 音樂（不可轉化）、虛之印記（10 層即死计数，可用「保留不消」避消） |
 | **NEW（百科外经典实战补录）** | 2 | #21 鎖定符石、#22 荊棘符石（鋼線符石），已完整闭环引擎物理、CV 自动识别与盘面编绘画笔 |
 | **合计** | **22** | **官方《神魔百科》20 项 + 百科外经典 2 项 = 全量 22 项** |
 
@@ -53,7 +53,7 @@
 | 3 | 凍結 | 冻结 | 待凍✓/冰封✗ | 冰封禁入 | 待凍✓/冰封✗ | ✗ | 回合末轉 3 回合冰封，不可消/轉/爆 | `FROZEN` / `ICE_SEALED` | **UPGRADED** |
 | 4 | 石化 | 石化 | ✗ | 不可移動 | ✗ | ✓（每波≤1層） | 四鄰消除每波解 1 層 | `HazardBits.PETRIFIED` | **UPGRADED** |
 | 5 | 凝結 | 凝结 | ✗ | 不可移動 | ✗ | ✓（每波≤1層） | 四鄰每波解 1 層；愈多減傷愈多 | `HazardBits.COAGULATED` | **UPGRADED** |
-| 6 | 加護 | 加护 | ✓ | 無 | ✓ | ✗ | 不可引爆；配合加護敵技 | `PRIORITY`（按需） | INFO_ONLY |
+| 6 | 加護 | 加护 | ✓ | 無 | ✓ | ✗ | 不可引爆；配合加護敵技留底 `≥1` 粒 | `TileFlagBits.BLESSED_SHIELD` + 自动 `keep_element_at_least_one` | **UPGRADED (`2026-12-03`)** |
 | 7 | 弱化 | 弱化 | ✓ | 無 | ✓ | ✗ | 消除全隊減攻 | `Variant.WEAKENED` | **UPGRADED** |
 | 8 | 化血 | 化血 | ✓ | 無 | ✓ | ✗ | 未消無法傷敵且回血（全波可消） | `HazardBits.BLOOD_DRAIN` | **UPGRADED** |
 | 9 | 爆破炸彈 | 爆爆炸弹 | ✓ | 觸碰扣血 | ✓ | ✗ | 觸碰扣血（護盾可擋） | `HazardBits.BOMB` | **UPGRADED** |
@@ -85,4 +85,7 @@
   - **异常扫盘前置与红绿灯冲突隔离**：先完成 13×13 异常特征扫盘并在 `detectTrafficLightMarkers` 显式豁免冻结/冰封/电击/炼狱之火，彻底杜绝方形木/火冰块或电击/炼狱白核配邻格木珠误判为绿灯 `GO` 起点或红灯终点。
 - **盘面地形 CV 补全（燃烧 `#25` / 血浴 `#31` / 碎裂 `#35`）**：在拼图框检出后执行棋盘级地形后验扫盘，自动检出 6 色燃烧地形（`燃`）、单格及全版 30/30 血浴深红暗池（`浴`，放行 `brightMatchableCount >= 8 || bloodbathCandidateCount >= 18` 并在暗度估计中剔除深红暗池）与碎裂漆黑蛛网空洞（`碎`，优先区分于暴风雾气）。
 - **石化（`#04`）、化血 & 全版 30 颗锁定（`#08`）、荆棘符石（百科外经典）CV 实装（`v0.4.0–v0.5.0`）**：持续保持实机帧 `3/3` 石化、`30/30` 全版锁定、`2/2` 荆棘 100% 检出且 `0` 误报。
-- **打开即自动识盘的 6 抽屉 1:1 盘面编排 & Phase 4 V3-XL + V2-Real 四路共识混合识盘（`v0.5.0–v0.10.2`）**：`CvBoardRecognizer` 采用非瀑布独立多得分仲裁、新增双侧跨缝【連環光牢】激光检测与暗缝加性光晕剥离（`100%` 还原激光列底色并抑制伪起手/伪炼狱/伪强化）及 `MonochromeOrbMatcher` 24×24 轮廓匹配，与 `BoardMasterGridNetV3-XL` + **100% 纯真机战斗盘面训练的 `BoardMasterGridNetV2-Real`** 执行双主干共识门控（激活全部 `25/25` 类高安全阈值 `0.92–0.996`）；同时通过 `ActiveStrategyStore.reconcileWithEditedBoard` 将已保存的 1:1 编排版面锁定为 `Tier-0` 最高优先级。
+- **加护符石（`#06 加護`，`护`）与全版 30/30 暗化化血符石（`#08`，`血`）真机精修（`2026-12-03`）**：
+  - **加护符石全链路闭环**：`CvBoardRecognizer.detectBlessedShieldMultiFrame`（亮彩内核 + 外环白青金属框 + 四象限均匀度标定，真机 `111402` **`4/4 = 100%`**、`0/1,076` 误报）联立 `BadgeMicroNet-XL`（`4/4` 置信 `0.987–0.993`，`0/86` 误报）与 `EnemyIconNetV3-XL` 无色青盾图标 `ICON_ORB_PROTECTION`（`0.974–0.989`），写入 `TileFlagBits.BLESSED_SHIELD (1 shl 24)`（路径层渲染青白 **`护`** 角标），并由 `ActiveStrategyStore.mergeBoardDerivedSignals` 自动按加护珠主属挂载 `keep_element_at_least_one`（`符石加护留底<元素>≥1(盘面)`），清盘或编排修改后自动剥离；同时抑制加护亮边误触发种族徽章与红绿灯绿/红漩涡。
+  - **全版 30/30 暗化化血符石（`#08`）精修与防转场误清**：放宽低饱和暗化水化血藤纹门槛至 `0.16f`（`112634` 真机 `30/30` 零漏检）、提高化血心珠 CV 置信至 `0.91f` 并对化血/加护珠启用严格 `detectTopRightRaceBadge(strict = true)` 根除石壳误判 `族`；`BoardMasterGridNetV3-XL` 增量重训后 `112634` 未见帧由 `24/30` 跃升至 **`30/30 = 100%`**；`AutoGridDetector.isDimmedTransitionBoard()` 新增格中位饱和度守卫（`medianSat <= 0.40f` 免判转场暗幕）与 `OverlayControllerService` 暗盘预览豁免，彻底修复全暗化血盘求解 1.3 秒后路径被误清的问题。
+- **打开即自动识盘的 6 抽屉 1:1 盘面编排 & Phase 4 V3-XL + V2-Real 四路共识混合识盘（`v0.5.0–v0.10.2+`）**：`CvBoardRecognizer` 采用非瀑布独立多得分仲裁、新增双侧跨缝【連環光牢】激光检测与暗缝加性光晕剥离（`100%` 还原激光列底色并抑制伪起手/伪炼狱/伪强化）及 `MonochromeOrbMatcher` 24×24 轮廓匹配，与 `BoardMasterGridNetV3-XL` + **100% 纯真机战斗盘面训练的 `BoardMasterGridNetV2-Real`** 执行双主干共识门控（激活全部 `25/25` 类高安全阈值 `0.85–0.996`）；同时通过 `ActiveStrategyStore.reconcileWithEditedBoard` 将已保存的 1:1 编排版面锁定为 `Tier-0` 最高优先级。

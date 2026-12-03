@@ -257,4 +257,36 @@ class ActiveStrategyStoreTest {
         assertTrue("Genuine OCR anti_first_wave chip must remain intact", "anti_first_wave" in ids)
         assertTrue("User-painted puzzle_shield on editedBoard must be mounted", "puzzle_shield" in ids)
     }
+
+    @Test
+    fun `mergeBoardDerivedSignals auto-matches keep_element_at_least_one from Blessed Shield orbs and reconciles cleanly`() {
+        // 1) Single-attribute 【火符石加護】: 4 Fire orbs carry TileFlagBits.BLESSED_SHIELD
+        val cells = List(30) { i ->
+            val el = when (i) {
+                5, 9, 12, 22 -> Element.FIRE
+                else -> Element.MATCHABLE[i % 6].takeIf { it != Element.FIRE } ?: Element.WATER
+            }
+            CellState(el)
+        }
+        val flags = List(30) { i ->
+            if (i in setOf(5, 9, 12, 22)) TileFlagBits.BLESSED_SHIELD else TileFlagBits.NONE
+        }
+        val blessedBoard = BoardState(cols = 6, rows = 5, cells = cells, tileFlags = flags)
+
+        val added = ActiveStrategyStore.mergeBoardDerivedSignals(blessedBoard)
+        assertTrue("Blessed Shield board must auto-mount keep_element_at_least_one", added >= 1)
+        val keepChip = ActiveStrategyStore.activeChips.value.firstOrNull { it.id == "keep_element_at_least_one" }
+        assertEquals(Element.FIRE.bitMask, keepChip?.paramElementMask)
+        assertTrue("autoDetected must be true for board-derived Blessed Shield", keepChip?.autoDetected == true)
+        assertTrue("hasOrbProtection hint must be set", ActiveStrategyStore.activeVisualHints.value.hasOrbProtection)
+
+        // 2) Reconcile after user clears Blessed Shield flags in Board Editor -> strips board-derived chip cleanly
+        val clearedBoard = blessedBoard.copy(tileFlags = List(30) { TileFlagBits.NONE })
+        ActiveStrategyStore.reconcileWithEditedBoard(clearedBoard)
+        assertFalse(
+            "Cleared board must strip stale board-derived keep_element_at_least_one",
+            ActiveStrategyStore.activeChips.value.any { it.id == "keep_element_at_least_one" }
+        )
+        assertFalse(ActiveStrategyStore.activeVisualHints.value.hasOrbProtection)
+    }
 }

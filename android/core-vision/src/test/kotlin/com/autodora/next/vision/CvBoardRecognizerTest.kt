@@ -2219,4 +2219,86 @@ class CvBoardRecognizerTest {
             }
         }
     }
+
+    @Test
+    fun `detects Blessed Shield orbs without false Traffic Light and keeps PreBattle vs InBattle OCR switches strictly independent`() {
+        // 1) Synthetic Blessed Shield board: Fire orbs at (0,5), (1,3), (2,0), (3,4) wrapped in bright white-cyan metallic shield frame
+        val cell = 90
+        val cols = 6
+        val rows = 5
+        val frame = SyntheticBoardFrame(cols * cell, rows * cell)
+        val blessedSet = setOf(0 to 5, 1 to 3, 2 to 0, 3 to 4)
+        val colors = mapOf(
+            Element.WATER to Triple(30, 140, 240),
+            Element.FIRE to Triple(235, 55, 40),
+            Element.WOOD to Triple(35, 200, 60),
+            Element.LIGHT to Triple(240, 200, 35),
+            Element.DARK to Triple(175, 45, 225),
+            Element.HEART to Triple(235, 70, 165)
+        )
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val el = if ((r to c) in blessedSet) Element.FIRE else Element.MATCHABLE[(r * cols + c) % 6].let { if (it == Element.FIRE) Element.WOOD else it }
+                val (cr, cg, cb) = colors.getValue(el)
+                val cx = c * cell + cell * 0.5f
+                val cy = r * cell + cell * 0.5f
+                val rad = cell * 0.5f
+                for (y in r * cell until (r + 1) * cell) {
+                    for (x in c * cell until (c + 1) * cell) {
+                        val d = kotlin.math.hypot((x - cx).toDouble(), (y - cy).toDouble()).toFloat() / rad
+                        val rgb = when {
+                            (r to c) in blessedSet && d in 0.64f..0.87f -> (0xFF shl 24) or (225 shl 16) or (246 shl 8) or 250
+                            d <= 0.78f -> (0xFF shl 24) or (cr shl 16) or (cg shl 8) or cb
+                            else -> (0xFF shl 24) or (28 shl 16) or (22 shl 8) or 18
+                        }
+                        frame.pixels[y * frame.width + x] = rgb
+                    }
+                }
+            }
+        }
+        val geom = BoardGeometry(0f, 0f, (cols * cell).toFloat(), (rows * cell).toFloat(), cols, rows)
+        val rec = CvBoardRecognizer().recognizeFrames(listOf(frame), geom)
+        assertEquals("Must detect all 4 Blessed Shield orbs", 4, rec.blessedShieldOrbsDetected)
+        assertEquals("Blessed Shield element mask must be FIRE only", Element.FIRE.bitMask, rec.blessedShieldElementsMask)
+        assertEquals("Blessed Shield rims must NOT trigger false Traffic Light Start", 0, rec.trafficLightStartCount)
+        assertEquals("Blessed Shield rims must NOT trigger false Traffic Light End", 0, rec.trafficLightEndCount)
+
+        // 2) Strict 100% independence of Pre-Battle Stage Info vs In-Battle Enemy Skill switches
+        assertFalse(FlashRevealMemoryTracker.isModalOcrAllowed(DarkModalKind.STAGE_INFO_MODAL, allowPreBattleStageInfo = false, allowInBattleEnemyInfo = true))
+        assertTrue(FlashRevealMemoryTracker.isModalOcrAllowed(DarkModalKind.ENEMY_LONG_PRESS_POPUP, allowPreBattleStageInfo = false, allowInBattleEnemyInfo = true))
+        assertTrue(FlashRevealMemoryTracker.isModalOcrAllowed(DarkModalKind.STAGE_INFO_MODAL, allowPreBattleStageInfo = true, allowInBattleEnemyInfo = false))
+        assertFalse(FlashRevealMemoryTracker.isModalOcrAllowed(DarkModalKind.ENEMY_LONG_PRESS_POPUP, allowPreBattleStageInfo = true, allowInBattleEnemyInfo = false))
+        assertFalse(FlashRevealMemoryTracker.isModalOcrAllowed(DarkModalKind.STAGE_INFO_MODAL, allowPreBattleStageInfo = false, allowInBattleEnemyInfo = false))
+        assertFalse(FlashRevealMemoryTracker.isModalOcrAllowed(DarkModalKind.ENEMY_LONG_PRESS_POPUP, allowPreBattleStageInfo = false, allowInBattleEnemyInfo = false))
+        assertFalse(FlashRevealMemoryTracker.isModalOcrAllowed(DarkModalKind.NONE, allowPreBattleStageInfo = true, allowInBattleEnemyInfo = true))
+
+        // 3) Dark-stage in-battle Enemy Long-Press Popup (pitch-black upper boss backdrop + vivid side orbs peeking)
+        //    must ALWAYS classify as ENEMY_LONG_PRESS_POPUP (never misclassified as STAGE_INFO_MODAL!)
+        val w = 360
+        val h = 800
+        val darkStagePopup = SyntheticBoardFrame(w, h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val px = when {
+                    // Colorful battle orbs peeking on left/right edges [0..8%] & [92..100%] over board [53..87%]
+                    y in (h * 0.53f).toInt()..(h * 0.87f).toInt() && (x < (w * 0.08f).toInt() || x > (w * 0.92f).toInt()) ->
+                        (0xFF shl 24) or (235 shl 16) or (50 shl 8) or 50
+                    // Vivid team portraits peeking on left/right at [43..52%]
+                    y in (h * 0.43f).toInt()..(h * 0.52f).toInt() && (x < (w * 0.08f).toInt() || x > (w * 0.92f).toInt()) ->
+                        (0xFF shl 24) or (45 shl 16) or (175 shl 8) or 235
+                    // Crisp white skill text strokes inside popup card [46..72%]
+                    y in (h * 0.46f).toInt()..(h * 0.72f).toInt() && x in (w * 0.22f).toInt()..(w * 0.78f).toInt() && (y % 18 in 0..3) ->
+                        (0xFF shl 24) or (240 shl 16) or (240 shl 8) or 240
+                    // Pitch-black stage background & dark card interior
+                    else -> (0xFF shl 24) or (18 shl 16) or (18 shl 8) or 20
+                }
+                darkStagePopup.pixels[y * w + x] = px
+            }
+        }
+        assertEquals(
+            "Dark-stage in-battle enemy popup with peeking side orbs must classify as ENEMY_LONG_PRESS_POPUP",
+            DarkModalKind.ENEMY_LONG_PRESS_POPUP,
+            FlashRevealMemoryTracker.classifyDarkModalForCapture(darkStagePopup)
+        )
+    }
 }

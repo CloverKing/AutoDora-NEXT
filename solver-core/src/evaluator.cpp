@@ -1335,6 +1335,14 @@ EvalResult evaluateCandidate(
             } else if (sim.initialElementCounts[e] > 0) {
                 markSat(ShieldStatusBits::ClearAllElement);
             }
+        } else if (er.targetShape == TargetShape::ClearAll) {
+            // Total Clear All across all waves / cascades (全消: settled remaining == 0)
+            if (sim.settledElementCounts[e] > 0) {
+                markFail(ShieldStatusBits::ClearAllElement, 1.0);
+                shaping -= static_cast<double>(sim.settledElementCounts[e]) * 260.0;
+            } else if (sim.initialElementCounts[e] > 0) {
+                markSat(ShieldStatusBits::ClearAllElement);
+            }
         }
         if (er.exactFirstWaveCombos >= 0) {
             const int diff = std::abs(static_cast<int>(sim.firstWaveElementCombos[e]) - static_cast<int>(er.exactFirstWaveCombos));
@@ -1763,14 +1771,16 @@ EvalResult evaluateCandidate(
     }
 
     // =========================================================================
-    // 8B. PUZZLE & DRAGONS 0 (P&D 0) SPECIAL ORBS, AWAKENINGS & ROULETTE
+    // 8B. PUZZLE & DRAGONS 0 & CLASSIC P&D SPECIAL ORBS, AWAKENINGS & ROULETTE
     // =========================================================================
     const bool hasPad0Content =
-        rules.pad0Mode ||
+        rules.pad0Mode || rules.padClassicMode ||
         sim.padBombRemaining > 0 || sim.padBombCleared > 0 ||
         sim.padPoisonCleared > 0 || sim.padMortalPoisonCleared > 0 ||
         sim.padJammerCleared > 0 || sim.padJammerRemaining > 0 ||
-        rules.pad0RequireHeartColumnFua || rules.pad0RequireHeart3x3Sfua;
+        sim.padNailCleared > 0 || sim.padComboDropCleared > 0 ||
+        rules.pad0RequireHeartColumnFua || rules.pad0RequireHeart3x3Sfua ||
+        rules.padClassicRequireHeartL;
     if (hasPad0Content) {
         bool padHazardOk = true;
         // 1. Bomb orbs (爆弹珠): MUST be cleared or explodes row+col!
@@ -1803,11 +1813,11 @@ EvalResult evaluateCandidate(
             padHazardOk = false;
             markFail(ShieldStatusBits::Pad0HazardRule, static_cast<double>(sim.padJammerRemaining) * 1.0);
         }
-        if (padHazardOk && (sim.padBombCleared > 0 || rules.pad0Mode)) {
+        if (padHazardOk && (sim.padBombCleared > 0 || rules.pad0Mode || rules.padClassicMode)) {
             markSat(ShieldStatusBits::Pad0HazardRule);
         }
 
-        // 4. Heart Column FUA (心直排追打) & Heart 3x3 SFUA (心 3x3 超追打)
+        // 4. Heart Column FUA (心直排追打), Heart 3x3 SFUA (心 3x3 超追打) & Classic P&D Heart-L (回復L字 5%盾)
         bool padShapeOk = true;
         if (rules.pad0RequireHeartColumnFua) {
             if (sim.padHeartColumnFuaCount == 0) {
@@ -1843,7 +1853,22 @@ EvalResult evaluateCandidate(
                 soft += 150.0;
             }
         }
-        if (padShapeOk && (rules.pad0RequireHeartColumnFua || rules.pad0RequireHeart3x3Sfua)) {
+        if (rules.padClassicRequireHeartL) {
+            if (sim.padHeartLCount == 0) {
+                padShapeOk = false;
+                unmetFocusShield = true;
+                markFail(ShieldStatusBits::Pad0AwakeningShape, 1.5);
+                shaping += computeLTShaping(
+                    boardAfterMoves, sim,
+                    true, false,
+                    elementBit(Element::Heart), 0,
+                    true, path.endIdx
+                );
+            } else {
+                soft += 240.0;
+            }
+        }
+        if (padShapeOk && (rules.pad0RequireHeartColumnFua || rules.pad0RequireHeart3x3Sfua || rules.padClassicRequireHeartL)) {
             markSat(ShieldStatusBits::Pad0AwakeningShape);
         }
 
@@ -1963,6 +1988,209 @@ EvalResult evaluateCandidate(
                         }
                     }
                     shaping += static_cast<double>(std::min(adjPairs, 12)) * 16.0;
+                }
+            }
+        }
+
+        // 9. Classic Puzzle & Dragons (パズル＆ドラゴンズ) Dedicated Awakenings, Nail/Edamame & Super-Blind Cross!
+        if (rules.padClassicMode) {
+            // Classic P&D Nail Orb (釘ドロップ): 1% enemy max HP gravity dmg per matched Nail orb!
+            if (rules.padClassicPrioritizeNail && sim.padNailCleared > 0) {
+                soft += static_cast<double>(sim.padNailCleared) * 110.0;
+            }
+            // Classic P&D Combo Drop / Edamame (枝豆): +1C already credited in simulator, extra preference!
+            if (sim.padComboDropCleared > 0) {
+                soft += static_cast<double>(sim.padComboDropCleared) * 28.0;
+            }
+            // Classic P&D Cross clears 3 turns of Super Blind Skyfall (超暗闇目覚め)!
+            // Monotonic shaping: max incomplete shaping (~420) << completed Cross (+950)!
+            if (rules.padClassicCrossClearSuperBlind && sim.padSuperBlindCountInitial > 0) {
+                if (sim.padCrossCount > 0) {
+                    soft += 950.0;
+                } else {
+                    CrossShieldRule sbCrossRule{};
+                    sbCrossRule.requiredCount = 1;
+                    sbCrossRule.strict5Orbs = true;
+                    sbCrossRule.requiredElement = -1;
+                    shaping += computeCrossShaping(boardAfterMoves, sim, sbCrossRule, path.endIdx) * 0.14;
+                }
+            }
+            // Classic P&D Thorn deals 4% max HP per touch (double P&D 0) -> stronger touch penalty when allowed
+            if (path.burningTileHits > 0) {
+                soft -= static_cast<double>(path.burningTileHits) * 30.0;
+            }
+
+            const uint8_t cStyle = rules.padClassicDamageStyle;
+            if (cStyle == 0) {
+                // ComboFirst (切 3 高连击 / 7C / 10C)
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx >= kNumElements) continue;
+                    if (rules.elementRules[elIdx].targetShape != TargetShape::Any) continue;
+                    if (g.orbCount == 3) soft += 16.0;
+                    else if (g.orbCount > 3) soft -= 14.0 * static_cast<double>(g.orbCount - 3);
+                }
+            } else if (cStyle == 1) {
+                // Tpa4Combo (2体攻撃 2.2x + 解禁消潜觉)
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx >= 5) continue;
+                    if (rules.elementRules[elIdx].targetShape != TargetShape::Any) continue;
+                    if (g.orbCount == 4) soft += 235.0;
+                    else if (g.orbCount > 4) soft -= 24.0 * static_cast<double>(g.orbCount - 4);
+                }
+            } else if (cStyle == 2) {
+                // Row6Combo (列強化 +20%/个: STRICT full horizontal row of `cols` orbs!)
+                uint8_t bestRowEl = 255;
+                int bestRank = -1;
+                for (uint8_t e = 0; e < 5; ++e) {
+                    if (rules.elementRules[e].targetShape != TargetShape::Any) continue;
+                    if (rules.elementRules[e].priority == ElementPriority::Reserve) continue;
+                    const uint8_t cnt = sim.initialElementCounts[e];
+                    if (cnt < boardAfterMoves.cols) continue;
+                    int rank = static_cast<int>(cnt) + (rules.elementRules[e].priority == ElementPriority::High ? 25 : 0);
+                    if (rank > bestRank) {
+                        bestRank = rank;
+                        bestRowEl = e;
+                    }
+                }
+                bool anyFullRowHit = false;
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx >= kNumElements) continue;
+                    if (rules.elementRules[elIdx].targetShape != TargetShape::Any) continue;
+                    if (elIdx < 5 && g.fullRowMask != 0) {
+                        const uint8_t rowsCovered = static_cast<uint8_t>(std::popcount(g.fullRowMask));
+                        soft += (elIdx == bestRowEl ? 520.0 : 340.0) * static_cast<double>(rowsCovered);
+                        anyFullRowHit = true;
+                    } else if (g.orbCount == 3) {
+                        soft += 14.0;
+                    }
+                }
+                if (!anyFullRowHit && bestRowEl < 5) {
+                    // Horizontal-row shaping gradient: reward lining `bestRowEl` orbs along the same row!
+                    const Element targetE = static_cast<Element>(bestRowEl);
+                    uint8_t maxRowOrbs = 0;
+                    for (uint8_t r = 0; r < boardAfterMoves.rows; ++r) {
+                        uint8_t cnt = 0;
+                        for (uint8_t c = 0; c < boardAfterMoves.cols; ++c) {
+                            if (boardAfterMoves.at(r, c).element == targetE && boardAfterMoves.at(r, c).isMatchable()) cnt++;
+                        }
+                        if (cnt > maxRowOrbs) maxRowOrbs = cnt;
+                    }
+                    shaping += static_cast<double>(maxRowOrbs) * 85.0;
+                }
+            } else if (cStyle == 3) {
+                // Connect12Combo (超つなげ消し強化 >=12 orbs -> 12x!)
+                uint8_t bestEl = 255;
+                int bestRank = -1;
+                for (uint8_t e = 0; e < 5; ++e) {
+                    if (rules.elementRules[e].targetShape != TargetShape::Any) continue;
+                    if (rules.elementRules[e].priority == ElementPriority::Reserve) continue;
+                    const uint8_t cnt = sim.initialElementCounts[e];
+                    if (cnt < 9) continue; // Needs enough orbs to push toward 12
+                    int rank = static_cast<int>(cnt) + (rules.elementRules[e].priority == ElementPriority::High ? 30 : 0);
+                    if (cnt >= 12) rank += 40;
+                    if (rank > bestRank) {
+                        bestRank = rank;
+                        bestEl = e;
+                    }
+                }
+                bool hit12 = false;
+                uint8_t bestElGroups = 0;
+                uint8_t maxBestElGroup = 0;
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx >= kNumElements) continue;
+                    if (rules.elementRules[elIdx].targetShape != TargetShape::Any) continue;
+                    if (elIdx == bestEl) {
+                        bestElGroups++;
+                        if (g.orbCount > maxBestElGroup) maxBestElGroup = g.orbCount;
+                        if (g.orbCount >= 12 && !hit12) {
+                            hit12 = true;
+                            soft += 1650.0;
+                        }
+                    } else if (g.orbCount == 3) {
+                        soft += 16.0;
+                    }
+                }
+                if (!hit12 && bestEl < 5) {
+                    // Strictly monotonic gradient: max incomplete (~920) << completed >=12 (+1650)!
+                    if (maxBestElGroup >= 4) {
+                        soft += static_cast<double>(std::min<uint8_t>(maxBestElGroup, 11) - 3) * 65.0;
+                    }
+                    if (bestElGroups > 1) {
+                        soft -= static_cast<double>(bestElGroups - 1) * 185.0;
+                    }
+                    int adjPairs = 0;
+                    const Element targetE = static_cast<Element>(bestEl);
+                    for (uint8_t r = 0; r < boardAfterMoves.rows; ++r) {
+                        for (uint8_t c = 0; c < boardAfterMoves.cols; ++c) {
+                            const Cell& cur = boardAfterMoves.at(r, c);
+                            if (cur.element != targetE || !cur.isMatchable()) continue;
+                            if (c + 1 < boardAfterMoves.cols && boardAfterMoves.at(r, static_cast<uint8_t>(c + 1)).element == targetE) ++adjPairs;
+                            if (r + 1 < boardAfterMoves.rows && boardAfterMoves.at(static_cast<uint8_t>(r + 1), c).element == targetE) ++adjPairs;
+                        }
+                    }
+                    shaping += static_cast<double>(std::min(adjPairs, 20)) * 18.0;
+                }
+            } else if (cStyle == 4) {
+                // Vdp3x3Combo (ダメージ無効貫通 3x3 = 3.5x)
+                uint8_t vdpMask = 0;
+                for (uint8_t e = 0; e < 5; ++e) {
+                    if (rules.elementRules[e].targetShape != TargetShape::Any) continue;
+                    if (rules.elementRules[e].priority == ElementPriority::Reserve) continue;
+                    if (sim.initialElementCounts[e] >= 9) vdpMask |= static_cast<uint8_t>(1u << e);
+                }
+                bool hitVdp = false;
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx < 5 && g.isSquare3x3) {
+                        soft += (g.orbCount == 9) ? 1150.0 : 950.0;
+                        hitVdp = true;
+                    } else if (elIdx < kNumElements && g.orbCount == 3) {
+                        soft += 14.0;
+                    }
+                }
+                if (!hitVdp && vdpMask != 0) {
+                    shaping += computeSquareShaping(boardAfterMoves, sim, 3, vdpMask, false, path.endIdx) * 0.14;
+                }
+            } else if (cStyle == 5) {
+                // TShape5Combo (T字消し攻撃 8x!) — monotonic: max incomplete (~420) << completed (+950)
+                bool hitT = false;
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx < 5 && g.isTShape && g.orbCount == 5) {
+                        soft += 950.0;
+                        hitT = true;
+                    } else if (elIdx < kNumElements && g.orbCount == 3) {
+                        soft += 14.0;
+                    }
+                }
+                if (!hitT) {
+                    shaping += computeLTShaping(boardAfterMoves, sim, false, true, 0, 0x1Fu, true, path.endIdx) * 0.14;
+                }
+            } else if (cStyle == 6) {
+                // LShape5Combo (L字消し攻撃 2.2x + 解锁) — monotonic: max incomplete (~420) << completed (+780)
+                bool hitL = false;
+                for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
+                    const MatchGroup& g = sim.groups[gi];
+                    const uint8_t elIdx = static_cast<uint8_t>(g.element);
+                    if (elIdx < 5 && g.isLShape && g.orbCount == 5) {
+                        soft += 780.0;
+                        hitL = true;
+                    } else if (elIdx < kNumElements && g.orbCount == 3) {
+                        soft += 14.0;
+                    }
+                }
+                if (!hitL) {
+                    shaping += computeLTShaping(boardAfterMoves, sim, true, false, 0x1Fu, 0, true, path.endIdx) * 0.14;
                 }
             }
         }
