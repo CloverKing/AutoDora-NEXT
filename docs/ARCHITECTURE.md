@@ -233,7 +233,7 @@ flowchart TD
     PathSmooth -.-> ShizukuExec
 ```
 
-### 仓库模块与测试矩阵（当前 `274` 项自动化测试全通过）
+### 仓库模块与测试矩阵（当前 `278` 项自动化测试全通过）
 
 | 模块 | 职责说明 | 自动化测试覆盖 |
 | :--- | :--- | :--- |
@@ -245,7 +245,7 @@ flowchart TD
 | `android/core-data/` | DataStore 三游戏独立设置、`AutoDoraDatabase v5`、`ActiveStrategyStore`（含盘面加护珠自动挂载 `keep_element_at_least_one` 与编排清盘剥离）、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (10) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1) + `Pad0SettingsTouchConfigTest` (3) + `PadClassicSettingsTest` (3)：**20 / 20** 通过 |
 | `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`ruleInts[124]` 三游戏协议，slot `117..121` 映射经典 P&D 规则位） | 随 Release/Debug APK 与真机/模拟器测速验证 |
 | `android/app/` | 4-Tab 紧凑三游戏启动台、4 态悬浮服务 + 独立零抖动提示胶囊（战前/战中严格独立门控与差异化文案、暗盘预览防转场误清、结构性敌技图标 2 帧一致门控、路径层青白 `护` 角标）、可拖拽调高 3-Tab 调参抽屉、三游戏专属 1:1 盘面编排、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (6)：**13 / 13** 通过；四语言词条一致性 **1101 / 1101** |
-| `ml/` | 神魔全栈 9 模型管线（含 `build_tos_20261203_supplement.py` 暗化化血/加护符石/无色青盾 Stage-2 精调与保守 0-FP 标定）+ P&D 0 专属 21 维管线 v1.1 + 经典 P&D 专属 25 维多规格管线 v1.1 | 神魔 ML 17 项 + `test_pad0_ml_pipeline.py` (3) + `test_pad_classic_ml_pipeline.py` (3)：**23 / 23** 通过 |
+| `ml/` | 神魔全栈 9 模型管线 + P&D 0 专属 21 维管线 v1.1 + 经典 P&D 专属 25 维多规格管线 v1.1 + **三游戏独立防回退体系（`supplement_loader.py` 全量累积补丁 `≤15%` 封顶 + `regression_gate.py` 强制新旧 `.onnx` A/B 门禁与原子备份晋级 + `246` 条三游戏黄金真机回归库）** | 神魔 ML 17 项 + `test_pad0_ml_pipeline.py` (3) + `test_pad_classic_ml_pipeline.py` (3) + `test_regression_gate_and_supplements.py` (4)：**27 / 27** 通过 |
 
 ---
 

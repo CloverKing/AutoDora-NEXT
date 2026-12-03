@@ -48,6 +48,11 @@ from ml.enemy_icon_v3_arch import (  # noqa: E402
     EnemyIconNetV3XL,
 )
 from ml.export_onnx import export_enemy_icon_v3_to_onnx  # noqa: E402
+from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
+from ml.supplement_loader import (  # noqa: E402
+    DEFAULT_MAX_SUPPLEMENT_SHARE,
+    load_cumulative_enemy_icon_supplements,
+)
 from ml.tools.build_v3_icon_bank import OUT_BANK_DIR, build_v3_icon_bank  # noqa: E402
 from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_V3_CLASSES  # noqa: E402
 
@@ -496,6 +501,9 @@ def train_and_export_enemy_icon_v3(
     eval_only: bool = False,
     resume_ckpt: Path | None = None,
     closed_icon_vocab: bool = True,
+    max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
+    force_promote: bool = False,
+    skip_gate: bool = False,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -520,28 +528,41 @@ def train_and_export_enemy_icon_v3(
                 for (sw, sh) in scale_pairs
             ]
             train_sprites[sp_entry["class_id"]].append({**sp_entry, "scaled_variants": variants})
-    # Inject real Xiaomi 15 cyan ICON_ORB_PROTECTION cutout (oversampled x8 so it dominates 20:9 real-battle detection!)
-    supp_ei_dir = data_dir / "supplement_20261203" / "enemy_icon_20261203"
-    real_cyan_shield = supp_ei_dir / "real_cyan_orb_protection.png"
-    if real_cyan_shield.is_file():
-        im_rgba = Image.open(real_cyan_shield).convert("RGBA")
+    records = json.loads((data_dir / "enemy_strips_manifest.json").read_text(encoding="utf-8"))
+    base_train_strips = sum(1 for r in records if r.get("split") == "train")
+    supp_tr_recs, supp_val_negs, supp_sprites, supp_ei_audit = load_cumulative_enemy_icon_supplements(
+        data_dir=data_dir,
+        base_train_count=base_train_strips + dynamic_per_epoch,
+        max_share=max_supplement_share,
+    )
+    print(f"[EnemyIcon Supplements] {json.dumps(supp_ei_audit, ensure_ascii=False)}", flush=True)
+
+    # Inject all cumulative real-device custom sprites from supplements/*/enemy_icon*/
+    for sp_i, sp_cfg in enumerate(supp_sprites):
+        sp_path = Path(sp_cfg["path"])
+        if not sp_path.is_file():
+            continue
+        cid = str(sp_cfg.get("class_id", ""))
+        if cid not in train_sprites:
+            continue
+        im_rgba = Image.open(sp_path).convert("RGBA")
         variants = [
             np.asarray(im_rgba.resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.uint8)
             for (sw, sh) in scale_pairs
         ]
         real_sp = {
-            "sprite_id": "ICON_ORB_PROTECTION__REAL_XM15_CYAN",
-            "class_id": "ICON_ORB_PROTECTION",
-            "rel_path": str(real_cyan_shield),
+            "sprite_id": f"{cid}__REAL_SUPP_{sp_i}",
+            "class_id": cid,
+            "rel_path": str(sp_path),
             "split": "train",
-            "elem_mask": [0, 0, 0, 0, 0, 0],
-            "is_strict": False,
-            "is_enchanted": False,
-            "has_digit": False,
+            "elem_mask": sp_cfg.get("elem_mask", [0, 0, 0, 0, 0, 0]),
+            "is_strict": bool(sp_cfg.get("is_strict", False)),
+            "is_enchanted": bool(sp_cfg.get("is_enchanted", False)),
+            "has_digit": bool(sp_cfg.get("has_digit", False)),
             "scaled_variants": variants,
         }
         for _ in range(8):
-            train_sprites["ICON_ORB_PROTECTION"].append(real_sp)
+            train_sprites[cid].append(real_sp)
     for c in ENEMY_ICON_V3_CLASSES:
         if not train_sprites[c]:
             for sp_entry in bank_meta["sprites"]:
@@ -566,17 +587,8 @@ def train_and_export_enemy_icon_v3(
                 neg_rgba_list.append(np.asarray(pil_n, dtype=np.uint8))
 
     stamps = _prebuild_text_stamps()
-    records = json.loads((data_dir / "enemy_strips_manifest.json").read_text(encoding="utf-8"))
-    supp_strips_json = supp_ei_dir / "strips_20261203.json"
-    if supp_strips_json.is_file():
-        supp_recs = json.loads(supp_strips_json.read_text(encoding="utf-8"))
-        # Add 12x copies of 20261203 real strips to train (for strong real-domain adaptation) and 1 copy of
-        # the clean negative gothic-hall strips to val so zero-FP threshold calibration enforces 0 FP on them!
-        for sr in supp_recs:
-            for _ in range(12):
-                records.append(sr)
-            if sr.get("is_clean_negative"):
-                records.append({**sr, "split": "val"})
+    records.extend(supp_tr_recs)
+    records.extend(supp_val_negs)
     tr_imgs, tr_tables, tr_clean_bgs = [], [], []
     va_imgs, va_targets, va_boxes_all, va_clean_bgs = [], [], [], []
 
@@ -835,8 +847,9 @@ def train_and_export_enemy_icon_v3(
         "has_digit_acc": round(float(digit_ok) / max(1, matched_total), 4),
     }
 
-    parity_diff = export_enemy_icon_v3_to_onnx(export_model, onnx_out)
-    onnx_mb = round(onnx_out.stat().st_size / (1024 * 1024), 2)
+    candidate_onnx = run_dir / "candidate_enemy_icon_v3.onnx"
+    parity_diff = export_enemy_icon_v3_to_onnx(export_model, candidate_onnx)
+    onnx_mb = round(candidate_onnx.stat().st_size / (1024 * 1024), 2)
 
     meta_payload = {
         "schema_version": 3,
@@ -853,12 +866,11 @@ def train_and_export_enemy_icon_v3(
         "val_negative_strips": n_val_neg,
         "val_calibrated_neg_fp": calibrated_neg_fp,
         "attribute_metrics": attr_summary,
+        "supplement_audit": supp_ei_audit,
         "onnx_max_abs_diff": parity_diff,
         "onnx_size_mb": onnx_mb,
         "param_count": param_count,
     }
-    meta_out.parent.mkdir(parents=True, exist_ok=True)
-    meta_out.write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     summary = {
         **meta_payload,
@@ -868,8 +880,20 @@ def train_and_export_enemy_icon_v3(
         "history": history,
     }
     (run_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    evaluate_and_promote_candidate(
+        model_key="tos_enemy_icon_v3",
+        candidate_onnx=candidate_onnx,
+        candidate_meta=meta_payload,
+        prod_onnx=onnx_out,
+        prod_meta=meta_out,
+        run_dir=run_dir,
+        force_promote=force_promote,
+        skip_gate=skip_gate,
+    )
+
     print(
-        f"[OK] Exported {onnx_out} ({onnx_mb} MB FP32, parity={parity_diff:.2e})\n"
+        f"[OK] Exported & Promoted {onnx_out} ({onnx_mb} MB FP32, parity={parity_diff:.2e})\n"
         f"  active_classes={active_cnt}/{NUM_ENEMY_ICON_V3_CLASSES} | "
         f"macro_f1@0.5={best_state['val_macro_f1']:.4f} | neg_fp={calibrated_neg_fp}/{n_val_neg}\n"
         f"  attrs={json.dumps(attr_summary)}",
@@ -887,6 +911,9 @@ def main() -> int:
     ap.add_argument("--dynamic-per-epoch", type=int, default=3880)
     ap.add_argument("--eval-only", action="store_true")
     ap.add_argument("--resume", type=Path, default=None)
+    ap.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
+    ap.add_argument("--force-promote", action="store_true")
+    ap.add_argument("--skip-gate", action="store_true")
     args = ap.parse_args()
     train_and_export_enemy_icon_v3(
         epochs=args.epochs,
@@ -896,6 +923,9 @@ def main() -> int:
         dynamic_per_epoch=args.dynamic_per_epoch,
         eval_only=args.eval_only,
         resume_ckpt=args.resume,
+        max_supplement_share=args.max_supplement_share,
+        force_promote=args.force_promote,
+        skip_gate=args.skip_gate,
     )
     return 0
 

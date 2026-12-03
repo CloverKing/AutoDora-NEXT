@@ -36,6 +36,11 @@ if str(REPO_ROOT) not in sys.path:
 
 from ml.export_onnx import export_pad0_board_to_onnx  # noqa: E402
 from ml.pad0_board_arch import Pad0BoardNetV1  # noqa: E402
+from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
+from ml.supplement_loader import (  # noqa: E402
+    DEFAULT_MAX_SUPPLEMENT_SHARE,
+    load_cumulative_pad_board_supplements,
+)
 from ml.pad0_schema import (  # noqa: E402
     PAD0_ELEMENT_NAMES,
     PAD0_FLAG_NAMES,
@@ -67,6 +72,8 @@ class Pad0DualBoardDataset(Dataset):
         cols: int = 6,
         augment: bool = False,
         seed: int = 42,
+        supplements_data_dir: Path | None = None,
+        max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
     ) -> None:
         d = np.load(npz_path, allow_pickle=False)
         self.images_a = d["images_a"]  # [N, H, W, 3] uint8
@@ -75,6 +82,22 @@ class Pad0DualBoardDataset(Dataset):
         self.masks = d["masks"].astype(np.float32)
         self.weights = d["weights"].astype(np.float32)
         self.is_real = d["is_real"] if "is_real" in d else np.ones(len(self.images_a), dtype=np.uint8)
+        self.supplement_audit: dict[str, Any] = {"packs_loaded": [], "total_supp_samples": 0}
+        if supplements_data_dir is not None:
+            bundle, self.supplement_audit = load_cumulative_pad_board_supplements(
+                data_dir=supplements_data_dir,
+                base_weights=self.weights,
+                rows=rows,
+                cols=cols,
+                max_share=max_supplement_share,
+            )
+            if bundle is not None:
+                self.images_a = np.concatenate([self.images_a, bundle["images_a"]], axis=0)
+                self.images_b = np.concatenate([self.images_b, bundle["images_b"]], axis=0)
+                self.targets = np.concatenate([self.targets, bundle["targets"]], axis=0)
+                self.masks = np.concatenate([self.masks, bundle["masks"]], axis=0)
+                self.weights = np.concatenate([self.weights, bundle["weights"]], axis=0)
+                self.is_real = np.concatenate([self.is_real, bundle["is_real"]], axis=0)
         self.rows = rows
         self.cols = cols
         self.augment = augment
@@ -402,6 +425,9 @@ def train_and_export_pad0(
     epochs: int = 36,
     batch_size: int = 24,
     lr: float = 1.2e-3,
+    max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
+    force_promote: bool = False,
+    skip_gate: bool = False,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -410,7 +436,14 @@ def train_and_export_pad0(
     if use_amp:
         torch.backends.cudnn.benchmark = True
 
-    tr_ds = Pad0DualBoardDataset(data_dir / "boards_6x5_train.npz", augment=True, seed=101)
+    tr_ds = Pad0DualBoardDataset(
+        data_dir / "boards_6x5_train.npz",
+        augment=True,
+        seed=101,
+        supplements_data_dir=data_dir,
+        max_supplement_share=max_supplement_share,
+    )
+    print(f"[Pad0 Supplements] {json.dumps(tr_ds.supplement_audit, ensure_ascii=False)}", flush=True)
     va_ds = Pad0DualBoardDataset(data_dir / "boards_6x5_val.npz", augment=False, seed=202)
     real_va_path = data_dir / "boards_6x5_val_real.npz"
     real_va_ds = Pad0DualBoardDataset(real_va_path, augment=False, seed=303) if real_va_path.is_file() else None
@@ -537,20 +570,31 @@ def train_and_export_pad0(
         final_real, _, _, _ = evaluate_pad0_split(ema_model, real_va_loader, device)
         meta["real_val_metrics"] = final_real
 
-    onnx_diff = export_pad0_board_to_onnx(ema_model, onnx_out)
-    onnx_mb = onnx_out.stat().st_size / (1024 * 1024)
+    candidate_onnx = run_dir / "candidate_pad0_board_v1.onnx"
+    onnx_diff = export_pad0_board_to_onnx(ema_model, candidate_onnx)
+    onnx_mb = candidate_onnx.stat().st_size / (1024 * 1024)
     meta["onnx_size_mb"] = round(onnx_mb, 2)
     meta["onnx_max_abs_diff"] = float(onnx_diff)
+    meta["supplement_audit"] = tr_ds.supplement_audit
 
-    meta_out.parent.mkdir(parents=True, exist_ok=True)
-    meta_out.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
     (run_dir / "eval_report.json").write_text(
         json.dumps({"meta": meta, "history": history}, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
 
+    evaluate_and_promote_candidate(
+        model_key="pad0_board_v1",
+        candidate_onnx=candidate_onnx,
+        candidate_meta=meta,
+        prod_onnx=onnx_out,
+        prod_meta=meta_out,
+        run_dir=run_dir,
+        force_promote=force_promote,
+        skip_gate=skip_gate,
+    )
+
     print(
-        f"\n[Pad0BoardNetV1 EXPORTED] {onnx_out} ({onnx_mb:.2f} MB FP32, ORT parity={onnx_diff:.2e})\n"
+        f"\n[Pad0BoardNetV1 EXPORTED & PROMOTED] {onnx_out} ({onnx_mb:.2f} MB FP32, ORT parity={onnx_diff:.2e})\n"
         f"  Val: is_board={final_val['is_board_acc']:.4f} | element={final_val['element_acc']:.4f} | "
         f"basic6={final_val['basic6_acc']:.4f} | flag_f1={final_val['flag_macro_f1']:.4f}\n"
         f"  Calibrated flag_thresholds: {meta['flag_thresholds']}",
@@ -566,6 +610,9 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=36)
     parser.add_argument("--batch-size", type=int, default=24)
     parser.add_argument("--lr", type=float, default=1.2e-3)
+    parser.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
+    parser.add_argument("--force-promote", action="store_true")
+    parser.add_argument("--skip-gate", action="store_true")
     args = parser.parse_args()
     train_and_export_pad0(
         data_dir=args.data_dir,
@@ -573,6 +620,9 @@ def main() -> None:
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
+        max_supplement_share=args.max_supplement_share,
+        force_promote=args.force_promote,
+        skip_gate=args.skip_gate,
     )
 
 

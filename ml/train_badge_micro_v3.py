@@ -26,7 +26,7 @@ import numpy as np
 import onnxruntime as ort
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -40,6 +40,11 @@ from ml.badge_micro_arch import (  # noqa: E402
     BadgeMicroNetXL,
 )
 from ml.export_onnx import export_badge_micro_v3_to_onnx  # noqa: E402
+from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
+from ml.supplement_loader import (  # noqa: E402
+    DEFAULT_MAX_SUPPLEMENT_SHARE,
+    load_cumulative_badge_micro_supplements,
+)
 from ml.schema import (  # noqa: E402
     HAZARD_TO_IDX,
     RACE_NAMES,
@@ -233,6 +238,9 @@ def train_and_export_badge_micro(
     batch_size: int = 128,
     lr: float = 1.6e-3,
     stage2_finetune: bool = False,
+    max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
+    force_promote: bool = False,
+    skip_gate: bool = False,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -252,12 +260,28 @@ def train_and_export_badge_micro(
     tr_all = _merge_micro_dicts(_merge_micro_dicts(tr_base, tr_b65), tr_b68)
     va_all = _merge_micro_dicts(_merge_micro_dicts(va_base, va_b65), va_b68)
 
-    supp_tr = data_dir / "supplement_20261203" / "badge_micro_20261203_train.npz"
-    supp_va = data_dir / "supplement_20261203" / "badge_micro_20261203_val.npz"
-    if supp_tr.is_file():
-        tr_all = _merge_micro_dicts(tr_all, dict(np.load(supp_tr, allow_pickle=False)))
-    if supp_va.is_file():
-        va_all = _merge_micro_dicts(va_all, dict(np.load(supp_va, allow_pickle=False)))
+    base_tr_count = len(tr_all["images"])
+    supp_tr_bundle, supp_tr_audit = load_cumulative_badge_micro_supplements(
+        data_dir=data_dir,
+        split="train",
+        base_count=base_tr_count,
+        max_share=max_supplement_share,
+    )
+    supp_va_bundle, supp_va_audit = load_cumulative_badge_micro_supplements(
+        data_dir=data_dir,
+        split="val",
+        base_count=len(va_all["images"]),
+        max_share=max_supplement_share,
+    )
+    sample_weights = np.ones((base_tr_count,), dtype=np.float32)
+    if supp_tr_bundle is not None:
+        sw = supp_tr_bundle.pop("sample_weights")
+        tr_all = _merge_micro_dicts(tr_all, supp_tr_bundle)
+        sample_weights = np.concatenate([sample_weights, sw], axis=0)
+    if supp_va_bundle is not None:
+        supp_va_bundle.pop("sample_weights", None)
+        va_all = _merge_micro_dicts(va_all, supp_va_bundle)
+    print(f"[BadgeMicro Supplements train] {json.dumps(supp_tr_audit, ensure_ascii=False)}", flush=True)
 
     # Gentle inverse-frequency class weights for 8 Races & 7 Corner Marks (`NONE` kept >= 0.75 for zero normal-orb FP!)
     race_counts = np.bincount(tr_all["race_idx"], minlength=NUM_MICRO_RACES).astype(np.float32)
@@ -272,7 +296,8 @@ def train_and_export_badge_micro(
 
     tr_ds = BadgeMicroDataset(tr_all, augment=True)
     va_ds = BadgeMicroDataset(va_all, augment=False)
-    tr_loader = DataLoader(tr_ds, batch_size=batch_size, shuffle=True, num_workers=0, drop_last=False)
+    tr_sampler = WeightedRandomSampler(sample_weights.tolist(), num_samples=len(tr_ds), replacement=True)
+    tr_loader = DataLoader(tr_ds, batch_size=batch_size, sampler=tr_sampler, num_workers=0, drop_last=False)
     va_loader = DataLoader(va_ds, batch_size=256, shuffle=False, num_workers=0, drop_last=False)
 
     model = BadgeMicroNetXL().to(device)
@@ -457,13 +482,14 @@ def train_and_export_badge_micro(
     best_st = torch.load(best_ckpt, map_location="cpu", weights_only=True)
     export_net = BadgeMicroNetXL()
     export_net.load_state_dict(best_st["model_state"])
-    parity_diff = export_badge_micro_v3_to_onnx(export_net, onnx_out)
-    onnx_mb = round(onnx_out.stat().st_size / (1024 * 1024), 2)
+    candidate_onnx = run_dir / "candidate_badge_micro_v3.onnx"
+    parity_diff = export_badge_micro_v3_to_onnx(export_net, candidate_onnx)
+    onnx_mb = round(candidate_onnx.stat().st_size / (1024 * 1024), 2)
 
     so = ort.SessionOptions()
     so.intra_op_num_threads = 4
     so.enable_mem_pattern = False
-    sess = ort.InferenceSession(str(onnx_out), sess_options=so, providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(str(candidate_onnx), sess_options=so, providers=["CPUExecutionProvider"])
     x_b4 = np.random.default_rng(0).random((4, 3, MICRO_PATCH_SIZE, MICRO_PATCH_SIZE), dtype=np.float32)
     for _ in range(3):
         sess.run(None, {"micro_patches": x_b4})
@@ -485,18 +511,28 @@ def train_and_export_badge_micro(
         "accept_mono_prob": 0.60,
         "best_epoch": best_st["epoch"],
         "metrics": best_st["metrics"],
+        "supplement_audit": {"train": supp_tr_audit, "val": supp_va_audit},
         "cpu_ms_batch4_desktop_4t": ms_b4,
         "onnx_max_abs_diff": parity_diff,
         "onnx_size_mb": onnx_mb,
         "param_count": param_count,
     }
-    meta_out.parent.mkdir(parents=True, exist_ok=True)
-    meta_out.write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-
     summary = {**meta_payload, "elapsed_sec": round(time.time() - t_start, 1), "history": history}
     (run_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    evaluate_and_promote_candidate(
+        model_key="tos_badge_micro_v3",
+        candidate_onnx=candidate_onnx,
+        candidate_meta=meta_payload,
+        prod_onnx=onnx_out,
+        prod_meta=meta_out,
+        run_dir=run_dir,
+        force_promote=force_promote,
+        skip_gate=skip_gate,
+    )
+
     print(
-        f"[OK] Exported {onnx_out} ({onnx_mb} MB FP32, parity={parity_diff:.2e}, batch4_4t={ms_b4}ms) | "
+        f"[OK] Exported & Promoted {onnx_out} ({onnx_mb} MB FP32, parity={parity_diff:.2e}, batch4_4t={ms_b4}ms) | "
         f"best_ep={best_st['epoch']} race_mac={best_st['metrics']['val_race_macro_recall']*100:.2f}% "
         f"mono={best_st['metrics']['val_mono_elem_acc']*100:.2f}%",
         flush=True,
@@ -510,12 +546,18 @@ def main() -> int:
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--lr", type=float, default=1.6e-3)
     ap.add_argument("--stage2-finetune", action="store_true")
+    ap.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
+    ap.add_argument("--force-promote", action="store_true")
+    ap.add_argument("--skip-gate", action="store_true")
     args = ap.parse_args()
     train_and_export_badge_micro(
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
         stage2_finetune=args.stage2_finetune,
+        max_supplement_share=args.max_supplement_share,
+        force_promote=args.force_promote,
+        skip_gate=args.skip_gate,
     )
     return 0
 

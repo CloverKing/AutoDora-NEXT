@@ -84,7 +84,7 @@ ml\.venv\Scripts\python.exe -m ml.export_litert
       - `#1 BoardMasterGridNetV3-XL`（`95.46 MB FP32`, parity `3.10e-06`）：`is_rune = 99.89%`、`clean6 = 99.15%`（`6×8 = 99.77%`）、`mono = 99.13%`、`race_macro_recall = 93.57%`（`NONE = 99.51%`）、`25/25` 全激活；小米 15 未见 `112634` 全版 30/30 暗化化血盘由 `24/30`（6/6 心误判暗）跃升至 **`30/30 = 100.0%`**（`BLOOD_DRAIN` `0.79–0.99`，`0` 伪种族、`0` 伪红绿灯），`111402` 加护盘 **`30/30 = 100.0%`**；
       - `#2 BadgeMicroNet-XL`（`20.57 MB FP32`, parity `4.17e-07`）：`race_macro_recall = 94.10%`（`NONE = 99.57%`）、`mono = 99.92%`、`blessed_f1 = 0.932–0.970`；真机 `111402` **`4/4` 加护检出（`0.987–0.993`）**、`0/86` 误报、**`0/90` 伪种族**（原 11 误报 `BEAST`）、`0/90` 伪红绿灯；
       - 互补纯实机 `BoardMasterGridNetV2-Real`（`2.08 MB FP32`, parity `1.73e-06`）持续与 `V3-XL` 执行四路共识融合；全栈 9 个未压缩 `.onnx` 模型总计 **`92.99M` 纯 `FP32` 参数 / `355.79 MB`**（零量化算子，全部严格 `< 100 MiB` 单文件上限）；两级级联弹窗 OCR 桌面 4T CPU 端到端延迟 **`p50 = 53.77 ms`**（真机 `~180 ms`）。
-  - 完整 Python 自动化单测 **`23/23` 通过**（神魔 17 项 + P&D 0 `test_pad0_ml_pipeline.py` 3 项 + 经典 P&D `test_pad_classic_ml_pipeline.py` 3 项）。
+  - 完整 Python 自动化单测 **`27/27` 通过**（神魔 17 项 + P&D 0 `test_pad0_ml_pipeline.py` 3 项 + 经典 P&D `test_pad_classic_ml_pipeline.py` 3 项 + 三游戏防回退门禁与累积补丁 `test_regression_gate_and_supplements.py` 4 项）。
 - **严禁提交第三方版权素材或大体积训练中间产物**：`backups/`、`ml/datasets/`、`ml/runs/`、`ml/checkpoints/` 与 `ml/.venv/` 均已配置 `.gitignore` 忽略，Git 仓库仅保留纯训练/导出脚本与轻量化自主/公开端侧推理资产（`assets/models/` 与 `assets/ocr/`）。
 
 ---
@@ -140,4 +140,33 @@ ml\.venv\Scripts\python.exe ml/tools/build_pad_classic_dataset.py --synth-per-re
 
 # 3) RTX 4050 训练、校准 12 标记安全阈值并导出纯 FP32 ONNX 至 assets/models/pad_classic_board_v1.onnx
 ml\.venv\Scripts\python.exe -m ml.train_pad_classic_board --epochs 40 --batch-size 24
+```
+
+---
+
+## 6. 三游戏独立防回退体系（累积补丁 `≤ 15%` 封顶 + 黄金真机回归库 + 强制 A/B 门禁）
+
+为根治迭代微调中的「灾难性遗忘（修新退旧）」，全仓库对 **神魔之塔（`tos`）**、**智龙迷城 0（`pad0`）** 与 **经典智龙迷城（`pad_classic`）** 三套模型各自独立落实了三道硬保障，并已深度接入全部 5 个训练脚本（`train_board_master_v3.py`、`train_badge_micro_v3.py`、`train_enemy_icon_v3.py`、`train_pad0_board.py`、`train_pad_classic_board.py`）：
+
+1. **三游戏独立累积补丁自动加载 + `≤ 15%` 总权重封顶（[`ml/supplement_loader.py`](./supplement_loader.py)）**：
+   - 独立目录（全部位于 `.gitignore` 忽略的 `ml/datasets/` 下）：`ml/datasets/phase4_v3/supplements/*/`（神魔）、`ml/datasets/pad0_v1/supplements/*/`（P&D 0）、`ml/datasets/pad_classic_v1/supplements/*/`（经典 P&D）；自动兼容去重历史 `supplement_*` 目录，确保以往每轮修好的难例永久留在训练回放中。
+   - 当全部历史补丁合计有效采样权重超过 `--max-supplement-share`（默认 `0.15` 即 `15%`）时，按等比统一缩放补丁权重（保持各历史补丁相对优先级，绝不淹没全谱系基础训练集），并将缩放审计写入 `eval_report.json` / `summary.json`。
+2. **三游戏独立只增不减「黄金真机回归库」（[`ml/tools/build_golden_regression_suites.py`](./tools/build_golden_regression_suites.py)）**：
+   - 独立清单（全部 gitignored）：`ml/datasets/golden_regression/{tos,pad0,pad_classic}/manifest.json`（总计 **`246` 条**真机与多规格实拍用例，合并更新时严格保留历史登记条目）：
+     - **神魔之塔（`tos` · `144` 条）**：`BoardMasterV3` `36` 盘 + `BadgeMicroV3` `36` 盘 + `EnemyIconV3` `72` 条顶栏（完整覆盖 13 段历史小米 15 视频 + 2026-12-03 加护/哥特小怪/30 格暗化血真机录屏）；
+     - **智龙迷城 0（`pad0` · `42` 条）**：全部 10 盘小米 15 未见盲测盘 + 实拍验证集 + 硬负样本；
+     - **经典智龙迷城（`pad_classic` · `60` 条）**：小米 15 实录（毒/妨碍/锁定/枝豆/轮盘）+ 原生 `6×5 / 7×6 / 5×4` 多规格实拍 + 硬负样本。
+3. **候选暂存 + 强制新旧 `.onnx` A/B 晋级门禁（[`ml/regression_gate.py`](./regression_gate.py) + [`ml/tools/run_regression_gate.py`](./tools/run_regression_gate.py)）**：
+   - 所有训练脚本均先导出至 `ml/runs/<model>/candidate_*.onnx`，经三道自动门禁全部通过后才原子覆盖 `android/app/src/main/assets/models/` 并自动备份旧版至 `ml/runs/<model>/backups/<ts>/`：
+     - **门禁 ① 纯 FP32 与 `< 100 MiB` 完整性校验**；
+     - **门禁 ② 验证集核心指标跌幅红线**（活跃类别 `0` 跌、校准负样本误报 `0` 增、核心精度跌幅 `≤ 0.5%–1.0%`）；
+     - **门禁 ③ 黄金真机逐盘零回退 A/B 对比**（任意一条历史通过的真机用例 `PASS → FAIL`、真值格精度下滑或误报数增加，立即阻断覆盖并保持正式模型原封不动）。
+
+```powershell
+# 构建/刷新三游戏独立黄金真机回归库与累积补丁目录
+ml\.venv\Scripts\python.exe ml/tools/build_golden_regression_suites.py --game all
+
+# 对全部三游戏正式模型运行黄金真机体检，或与任意历史 Git Commit 做新旧 A/B 对比
+ml\.venv\Scripts\python.exe ml/tools/run_regression_gate.py --game all
+ml\.venv\Scripts\python.exe ml/tools/run_regression_gate.py --game tos --baseline-git-ref 05b2a40
 ```
