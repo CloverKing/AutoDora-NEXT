@@ -316,62 +316,224 @@ class PadClassicBoardRecognizer(
     ): BoardGeometry? {
         val w = frame.width
         val h = frame.height
-        if (w < 200 || h < 300) return null
+        if (w < 200 || h < 300 || cols < 3 || rows < 3) return null
         val targetAr = rows.toFloat() / cols.toFloat()
 
-        // Classic P&D portrait board sits centered horizontally, bottom between 92% and 99.6% of screen height
-        // (phones with 20:9 letterbox keep side margins <= 3%, bottom margin <= 6%).
-        fun luma(x: Int, y: Int): Float {
+        fun rgbStats(x: Int, y: Int, out: FloatArray) {
             val px = frame.getArgb(x.coerceIn(0, w - 1), y.coerceIn(0, h - 1))
-            return (((px ushr 16) and 0xFF) + ((px ushr 8) and 0xFF) + (px and 0xFF)) / 3f
+            val r = ((px ushr 16) and 0xFF) / 255f
+            val g = ((px ushr 8) and 0xFF) / 255f
+            val b = (px and 0xFF) / 255f
+            val mx = max(r, max(g, b))
+            val mn = min(r, min(g, b))
+            out[0] = (r + g + b) / 3f // luma
+            out[1] = mx                // val
+            out[2] = mx - mn           // chroma
         }
 
-        val xlS = (w * 0.14f).toInt()
-        val xrS = (w * 0.86f).toInt()
-        val xStep = max(2, (xrS - xlS) / 44)
-        val yMin = (h * 0.45f).toInt()
-        val rowGrad = FloatArray(h)
-        for (y in yMin until h - 1) {
+        // 1. Detect symmetric left/right dark outer margins across the portrait board band (62%..90% height)
+        val yBandLo = (h * 0.62f).toInt()
+        val yBandHi = (h * 0.90f).toInt()
+        val yBandStep = max(2, (yBandHi - yBandLo) / 48)
+        val scanMaxX = (w * 0.06f).toInt().coerceAtLeast(8)
+        val tmp = FloatArray(3)
+        fun colMeanLuma(x: Int): Float {
             var sum = 0f
             var cnt = 0
-            var x = xlS
-            while (x < xrS) {
-                sum += abs(luma(x, y + 1) - luma(x, y))
+            var y = yBandLo
+            while (y < yBandHi) {
+                rgbStats(x, y, tmp)
+                sum += tmp[0]
                 cnt++
-                x += xStep
+                y += yBandStep
             }
-            rowGrad[y] = if (cnt > 0) sum / cnt else 0f
+            return if (cnt > 0) sum / cnt else 0f
         }
-
-        val botLo = (h * 0.88f).toInt().coerceIn(yMin, h - 2)
-        val botHi = (h * 0.985f).toInt().coerceIn(botLo + 1, h - 1)
-        var bottomY = (h * (if (h.toFloat() / w >= 2.0f) 0.953f else 0.990f)).toInt().coerceAtMost(h - 2)
-        var bestBot = -1f
-        for (y in botLo until botHi) {
-            if (rowGrad[y] > bestBot) {
-                bestBot = rowGrad[y]
-                bottomY = y
+        val borderFloor = min(colMeanLuma(0), colMeanLuma(w - 1))
+        var leftPxInt = 0
+        var rightPxInt = w
+        if (borderFloor < 0.065f) {
+            val colThresh = max(0.065f, borderFloor + 0.032f)
+            leftPxInt = (w * 0.008f).toInt()
+            for (x in 0 until scanMaxX) {
+                if (colMeanLuma(x) >= colThresh) {
+                    leftPxInt = x
+                    break
+                }
+            }
+            rightPxInt = (w * 0.992f).toInt()
+            for (x in (w - 1) downTo (w - scanMaxX).coerceAtLeast(1)) {
+                if (colMeanLuma(x) >= colThresh) {
+                    rightPxInt = x + 1
+                    break
+                }
+            }
+            val symMargin = min(leftPxInt, w - rightPxInt)
+            if (symMargin <= (w * 0.03f).toInt()) {
+                val clampedM = max((w * 0.004f).toInt(), symMargin)
+                leftPxInt = clampedM
+                rightPxInt = w - clampedM
             }
         }
-        val leftPx = (w * 0.008f)
-        val rightPx = (w * 0.992f)
-        val bw = rightPx - leftPx
+        val leftPx = leftPxInt.toFloat()
+        val rightPx = rightPxInt.toFloat()
+        val bw = (rightPx - leftPx).coerceAtLeast(60f)
         val expectedH = bw * targetAr
-        val fallbackBotRatio = if (h.toFloat() / w >= 2.0f) 0.953f else 0.990f
-        val bottomPx = if (bestBot >= 14f) bottomY.toFloat() else (h * fallbackBotRatio)
-        val expTop = (bottomPx - expectedH).toInt()
-        val tLo = (expTop - (expectedH * 0.05f).toInt()).coerceIn(yMin, bottomPx.toInt() - 60)
-        val tHi = (expTop + (expectedH * 0.05f).toInt()).coerceIn(tLo + 1, bottomPx.toInt() - 40)
-        var topPx = bottomPx - expectedH
-        var bestT = -1f
-        for (y in tLo until tHi) {
-            if (rowGrad[y] > bestT) {
-                bestT = rowGrad[y]
-                topPx = y + 1f
+        val cw = bw / cols.toFloat()
+        val ch = expectedH / rows.toFloat()
+
+        // 2. Precompute row luminance across board center (for top HP-bar black separator & bottom border check)
+        val xMidLo = (leftPx + bw * 0.08f).toInt().coerceIn(0, w - 1)
+        val xMidHi = (rightPx - bw * 0.08f).toInt().coerceIn(xMidLo + 1, w)
+        val xMidStep = max(2, (xMidHi - xMidLo) / 40)
+        val rowLuma = FloatArray(h)
+        val yScanLo = (h * 0.46f).toInt().coerceIn(0, h - 1)
+        for (y in yScanLo until h) {
+            var sum = 0f
+            var cnt = 0
+            var x = xMidLo
+            while (x < xMidHi) {
+                rgbStats(x, y, tmp)
+                sum += tmp[0]
+                cnt++
+                x += xMidStep
+            }
+            rowLuma[y] = if (cnt > 0) sum / cnt else 0f
+        }
+
+        // 3. 2D orb-center vs cell-seam correlation + HP black separator valley snapper (±0.5px accuracy!)
+        //    Immune to bright Row-4 orb bottom-edge gradients that previously shifted bounds -12px upward!
+        val cxSamples = IntArray(cols * 3)
+        val sxSamples = IntArray(cols * 2)
+        for (c in 0 until cols) {
+            cxSamples[c * 3] = (leftPx + (c + 0.38f) * cw).toInt().coerceIn(0, w - 1)
+            cxSamples[c * 3 + 1] = (leftPx + (c + 0.50f) * cw).toInt().coerceIn(0, w - 1)
+            cxSamples[c * 3 + 2] = (leftPx + (c + 0.62f) * cw).toInt().coerceIn(0, w - 1)
+            sxSamples[c * 2] = (leftPx + (c + 0.04f) * cw).toInt().coerceIn(0, w - 1)
+            sxSamples[c * 2 + 1] = (leftPx + (c + 0.96f) * cw).toInt().coerceIn(0, w - 1)
+        }
+        val cySamples = IntArray(rows * 3)
+        val sySamples = IntArray(rows * 2)
+
+        fun scoreTopCandidate(topY: Int): Float {
+            val botY = (topY + expectedH).toInt()
+            if (topY < (h * 0.48f).toInt() || botY >= h) return -1e6f
+            for (r in 0 until rows) {
+                cySamples[r * 3] = (topY + (r + 0.38f) * ch).toInt().coerceIn(0, h - 1)
+                cySamples[r * 3 + 1] = (topY + (r + 0.50f) * ch).toInt().coerceIn(0, h - 1)
+                cySamples[r * 3 + 2] = (topY + (r + 0.62f) * ch).toInt().coerceIn(0, h - 1)
+                sySamples[r * 2] = (topY + (r + 0.03f) * ch).toInt().coerceIn(0, h - 1)
+                sySamples[r * 2 + 1] = (topY + (r + 0.97f) * ch).toInt().coerceIn(0, h - 1)
+            }
+            var coreV = 0f
+            var coreC = 0f
+            for (y in cySamples) {
+                for (x in cxSamples) {
+                    rgbStats(x, y, tmp)
+                    coreV += tmp[1]
+                    coreC += tmp[2]
+                }
+            }
+            val coreN = (cySamples.size * cxSamples.size).toFloat()
+            coreV /= coreN
+            coreC /= coreN
+
+            var seamV = 0f
+            var seamC = 0f
+            for (y in sySamples) {
+                for (x in sxSamples) {
+                    rgbStats(x, y, tmp)
+                    seamV += tmp[1]
+                    seamC += tmp[2]
+                }
+            }
+            val seamN = (sySamples.size * sxSamples.size).toFloat()
+            seamV /= seamN
+            seamC /= seamN
+
+            var hSeamV = 0f
+            for (y in sySamples) {
+                for (x in cxSamples) {
+                    rgbStats(x, y, tmp)
+                    hSeamV += tmp[1]
+                }
+            }
+            hSeamV /= (sySamples.size * cxSamples.size).toFloat()
+
+            // Black separator line immediately above Row 0 (below HP bar)
+            val sepY = (topY - 1).coerceIn(yScanLo, h - 1)
+            val sepV = rowLuma[sepY]
+            var aboveSum = 0f
+            var aboveCnt = 0
+            val aboveLo = (topY - (ch * 0.18f).toInt()).coerceAtLeast(yScanLo)
+            val aboveHi = (topY - 3).coerceAtLeast(aboveLo + 1)
+            for (y in aboveLo until aboveHi) {
+                aboveSum += rowLuma[y]
+                aboveCnt++
+            }
+            val aboveV = if (aboveCnt > 0) aboveSum / aboveCnt else 0f
+            var belowSum = 0f
+            var belowCnt = 0
+            val belowLo = (topY + 3).coerceAtMost(h - 1)
+            val belowHi = (topY + (ch * 0.14f).toInt()).coerceIn(belowLo + 1, h)
+            for (y in belowLo until belowHi) {
+                belowSum += rowLuma[y]
+                belowCnt++
+            }
+            val belowV = if (belowCnt > 0) belowSum / belowCnt else 0f
+            val sepBonus = if (sepV < 0.14f && belowV > sepV + 0.05f && aboveV > sepV + 0.05f) {
+                0.30f * (1f - sepV / 0.14f)
+            } else 0f
+
+            // Dark letterbox border below Row 4
+            var botBelowSum = 0f
+            var botBelowCnt = 0
+            if (botY + 2 < h) {
+                for (y in (botY + 1) until min(h, botY + 8)) {
+                    botBelowSum += rowLuma[y]
+                    botBelowCnt++
+                }
+            }
+            val botBelow = if (botBelowCnt > 0) botBelowSum / botBelowCnt else 0f
+            var botInsideSum = 0f
+            var botInsideCnt = 0
+            for (y in max(yScanLo, botY - 14) until max(yScanLo + 1, botY - 2)) {
+                botInsideSum += rowLuma[y]
+                botInsideCnt++
+            }
+            val botInside = if (botInsideCnt > 0) botInsideSum / botInsideCnt else 0f
+            val botBonus = if (botBelow < 0.16f && botInside > botBelow + 0.04f) 0.18f else 0f
+
+            return (coreV - seamV) + (coreC - seamC) * 1.4f + (coreV - hSeamV) * 0.9f + sepBonus + botBonus
+        }
+
+        val tMin = (h * 0.52f).toInt()
+        val tMax = (h - expectedH - 1f).toInt().coerceAtLeast(tMin)
+        var bestT = tMin
+        var bestScore = -1e6f
+        val coarseStep = max(2, (h / 400).coerceAtLeast(3))
+        var t = tMin
+        while (t <= tMax) {
+            val sc = scoreTopCandidate(t)
+            if (sc > bestScore) {
+                bestScore = sc
+                bestT = t
+            }
+            t += coarseStep
+        }
+        var refinedT = bestT
+        for (ft in max(tMin, bestT - coarseStep - 1)..min(tMax, bestT + coarseStep + 1)) {
+            val sc = scoreTopCandidate(ft)
+            if (sc > bestScore) {
+                bestScore = sc
+                refinedT = ft
             }
         }
-        if (bestT < 14f) topPx = bottomPx - expectedH
+        // Reject full-black blind / heavily dimmed / non-battle screens so caller cleanly falls back to calibrated bounds
+        if (bestScore < 0.45f) return null
 
+        val topPx = refinedT.toFloat()
+        val bottomPx = (topPx + expectedH).coerceAtMost(h.toFloat())
         return BoardGeometry(
             leftPx = leftPx,
             topPx = topPx,

@@ -271,4 +271,52 @@ class PadClassicBoardRecognizerTest {
             (res.board.cellAt(0, 3).hazards and HazardBits.PAD_BLIND) != 0
         )
     }
+
+    @Test
+    fun autoDetectBoardBoundsUses2dOrbGridWithoutUpwardShiftAndRejectsBlankFrame() {
+        // Synthetic 720x1600 Classic P&D frame matching real Xiaomi 15 geometry:
+        // board x=0..720, y=925..1525 (120px cells), dark HP separator above y=925, dark margin below y=1525
+        val orbColors = intArrayOf(
+            0xFFE53935.toInt(), 0xFF2196F3.toInt(), 0xFF43A047.toInt(),
+            0xFFFDD835.toInt(), 0xFF9C27B0.toInt(), 0xFFEC407A.toInt()
+        )
+        val boardFrame = object : VisionFrame {
+            override val width: Int = 720
+            override val height: Int = 1600
+            override fun getArgb(x: Int, y: Int): Int {
+                if (y < 908) return 0xFF2A3B4C.toInt() // Battle arena / team bar
+                if (y < 922) return 0xFF52D17A.toInt() // Classic P&D bright HP bar right above board
+                if (y < 925) return 0xFF0A0A0C.toInt() // Thin 3px black separator line right above Row 0
+                if (y >= 1525) return 0xFF08080A.toInt() // Bottom black gesture bar margin
+                val c = (x / 120).coerceIn(0, 5)
+                val r = ((y - 925) / 120).coerceIn(0, 4)
+                val cx = c * 120 + 60f
+                val cy = 925f + r * 120 + 60f
+                val dx = x - cx
+                val dy = y - cy
+                val dist2 = dx * dx + dy * dy
+                // Circular glossy orb (radius 48px -> bottom edge of Row 4 sits at y=1513, NOT 1525!)
+                return if (dist2 <= 48f * 48f) {
+                    orbColors[(r * 6 + c) % orbColors.size]
+                } else {
+                    if ((r + c) % 2 == 0) 0xFF2A2118.toInt() else 0xFF1A1410.toInt()
+                }
+            }
+        }
+        val rec = PadClassicBoardRecognizer()
+        val detected = rec.autoDetectBoardBounds(boardFrame, cols = 6, rows = 5)
+        assertNotNull("Valid Classic P&D orb grid must be detected", detected)
+        assertEquals("Top Y must lock near true y=925 (not shifted)", 925f, detected!!.topPx, 3.0f)
+        assertEquals("Bottom Y must lock near true y=1525 (not bright Row-4 edge y=1513)", 1525f, detected.bottomPx, 3.0f)
+        assertEquals(6, detected.cols)
+        assertEquals(5, detected.rows)
+
+        // Full-black / non-board frame must cleanly return null so calibrated fallback is used
+        val darkFrame = object : VisionFrame {
+            override val width: Int = 720
+            override val height: Int = 1600
+            override fun getArgb(x: Int, y: Int): Int = 0xFF050506.toInt()
+        }
+        assertNull("Full-black frame must return null", rec.autoDetectBoardBounds(darkFrame, cols = 6, rows = 5))
+    }
 }

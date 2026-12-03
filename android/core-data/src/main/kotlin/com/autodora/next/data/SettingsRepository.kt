@@ -211,6 +211,22 @@ data class AppSettings(
         screenWidthPx: Int = 0,
         screenHeightPx: Int = 0
     ): SwipeConfig {
+        if (profile == GameProfile.PAD_CLASSIC) {
+            // Classic P&D (jp.gungho.pad*) native OpenGL 60Hz board physics:
+            //  - Zero waypoint jitter (humanMode = false) so 45° diagonals stay dead-center on exact cell vertices;
+            //  - Crisp 22..32ms corner-jumping diagonal snap (diagonalSpeedFactor = 0.48f) skips the 0.50 4-cell boundary;
+            //  - Firm 55ms pickup & 45ms final settle hold prevent missed first/last swaps.
+            return SwipeConfig(
+                stepDurationMs = stepDurationMs.coerceIn(24L, 140L),
+                startHoldMs = 55L,
+                endHoldMs = 45L,
+                diagonalSpeedFactor = 0.48f,
+                humanMode = false,
+                maxStepsPerSegment = 18,
+                invertX = invertDragX,
+                invertY = invertDragY
+            )
+        }
         if (profile != GameProfile.PAD0) return toSwipeConfig()
         val pad0StepMs = when {
             stepDurationMs <= 28L -> 48L

@@ -3,7 +3,6 @@ package com.autodora.next.ui
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,8 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -27,20 +26,11 @@ import com.autodora.next.data.AppSettings
 import com.autodora.next.data.TeamPresetRecord
 import com.autodora.next.data.TeamPresetRepository
 import com.autodora.next.model.*
-import com.autodora.next.overlay.PathOverlayView
-
-private val PadCAccentIndigo = Color(0xFF3F51B5)
-private val PadCAccentTeal = Color(0xFF00897B)
-private val PadCAccentAmber = Color(0xFFEF6C00)
-private val PadCAccentBlue = Color(0xFF1E88E5)
-private val PadCAccentPurple = Color(0xFF7B1FA2)
 
 /**
  * Classic Puzzle & Dragons (パズル＆ドラゴンズ / 智龙迷城) Native Strategy Tab —
- * 100% compact Material You drawer & visual parity with TOS and P&D 0
- * (reusing ColoredCollapsibleDrawerCard, CompactChoicePill, CompactSwitchLine, zero ellipsis, and (?) help).
+ * delegates to [PadUnifiedStrategyTab] for 100% 6-drawer TOS grouping & Floating Drawer parity.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PadClassicStrategyTab(
     settings: AppSettings,
@@ -50,180 +40,308 @@ internal fun PadClassicStrategyTab(
     onResetStrategy: () -> Unit,
     onShowHelp: (String, String) -> Unit
 ) {
+    PadUnifiedStrategyTab(
+        isClassic = true,
+        settings = settings,
+        presets = presets,
+        onUpdateSettings = onUpdateSettings,
+        onSavePreset = onSavePreset,
+        onResetStrategy = onResetStrategy,
+        onShowHelp = onShowHelp
+    )
+}
+
+/**
+ * Unified 6-Drawer Strategy Workbench shared by Classic P&D (`isClassic = true`) and P&D 0 (`isClassic = false`):
+ * 1:1 grouped & color-coded to Tower of Saviors (`UnifiedStrategyTab`) and `OverlayTuningDrawer`:
+ *   ① 目标与连击 (Indigo)
+ *   ② 属性与珠数 (Teal — min colors, required first-wave elements, unmatchable mask, full 5-column matrix)
+ *   ③ 觉醒与形态 (Amber — VDP 3×3, FUA, SFUA, Heart L, L, T, Cross, L-Unlock, Cross Super-Blind, Nail)
+ *   ④ 机关与妨碍 (Crimson — Blind board sweep, Fixed Start, Bomb/Poison/Mortal/Jammer, Roulette extract)
+ *   ⑤ 预算与起手 (Blue — Steps, Beam compute, Diagonal move, Start position)
+ *   ⑥ 预设与棋盘 (Purple — Board spec, 6 built-in presets, Split-3 / First-wave-only / 4+ orb policy)
+ * Zero parenthetical explanatory text on any option — all explanations reside in each drawer's `(?)` help!
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PadUnifiedStrategyTab(
+    isClassic: Boolean,
+    settings: AppSettings,
+    presets: List<TeamPresetRecord>,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onSavePreset: (TeamBasePreset, Boolean) -> Unit,
+    onResetStrategy: () -> Unit,
+    onShowHelp: (String, String) -> Unit
+) {
     val ctx = LocalContext.current
-    val classicPresets = remember(presets) {
-        val list = presets.filter { it.preset.gameProfile == GameProfile.PAD_CLASSIC }
-        if (list.isNotEmpty()) list else TeamPresetRepository.defaultBuiltInPresetsForGame(GameProfile.PAD_CLASSIC)
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val profile = if (isClassic) GameProfile.PAD_CLASSIC else GameProfile.PAD0
+    val gamePresets = remember(presets, profile) {
+        val list = presets.filter { it.preset.gameProfile == profile }
+        if (list.isNotEmpty()) list else TeamPresetRepository.defaultBuiltInPresetsForGame(profile)
             .map { TeamPresetRecord(it, isBuiltIn = true, updatedAtMs = 0L) }
     }
-    val activeRecord = classicPresets.firstOrNull { it.preset.id == settings.padClassicActivePresetId }
-        ?: classicPresets.first()
+    val activePresetId = if (isClassic) settings.padClassicActivePresetId else settings.pad0ActivePresetId
+    val activeRecord = gamePresets.firstOrNull { it.preset.id == activePresetId } ?: gamePresets.first()
     val preset = activeRecord.preset
     val cfg = preset.baseConfig
 
     fun updateCfg(transform: (RuleConfig) -> RuleConfig) {
-        onSavePreset(preset.copy(baseConfig = transform(cfg).copy(padClassicMode = true, pad0Mode = false)), activeRecord.isBuiltIn)
+        onSavePreset(
+            preset.copy(
+                baseConfig = transform(cfg).copy(
+                    padClassicMode = isClassic,
+                    pad0Mode = !isClassic
+                )
+            ),
+            activeRecord.isBuiltIn
+        )
     }
+
+    val activeBoardSpec = if (isClassic) settings.padClassicBoardSpec else settings.pad0BoardSpec
+    val sysMaxSteps = if (isClassic) settings.padClassicMaxSteps else settings.pad0MaxSteps
+    val maxStepsUpper = if (isClassic) 160 else 120
+    val stepPresets = if (isClassic) listOf(30, 45, 60, 80, 100, 120) else listOf(28, 40, 52, 64, 80, 100)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // Preset Selector & Board Spec Card
-        ColoredCollapsibleDrawerCard(
-            title = "${stringResource(R.string.game_profile_pad_classic)} · ${preset.name}",
-            accentColor = PadCAccentPurple,
-            summaryText = when (settings.padClassicBoardSpec) {
-                Pad0BoardSpec.AUTO -> stringResource(R.string.pad0_spec_auto)
-                Pad0BoardSpec.GRID_6X5 -> stringResource(R.string.pad0_spec_6x5)
-                Pad0BoardSpec.GRID_7X6 -> stringResource(R.string.pad0_spec_7x6)
-                Pad0BoardSpec.GRID_5X4 -> stringResource(R.string.pad0_spec_5x4)
-            },
-            highlighted = true,
-            initialExpanded = true,
-            onHelp = {
-                onShowHelp(
-                    ctx.getString(R.string.help_pad_classic_awakening_title),
-                    ctx.getString(R.string.help_pad_classic_awakening_body)
-                )
-            }
+        // ==================== Top Compact Active Strategy Header ====================
+        Surface(
+            shape = RoundedCornerShape(11.dp),
+            color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            border = BorderStroke(
+                width = 1.dp,
+                color = DrawerAccentColors.Purple.copy(alpha = if (isDark) 0.55f else 0.30f)
+            ),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    classicPresets.forEach { rec ->
-                        CompactChoicePill(
-                            label = rec.preset.name,
-                            selected = rec.preset.id == preset.id,
-                            onClick = {
-                                onUpdateSettings { it.copy(padClassicActivePresetId = rec.preset.id) }
-                            }
-                        )
-                    }
-                    CompactChoicePill(
-                        label = stringResource(R.string.btn_reset_strategy),
-                        selected = false,
-                        onClick = onResetStrategy
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "${stringResource(if (isClassic) R.string.game_profile_pad_classic else R.string.game_profile_pad0)} · ${preset.name}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = LocaleHelper.goalSummary(ctx, cfg) + " · " + if (isClassic) {
+                            LocaleHelper.padClassicDamageStyleLabel(ctx, cfg.padClassicDamageStyle)
+                        } else {
+                            LocaleHelper.pad0DamageStyleLabel(ctx, cfg.pad0DamageStyle)
+                        },
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.pad0_board_spec_label),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    listOf(
-                        Pad0BoardSpec.AUTO to R.string.pad0_spec_auto,
-                        Pad0BoardSpec.GRID_6X5 to R.string.pad0_spec_6x5,
-                        Pad0BoardSpec.GRID_7X6 to R.string.pad0_spec_7x6,
-                        Pad0BoardSpec.GRID_5X4 to R.string.pad0_spec_5x4
-                    ).forEach { (spec, resId) ->
-                        CompactChoicePill(
-                            label = stringResource(resId),
-                            selected = settings.padClassicBoardSpec == spec,
-                            onClick = { onUpdateSettings { it.copy(padClassicBoardSpec = spec) } },
-                            modifier = Modifier.weight(1f)
-                        )
+                    Surface(
+                        onClick = onResetStrategy,
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp)
+                        ) {
+                            Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = stringResource(R.string.btn_reset_strategy),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
+                    HelpCircleButton(
+                        onClick = {
+                            onShowHelp(
+                                ctx.getString(if (isClassic) R.string.help_pad_classic_strategy_overview_title else R.string.help_pad0_strategy_overview_title),
+                                ctx.getString(if (isClassic) R.string.help_pad_classic_strategy_overview_body else R.string.help_pad0_strategy_overview_body)
+                            )
+                        }
+                    )
                 }
             }
         }
 
-        // Card 1 (Indigo): 目标、连击与经典 P&D 觉醒火力倾向
+        // ==================== Drawer ①: 目标与连击 (Indigo) ====================
         val goalGroup = cfg.goalMode.normalizedGroup()
         val card1Summary = buildList {
             add(LocaleHelper.goalSummary(ctx, cfg))
-            add(LocaleHelper.padClassicDamageStyleLabel(ctx, cfg.padClassicDamageStyle))
+            add(if (isClassic) LocaleHelper.padClassicDamageStyleLabel(ctx, cfg.padClassicDamageStyle) else LocaleHelper.pad0DamageStyleLabel(ctx, cfg.pad0DamageStyle))
             if (cfg.minTotalCombo > 0) add("≥${cfg.minTotalCombo}C")
             if (cfg.exactTotalCombo >= 0) add("=${cfg.exactTotalCombo}C")
             if (cfg.maxTotalCombo >= 0) add("≤${cfg.maxTotalCombo}C")
-            if (cfg.disableCascades) add(stringResource(R.string.shield_no_cascade))
+            if (cfg.comboParity == ComboParity.ODD) add(stringResource(R.string.combo_type_odd))
+            if (cfg.comboParity == ComboParity.EVEN) add(stringResource(R.string.combo_type_even))
+            if (cfg.disableCascades) add(stringResource(R.string.pad_sw_no_cascade))
         }.joinToString(" · ")
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.unified_group_goal_combo),
-            accentColor = PadCAccentIndigo,
+            accentColor = DrawerAccentColors.Indigo,
             summaryText = card1Summary,
             highlighted = true,
             initialExpanded = true,
             onHelp = {
                 onShowHelp(
-                    ctx.getString(R.string.help_pad_classic_goal_title),
-                    ctx.getString(R.string.help_pad_classic_goal_body)
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_goal_title else R.string.help_pad0_goal_combo_title),
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_goal_body else R.string.help_pad0_goal_combo_body)
                 )
             }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.section_goal_mode),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     CompactChoicePill(
-                        label = stringResource(R.string.goal_high_combo),
+                        label = stringResource(R.string.goal_group_high_combo),
                         selected = goalGroup == StrategyGoalMode.HIGH_COMBO,
-                        onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.HIGH_COMBO, minDistinctElements = 0) } }
+                        onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.HIGH_COMBO) } }
                     )
                     CompactChoicePill(
                         label = stringResource(R.string.goal_group_n_balance),
                         selected = goalGroup == StrategyGoalMode.N_COLOR_BALANCE,
-                        onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.N_COLOR_BALANCE, goalParamN = it.goalParamN.coerceIn(3, 5), minDistinctElements = it.goalParamN.coerceIn(3, 5)) } }
+                        onClick = {
+                            updateCfg {
+                                val n = it.goalParamN.coerceIn(2, 5)
+                                it.copy(goalMode = StrategyGoalMode.N_COLOR_BALANCE, goalParamN = n, minDistinctElements = n)
+                            }
+                        }
+                    )
+                    CompactChoicePill(
+                        label = stringResource(R.string.goal_group_n_all),
+                        selected = goalGroup == StrategyGoalMode.N_COLOR_ALL,
+                        onClick = {
+                            updateCfg {
+                                val n = it.goalParamN.coerceIn(2, 6)
+                                it.copy(goalMode = StrategyGoalMode.N_COLOR_ALL, goalParamN = n, minDistinctElements = n)
+                            }
+                        }
                     )
                     CompactChoicePill(
                         label = stringResource(R.string.goal_group_single_x),
                         selected = goalGroup == StrategyGoalMode.SINGLE_COLOR_X_ORBS,
                         onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = it.goalParamX.coerceIn(4, 9)) } }
                     )
+                    CompactChoicePill(
+                        label = stringResource(R.string.goal_group_multi_x),
+                        selected = goalGroup == StrategyGoalMode.MULTI_COLOR_X_ORBS,
+                        onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.MULTI_COLOR_X_ORBS, goalParamN = it.goalParamN.coerceIn(2, 5), goalParamX = it.goalParamX.coerceIn(4, 9)) } }
+                    )
                 }
-                if (goalGroup == StrategyGoalMode.N_COLOR_BALANCE) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf(3, 4, 5, 6).forEach { n ->
+
+                if (goalGroup == StrategyGoalMode.N_COLOR_BALANCE || goalGroup == StrategyGoalMode.N_COLOR_ALL || goalGroup == StrategyGoalMode.MULTI_COLOR_X_ORBS) {
+                    val maxN = if (goalGroup == StrategyGoalMode.N_COLOR_ALL) 6 else 5
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        for (n in 2..maxN) {
                             CompactChoicePill(
-                                label = "${n}色",
+                                label = stringResource(R.string.goal_unit_colors, n),
                                 selected = cfg.goalParamN == n,
-                                onClick = { updateCfg { it.copy(goalParamN = n, minDistinctElements = n) } },
+                                onClick = {
+                                    updateCfg {
+                                        it.copy(
+                                            goalParamN = n,
+                                            minDistinctElements = if (goalGroup != StrategyGoalMode.MULTI_COLOR_X_ORBS) n else it.minDistinctElements
+                                        )
+                                    }
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
-                if (goalGroup == StrategyGoalMode.SINGLE_COLOR_X_ORBS) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf(4, 5, 6, 8, 9).forEach { x ->
+
+                if (goalGroup == StrategyGoalMode.SINGLE_COLOR_X_ORBS || goalGroup == StrategyGoalMode.MULTI_COLOR_X_ORBS) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        for (x in 4..9) {
                             CompactChoicePill(
                                 label = stringResource(R.string.goal_unit_orbs, x),
                                 selected = cfg.goalParamX == x,
-                                onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.SINGLE_COLOR_X_ORBS, goalParamX = x) } },
+                                onClick = { updateCfg { it.copy(goalParamX = x) } },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        CompactChoicePill(
-                            label = stringResource(R.string.puzzle_elem_any),
-                            selected = cfg.goalTargetElement !in 0..5,
-                            onClick = { updateCfg { it.copy(goalTargetElement = -1) } }
-                        )
-                        for (e in 0..5) {
+                    if (goalGroup == StrategyGoalMode.SINGLE_COLOR_X_ORBS) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                             CompactChoicePill(
-                                label = LocaleHelper.elementLabel(ctx, e),
-                                selected = cfg.goalTargetElement == e,
-                                onClick = { updateCfg { it.copy(goalTargetElement = e) } }
+                                label = stringResource(R.string.puzzle_elem_any),
+                                selected = cfg.goalTargetElement !in 0..5,
+                                onClick = { updateCfg { it.copy(goalTargetElement = -1) } },
+                                modifier = Modifier.weight(1.2f)
+                            )
+                            for (e in 0..5) {
+                                ElementColorTogglePill(
+                                    elemIndex = e,
+                                    selected = cfg.goalTargetElement == e,
+                                    onClick = { updateCfg { it.copy(goalTargetElement = e) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(if (isClassic) R.string.pad_classic_damage_style_label else R.string.pad0_damage_style_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isClassic) {
+                        PadClassicDamageStyle.entries.forEach { style ->
+                            CompactChoicePill(
+                                label = LocaleHelper.padClassicDamageStyleLabel(ctx, style),
+                                selected = cfg.padClassicDamageStyle == style,
+                                onClick = { updateCfg { it.copy(padClassicDamageStyle = style) } }
+                            )
+                        }
+                    } else {
+                        Pad0DamageStyle.entries.forEach { style ->
+                            CompactChoicePill(
+                                label = LocaleHelper.pad0DamageStyleLabel(ctx, style),
+                                selected = cfg.pad0DamageStyle == style,
+                                onClick = { updateCfg { it.copy(pad0DamageStyle = style) } }
                             )
                         }
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(R.string.pad_combo_constraints_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -241,17 +359,52 @@ internal fun PadClassicStrategyTab(
                         )
                     }
                     CompactChoicePill(
+                        label = if (cfg.exactTotalCombo >= 1) "=${cfg.exactTotalCombo}C" else stringResource(R.string.combo_type_exact_total),
+                        selected = cfg.exactTotalCombo >= 1,
+                        onClick = {
+                            updateCfg {
+                                if (it.exactTotalCombo >= 1) it.copy(exactTotalCombo = -1)
+                                else it.copy(exactTotalCombo = 6, minTotalCombo = 0, maxTotalCombo = -1)
+                            }
+                        }
+                    )
+                    CompactChoicePill(
+                        label = stringResource(R.string.combo_type_odd),
+                        selected = cfg.comboParity == ComboParity.ODD,
+                        onClick = { updateCfg { it.copy(comboParity = if (it.comboParity == ComboParity.ODD) ComboParity.ANY else ComboParity.ODD, exactTotalCombo = -1) } }
+                    )
+                    CompactChoicePill(
+                        label = stringResource(R.string.combo_type_even),
+                        selected = cfg.comboParity == ComboParity.EVEN,
+                        onClick = { updateCfg { it.copy(comboParity = if (it.comboParity == ComboParity.EVEN) ComboParity.ANY else ComboParity.EVEN, exactTotalCombo = -1) } }
+                    )
+                    CompactChoicePill(
                         label = stringResource(R.string.combo_type_zero),
                         selected = cfg.exactTotalCombo == 0,
-                        onClick = { updateCfg { it.copy(exactTotalCombo = if (it.exactTotalCombo == 0) -1 else 0, minTotalCombo = 0) } }
+                        onClick = {
+                            updateCfg {
+                                if (it.exactTotalCombo == 0) it.copy(exactTotalCombo = -1)
+                                else it.copy(exactTotalCombo = 0, minTotalCombo = 0, maxTotalCombo = -1, comboParity = ComboParity.ANY)
+                            }
+                        }
                     )
                 }
-                Text(
-                    text = stringResource(R.string.pad_classic_max_combo_label),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (cfg.minTotalCombo > 0 && cfg.exactTotalCombo < 0) {
+                    NumericStepperRow(
+                        label = stringResource(R.string.pad_min_combo_label),
+                        valueText = "≥${cfg.minTotalCombo}C",
+                        onMinus = { updateCfg { it.copy(minTotalCombo = (it.minTotalCombo - 1).coerceIn(0, 15)) } },
+                        onPlus = { updateCfg { it.copy(minTotalCombo = (it.minTotalCombo + 1).coerceIn(1, 15)) } }
+                    )
+                }
+                if (cfg.exactTotalCombo >= 1) {
+                    NumericStepperRow(
+                        label = stringResource(R.string.pad_exact_combo_label),
+                        valueText = "=${cfg.exactTotalCombo}C",
+                        onMinus = { updateCfg { it.copy(exactTotalCombo = (it.exactTotalCombo - 1).coerceIn(1, 15)) } },
+                        onPlus = { updateCfg { it.copy(exactTotalCombo = (it.exactTotalCombo + 1).coerceIn(1, 15)) } }
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -265,60 +418,147 @@ internal fun PadClassicStrategyTab(
                         CompactChoicePill(
                             label = lbl,
                             selected = cfg.maxTotalCombo == mc,
-                            onClick = { updateCfg { it.copy(maxTotalCombo = mc) } }
+                            onClick = { updateCfg { it.copy(maxTotalCombo = mc, exactTotalCombo = if (mc >= 0) -1 else it.exactTotalCombo) } }
                         )
                     }
                     CompactChoicePill(
-                        label = stringResource(R.string.shield_no_cascade),
+                        label = stringResource(R.string.pad_sw_no_cascade),
                         selected = cfg.disableCascades,
                         onClick = { updateCfg { it.copy(disableCascades = !it.disableCascades) } }
                     )
                 }
-                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                Text(
-                    text = stringResource(R.string.pad_classic_damage_style_label),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    PadClassicDamageStyle.entries.forEach { style ->
-                        CompactChoicePill(
-                            label = LocaleHelper.padClassicDamageStyleLabel(ctx, style),
-                            selected = cfg.padClassicDamageStyle == style,
-                            onClick = { updateCfg { it.copy(padClassicDamageStyle = style) } }
-                        )
-                    }
+                if (cfg.maxTotalCombo >= 0) {
+                    NumericStepperRow(
+                        label = stringResource(R.string.pad_max_combo_label),
+                        valueText = "≤${cfg.maxTotalCombo}C",
+                        onMinus = { updateCfg { it.copy(maxTotalCombo = (it.maxTotalCombo - 1).coerceIn(1, 15)) } },
+                        onPlus = { updateCfg { it.copy(maxTotalCombo = (it.maxTotalCombo + 1).coerceIn(1, 15)) } }
+                    )
                 }
             }
         }
 
-        // Card 2 (Teal): 经典觉醒形态与单色矩阵
+        // ==================== Drawer ②: 属性与珠数 (Teal) ====================
+        val customMatrixCount = (0..5).count { e -> cfg.elementRules.getOrElse(e) { ElementRule() } != ElementRule() }
+        val card2Summary = buildList {
+            if (cfg.minDistinctElements in 2..6) add("≥${cfg.minDistinctElements}色")
+            val reqCnt = Integer.bitCount(cfg.requiredFirstWaveElementsMask and 0x3F)
+            if (reqCnt > 0) add("${reqCnt}必含")
+            val unmCnt = Integer.bitCount(cfg.unmatchableElementsMask and 0x3F)
+            if (unmCnt > 0) add("${unmCnt}禁消色")
+            if (customMatrixCount > 0) add("矩阵$customMatrixCount")
+        }.joinToString(" · ").ifEmpty { stringResource(R.string.ov_card_none_set) }
         ColoredCollapsibleDrawerCard(
-            title = stringResource(R.string.pad0_sec_awakening),
-            accentColor = PadCAccentTeal,
-            summaryText = buildList {
-                if (cfg.shapeShield.requireSquare3x3Count > 0) add("3×3")
-                if (cfg.padClassicRequireHeartL) add(stringResource(R.string.pad_classic_sw_heart_l))
-                if (cfg.pad0RequireHeartColumnFua) add("FUA")
-                if (cfg.pad0RequireHeart3x3Sfua) add("SFUA")
-                if (cfg.shapeShield.requireTCount > 0) add("T字")
-                if (cfg.shapeShield.requireLCount > 0) add("L字")
-                if (cfg.crossShield.requiredCount > 0) add("十字")
-            }.joinToString(" · ").ifEmpty { stringResource(R.string.ov_card_none_set) },
-            highlighted = cfg.shapeShield.requireSquare3x3Count > 0 || cfg.padClassicRequireHeartL || cfg.pad0RequireHeartColumnFua || cfg.pad0RequireHeart3x3Sfua,
+            title = stringResource(R.string.unified_group_elem_count),
+            accentColor = DrawerAccentColors.Teal,
+            summaryText = card2Summary,
+            highlighted = cfg.minDistinctElements >= 2 || cfg.requiredFirstWaveElementsMask != 0 || cfg.unmatchableElementsMask != 0 || customMatrixCount > 0,
             initialExpanded = true,
             onHelp = {
                 onShowHelp(
-                    ctx.getString(R.string.help_pad_classic_awakening_title),
-                    ctx.getString(R.string.help_pad_classic_awakening_body)
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_elem_matrix_title else R.string.help_pad0_elem_matrix_title),
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_elem_matrix_body else R.string.help_pad0_elem_matrix_body)
                 )
             }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.elem_min_distinct_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(0, 2, 3, 4, 5, 6).forEach { cnt ->
+                        CompactChoicePill(
+                            label = if (cnt == 0) stringResource(R.string.pad0_combo_any) else "≥${cnt}",
+                            selected = cfg.minDistinctElements == cnt,
+                            onClick = { updateCfg { it.copy(minDistinctElements = cnt) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.pad_elem_req_first_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (e in 0..5) {
+                        val bit = 1 shl e
+                        ElementColorTogglePill(
+                            elemIndex = e,
+                            selected = (cfg.requiredFirstWaveElementsMask and bit) != 0,
+                            onClick = {
+                                updateCfg { cur ->
+                                    val nextMask = cur.requiredFirstWaveElementsMask xor bit
+                                    val nextUnm = if ((nextMask and bit) != 0) cur.unmatchableElementsMask and bit.inv() else cur.unmatchableElementsMask
+                                    cur.copy(requiredFirstWaveElementsMask = nextMask, unmatchableElementsMask = nextUnm)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.pad0_unmatchable_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (e in 0..5) {
+                        val bit = 1 shl e
+                        ElementColorTogglePill(
+                            elemIndex = e,
+                            selected = (cfg.unmatchableElementsMask and bit) != 0,
+                            onClick = {
+                                updateCfg { cur ->
+                                    val nextUnm = cur.unmatchableElementsMask xor bit
+                                    val nextReq = if ((nextUnm and bit) != 0) cur.requiredFirstWaveElementsMask and bit.inv() else cur.requiredFirstWaveElementsMask
+                                    cur.copy(unmatchableElementsMask = nextUnm, requiredFirstWaveElementsMask = nextReq)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                PadElementRuleMatrixSection(
+                    cfg = cfg,
+                    onUpdate = { fn -> updateCfg(fn) }
+                )
+            }
+        }
+
+        // ==================== Drawer ③: 觉醒与形态 (Amber) ====================
+        val card3Summary = buildList {
+            if (cfg.shapeShield.requireSquare3x3Count > 0) add(stringResource(R.string.shape_sq3x3))
+            if (isClassic && cfg.padClassicRequireHeartL) add(stringResource(R.string.pad_classic_sw_heart_l))
+            if (cfg.pad0RequireHeartColumnFua) add(stringResource(R.string.pad0_sw_heart_fua))
+            if (cfg.pad0RequireHeart3x3Sfua) add(stringResource(R.string.pad0_sw_heart_sfua))
+            if (isClassic && cfg.shapeShield.requireTCount > 0) add(stringResource(R.string.shape_t))
+            if (cfg.shapeShield.requireLCount > 0) add(stringResource(R.string.shape_l))
+            if (cfg.crossShield.requiredCount > 0) add(stringResource(R.string.shape_cross))
+            if (cfg.pad0PreferLUnlock) add(stringResource(R.string.pad0_sw_l_unlock))
+        }.joinToString(" · ").ifEmpty { stringResource(R.string.ov_card_none_set) }
+        ColoredCollapsibleDrawerCard(
+            title = stringResource(R.string.pad_card_awakening_shape),
+            accentColor = DrawerAccentColors.Amber,
+            summaryText = card3Summary,
+            highlighted = cfg.shapeShield.requireSquare3x3Count > 0 || (isClassic && cfg.padClassicRequireHeartL) ||
+                cfg.pad0RequireHeartColumnFua || cfg.pad0RequireHeart3x3Sfua || cfg.shapeShield.requireLCount > 0 ||
+                cfg.shapeShield.requireTCount > 0 || cfg.crossShield.requiredCount > 0,
+            initialExpanded = true,
+            onHelp = {
+                onShowHelp(
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_awakening_title else R.string.help_pad0_awakening_title),
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_awakening_body else R.string.help_pad0_awakening_body)
+                )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -328,11 +568,13 @@ internal fun PadClassicStrategyTab(
                         selected = cfg.shapeShield.requireSquare3x3Count > 0,
                         onClick = { updateCfg { it.copy(shapeShield = it.shapeShield.copy(requireSquare3x3Count = if (it.shapeShield.requireSquare3x3Count > 0) 0 else 1)) } }
                     )
-                    CompactChoicePill(
-                        label = stringResource(R.string.pad_classic_sw_heart_l),
-                        selected = cfg.padClassicRequireHeartL,
-                        onClick = { updateCfg { it.copy(padClassicRequireHeartL = !it.padClassicRequireHeartL) } }
-                    )
+                    if (isClassic) {
+                        CompactChoicePill(
+                            label = stringResource(R.string.pad_classic_sw_heart_l),
+                            selected = cfg.padClassicRequireHeartL,
+                            onClick = { updateCfg { it.copy(padClassicRequireHeartL = !it.padClassicRequireHeartL) } }
+                        )
+                    }
                     CompactChoicePill(
                         label = stringResource(R.string.pad0_sw_heart_fua),
                         selected = cfg.pad0RequireHeartColumnFua,
@@ -343,11 +585,13 @@ internal fun PadClassicStrategyTab(
                         selected = cfg.pad0RequireHeart3x3Sfua,
                         onClick = { updateCfg { it.copy(pad0RequireHeart3x3Sfua = !it.pad0RequireHeart3x3Sfua) } }
                     )
-                    CompactChoicePill(
-                        label = stringResource(R.string.shape_t),
-                        selected = cfg.shapeShield.requireTCount > 0,
-                        onClick = { updateCfg { it.copy(shapeShield = it.shapeShield.copy(requireTCount = if (it.shapeShield.requireTCount > 0) 0 else 1)) } }
-                    )
+                    if (isClassic) {
+                        CompactChoicePill(
+                            label = stringResource(R.string.shape_t),
+                            selected = cfg.shapeShield.requireTCount > 0,
+                            onClick = { updateCfg { it.copy(shapeShield = it.shapeShield.copy(requireTCount = if (it.shapeShield.requireTCount > 0) 0 else 1)) } }
+                        )
+                    }
                     CompactChoicePill(
                         label = stringResource(R.string.shape_l),
                         selected = cfg.shapeShield.requireLCount > 0,
@@ -359,47 +603,44 @@ internal fun PadClassicStrategyTab(
                         onClick = { updateCfg { it.copy(crossShield = it.crossShield.copy(requiredCount = if (it.crossShield.requiredCount > 0) 0 else 1)) } }
                     )
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 CompactSwitchLine(
                     title = stringResource(R.string.pad0_sw_l_unlock),
                     checked = cfg.pad0PreferLUnlock,
                     onCheckedChange = { v -> updateCfg { it.copy(pad0PreferLUnlock = v) } }
                 )
-                CompactSwitchLine(
-                    title = stringResource(R.string.pad_classic_sw_cross_superblind),
-                    checked = cfg.padClassicCrossClearSuperBlind,
-                    onCheckedChange = { v -> updateCfg { it.copy(padClassicCrossClearSuperBlind = v) } }
-                )
-                CompactSwitchLine(
-                    title = stringResource(R.string.pad_classic_sw_prioritize_nail),
-                    checked = cfg.padClassicPrioritizeNail,
-                    onCheckedChange = { v -> updateCfg { it.copy(padClassicPrioritizeNail = v) } }
-                )
-                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                PadElementRuleMatrixSection(
-                    cfg = cfg,
-                    onUpdate = { fn -> updateCfg(fn) }
-                )
+                if (isClassic) {
+                    CompactSwitchLine(
+                        title = stringResource(R.string.pad_classic_sw_cross_superblind),
+                        checked = cfg.padClassicCrossClearSuperBlind,
+                        onCheckedChange = { v -> updateCfg { it.copy(padClassicCrossClearSuperBlind = v) } }
+                    )
+                    CompactSwitchLine(
+                        title = stringResource(R.string.pad_classic_sw_prioritize_nail),
+                        checked = cfg.padClassicPrioritizeNail,
+                        onCheckedChange = { v -> updateCfg { it.copy(padClassicPrioritizeNail = v) } }
+                    )
+                }
             }
         }
 
-        // Card 3 (Amber): 特殊珠、机关与转盘
+        // ==================== Drawer ④: 机关与妨碍 (Crimson) ====================
+        val card4Summary = buildList {
+            if (cfg.pad0BlindBoardMode != Pad0BlindBoardMode.OFF) add(LocaleHelper.pad0BlindBoardModeLabel(ctx, cfg.pad0BlindBoardMode))
+            if (cfg.pad0MustClearBombs) add(stringResource(R.string.pad0_orb_bomb))
+            if (cfg.pad0AvoidPoison) add(stringResource(R.string.pad0_sw_avoid_poison))
+            if (cfg.pad0RouletteExtractEnabled) add(stringResource(R.string.pad0_brush_roulette))
+        }.joinToString(" · ").ifEmpty { stringResource(R.string.ov_card_none_set) }
         ColoredCollapsibleDrawerCard(
-            title = stringResource(R.string.pad0_sec_hazards),
-            accentColor = PadCAccentAmber,
-            summaryText = buildList {
-                if (cfg.pad0BlindBoardMode != Pad0BlindBoardMode.OFF) {
-                    add(LocaleHelper.pad0BlindBoardModeLabel(ctx, cfg.pad0BlindBoardMode))
-                }
-                if (cfg.pad0MustClearBombs) add(stringResource(R.string.pad0_orb_bomb))
-                if (cfg.pad0AvoidPoison) add(stringResource(R.string.pad0_sw_avoid_poison))
-                if (cfg.pad0RouletteExtractEnabled) add(stringResource(R.string.pad0_brush_roulette))
-            }.joinToString(" · "),
+            title = stringResource(R.string.pad_card_hazards_gimmicks),
+            accentColor = DrawerAccentColors.Crimson,
+            summaryText = card4Summary,
             highlighted = cfg.pad0MustClearBombs || cfg.pad0RouletteExtractEnabled || cfg.pad0BlindBoardMode != Pad0BlindBoardMode.OFF,
             initialExpanded = true,
             onHelp = {
                 onShowHelp(
-                    ctx.getString(R.string.help_pad_classic_hazards_title),
-                    ctx.getString(R.string.help_pad_classic_hazards_body)
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_hazards_title else R.string.help_pad0_hazards_title),
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_hazards_body else R.string.help_pad0_hazards_body)
                 )
             }
         ) {
@@ -407,7 +648,7 @@ internal fun PadClassicStrategyTab(
                 Text(
                     text = stringResource(R.string.pad0_blind_mode_label),
                     fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowRow(
@@ -422,12 +663,14 @@ internal fun PadClassicStrategyTab(
                         )
                     }
                 }
-                CompactSwitchLine(
-                    title = stringResource(R.string.pad_classic_sw_auto_fixed_start),
-                    checked = cfg.padClassicAutoFixedStart,
-                    onCheckedChange = { v -> updateCfg { it.copy(padClassicAutoFixedStart = v) } }
-                )
-                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                if (isClassic) {
+                    CompactSwitchLine(
+                        title = stringResource(R.string.pad_classic_sw_auto_fixed_start),
+                        checked = cfg.padClassicAutoFixedStart,
+                        onCheckedChange = { v -> updateCfg { it.copy(padClassicAutoFixedStart = v) } }
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 CompactSwitchLine(
                     title = stringResource(R.string.pad0_sw_must_clear_bombs),
                     checked = cfg.pad0MustClearBombs,
@@ -466,29 +709,7 @@ internal fun PadClassicStrategyTab(
                         )
                     }
                 }
-                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                Text(
-                    text = stringResource(R.string.pad0_unmatchable_label),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    for (e in 0..5) {
-                        val bit = 1 shl e
-                        val selected = (cfg.unmatchableElementsMask and bit) != 0
-                        CompactChoicePill(
-                            label = LocaleHelper.elementLabel(ctx, e),
-                            selected = selected,
-                            onClick = { updateCfg { it.copy(unmatchableElementsMask = it.unmatchableElementsMask xor bit) } },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 CompactSwitchLine(
                     title = stringResource(R.string.pad0_sw_avoid_roulette),
                     checked = cfg.pad0AvoidRouletteMatches,
@@ -513,7 +734,7 @@ internal fun PadClassicStrategyTab(
                         )
                         listOf(1, 2, 3).forEach { cnt ->
                             CompactChoicePill(
-                                label = "${cnt}颗",
+                                label = stringResource(R.string.goal_unit_orbs, cnt),
                                 selected = cfg.pad0MaxRouletteExtracts == cnt,
                                 onClick = { updateCfg { it.copy(pad0MaxRouletteExtracts = cnt) } }
                             )
@@ -523,41 +744,258 @@ internal fun PadClassicStrategyTab(
             }
         }
 
-        // Card 4 (Blue): 步数、斜转与算力
+        // ==================== Drawer ⑤: 预算与起手 (Blue — Full TOS Parity) ====================
+        val effSteps = if (cfg.useSystemSteps) sysMaxSteps else cfg.maxSteps
+        val effBeam = if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth
+        val diagTag = when {
+            cfg.useSystemDiagonal -> stringResource(R.string.diag_follow_system)
+            cfg.allowDiagonalMove -> stringResource(R.string.diag_force_on)
+            else -> stringResource(R.string.diag_force_off)
+        }
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.ov_card_budget_start),
-            accentColor = PadCAccentBlue,
-            summaryText = "${if (cfg.useSystemSteps) settings.padClassicMaxSteps else cfg.maxSteps}步 · 算力${if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth}",
-            highlighted = false,
+            accentColor = DrawerAccentColors.Blue,
+            summaryText = "$effSteps · ${stringResource(R.string.slider_beam)} $effBeam · $diagTag",
+            highlighted = !cfg.useSystemSteps || !cfg.useSystemBeam || !cfg.useSystemDiagonal || cfg.startPreset != StartPointPreset.ANY,
             initialExpanded = false,
             onHelp = {
                 onShowHelp(
-                    ctx.getString(R.string.ov_card_budget_start),
-                    ctx.getString(R.string.help_budget_start_full_body)
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_budget_start_title else R.string.help_pad0_budget_start_title),
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_budget_start_body else R.string.help_pad0_budget_start_body)
                 )
             }
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                CompactChoicePill(
-                    label = stringResource(R.string.diag_follow_system),
-                    selected = cfg.useSystemDiagonal,
-                    onClick = { updateCfg { it.copy(useSystemDiagonal = true) } },
-                    modifier = Modifier.weight(1f)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.pad_max_steps_label)} · $effSteps",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CompactChoicePill(
+                        label = stringResource(if (cfg.useSystemSteps) R.string.budget_follow_system else R.string.budget_override_strategy),
+                        selected = cfg.useSystemSteps,
+                        onClick = { updateCfg { it.copy(useSystemSteps = !it.useSystemSteps) } }
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    stepPresets.forEach { st ->
+                        CompactChoicePill(
+                            label = "$st",
+                            selected = !cfg.useSystemSteps && cfg.maxSteps == st,
+                            onClick = { updateCfg { it.copy(maxSteps = st, useSystemSteps = false) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                NumericStepperRow(
+                    label = stringResource(R.string.pad_max_steps_label),
+                    valueText = "$effSteps",
+                    onMinus = { updateCfg { it.copy(maxSteps = (effSteps - 2).coerceIn(8, maxStepsUpper), useSystemSteps = false) } },
+                    onPlus = { updateCfg { it.copy(maxSteps = (effSteps + 2).coerceIn(8, maxStepsUpper), useSystemSteps = false) } }
                 )
-                CompactChoicePill(
-                    label = stringResource(R.string.diag_force_on),
-                    selected = !cfg.useSystemDiagonal && cfg.allowDiagonalMove,
-                    onClick = { updateCfg { it.copy(useSystemDiagonal = false, allowDiagonalMove = true) } },
-                    modifier = Modifier.weight(1f)
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.slider_beam)} · $effBeam",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CompactChoicePill(
+                        label = stringResource(if (cfg.useSystemBeam) R.string.budget_follow_system else R.string.budget_override_strategy),
+                        selected = cfg.useSystemBeam,
+                        onClick = { updateCfg { it.copy(useSystemBeam = !it.useSystemBeam) } }
+                    )
+                }
+                SlimNativeSlider(
+                    value = effBeam.toFloat().coerceIn(40f, 600f),
+                    onValueChange = { v ->
+                        val stepped = ((v / 20f).toInt() * 20).coerceIn(40, 600)
+                        updateCfg { it.copy(beamWidth = stepped, useSystemBeam = false) }
+                    },
+                    valueRange = 40f..600f
                 )
-                CompactChoicePill(
-                    label = stringResource(R.string.diag_force_off),
-                    selected = !cfg.useSystemDiagonal && !cfg.allowDiagonalMove,
-                    onClick = { updateCfg { it.copy(useSystemDiagonal = false, allowDiagonalMove = false) } },
-                    modifier = Modifier.weight(1f)
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(R.string.diag_move_strategy_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                    CompactChoicePill(
+                        label = stringResource(R.string.diag_follow_system),
+                        selected = cfg.useSystemDiagonal,
+                        onClick = { updateCfg { it.copy(useSystemDiagonal = true) } },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactChoicePill(
+                        label = stringResource(R.string.diag_force_on),
+                        selected = !cfg.useSystemDiagonal && cfg.allowDiagonalMove,
+                        onClick = { updateCfg { it.copy(useSystemDiagonal = false, allowDiagonalMove = true) } },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactChoicePill(
+                        label = stringResource(R.string.diag_force_off),
+                        selected = !cfg.useSystemDiagonal && !cfg.allowDiagonalMove,
+                        onClick = { updateCfg { it.copy(useSystemDiagonal = false, allowDiagonalMove = false) } },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(R.string.section_start_char),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(
+                        StartPointPreset.ANY to R.string.start_any,
+                        StartPointPreset.BOTTOM_LEFT to R.string.start_bl,
+                        StartPointPreset.BOTTOM_RIGHT to R.string.start_br
+                    ).forEach { (sp, res) ->
+                        CompactChoicePill(
+                            label = stringResource(res),
+                            selected = cfg.startPreset == sp,
+                            onClick = { updateCfg { it.copy(startPreset = sp) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
+
+        // ==================== Drawer ⑥: 预设与棋盘 (Purple — Parallels TOS 队长与特性) ====================
+        val specLabel = when (activeBoardSpec) {
+            Pad0BoardSpec.AUTO -> stringResource(R.string.pad0_spec_auto)
+            Pad0BoardSpec.GRID_6X5 -> stringResource(R.string.pad0_spec_6x5)
+            Pad0BoardSpec.GRID_7X6 -> stringResource(R.string.pad0_spec_7x6)
+            Pad0BoardSpec.GRID_5X4 -> stringResource(R.string.pad0_spec_5x4)
+        }
+        val card6Summary = buildList {
+            add(specLabel)
+            add(preset.name)
+            if (cfg.forceSplitThree) add(stringResource(R.string.pad_sw_split_three))
+            if (cfg.firstWaveOnlyScoring) add(stringResource(R.string.pad_sw_first_wave_only))
+        }.joinToString(" · ")
+        ColoredCollapsibleDrawerCard(
+            title = stringResource(R.string.pad_card_preset_traits),
+            accentColor = DrawerAccentColors.Purple,
+            summaryText = card6Summary,
+            highlighted = activeBoardSpec != Pad0BoardSpec.AUTO || cfg.forceSplitThree || cfg.firstWaveOnlyScoring || cfg.fourPlusPolicy != FourPlusPolicy.MAX_COMBO,
+            initialExpanded = true,
+            onHelp = {
+                onShowHelp(
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_preset_traits_title else R.string.help_pad0_preset_traits_title),
+                    ctx.getString(if (isClassic) R.string.help_pad_classic_preset_traits_body else R.string.help_pad0_preset_traits_body)
+                )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.pad0_board_spec_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    listOf(
+                        Pad0BoardSpec.AUTO to R.string.pad0_spec_auto,
+                        Pad0BoardSpec.GRID_6X5 to R.string.pad0_spec_6x5,
+                        Pad0BoardSpec.GRID_7X6 to R.string.pad0_spec_7x6,
+                        Pad0BoardSpec.GRID_5X4 to R.string.pad0_spec_5x4
+                    ).forEach { (spec, resId) ->
+                        CompactChoicePill(
+                            label = stringResource(resId),
+                            selected = activeBoardSpec == spec,
+                            onClick = {
+                                onUpdateSettings {
+                                    if (isClassic) it.copy(padClassicBoardSpec = spec) else it.copy(pad0BoardSpec = spec)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(R.string.pad_presets_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    gamePresets.forEach { rec ->
+                        CompactChoicePill(
+                            label = rec.preset.name,
+                            selected = rec.preset.id == preset.id,
+                            onClick = {
+                                onUpdateSettings {
+                                    if (isClassic) it.copy(padClassicActivePresetId = rec.preset.id)
+                                    else it.copy(pad0ActivePresetId = rec.preset.id)
+                                }
+                            }
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = stringResource(R.string.pad_traits_label),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                CompactSwitchLine(
+                    title = stringResource(R.string.pad_sw_split_three),
+                    checked = cfg.forceSplitThree,
+                    onCheckedChange = { v -> updateCfg { it.copy(forceSplitThree = v) } }
+                )
+                CompactSwitchLine(
+                    title = stringResource(R.string.pad_sw_first_wave_only),
+                    checked = cfg.firstWaveOnlyScoring,
+                    onCheckedChange = { v -> updateCfg { it.copy(firstWaveOnlyScoring = v) } }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    listOf(
+                        FourPlusPolicy.MAX_COMBO to R.string.pad_four_plus_combo,
+                        FourPlusPolicy.MAX_ORBS to R.string.pad_four_plus_orbs,
+                        FourPlusPolicy.SINGLE_GROUP to R.string.pad_four_plus_single
+                    ).forEach { (fp, res) ->
+                        CompactChoicePill(
+                            label = stringResource(res),
+                            selected = cfg.fourPlusPolicy == fp,
+                            onClick = { updateCfg { it.copy(fourPlusPolicy = fp) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -589,8 +1027,8 @@ internal fun PadClassicActiveSkillTab(
     ) {
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.pad0_sec_skill_global),
-            accentColor = PadCAccentPurple,
-            summaryText = if (skCfg.autoCastEnabled) "$enabledSlotsCount/6 开启" else stringResource(R.string.ov_card_none_set),
+            accentColor = DrawerAccentColors.Purple,
+            summaryText = if (skCfg.autoCastEnabled) "$enabledSlotsCount/6" else stringResource(R.string.ov_card_none_set),
             highlighted = skCfg.autoCastEnabled,
             initialExpanded = true,
             onHelp = {
@@ -605,12 +1043,6 @@ internal fun PadClassicActiveSkillTab(
                     title = stringResource(R.string.pad0_sw_auto_skill),
                     checked = skCfg.autoCastEnabled,
                     onCheckedChange = { v -> updateSkillCfg { it.copy(autoCastEnabled = v) } }
-                )
-                Text(
-                    text = stringResource(R.string.pad_classic_sw_auto_skill_sub),
-                    fontSize = 10.5.sp,
-                    lineHeight = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 CompactSwitchLine(
                     title = stringResource(R.string.pad0_sw_skill_confirm),
@@ -638,10 +1070,10 @@ internal fun PadClassicActiveSkillTab(
             }
         }
 
-        // Card 2 (Indigo): 1-6 号位技能触发规则 (队长 + 4 队员 + 好友)
+        // Card 2 (Indigo): 1-6 号位技能触发规则
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.pad_classic_sec_skill_slots),
-            accentColor = PadCAccentIndigo,
+            accentColor = DrawerAccentColors.Indigo,
             summaryText = "$enabledSlotsCount/6",
             highlighted = enabledSlotsCount > 0,
             initialExpanded = true,

@@ -171,7 +171,7 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD0_TPA4,
                 name = "P&D 0 4珠TPA高连击",
-                description = "保底 ≥7C + 精准 4 珠 2体攻撃 (3.5×) · 余珠切 3 冲连击 · 必消爆弹 · 避毒",
+                description = "保底 ≥7C + 精准 4 珠 2体攻撃 3.5× · 余珠切 3 冲连击 · 必消爆弹 · 避毒",
                 baseConfig = RuleConfig(
                     allowDiagonalMove = false,
                     preferEnchanted = true,
@@ -292,7 +292,7 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD_CLASSIC_CONNECT12,
                 name = "经典P&D 12连超连结速刷",
-                description = "主色 ≥12 颗超つなげ消し強化 (12×) · 枝豆协同加C · 必消爆弹 · 避毒",
+                description = "主色 ≥12 颗超つなげ消し強化 12× · 枝豆协同加C · 必消爆弹 · 避毒",
                 baseConfig = RuleConfig(
                     allowDiagonalMove = true,
                     preferEnchanted = true,
@@ -312,7 +312,7 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD_CLASSIC_ROW6,
                 name = "经典P&D 横排列强队",
-                description = "严格一整横排列強化 (+20%/个) · 余珠切3冲连击 · 必消爆弹 · 避毒",
+                description = "严格一整横排列強化 +20%/个 · 余珠切3冲连击 · 必消爆弹 · 避毒",
                 baseConfig = RuleConfig(
                     allowDiagonalMove = true,
                     preferEnchanted = true,
@@ -332,7 +332,7 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD_CLASSIC_VDP_HEARTL,
                 name = "经典P&D 3×3贯通+心L盾",
-                description = "主色 3×3 无效贯通 (3.5×) + 回復L字5%减伤盾 · 必消爆弹 · 避毒",
+                description = "主色 3×3 无效贯通 3.5× + 回復L字5%减伤盾 · 必消爆弹 · 避毒",
                 baseConfig = RuleConfig(
                     allowDiagonalMove = true,
                     preferEnchanted = true,
@@ -375,7 +375,7 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
             TeamBasePreset(
                 id = ID_PAD_CLASSIC_TPA_T,
                 name = "经典P&D 4珠TPA / T字队",
-                description = "保底 ≥7C + 精准 4 珠 2体攻撃 (2.2× + 解禁消潜觉) · 可随时切换 8× T字消",
+                description = "保底 ≥7C + 精准 4 珠 2体攻撃 2.2× 与解禁消潜觉 · 可随时切换 8× T字消",
                 baseConfig = RuleConfig(
                     allowDiagonalMove = true,
                     preferEnchanted = true,

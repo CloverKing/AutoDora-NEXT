@@ -243,15 +243,24 @@ def prelabel_real_pad0_board(
         mh = float((np.rad2deg(np.arctan2((np.sin(rad) * w).sum(), (np.cos(rad) * w).sum())) + 360.0) % 360.0)
 
         # Reject heavily occluded / combo-text cells where hue dispersion is chaotic
-        bright_core_white = float(((core_v > 0.86) & (core_s < 0.22)).mean())
+        bright_core_white = float(((core_v > 0.82) & (core_s < 0.24)).mean())
         dark_core_ratio = float((core_v < 0.34).mean())
-        if dark_core_ratio >= 0.30 and bright_core_white >= 0.14 and (mh >= 280.0 or mh < 30.0):
+        # Check purple/magenta spikes in 4 outer corners (authentic P&D 0 Poison skull!)
+        purp_corner = float(
+            (((h_cell[_CORNER_MASK] >= 255.0) | (h_cell[_CORNER_MASK] <= 20.0))
+             & (s_cell[_CORNER_MASK] >= 0.20)
+             & (v_cell[_CORNER_MASK] >= 0.20)).mean()
+        )
+        if dark_core_ratio >= 0.28 and bright_core_white >= 0.14 and (mh >= 280.0 or mh < 30.0):
             # Real P&D 0 Mortal Poison: dark violet-black shell + bright white skull core (seen in _kP3Ctzl9og!)
             el = PAD0_ELEMENT_TO_IDX["MORTAL_POISON"]
-        elif (sat_contrast < 0.04 and mean_s < 0.24) or (185.0 <= mh <= 255.0 and mean_v < 0.50 and dark_core_ratio >= 0.22):
-            # Real P&D 0 Jammer: either silver-grey orb OR dark navy-slate spiky Jammer (seen in LuF8pOEOVPE / _kP3Ctzl9og!)
+        elif purp_corner >= 0.24 and bright_core_white >= 0.22 and dark_core_ratio >= 0.08 and mean_v >= 0.40:
+            # Real P&D 0 Poison: white skull core + purple-magenta outer spikes
+            el = PAD0_ELEMENT_TO_IDX["POISON"]
+        elif (sat_contrast < 0.04 and mean_s < 0.24) or (180.0 <= mh <= 258.0 and mean_v < 0.50 and dark_core_ratio >= 0.18):
+            # Real P&D 0 Jammer: either silver-grey orb OR dark navy-slate spiky Jammer (seen in Xiaomi 15 151109 / EX5!)
             dark_rim = float((v_cell[6:58, 6:58] < 0.38).mean())
-            if dark_rim > 0.15 and core_std > 0.09:
+            if dark_rim > 0.14 and core_std > 0.08:
                 el = PAD0_ELEMENT_TO_IDX["JAMMER"]
             else:
                 return PAD0_ELEMENT_TO_IDX["UNKNOWN"], False, {}
@@ -386,18 +395,32 @@ def _draw_pad0_special_orb(orb_kind: str, rng: random.Random) -> Image.Image:
             d.arc((24, 36, 40, 45), 190, 350, fill=(170, 195, 225, 220), width=2)
 
     elif orb_kind == "POISON":
-        # Dark sickly violet-magenta poison droplet orb (clearly darker than Dark/Heart)
-        for r in range(27, 0, -1):
-            t = 1.0 - r / 27.0
-            rr = int(68 + 85 * t)
-            gg = int(20 + 38 * t)
-            bb = int(85 + 90 * t)
-            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(rr, gg, bb, 255))
-        d.ellipse((5, 5, 59, 59), outline=(42, 10, 56, 255), width=2)
-        # Bubbling toxic droplet symbol
-        d.polygon([(32, 13), (45, 36), (39, 48), (25, 48), (19, 36)], fill=(195, 70, 225, 220), outline=(50, 12, 65, 255))
-        d.ellipse((25, 31, 33, 39), fill=(245, 170, 255, 210))
-        d.ellipse((35, 36, 40, 41), fill=(245, 170, 255, 190))
+        if rng.random() < 0.65:
+            # Authentic P&D 0 Poison: vivid purple-magenta 4-spike base + large white skull face
+            pts = []
+            for k in range(12):
+                ang = k * math.pi / 6.0 + math.pi / 12.0
+                rr = 28 if k % 2 == 0 else 20
+                pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
+            d.polygon(pts, fill=(145, 38, 175, 255), outline=(65, 14, 88, 255))
+            d.ellipse((14, 12, 50, 44), fill=(246, 240, 250, 255), outline=(88, 24, 112, 255), width=2)
+            d.rectangle((22, 38, 42, 50), fill=(246, 240, 250, 255), outline=(88, 24, 112, 255), width=2)
+            d.ellipse((20, 24, 29, 34), fill=(42, 12, 55, 255))
+            d.ellipse((35, 24, 44, 34), fill=(42, 12, 55, 255))
+            d.line([(28, 42), (28, 50)], fill=(65, 18, 82, 255), width=2)
+            d.line([(36, 42), (36, 50)], fill=(65, 18, 82, 255), width=2)
+        else:
+            # Classic droplet Poison variant
+            for r in range(27, 0, -1):
+                t = 1.0 - r / 27.0
+                rr = int(68 + 85 * t)
+                gg = int(20 + 38 * t)
+                bb = int(85 + 90 * t)
+                d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(rr, gg, bb, 255))
+            d.ellipse((5, 5, 59, 59), outline=(42, 10, 56, 255), width=2)
+            d.polygon([(32, 13), (45, 36), (39, 48), (25, 48), (19, 36)], fill=(195, 70, 225, 220), outline=(50, 12, 65, 255))
+            d.ellipse((25, 31, 33, 39), fill=(245, 170, 255, 210))
+            d.ellipse((35, 36, 40, 41), fill=(245, 170, 255, 190))
 
     elif orb_kind == "MORTAL_POISON":
         # Very dark crimson-black deadly orb with glowing white-violet skull
@@ -726,6 +749,7 @@ def build_label_qa_sheet(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build zero-leakage P&D 0 dual-frame dataset")
     parser.add_argument("--corpus-dir", type=Path, default=REPO_ROOT / "backups" / "pad0_training_inbox" / "youtube_corpus_v1")
+    parser.add_argument("--real-device-dir", type=Path, default=REPO_ROOT / "backups" / "pad0_training_inbox" / "xiaomi15_real_train")
     parser.add_argument("--user-val-dir", type=Path, default=REPO_ROOT / "backups" / "pad0_training_inbox" / "user_xiaomi15_val")
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "ml" / "datasets" / "pad0_v1")
     parser.add_argument("--synth-per-real", type=int, default=2, help="Gimmick-augmented variants per real board")
@@ -866,6 +890,43 @@ def main() -> None:
                             qa_tgts.append(st_t)
                             qa_msks.append(st_m)
                             qa_titles.append(f"GIMMICK:{pa.stem}")
+
+        # Add real phone training boards (strictly video-disjoint from user_val_dir, 3.5x weight!)
+        if split_name == "train" and args.real_device_dir and args.real_device_dir.is_dir():
+            rb_dir = args.real_device_dir / "boards"
+            rd_count = 0
+            for pa in sorted(rb_dir.glob("*_a.webp")):
+                pb = pa.with_name(pa.name.replace("_a.webp", "_b.webp"))
+                if not pb.is_file():
+                    continue
+                ia = np.array(Image.open(pa).convert("RGB").resize((384, 320), Image.LANCZOS))
+                ib = np.array(Image.open(pb).convert("RGB").resize((384, 320), Image.LANCZOS))
+                # Reject any frame with a white Android toast bar overlapping Row 0
+                top_white = float(((ib[:40, 20:300].min(axis=2) > 225)).mean())
+                if top_white > 0.30:
+                    continue
+                t, m, st = prelabel_real_pad0_board(ia, ib)
+                if st["valid_cells"] < 24:
+                    continue
+                imgs_a.append(ia)
+                imgs_b.append(ib)
+                tgts.append(t)
+                msks.append(m)
+                wts.append(3.5)
+                is_real.append(1)
+                tot_stats["real_boards"] += 1
+                rd_count += 1
+                if not pure_real_only:
+                    for sv in range(synth_per_real):
+                        sa, sb, st_t, st_m = synthesize_gimmick_board_variant(ia, ib, t, m, rng)
+                        imgs_a.append(sa)
+                        imgs_b.append(sb)
+                        tgts.append(st_t)
+                        msks.append(st_m)
+                        wts.append(1.4)
+                        is_real.append(0)
+                        tot_stats["synth_boards"] += 1
+            print(f"  [REAL-DEVICE TRAIN] ingested {rd_count} clean Xiaomi 15 P&D 0 boards (+{rd_count * synth_per_real} synth)", flush=True)
 
         # Add held-out real Xiaomi 15 boards strictly to val splits!
         if include_user_val and args.user_val_dir.is_dir():

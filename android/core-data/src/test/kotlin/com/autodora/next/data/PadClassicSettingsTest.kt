@@ -47,13 +47,17 @@ class PadClassicSettingsTest {
 
     @Test
     fun padClassicSwipeConfigUsesNativeNonUnityTouchWithoutZeroPark() {
-        val settings = AppSettings(stepDurationMs = 36L, pad0AutoParkBottomLeft = true)
+        val settings = AppSettings(stepDurationMs = 36L, humanMode = true, pad0AutoParkBottomLeft = true)
 
         val classicCfg = settings.toSwipeConfigFor(GameProfile.PAD_CLASSIC, screenWidthPx = 1200, screenHeightPx = 2670)
         assertEquals(36L, classicCfg.stepDurationMs)
         assertFalse("Classic P&D is native OpenGL, NOT Unity — must not primeStartTap", classicCfg.primeStartTapBeforeSwipe)
         assertFalse("Classic P&D must not parkPointerBottomLeftAfterSwipe", classicCfg.parkPointerBottomLeftAfterSwipe)
         assertFalse(classicCfg.singleAtomicStroke)
+        assertFalse("Classic P&D enforces deterministic 0px jitter for exact diagonal crossings", classicCfg.humanMode)
+        assertEquals(0.48f, classicCfg.diagonalSpeedFactor, 1e-4f)
+        assertEquals(55L, classicCfg.startHoldMs)
+        assertEquals(45L, classicCfg.endHoldMs)
 
         // P&D 0 retains its Unity touch protections untouched
         val pad0Cfg = settings.toSwipeConfigFor(GameProfile.PAD0, screenWidthPx = 1200, screenHeightPx = 2670)

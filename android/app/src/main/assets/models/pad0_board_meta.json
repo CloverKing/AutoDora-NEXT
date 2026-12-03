@@ -3,82 +3,82 @@
   "model_name": "Pad0BoardNetV1",
   "is_board_threshold": 0.5,
   "flag_thresholds": {
-    "ENHANCED": 0.72,
-    "MINUS": 0.75,
-    "LOCKED": 0.75,
-    "BLIND": 0.72,
-    "THORN": 0.78,
-    "CLOUD": 0.84,
+    "ENHANCED": 0.73,
+    "MINUS": 0.72,
+    "LOCKED": 0.72,
+    "BLIND": 0.73,
+    "THORN": 0.72,
+    "CLOUD": 0.72,
     "TAPE": 0.72,
     "ROULETTE": 0.92
   },
   "flag_audit": {
     "ENHANCED": {
-      "pos": 256,
-      "neg": 6521,
-      "tp": 247,
-      "fp": 4,
-      "precision": 0.9841,
-      "recall": 0.9648,
-      "f1": 0.9744
+      "pos": 328,
+      "neg": 6744,
+      "tp": 286,
+      "fp": 1,
+      "precision": 0.9965,
+      "recall": 0.872,
+      "f1": 0.9301
     },
     "MINUS": {
-      "pos": 229,
-      "neg": 6548,
-      "tp": 229,
+      "pos": 214,
+      "neg": 6858,
+      "tp": 212,
       "fp": 0,
       "precision": 1.0,
-      "recall": 1.0,
-      "f1": 1.0
+      "recall": 0.9907,
+      "f1": 0.9953
     },
     "LOCKED": {
-      "pos": 300,
-      "neg": 6477,
-      "tp": 300,
+      "pos": 227,
+      "neg": 6845,
+      "tp": 223,
       "fp": 0,
       "precision": 1.0,
-      "recall": 1.0,
-      "f1": 1.0
+      "recall": 0.9824,
+      "f1": 0.9911
     },
     "BLIND": {
-      "pos": 228,
-      "neg": 6549,
-      "tp": 228,
+      "pos": 258,
+      "neg": 6814,
+      "tp": 239,
       "fp": 0,
       "precision": 1.0,
-      "recall": 1.0,
-      "f1": 1.0
+      "recall": 0.9264,
+      "f1": 0.9618
     },
     "THORN": {
-      "pos": 196,
-      "neg": 6581,
-      "tp": 187,
-      "fp": 4,
-      "precision": 0.9791,
-      "recall": 0.9541,
-      "f1": 0.9664
+      "pos": 235,
+      "neg": 6837,
+      "tp": 179,
+      "fp": 7,
+      "precision": 0.9624,
+      "recall": 0.7617,
+      "f1": 0.8504
     },
     "CLOUD": {
-      "pos": 168,
-      "neg": 6609,
-      "tp": 168,
+      "pos": 175,
+      "neg": 6897,
+      "tp": 175,
       "fp": 0,
       "precision": 1.0,
       "recall": 1.0,
       "f1": 1.0
     },
     "TAPE": {
-      "pos": 234,
-      "neg": 6545,
-      "tp": 231,
-      "fp": 2,
-      "precision": 0.9914,
-      "recall": 0.9872,
-      "f1": 0.9893
+      "pos": 288,
+      "neg": 6791,
+      "tp": 256,
+      "fp": 1,
+      "precision": 0.9961,
+      "recall": 0.8889,
+      "f1": 0.9394
     },
     "ROULETTE": {
-      "pos": 396,
-      "neg": 6381,
+      "pos": 391,
+      "neg": 6681,
       "tp": 0,
       "fp": 0,
       "precision": 0.0,
@@ -87,182 +87,192 @@
     }
   },
   "trained_epochs": 40,
-  "best_epoch": 9,
+  "best_epoch": 4,
   "val_metrics": {
-    "is_board_acc": 0.901,
-    "element_acc": 0.9798,
-    "basic6_acc": 0.9828,
-    "flag_macro_f1": 0.951,
+    "is_board_acc": 0.9701,
+    "element_acc": 0.9751,
+    "basic6_acc": 0.9781,
+    "flag_macro_f1": 0.9341,
     "per_element": {
       "WATER": {
-        "n": 345,
-        "recall": 0.9884,
-        "precision": 0.9472
+        "n": 367,
+        "recall": 0.9918,
+        "precision": 0.9406
       },
       "FIRE": {
-        "n": 1116,
-        "recall": 0.9866,
-        "precision": 0.9778
+        "n": 1208,
+        "recall": 0.981,
+        "precision": 0.9761
       },
       "WOOD": {
-        "n": 940,
-        "recall": 0.9968,
-        "precision": 0.9957
+        "n": 971,
+        "recall": 0.9979,
+        "precision": 0.9928
       },
       "LIGHT": {
-        "n": 888,
-        "recall": 0.9944,
-        "precision": 0.9877
+        "n": 916,
+        "recall": 0.9978,
+        "precision": 0.986
       },
       "DARK": {
-        "n": 958,
-        "recall": 0.9708,
-        "precision": 0.9657
+        "n": 980,
+        "recall": 0.9602,
+        "precision": 0.9761
       },
       "HEART": {
-        "n": 1389,
-        "recall": 0.9698,
-        "precision": 0.9825
+        "n": 1435,
+        "recall": 0.9582,
+        "precision": 0.9913
       },
       "JAMMER": {
-        "n": 436,
-        "recall": 0.9564,
-        "precision": 0.9789
+        "n": 459,
+        "recall": 0.9521,
+        "precision": 0.9604
       },
       "POISON": {
-        "n": 85,
+        "n": 91,
         "recall": 1.0,
-        "precision": 1.0
+        "precision": 0.8667
       },
       "MORTAL_POISON": {
-        "n": 116,
-        "recall": 0.819,
+        "n": 131,
+        "recall": 0.8092,
         "precision": 1.0
       },
       "BOMB": {
-        "n": 108,
+        "n": 81,
         "recall": 1.0,
-        "precision": 1.0
+        "precision": 0.9878
       },
       "HIDDEN": {
-        "n": 396,
+        "n": 433,
         "recall": 1.0,
-        "precision": 0.9706
+        "precision": 0.9232
       }
     },
     "per_flag": {
       "ENHANCED": {
-        "pos": 256,
-        "tp": 248,
-        "fp": 12,
-        "fn": 8,
-        "f1": 0.9612
+        "pos": 328,
+        "tp": 314,
+        "fp": 35,
+        "fn": 14,
+        "f1": 0.9276
       },
       "MINUS": {
-        "pos": 229,
-        "tp": 229,
-        "fp": 0,
-        "fn": 0,
-        "f1": 1.0
+        "pos": 214,
+        "tp": 213,
+        "fp": 1,
+        "fn": 1,
+        "f1": 0.9953
       },
       "LOCKED": {
-        "pos": 300,
-        "tp": 300,
-        "fp": 0,
+        "pos": 227,
+        "tp": 227,
+        "fp": 1,
         "fn": 0,
-        "f1": 1.0
+        "f1": 0.9978
       },
       "BLIND": {
-        "pos": 228,
-        "tp": 228,
+        "pos": 258,
+        "tp": 258,
+        "fp": 36,
+        "fn": 0,
+        "f1": 0.9348
+      },
+      "THORN": {
+        "pos": 235,
+        "tp": 225,
+        "fp": 54,
+        "fn": 10,
+        "f1": 0.8755
+      },
+      "CLOUD": {
+        "pos": 175,
+        "tp": 175,
         "fp": 0,
         "fn": 0,
         "f1": 1.0
       },
-      "THORN": {
-        "pos": 196,
-        "tp": 187,
-        "fp": 12,
-        "fn": 9,
-        "f1": 0.9468
-      },
-      "CLOUD": {
-        "pos": 168,
-        "tp": 168,
-        "fp": 15,
-        "fn": 0,
-        "f1": 0.9573
-      },
       "TAPE": {
-        "pos": 234,
-        "tp": 233,
-        "fp": 25,
-        "fn": 1,
-        "f1": 0.9472
+        "pos": 288,
+        "tp": 285,
+        "fp": 5,
+        "fn": 3,
+        "f1": 0.9862
       },
       "ROULETTE": {
-        "pos": 396,
-        "tp": 343,
-        "fp": 123,
-        "fn": 53,
-        "f1": 0.7958
+        "pos": 391,
+        "tp": 356,
+        "fp": 195,
+        "fn": 35,
+        "f1": 0.7558
       }
     }
   },
   "real_val_metrics": {
-    "is_board_acc": 0.8278,
-    "element_acc": 0.9789,
-    "basic6_acc": 0.9842,
-    "flag_macro_f1": 0.3049,
+    "is_board_acc": 0.9849,
+    "element_acc": 0.9693,
+    "basic6_acc": 0.974,
+    "flag_macro_f1": 0.6233,
     "per_element": {
       "WATER": {
-        "n": 198,
-        "recall": 0.9899,
-        "precision": 0.9515
+        "n": 235,
+        "recall": 0.9957,
+        "precision": 0.9435
       },
       "FIRE": {
-        "n": 649,
-        "recall": 0.9861,
-        "precision": 0.9831
+        "n": 711,
+        "recall": 0.9761,
+        "precision": 0.9775
       },
       "WOOD": {
-        "n": 535,
-        "recall": 0.9963,
-        "precision": 0.9963
+        "n": 575,
+        "recall": 0.9965,
+        "precision": 0.9931
       },
       "LIGHT": {
-        "n": 512,
-        "recall": 0.9941,
-        "precision": 0.9883
+        "n": 516,
+        "recall": 1.0,
+        "precision": 0.9866
       },
       "DARK": {
-        "n": 537,
-        "recall": 0.9721,
-        "precision": 0.9685
+        "n": 580,
+        "recall": 0.95,
+        "precision": 0.9804
       },
       "HEART": {
-        "n": 798,
-        "recall": 0.9749,
-        "precision": 0.9836
+        "n": 842,
+        "recall": 0.9513,
+        "precision": 0.9901
       },
       "JAMMER": {
-        "n": 177,
-        "recall": 0.9492,
-        "precision": 0.9711
+        "n": 186,
+        "recall": 0.9409,
+        "precision": 0.9459
+      },
+      "POISON": {
+        "n": 3,
+        "recall": 1.0,
+        "precision": 0.3
       },
       "MORTAL_POISON": {
-        "n": 12,
-        "recall": 0.0,
-        "precision": 0.0
+        "n": 14,
+        "recall": 0.1429,
+        "precision": 1.0
+      },
+      "HIDDEN": {
+        "n": 23,
+        "recall": 1.0,
+        "precision": 0.3898
       }
     },
     "per_flag": {
       "ENHANCED": {
         "pos": 5,
         "tp": 1,
-        "fp": 4,
+        "fp": 3,
         "fn": 4,
-        "f1": 0.2
+        "f1": 0.2222
       },
       "MINUS": {
         "pos": 0,
@@ -279,25 +289,25 @@
         "f1": 0.0
       },
       "BLIND": {
-        "pos": 0,
-        "tp": 0,
-        "fp": 0,
+        "pos": 19,
+        "tp": 19,
+        "fp": 36,
         "fn": 0,
-        "f1": 0.0
+        "f1": 0.5135
       },
       "THORN": {
-        "pos": 6,
-        "tp": 0,
-        "fp": 4,
-        "fn": 6,
-        "f1": 0.0
+        "pos": 42,
+        "tp": 38,
+        "fp": 30,
+        "fn": 4,
+        "f1": 0.6909
       },
       "CLOUD": {
-        "pos": 0,
-        "tp": 0,
-        "fp": 9,
+        "pos": 4,
+        "tp": 4,
+        "fp": 0,
         "fn": 0,
-        "f1": 0.0
+        "f1": 1.0
       },
       "TAPE": {
         "pos": 0,
@@ -307,14 +317,14 @@
         "f1": 0.0
       },
       "ROULETTE": {
-        "pos": 149,
-        "tp": 119,
-        "fp": 65,
-        "fn": 30,
-        "f1": 0.7147
+        "pos": 157,
+        "tp": 138,
+        "fp": 105,
+        "fn": 19,
+        "f1": 0.69
       }
     }
   },
   "onnx_size_mb": 7.5,
-  "onnx_max_abs_diff": 5.960464477539062e-07
+  "onnx_max_abs_diff": 6.556510925292969e-07
 }

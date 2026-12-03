@@ -950,14 +950,14 @@
     <string name="pad0_toast_switched_fmt">已切换至 %s 模式</string>
     <string name="pad0_shape_connect10">10+连</string>
     <string name="pad0_shape_connect12">12+豆枝</string>
-    <string name="pad0_sec_awakening">觉醒形态与单色矩阵</string>
-    <string name="pad0_sec_hazards">特殊珠、机关与转盘</string>
+    <string name="pad0_sec_awakening">觉醒与形态</string>
+    <string name="pad0_sec_hazards">机关与妨碍</string>
     <string name="pad0_sec_skill_global">自动主动技总控</string>
     <string name="pad0_sec_skill_slots">1–5 号位技能触发规则</string>
     <string name="pad0_sw_auto_skill">算盘前自动释放主动技</string>
     <string name="pad0_sw_auto_skill_sub">识盘后按顺序点放满足条件且就绪的头像技能，等待转色稳定再解版</string>
     <string name="pad0_sw_skill_confirm">自动点击技能确认框</string>
-    <string name="pad0_sw_skill_confirm_sub">点放头像后自动点击「使用」确认弹窗（如游戏内已关闭确认可关此项）</string>
+    <string name="pad0_sw_skill_confirm_sub">点放头像后自动点击「使用」确认弹窗</string>
     <string name="pad0_skill_settle_fmt">开技后动画等待：%d ms</string>
     <string name="pad0_sw_must_clear_bombs">爆弹珠必消</string>
     <string name="pad0_sw_avoid_poison">避消毒珠</string>
@@ -966,7 +966,7 @@
     <string name="pad0_jammer_ignore">忽略</string>
     <string name="pad0_jammer_soft">顺手清</string>
     <string name="pad0_jammer_hard">强制全清</string>
-    <string name="pad0_sw_heart_fua">心直排追打 (FUA)</string>
+    <string name="pad0_sw_heart_fua">心直排追打</string>
     <string name="pad0_sw_heart_sfua">心 3×3 超追打</string>
     <string name="pad0_sw_l_unlock">锁定珠优先 L 字解锁</string>
     <string name="pad0_sw_avoid_roulette">安全避让转盘格</string>
@@ -1003,19 +1003,49 @@
     <string name="pad0_brush_roulette">转盘格</string>
     <string name="pad0_brush_tape">操作不可胶带</string>
     <string name="pad0_brush_cloud">云遮挡</string>
-    <string name="help_pad0_awakening_title">P&amp;D 0 觉醒形态与单色矩阵说明</string>
-    <string name="help_pad0_awakening_body">• 快捷觉醒芯片：一键启用 3×3 无效贯通（5×）、心直排追打 (FUA)、心 3×3 超追打、L 字（4.5× +1C +解锁）、十字（8× +2C）。\n• 单属性规则矩阵：为水/火/木/光/暗/心逐一设定目标消珠形态（切3 / 4珠TPA / 5珠全体 / 6+连 / 8+连 / L字 / 十字 / 3×3 / 横排 / 10+连 / 12+豆枝）与优先权，单色指定形态优先级高于全局火力倾向。</string>
-    <string name="help_pad0_hazards_title">P&amp;D 0 特殊珠、机关与转盘说明</string>
-    <string name="help_pad0_hazards_body">• 爆弹珠必消：硬约束强制消除盘面所有爆弹珠，防止爆炸炸毁整行整列。\n• 避毒/避猛毒：默认严避消除毒与猛毒珠（毒无效队长可关闭）。\n• 邪魔珠策略：可选忽略、顺手清除或强制全清。\n• 暗闇/全黑版解盘（应对全黑或局部暗闇）：\n  - 自动破黑续解（默认·推荐）：侦测到 ≥4 格黑珠时，先一笔蛇形极速扫开全部暗闇（约 1.4 秒）且不松手，原地实拍显色盘面并按住极速重算，同回合内无缝继续划出高连击斩杀！\n  - 自动仅扫黑：仅极速蛇形扫开全部黑珠后抬手（适合时间减半或 7×6 极限限时）。\n  - 强扫全黑续解：强制下回合执行全盘蛇形破黑+按住续解（兜底特殊暗化珠皮）。\n• 操作不可胶带：路径绝不进入胶带格，但格内珠仍可参与消除。\n• 高阶转盘取珠模式：当策略缺珠且盘面有转盘格时，自动按多帧实测周期停顿拉出目标色后无缝续滑解版。</string>
-    <string name="help_pad0_skills_title">P&amp;D 0 自动主动技编排说明</string>
-    <string name="help_pad0_skills_body">• 工作流程：点击「算/行」前先扫描盘面与 1–5 号位技能亮灯状态，按设定的释放顺序依次点放满足触发条件的就绪技能，待转色动画收敛后再正式识盘解版。\n• 支持条件：每回合循环、缺某色（&lt;N颗）、缺心珠（&lt;N颗）、盘面出现妨碍珠（爆弹/毒/邪魔/锁定/暗闇/胶带）、或指定波次。\n• 如游戏内已关闭技能使用确认弹窗，可关闭「自动点击技能确认框」提速。</string>
+    <string name="pad_card_awakening_shape">觉醒与形态</string>
+    <string name="pad_card_hazards_gimmicks">机关与妨碍</string>
+    <string name="pad_card_preset_traits">预设与棋盘</string>
+    <string name="pad_quick_skills_roulette_title">主动技与转盘</string>
+    <string name="pad_combo_constraints_label">连击约束与控伤</string>
+    <string name="pad_min_combo_label">最低连击</string>
+    <string name="pad_max_combo_label">连击上限</string>
+    <string name="pad_exact_combo_label">固定连击</string>
+    <string name="pad_elem_req_first_label">首消必含属性</string>
+    <string name="pad_presets_label">内置队伍预设</string>
+    <string name="pad_traits_label">基础转珠特性</string>
+    <string name="pad_sw_no_cascade">禁天降</string>
+    <string name="pad_sw_split_three">强制切3分串</string>
+    <string name="pad_sw_first_wave_only">仅计首波连击</string>
+    <string name="pad_four_plus_combo">冲高连击</string>
+    <string name="pad_four_plus_orbs">冲多消珠</string>
+    <string name="pad_four_plus_single">单体最大化</string>
+    <string name="pad_max_steps_label">最大步数</string>
+    <string name="help_pad0_strategy_overview_title">智龙迷城 0 策略总览与执行优先级</string>
+    <string name="help_pad0_strategy_overview_body" formatted="false">【六抽屉分组逻辑（与神魔之塔完全对齐）】\n① 目标与连击（靛蓝）：设定全局解版目标、达标连击后的火力输出倾向与连击上下限/奇偶/控伤。\n② 属性与珠数（青绿）：设定至少消除色数、首消必含属性、不可消除色及 5 列单色规则矩阵。\n③ 觉醒与形态（琥珀）：设定 3×3 无效贯通、心直排追打、心 3×3 超追打、L 字、十字与 L 字解锁。\n④ 机关与妨碍（绯红）：设定暗闇全黑版破黑续解、爆弹必消、避毒/猛毒、邪魔策略与转盘避让/取珠。\n⑤ 预算与起手（蔚蓝）：设定本策略步数上限、解盘算力、斜向转珠与起手位置。\n⑥ 预设与棋盘（深紫）：设定棋盘规格、一键切换内置队伍预设及切 3/首波/4珠以上通用特性。\n\n【求解器严格执行优先级（从高到低）】\n1. 物理与生存硬红线：操作不可胶带禁区 &gt; 爆弹珠必消 &gt; 不可消除色 &gt; 避消猛毒/毒珠；\n2. 单色规则矩阵硬约束：禁消 &gt; 首次全消/全消 &gt; 留底≥1/叠珠 &gt; 单色指定形态与粒数；\n3. 觉醒形态硬约束：3×3 贯通 / 心直排追打 / 心 3×3 超追打 / L 字 / 十字；\n4. 连击边界约束：0C 空转 / 固定=NC / 奇偶连击 / 最低 ≥NC / 上限 ≤NC / 禁天降；\n5. 全局目标与火力倾向：在满足以上全部硬约束后，按全局目标与火力输出倾向最大化伤害；\n6. 基础特性与预算：强制切 3、仅计首波、4 珠以上策略、步数与算力预算。\n\n【重置策略】\n点击右上角「重置策略」将立即把当前激活的《智龙迷城 0》策略恢复至内置预设初始值，并清空单色矩阵自定义项。</string>
+    <string name="help_pad0_elem_matrix_title">智龙迷城 0 属性、珠数与单色规则矩阵</string>
+    <string name="help_pad0_elem_matrix_body" formatted="false">【优先级：单色规则矩阵 &gt; 全局目标与火力倾向】\n本抽屉控制多色条件、不可消除色与六属性独立规则，在实战中可精准应对属性吸收、多色破防、指定色全消或控珠。\n\n【色数与首消限制】\n• 至少消除色数（≥2–6色）：强制首波加落珠至少消除 N 种不同属性，用于多色觉醒队长倍率与破防技能。\n• 首消必含属性（6色）：勾选的属性必须在第一波直接消除至少 1 组，适合指定多色队长（如水火木三色触发减伤盾）。\n• 不可消除色（消せない）：标记被敌方施加不可消除 debuff 的属性；AI 识盘也会同步自动标记，求解器将严格按游戏规则视该色无法成消，绝不把不可消除色算作有效连击。\n\n【5 列全功能单色规则矩阵 + 全矩阵重置】\n可分别对水/火/木/光/暗/心逐行微调，且优先级高于全局火力倾向：\n1. 形态列（19 项内联展开）：可选任意、切 3、4–9 连、横排、纵列、十字、L 字、T 字、2×2、3×3 贯通、10+ 连、12+ 豆枝，以及「全消」（允许落珠叠消，结算后该色清零）与「首次全消」（首波必须一次性把盘面该色全部消除，零残珠）。\n2. 优先列（4 态循环）：正常 → 优先（高权重优先消）→ 留底≥1（结算后至少留 1 颗不断色）→ 保留（尽量不消，留给下回合爆发或回复）。\n3. 时机列（4 态循环）：任意 → 首消（必须在第一波消除）→ 叠珠（首波禁消、仅允许落珠天降叠消）→ 禁消（全程绝对不消，专克属性吸收盾与避心控血）。\n4. 条件▾（内联微面板）：可单独设定该色最低消珠数（2–5 消）、消珠粒数（≥ / = / ≤ N 颗）、首消组数（≥1–3 组）、首次全消开关与强化 + 要求。\n5. 全矩阵重置：一键清空 6 行全部单色自定义规则，恢复默认。</string>
+    <string name="help_pad0_awakening_title">智龙迷城 0 觉醒与形态说明</string>
+    <string name="help_pad0_awakening_body" formatted="false">【优先级：硬约束形态 &gt; 全局火力输出倾向】\n勾选后求解器会把对应形态作为硬约束优先达成，再把剩余珠子切 3 冲高连击；若某颜色在「属性与珠数」矩阵中单独指定了形态，则优先满足单色矩阵。\n\n【逐项实战用途与机制】\n• 3×3 贯通（伤害无效贯通）：强制在主色拉出精确 3×3 九宫格正方形，触发 5× 倍率并无视敌方伤害无效盾；应对高防或伤害无效 Boss。\n• 心直排追打（FUA）：强制在盘面拉出一整纵列恢复珠（6×5 为 5 颗、7×6 为 6 颗），攻击后追加固定追打伤害击穿根性盾。\n• 心 3×3 超追打（SFUA）：强制拉出精确 3×3 九宫格恢复珠，触发高额固定追打并附带攻击倍率加成。\n• L 字：强制拉出精确 5 珠 L 字（横 3 竖 3 交于一角），触发 4.5× 倍率、额外 +1 Combo 并解除全盘锁定与锁天降。\n• 十字：强制拉出精确 5 珠十字，触发 8× 爆发倍率并额外 +2 Combo。\n• 锁定珠优先 L 字解锁：常驻智能开关；当 AI 或 CV 侦测到盘面存在锁定珠时自动倾向拉 5 珠 L 字解锁，平时无锁珠则不占用版面，零负面影响。</string>
+    <string name="help_pad0_hazards_title">智龙迷城 0 机关与妨碍说明</string>
+    <string name="help_pad0_hazards_body" formatted="false">【优先级：爆弹必消 &gt; 避猛毒/避毒 &gt; 胶带禁区 &gt; 暗闇破黑 &gt; 邪魔与转盘】\n\n【暗闇 / 全黑版解盘（应对全黑或局部暗闇）】\n• 关闭：不做特殊破黑，直接按当前可见珠解算。\n• 自动破黑续解（推荐默认）：侦测到盘面存在 ≥4 格普通暗闇时，先一笔蛇形极速扫开全部暗闇（约 1.4 秒）且手指不抬起，原地实拍显色盘面并按住极速重算，同回合内无缝继续划出高连击斩杀！\n• 自动仅扫黑：仅极速蛇形扫开全部黑珠后立刻松手（适合操作时间减半或 7×6 极限限时）。\n• 强扫全黑续解：强制下回合无条件执行全盘蛇形破黑并按住续解，用于兜底极暗特效皮肤。\n\n【特殊妨碍珠处理】\n• 爆弹珠必消：最高硬约束，强制消除盘面所有爆弹珠，防止回合结束爆炸毁掉整行整列并造成高额伤害。\n• 避消毒珠 / 避消猛毒珠：严避消除毒与猛毒珠，防止大幅扣血致死；仅在队伍具备毒无效队长技时可关闭。\n• 邪魔珠策略（3 态）：忽略（仅当占位障碍）、顺手清（顺路消除清版面，推荐）、强制全清（应对残余邪魔触发即死斩杀的 Boss）。\n\n【操作不可胶带、云与转盘】\n• 操作不可胶带 / 荆棘珠：AI 自动识别，路径绝不进入胶带格（格内珠仍可被邻珠带动消除），并自动规避荆棘珠路径扣血。\n• 安全避让转盘格：防止解盘收尾误停在转盘格或依赖转盘色导致变色翻车。\n• 高阶转盘取珠模式 + 1–3 颗上限：当策略缺主色/心珠且盘面有转盘格时，自动根据双帧实测周期在转盘格精准停顿拉出目标色，再无缝续滑完成解版。</string>
+    <string name="help_pad0_budget_start_title">智龙迷城 0 预算与起手说明</string>
+    <string name="help_pad0_budget_start_body" formatted="false">【优先级：策略覆盖 &gt; 系统设置默认】\n本抽屉用于为当前策略独立覆写转珠步数、搜索算力、斜向转珠与起手区域；保持「跟随系统」则随设置页全局联动。\n\n【逐项用途与原理】\n• 最大步数：限制单次路径总步数（8–120 步）。《智龙迷城 0》默认推荐 40–52 步（6×5）或 64–80 步（7×6），避免超出手指操作秒数。\n• 解盘算力（Beam 宽度 40–600）：控制每步同时保留评估的候选路线数；数值越大越容易找到高 C 或复杂形态解，但解算耗时相应增加（日常推荐 180–260，复杂 3×3/多色推荐 300–440）。\n• 斜向转珠（跟随系统 / 强制开 / 强制关）：《智龙迷城 0》底层触控对 45° 斜穿容差较严，默认建议关闭（4 向稳健防卡角），仅在需要极短步数极限冲 C 时强制开启。\n• 起手位置（任意 / 左下 / 右下）：控制求解器优先从全盘任意格、左下角区域或右下角区域起手，便于避开界面遮挡或固定路径习惯。</string>
+    <string name="help_pad0_preset_traits_title">智龙迷城 0 预设、棋盘与基础特性</string>
+    <string name="help_pad0_preset_traits_body" formatted="false">【棋盘规格】\n• 自动（推荐）：识盘阶段自动区分 6×5、7×6、5×4 版面；若特定关卡边框暗淡导致误判，可手动锁定对应规格。\n\n【6 套内置队伍预设】\n点击即可一键切换完整基础配置（切换后仍可自由微调各项抽屉）：\n• 通用高连击：切 3 高连击 + 必消爆弹 + 避毒 + L 字自动解锁；\n• 4珠TPA高连击：保底 ≥7C + 4 珠 2 体攻击（3.5×）+ 余珠切 3；\n• 6+连消保连击：保底 ≥7C + 6+ 连消触发 1.3^N 乘算 + 余珠切 3；\n• 多色觉醒队：5 色均衡必消 + L 字解锁 + 避毒清爆弹；\n• 3×3贯通+心追打：主色 3×3 无效贯通 + 心直排追打；\n• 横排/12连速刷：主色 12+ 超连结速刷配置。\n\n【基础转珠特性】\n• 强制切3分串：尽可能把大块同色珠拆分成独立 3 消，避免合消吞掉 Combo，冲刺极限连击数。\n• 仅计首波连击：关闭天降/落珠叠消评分，严格以首波版面作为唯一得分依据，应对禁天降或精准控 C 关卡。\n• 4珠以上策略（3 态）：当同色有 4 颗以上时，选择「冲高连击」（优先拆串）、「冲多消珠」（优先拉长连珠多消颗数）或「单体最大化」（合并单一高倍大串）。</string>
+    <string name="help_pad0_quick_tools_title">智龙迷城 0 快捷工具说明</string>
+    <string name="help_pad0_quick_tools_body" formatted="false">【优先级：手绘纠错盘面 &gt; AI/CV 自动识盘】\n• 版面手绘纠错：点击后在游戏棋盘正上方弹出 1:1 透明画板，可手动修正属性色、加减珠、邪魔/毒/猛毒/爆弹、锁定/暗闇/荆棘/转盘以及胶带/云遮挡；修改完毕后直接点「解盘」即按手绘结果精准算路，同时支持一键导出纠正样本反哺模型训练。\n• 重置策略：将当前《智龙迷城 0》策略的全部开关、连击条件与单色规则矩阵恢复为该预设默认值。</string>
+    <string name="help_pad0_skills_title">智龙迷城 0 主动技与转盘快捷说明</string>
+    <string name="help_pad0_skills_body" formatted="false">【自动主动技编排流程】\n1. 点击悬浮胶囊「识别/执行」或「一键开技」时，先扫描盘面状态与 1–5 号位头像的亮灯就绪光环；\n2. 仅对亮灯就绪且满足触发条件的槽位，按设定的释放顺序（#1–#5）依次点放，绝不误点冷却中的技能；\n3. 等待设定的动画稳定延时（默认 950ms，可调 600–1600ms）后重新截屏识盘并解版。\n\n【开关与触发条件说明】\n• 算盘前自动释放主动技：总控开关，关闭后不会自动点技能（仍可手动点「一键开技」）。\n• 自动点击技能确认框：点放头像后自动点击「使用」确认弹窗；如游戏设置已关闭技能确认弹窗，建议关闭此项以提速。\n• 5 种触发条件：每回合循环（产珠/盾循环）、缺指定色（&lt;3/6/9/12 颗）、缺心珠（&lt;3/5/6/9 颗）、出现妨碍珠（任意/爆弹/毒/邪魔/锁定/暗闇/胶带）、指定波次（W1–W5）。\n• 快捷转盘取珠：与策略页「高阶转盘取珠模式」双向联动，战中一键开关。</string>
+    <string name="help_pad0_quick_modes_title">智龙迷城 0 操控模式与划珠速度</string>
+    <string name="help_pad0_quick_modes_body" formatted="false">【核心操控模式】\n• 预览再执行（测试模式）：开启后先在盘面绘制彩色路径箭头并展示预计连击/步数，确认无误再点 ▶ 执行划珠；关闭则识别后立即自动划珠。\n• 划珠后按住重算：用于按住显形或中途重规划场景。\n\n【6 档划珠速度】\n提供 2 秒极速、3 秒疾风、4 秒畅快、5 秒标准、6 秒丝滑、稳健共 6 档速度。开启 Shizuku 120Hz 触控引擎时建议 3–4 秒档；纯无障碍模式建议 5 秒标准或稳健档以确保不丢步。\n\n【位置微调与横竖屏校准】\n• 棋盘微调（上/下/左/右 ±1px）：当设备换壳或不同系统栏高度导致路线轻微偏移时，可逐像素微调对齐珠心。\n• 竖屏 / 横屏校准：《智龙迷城 0》同时支持竖屏与横屏玩法，点按可随时切换对应方向的盘面边界校准。</string>
     <string name="help_pad0_editor_special_title">P&amp;D 0 特殊珠画笔说明</string>
     <string name="help_pad0_editor_special_body">在 1:1 盘面上手动涂绘邪魔珠、毒珠、猛毒珠与爆弹珠，用于纠错或验证避毒/全清爆弹解盘。</string>
     <string name="help_pad0_editor_gimmick_title">P&amp;D 0 盘面机关画笔说明</string>
     <string name="help_pad0_editor_gimmick_body">标记锁定珠（优先 L 字解锁）、暗闇珠、荆棘珠（避碰）以及转盘格（启用转盘避让或高阶转盘取珠）。</string>
     <string name="help_pad0_editor_terrain_title">P&amp;D 0 地形遮挡画笔说明</string>
     <string name="help_pad0_editor_terrain_body">标记操作不可胶带（路径严禁起手或经过，但格内珠仍可消除）与云遮挡格。</string>
-    <string name="pad0_touch_mode_label">P&amp;D 0 触控策略（无障碍）</string>
+    <string name="pad0_touch_mode_label">P&amp;D 0 无障碍触控策略</string>
     <string name="pad0_touch_chained">稳健分段</string>
     <string name="pad0_touch_atomic">单笔平滑</string>
     <string name="pad0_touch_direct">无预点直划</string>
@@ -1042,23 +1072,23 @@
     <string name="perm_shizuku_btn_retry">重试</string>
     <string name="help_shizuku_setup_title">Shizuku 120Hz 触控配置指南</string>
     <string name="help_shizuku_setup_body">【为何推荐 Shizuku？】\n普通无障碍手势每次分段续滑都存在系统 IPC 停顿，在 Android 16–17 / HyperOS 长路径上易卡顿或丢步。启用 Shizuku 后，本应用免 Root 以 120Hz 零间隙连续流注入（实测 ±2ms 精准对时、零丢包、零卡顿），并自动在划完后轻点左下角归零防止手动操作错位。\n\n【3 步免 Root 开启（启动后无需连 Wi-Fi）】\n1. 安装并打开 Shizuku，通过「开发者选项 → 无线调试」或电脑 USB（adb）启动服务；启动成功后即可关 Wi-Fi 用流量，直到手机重启；\n2. 小米 / HyperOS 机型务必在「开发者选项」开启「USB 调试（安全设置）」（允许模拟点击）；\n3. 回到 AutoDora-NEXT 点击「去授权」，在设置保持「自动优选」或「仅 Shizuku」。\n\n【关于《智龙迷城 0》进新副本首次轻点左下角】\nAndroid 14–17 系统内核（InputDispatcher）出于免 Root 安全策略，会把所有非 Root 注入事件统一重标为 deviceId=-1。因此未 Root 手机每次进入新副本首次自动转珠前，先用真手指轻点一下最左下角边框清零物理屏坐标，随后整场所有波次均可 120Hz 全程零偏差自动走通！</string>
-    <string name="pad0_auto_park_title">划完左下角归零（双引擎通用）</string>
-    <string name="pad0_auto_park_sub">划完自动轻点左下角边框归零虚拟指针（deviceId=-1），根治自动转完后手动点盘面错位；进新副本首次前轻点一次左下角边框可清零物理屏残留坐标</string>
-    <string name="pad0_shizuku_active_banner">Shizuku 120Hz 引擎已生效 · 零分段卡顿（免 Root 进新副本首次仍需轻点左下角边框一次）</string>
+    <string name="pad0_auto_park_title">划完左下角归零</string>
+    <string name="pad0_auto_park_sub">划完自动轻点左下角边框归零虚拟指针，防止自动转完后手动点盘面错位</string>
+    <string name="pad0_shizuku_active_banner">Shizuku 120Hz 引擎已生效 · 零分段卡顿</string>
     <string name="ov_toast_need_shizuku">Shizuku 触控未就绪：请先启动并授权 Shizuku，或在设置切换「自动优选 / 仅无障碍」</string>
     <string name="ov_toast_shizuku_fallback_fmt">Shizuku 缺少注入权限，已自动切回无障碍引擎（%1$s）</string>
     <string name="toast_shizuku_not_installed">未检测到 Shizuku 应用，请先安装并启动 Shizuku</string>
 
     <!-- P&D 0 Damage Focus Style & Strategy Guide -->
-    <string name="pad0_damage_style_label">火力输出倾向（达标连击后）</string>
+    <string name="pad0_damage_style_label">火力输出倾向</string>
     <string name="pad0_style_combo_first">切3高连击</string>
     <string name="pad0_style_tpa4">4珠TPA</string>
     <string name="pad0_style_mass5">5珠全体</string>
     <string name="pad0_style_connect6">6+连消</string>
     <string name="pad0_style_connect8">8+连+1C</string>
     <string name="pad0_combo_any">不限</string>
-    <string name="help_pad0_goal_combo_title">P&amp;D 0 目标、连击与火力倾向说明</string>
-    <string name="help_pad0_goal_combo_body" formatted="false">【《智龙迷城 0》伤害公式与选择建议】\n• 基础规则（无形状觉醒）：同色多连 1 颗珠仅 +25%（3珠=1.0×，6珠=1.75×），而每多 1 Combo 给全队 +25%。因此无特殊觉醒时「切 3 高连击」伤害远高于合消 6 珠（2×3 珠远胜 1×6 珠），除非需要 5 珠全体攻击清多怪。\n• 连击觉醒：Combo 强化（≥7C 2.5× / ≥14C 5×）、超 Combo 强化（≥10C 6×），优先勾选 ≥7C / ≥10C 作为保底连击线！\n• 形状觉醒（在保住连击底线后，伤害远高于纯切 3）：\n  - 4 珠 TPA（2体攻击）：严格 4 珠 3.5× 且同时打 2 怪；\n  - 5 珠全体 / L 字（4.5× +1C + 解锁）/ 十字（8× +2C）；\n  - 6+ 连消（つなげ消し）：任意相连 6 珠即触发全队觉醒乘算 1.3^N 倍（不限横排，同色只需 1 组，剩余拆 3 保连击）；\n  - 8+ 连消：除 1.3^N 倍外，每组 8+ 额外自动 +1 Combo！\n\n【推荐搭配】\n• 通用/连击队：选「切3高连击」+ ≥7C 或 ≥10C；\n• TPA 队：选「4珠TPA」+ ≥7C；\n• 连消/横排队：选「6+连消」或「8+连+1C」+ ≥7C（余珠自动切 3 冲连击）；\n• 特定主色独立需求：可在下方「觉醒形态与单色矩阵」为单色单独指定形态（优先级高于全局火力倾向）。</string>
+    <string name="help_pad0_goal_combo_title">智龙迷城 0 目标与连击说明</string>
+    <string name="help_pad0_goal_combo_body" formatted="false">【优先级：连击上下限/0C/奇偶 &gt; 全局目标 &gt; 火力输出倾向】\n若下方「属性与珠数」单色规则矩阵或「觉醒与形态」硬约束开启，其优先级高于本区的全局火力倾向。\n\n【全局解版目标（5 大模式）】\n• 高连击：纯最大化总连击数，适合 7C/10C 连击队。\n• 多色均衡（N 色）：至少消除 N 种不同属性，同时追求高连击。\n• 多色全消（N 色）：满足 N 色并尽可能多消珠清版面。\n• 单色多珠（X 珠 + 可选指定色）：集中拉出指定属性 ≥X 颗高连珠爆发。\n• 多色多珠（N 色 × X 珠）：同时达成多色与单串多珠触发双条件队长技。\n\n【火力输出倾向（达标连击后的伤害模型）】\n• 切3高连击：无形状觉醒时同色多连 1 颗仅 +25%，而每多 1C 全队 +25%，故 2×3 珠远胜 1×6 珠；适合 Combo 强化（≥7C 2.5× / ≥14C 5×）与超 Combo 强化（≥10C 6×）。\n• 4珠TPA：严格 4 珠 2 体攻击（3.5× 并同时攻击 2 怪），余珠自动切 3 冲连击。\n• 5珠全体：优先凑 5 珠触发全体攻击清多怪。\n• 6+连消：任意相连 6+ 珠即触发全队 1.3^N 乘算倍率（不限横排），同色凑满 1 组后余珠自动拆 3 保连击。\n• 8+连+1C：触发 1.3^N 倍率且每组 8+ 珠额外自动 +1 Combo！\n\n【连击约束与控伤】\n• 最低连击（不限 / ≥7C / ≥10C / ≥12C + 步进）：击穿敌方 Combo 吸收盾或稳定触发 7C/10C 觉醒底线。\n• 固定连击（=NC + 步进）：严格把总连击数锁在指定值，应对精确连击盾。\n• 奇连击 / 偶连击：分别限定总连击为奇数或偶数。\n• 0C 空转：刻意不产生任何消除，用于安全存技能或拖过敌方状态回合。\n• 连击上限（≤5C / ≤7C / ≤9C + 步进）与禁天降：应对伤害吸收盾或根性控伤，禁止落珠叠消导致超伤回血。</string>
 
     <!-- P&D 0 Blind / Full-Dark Board Handling -->
     <string name="pad0_blind_mode_label">暗闇 / 全黑版解盘</string>
@@ -1070,49 +1100,61 @@
     <string name="pad0_toast_blind_solved_fmt">破黑续解完成：%1$d 连击（%2$d 步）</string>
     <string name="pad0_toast_blind_sweep_done">全黑盘面已扫开（暗闇已揭除）</string>
     <string name="pad0_brush_super_blind">超暗闇</string>
-    <string name="pad0_unmatchable_label">不可消除色（消せない）</string>
+    <string name="pad0_unmatchable_label">不可消除色</string>
 
     <!-- Classic Puzzle & Dragons (パズル＆ドラゴンズ) Dedicated Support -->
     <string name="game_profile_pad_classic">智龙迷城</string>
-    <string name="pad_classic_damage_style_label">经典P&amp;D 觉醒火力倾向（达标连击后）</string>
+    <string name="pad_classic_damage_style_label">觉醒火力倾向</string>
     <string name="pad_classic_style_tpa4">4珠TPA</string>
     <string name="pad_classic_style_row6">横排列强</string>
     <string name="pad_classic_style_connect12">12连超连结</string>
     <string name="pad_classic_style_vdp3x3">3×3贯通</string>
     <string name="pad_classic_style_t5">5珠T字</string>
     <string name="pad_classic_style_l5">5珠L字</string>
-    <string name="pad_classic_sw_heart_l" formatted="false">心 L 字 5% 减伤盾（严格5颗心L字）</string>
-    <string name="pad_classic_sw_cross_superblind">十字消解除超暗闇目觉（场上出现超暗闇时自动拉十字）</string>
-    <string name="pad_classic_sw_prioritize_nail" formatted="false">优先消除钉珠（每颗额外削减敌方 1% 最大血量）</string>
-    <string name="pad_classic_sw_auto_skill_sub">按顺序点击 6 格队长/队员/战友亮灯主动技后再读盘转珠（支持变身与循环技）</string>
-    <string name="pad_classic_sec_skill_slots">6 格编队主动技槽位（1=队长 · 2–5=队员 · 6=战友）</string>
+    <string name="pad_classic_sw_heart_l">心L字减伤盾</string>
+    <string name="pad_classic_sw_cross_superblind">十字消解超暗闇</string>
+    <string name="pad_classic_sw_prioritize_nail">优先消除钉珠</string>
+    <string name="pad_classic_sw_auto_skill_sub">按顺序点击 6 格队长/队员/战友亮灯主动技后再读盘转珠</string>
+    <string name="pad_classic_sec_skill_slots">1–6 号位技能触发规则</string>
     <string name="pad_classic_slot_leader">队长</string>
     <string name="pad_classic_slot_helper">战友</string>
     <string name="pad_classic_brush_nail">钉珠</string>
     <string name="pad_classic_brush_combo_drop">枝豆</string>
     <string name="shape_clear_all_first_wave">首次全消</string>
-    <string name="pad_classic_sw_auto_fixed_start">自动识别固定起手（含暗化盘面自动提亮）</string>
+    <string name="pad_classic_sw_auto_fixed_start">自动识别固定起手</string>
     <string name="pad_classic_toast_fixed_start_fmt">已自动锁定固定起手：(%1$d,%2$d) · 已提亮暗化盘面</string>
-    <string name="pad_classic_max_combo_label">控伤上限 / 防天降（伤害吸收对策）</string>
-    <string name="pad_classic_matrix_title">单色规则矩阵（禁消 / 全消 / 首次全消 / 留底 / 形态）</string>
+    <string name="pad_classic_max_combo_label">控伤上限与禁天降</string>
+    <string name="pad_classic_matrix_title">单色规则矩阵</string>
     <string name="preset_pad_classic_general_name">经典P&amp;D 通用高连击</string>
     <string name="preset_pad_classic_general_desc">7C/10C 切3高连击 · 8向斜转 · 必消爆弹 · 避毒 · 十字解超暗闇 · 优先消钉珠</string>
     <string name="preset_pad_classic_connect12_name">经典P&amp;D 12连超连结速刷</string>
-    <string name="preset_pad_classic_connect12_desc">主色 ≥12 颗超连结 (12×) · 枝豆协同加C · 必消爆弹 · 避毒</string>
+    <string name="preset_pad_classic_connect12_desc">主色 ≥12 颗超连结 12× · 枝豆协同加C · 必消爆弹 · 避毒</string>
     <string name="preset_pad_classic_row6_name">经典P&amp;D 横排列强队</string>
-    <string name="preset_pad_classic_row6_desc" formatted="false">严格一整横排列强化 (+20%/个) · 余珠切3冲连击 · 必消爆弹 · 避毒</string>
+    <string name="preset_pad_classic_row6_desc" formatted="false">严格一整横排列强化 +20%/个 · 余珠切3冲连击 · 必消爆弹 · 避毒</string>
     <string name="preset_pad_classic_vdp_heartl_name">经典P&amp;D 3×3贯通+心L盾</string>
-    <string name="preset_pad_classic_vdp_heartl_desc" formatted="false">主色 3×3 无效贯通 (3.5×) + 恢复L字5%减伤盾 · 必消爆弹 · 避毒</string>
+    <string name="preset_pad_classic_vdp_heartl_desc" formatted="false">主色 3×3 无效贯通 3.5× + 恢复L字5%减伤盾 · 必消爆弹 · 避毒</string>
     <string name="preset_pad_classic_multicolor_name">经典P&amp;D 五色多色觉醒</string>
     <string name="preset_pad_classic_multicolor_desc">5色全消触发多色倍率与破防 · 8向斜转 · 十字解超暗闇 · L字解锁</string>
     <string name="preset_pad_classic_tpa_t_name">经典P&amp;D 4珠TPA / T字队</string>
-    <string name="preset_pad_classic_tpa_t_desc">保底 ≥7C + 精准 4 珠 TPA (2.2×+解禁消潜觉) · 可一键切 8× T字消</string>
-    <string name="help_pad_classic_goal_title">经典《智龙迷城》目标、连击与火力倾向</string>
-    <string name="help_pad_classic_goal_body" formatted="false">【经典 P&amp;D 伤害机制与火力倾向】\n• 切3高连击（COMBO_FIRST）：适合 7C（2×）/ 10C（5×）/ 浮游 / 多色队，在保证连击底线后最大化切 3 分串与天降收益；\n• 4珠TPA（2体攻击）：精准 4 珠 2.2× 并触发「不可消除恢复」潜在觉醒；\n• 横排列强（ROW_6）：要求一整条水平贯通横排（6×5 为整行 6 珠，7×6 为整行 7 珠），每觉醒 +20% 全队倍率，余珠自动切 3 冲连击；\n• 12连超连结（CONNECT_12）：≥12 颗同色相连触发 12× 爆炸倍率（周回/黑湿婆龙/御坂美琴等超连结队专用），自动搭配枝豆（Combo Drop）补连击；\n• 3×3贯通（VDP_3X3）：精准 3×3 正方形 9 珠触发 3.5× 伤害无效贯通；\n• 5珠T字（T_SHAPE_5）：精准 5 珠 T 字触发 8× 倍率并全珠强化；\n• 5珠L字（L_SHAPE_5）：精准 5 珠 L 字触发 2.2×、全盘解锁并配合辅助无效恢复潜觉。\n\n【控伤上限与防天降（伤害吸收对策）】\n• 面对伤害吸收盾 / 根性控伤时，可直接勾选 ≤5C / ≤7C / ≤9C 连击上限并搭配「禁天降」禁止落珠叠消，避免手滑超伤回血。\n\n【步数与斜转】\n经典 P&amp;D 原生引擎响应极快，默认开启 8 向斜转并支持自定义最高步数（6×5 默认 60 步，7×6 建议 75–95 步）。</string>
-    <string name="help_pad_classic_awakening_title">经典《智龙迷城》觉醒形态与单色矩阵</string>
-    <string name="help_pad_classic_awakening_body" formatted="false">【专属形态硬约束】\n• L字解锁（锁定存在时优先）：场上侦测到锁定珠（Locked）时，自动优先拉 5 珠 L 字消除锁珠与锁天降；\n• 心 L 字 5% 减伤盾：强制在盘面拉出严格 5 珠恢复 L 字，触发全队 5% 减伤（高难超重力关卡核心保命觉醒，搭配轮盘抽珠会自动从轮盘补齐第 5 颗心珠）；\n• 十字消解除超暗闇目觉：当专用 ONNX 模型或 CV 侦测到盘面有超暗闇（带数字倒计时）时，自动拉 5 珠十字消解除 3 回合超暗闇目觉；\n• 心直排追打（FUA）：强制拉满一整纵列恢复珠击穿根性；\n• 优先消除钉珠：将钉珠（Nail）纳入高优先目标，每消 1 颗直接追加敌方 1% 最大 HP 固定重力伤害。\n\n【5 列全功能单色规则矩阵（对标神魔之塔）】\n下方 6 色矩阵优先级高于全局火力倾向，提供与神魔之塔同级的 5 列精细控制并支持「全矩阵重置」：\n• 形态（19 项内联展开）：除 3×3 / 12连 / 横排 / T字 / L字 / 十字 / 4–9连外，明确区分「全消」（允许落珠叠消，结算后该色清零）与「首次全消」（首波必须把当前该色全清零，绝不留残珠）；\n• 优先（4 态循环）：正常 → 优先 → 留底≥1（结算后至少留 1 颗，避免断色）→ 保留（尽量不消）；\n• 时机（4 态循环）：任意 → 首消 → 叠珠（首波禁消、允许落珠消）→ 禁消（全程绝对不消，专克属性吸收盾！）；\n• 条件▾（内联微面板）：可单独微调最低消珠数（2–5 消）、精确/≥/≤ 消珠粒数、首消组数、首次全消开关与强化+ 要求。</string>
-    <string name="help_pad_classic_hazards_title">经典《智龙迷城》机关、轮盘与暗闇对策</string>
-    <string name="help_pad_classic_hazards_body" formatted="false">【固定起手位置（操作開始位置固定）自动识别】\n• 开启「自动识别固定起手」后，当 Boss 施加固定起手并将其他 29 格压暗时，识别器会自动定位白色手指高亮格作为强制起点（START_ALLOWED），并采用高光保护软膝提亮算法还原其余 29 格的原始珠色（不曝光枝豆与轮盘金环），无需手动标注起点即可直接解算。\n\n【机关与妨碍珠处理（本家数值）】\n• 必消爆弹：漏消爆弹会炸毁整行整列并造成 20% HP 伤害，默认列为最高硬约束；\n• 避毒 / 避猛毒：普通毒基础 20% HP、猛毒基础 50% HP，已针对本家白骷髅毒珠与暗青锯齿妨碍珠精确标定并重训 ONNX 模型，绝不误把毒珠当妨碍消掉；\n• 荆棘珠（4% HP/次）：经典 P&amp;D 每途经 1 次荆棘即扣 4% 血量（为 P&amp;D 0 的两倍），求解器自动对荆棘途经施加严厉惩罚；\n• 妨碍珠策略：可选自动顺手清、忽略、或避开（适合妨碍加护队长）；\n• 枝豆（Combo Drop）：ONNX 自动识别右上角枝豆珠并在评估器中计入额外 +1C 收益。\n\n【不可消除色（消せない）与暗闇/轮盘】\n• 专用 25 维 ONNX 模型会自动侦测盘面红色 × 不可消除色并即时同步至求解器（亦可手动点选微调）；\n• 云（Cloud）与操作不可条（Tape）均自动规避不可触碰区域；\n• 轮盘（Roulette）与全黑暗闇版面均支持自动周期抽珠与一笔破黑续解（同时存在固定起手与全黑时自动从固定起点展开扫黑）。</string>
-    <string name="help_pad_classic_skills_title">经典《智龙迷城》6 格主动技与变身循环</string>
-    <string name="help_pad_classic_skills_body" formatted="false">【6 格编队主动技自动化】\n经典《智龙迷城》编队为 6 张卡位：槽位 1 为队长（Leader）、槽位 2–5 为 4 名队员（Sub）、槽位 6 为战友（Helper）。\n\n【触发条件与释放顺序】\n• 仅当对应槽位检测到亮灯就绪光环时才执行点击，避免误触未就绪技能；\n• 触发条件支持：每回合就绪即放 / 仅首回合（适合开局变身卡）/ 按间隔回合（适配 2T/3T 循环产珠或减伤盾）/ 缺主色珠时触发；\n• 释放顺序（#1 ~ #6）：可按先解状态/变身 → 再转色/产珠的严格顺序依次施放；\n• 释放后会自动等待转珠/变身动画结束（默认 1.2 秒）再重新截屏识盘转珠。</string>
+    <string name="preset_pad_classic_tpa_t_desc">保底 ≥7C + 精准 4 珠 TPA 2.2× 与解禁消潜觉 · 可一键切 8× T字消</string>
+    <string name="help_pad_classic_strategy_overview_title">经典《智龙迷城》策略总览与执行优先级</string>
+    <string name="help_pad_classic_strategy_overview_body" formatted="false">【六抽屉分组逻辑（与神魔之塔完全对齐）】\n① 目标与连击（靛蓝）：设定全局解版目标、经典 7 大觉醒火力倾向与连击上下限/固定/奇偶/控伤/禁天降。\n② 属性与珠数（青绿）：设定至少消除色数、首消必含属性、不可消除色（消せない）与 5 列全功能单色规则矩阵。\n③ 觉醒与形态（琥珀）：设定 3×3 贯通、心 L 字 5% 减伤盾、心直排追打、心 3×3 超追打、T 字、L 字、十字、L 字解锁、十字解超暗闇与钉珠优先。\n④ 机关与妨碍（绯红）：设定暗闇全黑版破黑续解、自动识别固定起手（含暗化提亮）、爆弹必消、避毒/猛毒、邪魔策略与轮盘避让/取珠。\n⑤ 预算与起手（蔚蓝）：设定本策略步数上限、解盘算力、8 向斜向转珠与起手位置。\n⑥ 预设与棋盘（深紫）：设定棋盘规格、一键切换 6 套经典队伍预设及切 3/首波/4珠以上通用特性。\n\n【求解器严格执行优先级（从高到低）】\n1. 物理与生存硬红线：固定起手锁定 / 胶带禁区 &gt; 爆弹珠必消（20% HP+炸行炸列）&gt; 不可消除色 &gt; 避猛毒（50%）/ 避毒（20%）&gt; 规避荆棘（4%/次）；\n2. 单色规则矩阵硬约束：禁消（破属性吸收）&gt; 首次全消 / 全消 &gt; 留底≥1 / 叠珠 &gt; 单色指定形态与粒数；\n3. 觉醒形态硬约束：3×3 贯通 / 心 L 字减伤盾 / 心追打 / 十字解超暗闇 / L 字 / T 字；\n4. 连击边界约束：0C 空转 / 固定=NC / 奇偶连击 / 最低 ≥NC / 上限 ≤NC / 禁天降；\n5. 全局目标与觉醒火力倾向：在满足全部硬约束后按本家觉醒倍率最大化输出（含枝豆 +1C 收益）；\n6. 基础特性与预算：强制切 3、仅计首波、4 珠以上策略、步数与算力。\n\n【重置策略】\n点击「重置策略」立即把当前经典 P&amp;D 策略恢复为对应内置预设默认值并清空单色矩阵自定义。</string>
+    <string name="help_pad_classic_goal_title">经典《智龙迷城》目标与连击说明</string>
+    <string name="help_pad_classic_goal_body" formatted="false">【优先级：连击上下限/0C/奇偶 &gt; 全局目标 &gt; 觉醒火力倾向】\n单色规则矩阵与觉醒形态硬约束优先于本区的全局火力倾向。\n\n【全局解版目标（5 大模式）】\n• 高连击：最大化总连击数与枝豆（Combo Drop）联动加 C。\n• 多色均衡（N 色）：保底消除 N 种属性触发多色倍率/破防，同时追求高 C。\n• 多色全消（N 色）：满足 N 色并尽可能清空盘面珠子。\n• 单色多珠（X 珠 + 可选指定色）：集中拉出指定属性 ≥X 颗高连珠。\n• 多色多珠（N 色 × X 珠）：同时满足多色与多珠连消条件。\n\n【经典 7 大觉醒火力倾向（达标连击后）】\n• 切3高连击：适合 7C（2×）/ 10C（5×）/ 浮游 / 多色队，最大化切 3 分串与天降收益。\n• 4珠TPA：精准 4 珠 2 体攻击（2.2×），并触发「不可消除恢复」潜在觉醒解除禁消回合。\n• 横排列强：严格拉满一整条水平横排（6×5 为整行 6 珠，7×6 为整行 7 珠），每觉醒全队 +20% 伤害，余珠自动切 3 冲连击。\n• 12连超连结：≥12 颗同色相连触发 12× 超つなげ消し強化（黑湿婆龙/御坂美琴等速刷队核心），自动搭配枝豆补 C。\n• 3×3贯通：精准 3×3 正方形 9 珠触发 3.5× 伤害无效贯通。\n• 5珠T字：精准 5 珠 T 字触发 8× 倍率并令本串全珠强化。\n• 5珠L字：精准 5 珠 L 字触发 2.2×、解除全盘锁珠并联动辅助无效恢复潜觉。\n\n【连击约束与控伤】\n• 最低连击（不限 / ≥7C / ≥10C / ≥12C + 步进）：稳定击穿 Combo 盾或触发 7C/10C 觉醒。\n• 固定连击（=NC + 步进）/ 奇连击 / 偶连击 / 0C 空转：精准控 C 或安全存技能。\n• 连击上限（≤5C / ≤7C / ≤9C + 步进）+ 禁天降：应对伤害吸收盾或根性控伤，彻底避免落珠叠消导致超伤回血。</string>
+    <string name="help_pad_classic_elem_matrix_title">经典《智龙迷城》属性、珠数与单色规则矩阵</string>
+    <string name="help_pad_classic_elem_matrix_body" formatted="false">【优先级：单色规则矩阵 &gt; 全局目标与觉醒火力倾向】\n\n【色数、首消必含与不可消除色】\n• 至少消除色数（≥2–6色）：强制满足多色队长技、多色觉醒与破防觉醒。\n• 首消必含属性（6色）：要求第一波直接消除勾选的指定属性，避免因仅靠天降断盾。\n• 不可消除色（消せない）：25 维经典 P&amp;D 专用 ONNX 模型会自动侦测盘面红色 × 不可消除标记并同步至此（亦可手动点选覆盖），求解器严格遵循引擎规则绝不将其计为可消连击。\n\n【5 列全功能单色规则矩阵 + 全矩阵重置（对标神魔之塔）】\n对水/火/木/光/暗/心逐行微调，覆盖全局火力倾向：\n1. 形态列（19 项内联展开）：含任意、切 3、4–9 连、横排、纵列、十字、L 字、T 字、2×2、3×3 贯通、10+ 连、12+ 超连结，并明确区分「全消」（允许落珠叠消，结算后该色清零）与「首次全消」（首波必须一次性把该色全清零，不留任何残珠）。\n2. 优先列（4 态循环）：正常 → 优先 → 留底≥1（结算后至少留 1 颗不断色）→ 保留（尽量不消）。\n3. 时机列（4 态循环）：任意 → 首消 → 叠珠（首波禁消、允许落珠消）→ 禁消（全程绝对不消，专克属性吸收盾！）。\n4. 条件▾（内联微面板）：可单独设定该色最低消珠数（2–5 消）、消珠粒数（≥ / = / ≤ N 颗）、首消组数（≥1–3 组）、首次全消开关与强化 + 要求。\n5. 全矩阵重置：一键还原 6 行单色规则为默认。</string>
+    <string name="help_pad_classic_awakening_title">经典《智龙迷城》觉醒与形态说明</string>
+    <string name="help_pad_classic_awakening_body" formatted="false">【优先级：硬约束形态 &gt; 全局觉醒火力倾向】\n本抽屉全部开关均作为形态硬约束或专用觉醒激励生效，与上方单色矩阵协同工作。\n\n【逐项实战用途与机制】\n• 3×3 贯通：强制在主色拉出严格 3×3 正方形 9 珠，触发 3.5× 伤害无效贯通击穿 Boss 无效盾。\n• 心L字减伤盾：强制在盘面拉出严格 5 颗回复 L 字，触发全队 5% 减伤盾（超重力高难关卡核心保命觉醒，搭配轮盘取珠可自动补齐第 5 颗心珠）。\n• 心直排追打（FUA）：拉满一整纵列回复珠触发固定追打击穿根性。\n• 心 3×3 超追打（SFUA）：拉出精确 3×3 回复珠触发高额追打与倍率。\n• T 字 / L 字 / 十字：分别强制拉出精确 5 珠 T 字（8× + 全强化）、L 字（2.2× + 解锁/辅助恢复）或十字（高倍 + 解超暗闇）。\n• 锁定珠优先 L 字解锁：侦测到盘面存在锁定珠时，自动优先拉 5 珠 L 字清除锁珠与锁天降。\n• 十字消解超暗闇：当 25 维 ONNX 模型或 CV 侦测到盘面出现倒计时超暗闇时，自动拉 5 珠十字消缩短 3 回合超暗闇目觉。\n• 优先消除钉珠：将钉珠（Nail）纳入高优先目标，每消除 1 颗直接追加敌方 1% 最大 HP 固定重力伤害。</string>
+    <string name="help_pad_classic_hazards_title">经典《智龙迷城》机关与妨碍说明</string>
+    <string name="help_pad_classic_hazards_body" formatted="false">【优先级：固定起手/胶带 &gt; 爆弹必消 &gt; 避猛毒/避毒 &gt; 暗闇破黑 &gt; 邪魔与轮盘】\n\n【暗闇 / 全黑版解盘与固定起手】\n• 暗闇 / 全黑版解盘（4 态）：关闭 / 自动破黑续解（默认：一笔蛇形极速扫开 ≥4 格普通暗闇且不松手，原地实拍续解）/ 自动仅扫黑 / 强扫全黑续解。\n• 自动识别固定起手：当 Boss 施加「操作開始位置固定」并将其他 29 格压暗时，自动定位白色手指高亮格作为强制起手点，并采用高光保护软膝提亮还原其余 29 格珠色（不曝光枝豆与轮盘金环），无需手动标注即可直接解算（同时存在全黑时自动从固定起点展开扫黑）。\n\n【本家特殊珠与妨碍处理】\n• 爆弹珠必消：漏消爆弹炸毁整行整列并造成 20% HP 伤害，默认列为最高硬约束。\n• 避消毒珠 / 避消猛毒珠：经典本家普通毒基础 20% HP、猛毒基础 50% HP；专用 ONNX 模型已精确分离白骷髅毒珠与暗青锯齿邪魔珠。\n• 荆棘珠（自动规避）：经典 P&amp;D 每途经 1 次荆棘扣 4% HP（为 P&amp;D 0 两倍），求解器自动施加严厉避让惩罚。\n• 邪魔珠策略（3 态）：可选忽略、顺手清或强制全清。\n\n【轮盘与地形】\n• 云遮挡 / 操作不可胶带：自动规避胶带不可触碰区域。\n• 安全避让转盘格 / 高阶转盘取珠模式（1–3 颗上限）：自动测算轮盘周期，安全避开或在缺珠时精准停顿拉出目标色再无缝续滑。</string>
+    <string name="help_pad_classic_budget_start_title">经典《智龙迷城》预算与起手说明</string>
+    <string name="help_pad_classic_budget_start_body" formatted="false">【优先级：固定起手机关 &gt; 策略覆盖 &gt; 系统设置默认】\n\n【逐项用途与原理】\n• 最大步数：限制单次路径最大步数（8–160 步）。经典 P&amp;D 6×5 推荐 45–60 步，7×6 扩版推荐 75–100 步。\n• 解盘算力（Beam 宽度 40–600）：数值越高搜索越深、连击与复杂形态成功率越高，日常推荐 180–260，高难 7×6 推荐 300–450。\n• 斜向转珠（跟随系统 / 强制开 / 强制关）：经典 P&amp;D 原生引擎响应极快，默认开启 8 向斜转，且已针对 45° 斜穿启用两端零抖动与 22–32ms 跨角直跃，彻底防止斜滑擦边导致算 C 与实消不符。\n• 起手位置（任意 / 左下 / 右下）：指定优先起手区域；若盘面存在敌方「固定起手」，自动优先服从固定起手坐标。</string>
+    <string name="help_pad_classic_preset_traits_title">经典《智龙迷城》预设、棋盘与基础特性</string>
+    <string name="help_pad_classic_preset_traits_body" formatted="false">【棋盘规格】\n• 自动（推荐）：自动识别 6×5、7×6、5×4 版面，亦可在特殊暗化或扩版场景手动锁定。\n\n【6 套经典内置队伍预设】\n• 通用高连击：7C/10C 切 3 高连击 + 8 向斜转 + 必消爆弹 + 避毒 + 十字解超暗闇 + 优先消钉珠；\n• 12连超连结速刷：主色 ≥12 颗超连结 12× + 枝豆加 C；\n• 横排列强队：严格整横排列强 + 余珠切 3；\n• 3×3贯通+心L盾：主色 3×3 无效贯通 + 5 颗心 L 字 5% 减伤盾；\n• 五色多色觉醒：5 色全消触发多色与破防；\n• 4珠TPA / T字队：保底 ≥7C + 4 珠 2 体攻击（可一键切换 5 珠 T 字）。\n\n【基础转珠特性】\n• 强制切3分串：尽可能拆分成独立 3 消冲最高 C 数。\n• 仅计首波连击：不依赖天降叠消，严格按首波结算评估。\n• 4珠以上策略（3 态）：选择冲高连击（拆串）、冲多消珠（多消颗数）或单体最大化（合并单一高倍大串）。</string>
+    <string name="help_pad_classic_quick_tools_title">经典《智龙迷城》快捷工具说明</string>
+    <string name="help_pad_classic_quick_tools_body" formatted="false">【优先级：手绘纠错盘面 &gt; AI/CV 自动识盘】\n• 版面手绘纠错：在棋盘正上方 1:1 涂改基本 6 色、加减珠、邪魔/毒/猛毒/爆弹、锁定/暗闇/超暗闇/荆棘/轮盘、胶带/云，以及经典本家专属的钉珠与枝豆（Combo Drop）；修改后点解盘直接按手绘结果算路，并可一键导出样本用于继续优化模型。\n• 重置策略：一键恢复当前经典 P&amp;D 预设的全部默认参数并清空单色矩阵自定义。</string>
+    <string name="help_pad_classic_skills_title">经典《智龙迷城》6 格主动技与轮盘快捷说明</string>
+    <string name="help_pad_classic_skills_body" formatted="false">【6 格编队主动技自动化】\n经典《智龙迷城》编队为 6 个卡位：1 号位为队长（Leader）、2–5 号位为 4 名队员（Sub）、6 号位为战友（Helper）。\n\n【工作流程与安全防误触】\n• 仅当对应卡位检测到亮灯就绪光环时才执行点击，绝不误触未就绪技能；\n• 释放顺序（#1–#6）：可严格按照先变身/解状态 → 再产珠/转色顺序执行；\n• 支持条件：每回合循环、缺指定色（&lt;3/6/9/12 颗）、缺心珠（&lt;3/5/6/9 颗）、盘面出现妨碍珠、指定波次；\n• 开关项：「算盘前自动释放主动技」为总控，「自动点击技能确认框」用于自动确认弹窗（游戏内已关闭确认弹窗时可关闭提速），动画等待默认 1050–1300ms。\n• 快捷转盘取珠：与策略页「高阶转盘取珠模式」实时双向同步。</string>
+    <string name="help_pad_classic_quick_modes_title">经典《智龙迷城》操控模式与划珠速度</string>
+    <string name="help_pad_classic_quick_modes_body" formatted="false">【核心操控模式】\n• 预览再执行（测试模式）：先在盘面绘制路线预览与预计连击/步数，确认无误再点 ▶ 执行；关闭则识别后立即自动划珠。\n• 划珠后按住重算：适合局部暗闇破黑或中途重算场景。\n\n【6 档划珠速度】\n支持 2 秒极速至稳健共 6 档。经典 P&amp;D 搭配 Shizuku 120Hz 引擎时，45° 斜转已启用两端零抖动与 22–32ms 跨角直跃，配合 3–4 秒档即可兼顾高速与 100% 实消一致。\n\n【棋盘边界自动对齐与微调】\n经典 P&amp;D 采用 2D 珠心/格缝相关匹配自动锁框（精度 ±0.5px）；如个别主题或状态栏仍存在轻微偏差，可使用上/下/左/右 ±1px 按钮微调。</string>
 </resources>
