@@ -251,7 +251,8 @@ object ActiveStrategyStore {
         hasPurgatoryFire = h.hasPurgatoryFire && "purgatory" !in dismissedVisualHintKeys,
         hasHiddenOrbs = h.hasHiddenOrbs && "hidden" !in dismissedVisualHintKeys,
         hasFrozenOrPetrified = h.hasFrozenOrPetrified && "frozen_petrified" !in dismissedVisualHintKeys,
-        hasWeatheredOrBomb = h.hasWeatheredOrBomb && "weathered_bomb" !in dismissedVisualHintKeys
+        hasWeatheredOrBomb = h.hasWeatheredOrBomb && "weathered_bomb" !in dismissedVisualHintKeys,
+        hasOrbProtection = h.hasOrbProtection && "orb_protection" !in dismissedVisualHintKeys
     )
 
     /**
@@ -489,21 +490,33 @@ object ActiveStrategyStore {
         var puzzle1Count = 0
         var hasTlStart = false
         var hasTlEnd = false
+        val blessedPerElem = IntArray(6)
+        val totalPerElem = IntArray(6)
+        var blessedTotal = 0
 
         for (i in board.cells.indices) {
+            val el = board.cells[i].element
             val h = board.cells[i].hazards
             val f = board.tileFlags.getOrElse(i) { TileFlagBits.NONE }
+            if (el.isBasicElement) {
+                totalPerElem[el.code]++
+            }
             if ((h and HazardBits.BLACK_WHITE) != 0) bwCount++
             if ((f and TileFlagBits.PUZZLE_1) != 0) puzzle1Count++
             if ((f and TileFlagBits.START_ALLOWED) != 0) hasTlStart = true
             if ((f and TileFlagBits.END_REQUIRED) != 0) hasTlEnd = true
+            if ((f and TileFlagBits.BLESSED_SHIELD) != 0 && el.isBasicElement) {
+                blessedPerElem[el.code]++
+                blessedTotal++
+            }
         }
 
         val boardHints = BoardVisualHints(
-            hasMonochrome = bwCount >= maxOf(12, (board.cells.size * 0.42f).toInt())
+            hasMonochrome = bwCount >= maxOf(12, (board.cells.size * 0.42f).toInt()),
+            hasOrbProtection = blessedTotal > 0
         )
 
-        val derivedChips = ArrayList<WaveShieldChip>(3)
+        val derivedChips = ArrayList<WaveShieldChip>(4)
         if (board.startingBuoyCol in 0 until board.cols) {
             derivedChips.add(
                 WaveShieldChip(
@@ -535,6 +548,53 @@ object ActiveStrategyStore {
                 )
             )
         }
+        if (blessedTotal > 0) {
+            // Auto-match official ToS 【加護符石】 / 【X符石加護】 counter strategy:
+            //  - Single-attribute blessed orbs (e.g. 【火符石加護】 -> all blessed orbs are Fire):
+            //    keep >= 1 of that exact attribute so at least one Blessed Shield orb remains after settlement!
+            //  - Multi-attribute random blessed orbs (e.g. 【加護符石】):
+            //    pick the attribute with highest blessed concentration (blessed/total, tiebreak fewest total orbs)
+            //    so keeping >= 1 of it guarantees >= 1 Blessed Shield orb survives without over-constraining all colors!
+            var blessedMask = 0
+            for (e in 0 until 6) {
+                if (blessedPerElem[e] > 0) blessedMask = blessedMask or (1 shl e)
+            }
+            val targetMask = if (Integer.bitCount(blessedMask) == 1) {
+                blessedMask
+            } else {
+                var bestElem = -1
+                var bestRatio = -1f
+                var bestTot = Int.MAX_VALUE
+                for (e in 0 until 6) {
+                    if (blessedPerElem[e] <= 0) continue
+                    val tot = totalPerElem[e].coerceAtLeast(1)
+                    val ratio = blessedPerElem[e].toFloat() / tot.toFloat()
+                    if (ratio > bestRatio + 1e-4f || (kotlin.math.abs(ratio - bestRatio) <= 1e-4f && tot < bestTot)) {
+                        bestRatio = ratio
+                        bestTot = tot
+                        bestElem = e
+                    }
+                }
+                if (bestElem >= 0) (1 shl bestElem) else blessedMask
+            }
+            if (targetMask != 0) {
+                val elemChars = charArrayOf('水', '火', '木', '光', '暗', '心')
+                val elemCn = buildString {
+                    for (e in 0 until 6) {
+                        if ((targetMask and (1 shl e)) != 0) append(elemChars[e])
+                    }
+                }
+                derivedChips.add(
+                    WaveShieldChip(
+                        id = "keep_element_at_least_one",
+                        label = "符石加护留底${elemCn}≥1(盘面)",
+                        category = ShieldCategory.COUNT_AND_ELEMENT,
+                        autoDetected = true,
+                        paramElementMask = targetMask
+                    )
+                )
+            }
+        }
 
         return mergeCollaborativeIconDetections(derivedChips, boardHints)
     }
@@ -552,6 +612,7 @@ object ActiveStrategyStore {
         var puzzle1Count = 0
         var hasTlStart = false
         var hasTlEnd = false
+        var blessedCount = 0
         for (i in editedBoard.cells.indices) {
             val h = editedBoard.cells[i].hazards
             val f = editedBoard.tileFlags.getOrElse(i) { TileFlagBits.NONE }
@@ -559,6 +620,7 @@ object ActiveStrategyStore {
             if ((f and TileFlagBits.PUZZLE_1) != 0) puzzle1Count++
             if ((f and TileFlagBits.START_ALLOWED) != 0) hasTlStart = true
             if ((f and TileFlagBits.END_REQUIRED) != 0) hasTlEnd = true
+            if ((f and TileFlagBits.BLESSED_SHIELD) != 0) blessedCount++
         }
         val hasValidBuoy = editedBoard.startingBuoyCol in 0 until editedBoard.cols
         val hasValidTl = hasTlStart && hasTlEnd
@@ -570,6 +632,7 @@ object ActiveStrategyStore {
                 "traffic_light" -> !hasValidTl
                 "starting_buoy_shield" -> !hasValidBuoy
                 "puzzle_shield" -> !hasValidBoardPuzzle && chip.label.contains("(盘面)")
+                "keep_element_at_least_one" -> blessedCount == 0 && chip.label.contains("(盘面)")
                 else -> false
             }
         }
@@ -578,6 +641,9 @@ object ActiveStrategyStore {
         }
         if (!hasMonochromeNow && _activeVisualHints.value.hasMonochrome) {
             _activeVisualHints.value = _activeVisualHints.value.copy(hasMonochrome = false)
+        }
+        if (blessedCount == 0 && _activeVisualHints.value.hasOrbProtection) {
+            _activeVisualHints.value = _activeVisualHints.value.copy(hasOrbProtection = false)
         }
         return mergeBoardDerivedSignals(editedBoard, allowPuzzleFallback = true)
     }

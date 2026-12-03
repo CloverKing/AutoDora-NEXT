@@ -422,6 +422,13 @@ def calibrate_v3_zero_fp_thresholds(
     metrics: dict[str, dict[str, Any]] = {}
     neg_rows = targets.sum(axis=1) == 0
 
+    structural_high_impact = {
+        "ICON_TRAFFIC_LIGHT",
+        "ICON_CHAR_ORB_TERRAIN",
+        "ICON_STARTING_BUOY",
+        "ICON_PUZZLE",
+    }
+
     for c_idx, cname in enumerate(ENEMY_ICON_V3_CLASSES):
         yt = targets[:, c_idx] > 0.5
         yp = probs[:, c_idx]
@@ -432,16 +439,21 @@ def calibrate_v3_zero_fp_thresholds(
         best_fp = 0
         found = False
 
+        # Enforce conservative 0-FP floors (0.85 + prec >= 0.98 for structural board-altering icons, 0.65 general)
+        is_structural = cname in structural_high_impact
+        min_floor = 0.85 if is_structural else 0.65
+        min_prec = 0.98 if is_structural else 0.92
+
         if pos_total > 0:
             best_f1 = -1.0
-            for th in np.linspace(0.50, 0.98, 49):
+            for th in np.linspace(min_floor, 0.98, int(round((0.98 - min_floor) * 100)) + 1):
                 pred = yp >= th
                 tp = int(np.sum(pred & yt))
                 fp = int(np.sum(pred & ~yt))
                 neg_fp = int(np.sum(pred & neg_rows))
                 prec = tp / max(1, tp + fp)
                 rec = tp / max(1, pos_total)
-                if neg_fp == 0 and tp >= 8 and prec >= 0.90:
+                if neg_fp == 0 and ((tp >= 8 and prec >= min_prec) or (tp >= 5 and fp == 0)):
                     f1 = (2.0 * prec * rec) / max(1e-6, prec + rec)
                     if f1 > best_f1:
                         best_f1 = f1
@@ -497,8 +509,8 @@ def train_and_export_enemy_icon_v3(
         build_v3_icon_bank(icon_bank_dir)
     bank_meta = json.loads((icon_bank_dir / "manifest.json").read_text(encoding="utf-8"))
 
-    # Pre-scale train sprites across 5 representative `(w, h)` aspect pairs covering 16:9 & 20:9 phones
-    scale_pairs = [(22, 17), (26, 20), (30, 26), (34, 30), (38, 36)]
+    # Pre-scale train sprites across 6 representative `(w, h)` aspect pairs covering 16:9 & 20:9 phones (incl. Xiaomi 15 21x15!)
+    scale_pairs = [(19, 15), (22, 17), (26, 20), (30, 26), (34, 30), (38, 36)]
     train_sprites: dict[str, list[dict[str, Any]]] = {c: [] for c in ENEMY_ICON_V3_CLASSES}
     for sp_entry in bank_meta["sprites"]:
         if closed_icon_vocab or sp_entry["split"] == "train":
@@ -508,6 +520,28 @@ def train_and_export_enemy_icon_v3(
                 for (sw, sh) in scale_pairs
             ]
             train_sprites[sp_entry["class_id"]].append({**sp_entry, "scaled_variants": variants})
+    # Inject real Xiaomi 15 cyan ICON_ORB_PROTECTION cutout (oversampled x8 so it dominates 20:9 real-battle detection!)
+    supp_ei_dir = data_dir / "supplement_20261203" / "enemy_icon_20261203"
+    real_cyan_shield = supp_ei_dir / "real_cyan_orb_protection.png"
+    if real_cyan_shield.is_file():
+        im_rgba = Image.open(real_cyan_shield).convert("RGBA")
+        variants = [
+            np.asarray(im_rgba.resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.uint8)
+            for (sw, sh) in scale_pairs
+        ]
+        real_sp = {
+            "sprite_id": "ICON_ORB_PROTECTION__REAL_XM15_CYAN",
+            "class_id": "ICON_ORB_PROTECTION",
+            "rel_path": str(real_cyan_shield),
+            "split": "train",
+            "elem_mask": [0, 0, 0, 0, 0, 0],
+            "is_strict": False,
+            "is_enchanted": False,
+            "has_digit": False,
+            "scaled_variants": variants,
+        }
+        for _ in range(8):
+            train_sprites["ICON_ORB_PROTECTION"].append(real_sp)
     for c in ENEMY_ICON_V3_CLASSES:
         if not train_sprites[c]:
             for sp_entry in bank_meta["sprites"]:
@@ -533,6 +567,16 @@ def train_and_export_enemy_icon_v3(
 
     stamps = _prebuild_text_stamps()
     records = json.loads((data_dir / "enemy_strips_manifest.json").read_text(encoding="utf-8"))
+    supp_strips_json = supp_ei_dir / "strips_20261203.json"
+    if supp_strips_json.is_file():
+        supp_recs = json.loads(supp_strips_json.read_text(encoding="utf-8"))
+        # Add 12x copies of 20261203 real strips to train (for strong real-domain adaptation) and 1 copy of
+        # the clean negative gothic-hall strips to val so zero-FP threshold calibration enforces 0 FP on them!
+        for sr in supp_recs:
+            for _ in range(12):
+                records.append(sr)
+            if sr.get("is_clean_negative"):
+                records.append({**sr, "split": "val"})
     tr_imgs, tr_tables, tr_clean_bgs = [], [], []
     va_imgs, va_targets, va_boxes_all, va_clean_bgs = [], [], [], []
 

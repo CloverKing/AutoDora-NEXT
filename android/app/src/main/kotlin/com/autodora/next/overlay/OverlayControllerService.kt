@@ -1658,19 +1658,35 @@ class OverlayControllerService : Service() {
                     return@launch
                 }
 
-                // Same-frame collaborative Stage 2B EnemyIconNetV2 + Keypoint Badge OCR (~4-6ms) BEFORE board
+                // Same-frame collaborative Stage 2B EnemyIconNetV3 + Keypoint Badge OCR (~4-6ms) BEFORE board
                 // recognition & solving so parameterized shields (e.g. >=5 COM, NUM 17) & monochrome priors guide this solve!
+                // For high-impact structural chips (traffic_light / char_orb_terrain / starting_buoy_shield / puzzle_shield),
+                // require 2-frame agreement whenever >= 2 frames were captured so single-frame animation sparks never FP!
                 if (settings.autoEnemyIconDetectEnabled) {
                     val uiExclude = computeControlRootScreenRect()
-                    val (iconRes, badgeChips) = withContext(Dispatchers.Default) {
+                    val (iconRes, badgeChips, secondFrameClasses) = withContext(Dispatchers.Default) {
                         val ir = enemyIconOnnxClassifier.classifyBitmap(frames.first(), uiExclude)
                         val bc = if (ir != null && !ir.usedDedicatedDigitModel) {
                             paddleOcrOnnxEngine.recognizeEnemyNumericBadges(frames, ir)
                         } else emptyList()
-                        ir to bc
+                        val f2Cls = if (ir != null && frames.size >= 2 && ir.detectedClasses.isNotEmpty()) {
+                            enemyIconOnnxClassifier.classifyBitmap(frames[1], uiExclude)?.detectedClasses?.toSet()
+                        } else null
+                        Triple(ir, bc, f2Cls)
                     }
                     if (iconRes != null) {
-                        val combinedIconChips = (badgeChips + iconRes.chips).distinctBy { it.id }
+                        val structuralChipToIcon = mapOf(
+                            "traffic_light" to "ICON_TRAFFIC_LIGHT",
+                            "char_orb_terrain" to "ICON_CHAR_ORB_TERRAIN",
+                            "starting_buoy_shield" to "ICON_STARTING_BUOY",
+                            "puzzle_shield" to "ICON_PUZZLE"
+                        )
+                        val combinedIconChips = (badgeChips + iconRes.chips)
+                            .distinctBy { it.id }
+                            .filter { chip ->
+                                val reqIcon = structuralChipToIcon[chip.id]
+                                reqIcon == null || secondFrameClasses == null || reqIcon in secondFrameClasses
+                            }
                         if (combinedIconChips.isNotEmpty() || iconRes.hints.hasAny()) {
                             ActiveStrategyStore.mergeCollaborativeIconDetections(combinedIconChips, iconRes.hints)
                             activeWaveChips = ActiveStrategyStore.activeChips.value
@@ -3262,17 +3278,30 @@ class OverlayControllerService : Service() {
                                     r.petrifiedOrbsDetected +
                                     r.shatteredTilesDetected +
                                     r.bloodbathTilesDetected +
-                                    r.evilEnergyOrbsDetected
+                                    r.evilEnergyOrbsDetected +
+                                    r.blackWhiteOrbsDetected
+                                val prevSpecialDarkCount = lastRecognition?.let { prev ->
+                                    prev.bloodDrainOrbsDetected +
+                                        prev.petrifiedOrbsDetected +
+                                        prev.shatteredTilesDetected +
+                                        prev.bloodbathTilesDetected +
+                                        prev.evilEnergyOrbsDetected +
+                                        prev.blackWhiteOrbsDetected
+                                } ?: 0
                                 val hasActiveBuoyPreview = lastSolveOutput != null &&
                                     showPath &&
                                     ((lastRecognition?.startingBuoyCol ?: -1) >= 0 || currentSolution()?.usedCharacterOrb == true)
+                                val hasActiveDarkBoardPreview = lastSolveOutput != null &&
+                                    showPath &&
+                                    prevSpecialDarkCount >= 10
                                 if (r.startingBuoyCol < 0 &&
                                     !hasActiveBuoyPreview &&
+                                    !hasActiveDarkBoardPreview &&
                                     AutoGridDetector.isDimmedTransitionBoard(bmp, g, r.questionOrbsDetected, specialDarkCount)
                                 ) {
                                     WatchFrameEval(null, null, 3, hasHp) // 3 = dimmed VICTORY / wave-walk transition veil
                                 } else {
-                                    WatchFrameEval(g, r, 0, hasHp) // 0 = genuine active battle board (including dimmed 【起動浮標】!)
+                                    WatchFrameEval(g, r, 0, hasHp) // 0 = genuine active battle board (including dimmed 【起動浮標】 & 30/30 化血!)
                                 }
                             }
                         }
@@ -3286,6 +3315,7 @@ class OverlayControllerService : Service() {
                             consecutiveMassQuestionTicks = 0
                             resetIdleBoardStabilityCache()
                             consecutiveEnemyModalTicks++
+                            val justHidPathOverlay = !enemyPopupCoveringBoard && (showPath || lastSolveOutput != null)
                             if (!enemyPopupCoveringBoard) {
                                 enemyPopupCoveringBoard = true
                                 refreshPathCanvas()
@@ -3299,196 +3329,231 @@ class OverlayControllerService : Service() {
                                 consecutiveStableModalTicks++
                             }
 
-                            val ocrFeatureEnabled = settings.trainingDataCollectionEnabled || settings.autoEnemySkillOcrEnabled
                             val sameAlreadyRecognized = lastOcrModalHash != 0L && modalHash == lastOcrModalHash
-                            // Show immediate Stage-1 persistent status ("开始识别敌技…") on Tick 1 as soon as a new dark modal appears!
-                            if (ocrFeatureEnabled && !isEnemyOcrRunning && !sameAlreadyRecognized && consecutiveEnemyModalTicks == 1) {
-                                val quickKind = withContext(Dispatchers.Default) {
-                                    FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
-                                }
-                                if (quickKind != DarkModalKind.NONE) {
-                                    showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
-                                }
-                            }
+                            val allowPreBattleStageOcr = settings.autoCapturePreBattleStageInfo
+                            val allowInBattleEnemyOcr = settings.autoCaptureInBattleEnemyInfo
+                            val anyModalOcrEnabled = allowPreBattleStageOcr || allowInBattleEnemyOcr
 
-                            val readyForOcr = if (capturer.isAccessibilityBased) {
-                                consecutiveEnemyModalTicks >= 1
-                            } else {
-                                consecutiveEnemyModalTicks >= 2 && consecutiveStableModalTicks >= 1
-                            }
-                            if (readyForOcr && !isEnemyOcrRunning && ocrFeatureEnabled && !sameAlreadyRecognized) {
+                            if (anyModalOcrEnabled && !isEnemyOcrRunning && !sameAlreadyRecognized) {
                                 val modalKind = withContext(Dispatchers.Default) {
                                     FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
                                 }
-                                if (modalKind != DarkModalKind.NONE) {
-                                    val bmpCopy = runCatching {
-                                        bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                                    }.getOrNull()
-                                    if (bmpCopy != null) {
-                                        isEnemyOcrRunning = true
-                                        lastOcrModalHash = modalHash
-                                        lastOcrModalTimeMs = System.currentTimeMillis()
-                                        showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
-                                        val captureSamplesNow = settings.trainingDataCollectionEnabled
-                                        val allowPreBattleStageOcr = settings.autoCapturePreBattleStageInfo
-                                        val allowInBattleEnemyOcr = settings.autoCaptureInBattleEnemyInfo
-                                        val captureModeName = settings.captureMode.name
-                                        val snapshotWaveChips = activeWaveChips
-                                        serviceScope.launch(Dispatchers.Default) {
-                                            try {
-                                                val parser = enemySkillParserHolder.current()
-                                                val ocrRes = paddleOcrOnnxEngine.recognize(
-                                                    screenBitmap = bmpCopy,
-                                                    modalKind = modalKind,
-                                                    onStageRecognizing = {
-                                                        showPersistentHud(lctx.getString(R.string.ov_ocr_stage_running))
+                                // Strictly independent switch gate: Pre-Battle Stage Info vs In-Battle Enemy Skills!
+                                val allowThisModalOcr = FlashRevealMemoryTracker.isModalOcrAllowed(
+                                    modalKind = modalKind,
+                                    allowPreBattleStageInfo = allowPreBattleStageOcr,
+                                    allowInBattleEnemyInfo = allowInBattleEnemyOcr
+                                )
+                                if (allowThisModalOcr) {
+                                    val startingHudRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) {
+                                        R.string.ov_ocr_pre_battle_starting
+                                    } else {
+                                        R.string.ov_ocr_in_battle_starting
+                                    }
+                                    val runningHudRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) {
+                                        R.string.ov_ocr_pre_battle_running
+                                    } else {
+                                        R.string.ov_ocr_in_battle_running
+                                    }
+                                    val noSkillRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) {
+                                        R.string.ov_ocr_pre_battle_no_skill
+                                    } else {
+                                        R.string.ov_ocr_in_battle_no_skill
+                                    }
+
+                                    // If we JUST hid our own PathOverlayView over the popup on this tick, show the
+                                    // distinct starting HUD immediately and wait 1 short tick (~130ms) so PaddleOCR
+                                    // captures a 100% unobstructed enemy skill card! Otherwise launch right away on Tick 1!
+                                    val readyForOcr = !justHidPathOverlay && (
+                                        capturer.isAccessibilityBased ||
+                                            consecutiveEnemyModalTicks >= 1
+                                        )
+                                    if (!readyForOcr) {
+                                        showPersistentHud(lctx.getString(startingHudRes))
+                                    } else {
+                                        val bmpCopy = runCatching {
+                                            bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                                        }.getOrNull()
+                                        if (bmpCopy != null) {
+                                            isEnemyOcrRunning = true
+                                            lastOcrModalHash = modalHash
+                                            lastOcrModalTimeMs = System.currentTimeMillis()
+                                            showPersistentHud(lctx.getString(startingHudRes))
+                                            val captureSamplesNow = settings.trainingDataCollectionEnabled
+                                            val captureModeName = settings.captureMode.name
+                                            val snapshotWaveChips = activeWaveChips
+                                            serviceScope.launch(Dispatchers.Default) {
+                                                try {
+                                                    val parser = enemySkillParserHolder.current()
+                                                    val ocrRes = paddleOcrOnnxEngine.recognize(
+                                                        screenBitmap = bmpCopy,
+                                                        modalKind = modalKind,
+                                                        onStageRecognizing = {
+                                                            showPersistentHud(lctx.getString(runningHudRes))
+                                                        }
+                                                    )
+                                                    val rawParseRes = parser.parseLines(ocrRes.lines)
+                                                    val parseRes = knowledgeMatcher.enrichParseResult(rawParseRes, parser)
+                                                    val authentic = TosEnemySkillParserV2.isAuthenticEnemySkillScreen(
+                                                        ocrLines = ocrRes.lines,
+                                                        modalKind = modalKind,
+                                                        parseRes = parseRes
+                                                    )
+                                                    if (!authentic) {
+                                                        unauthenticModalRetries++
+                                                        if (unauthenticModalRetries <= 1) {
+                                                            // Mid-fade partial frame: unlock hash once so the next settled tick retries cleanly!
+                                                            lastOcrModalHash = 0L
+                                                            lastOcrModalTimeMs = 0L
+                                                            withContext(Dispatchers.Main) {
+                                                                hidePersistentHudIfActive()
+                                                            }
+                                                        } else {
+                                                            withContext(Dispatchers.Main) {
+                                                                if (parseRes.hasNoSkillBanner) {
+                                                                    toast(lctx.getString(noSkillRes), durationMs = 1700L)
+                                                                } else {
+                                                                    hidePersistentHudIfActive()
+                                                                }
+                                                            }
+                                                        }
+                                                        return@launch
                                                     }
-                                                )
-                                                val rawParseRes = parser.parseLines(ocrRes.lines)
-                                                val parseRes = knowledgeMatcher.enrichParseResult(rawParseRes, parser)
-                                                val authentic = TosEnemySkillParserV2.isAuthenticEnemySkillScreen(
-                                                    ocrLines = ocrRes.lines,
-                                                    modalKind = modalKind,
-                                                    parseRes = parseRes
-                                                )
-                                                if (!authentic) {
-                                                    unauthenticModalRetries++
-                                                    if (unauthenticModalRetries <= 1) {
-                                                        // Mid-fade partial frame: unlock hash once so the next settled tick retries cleanly!
-                                                        lastOcrModalHash = 0L
-                                                        lastOcrModalTimeMs = 0L
+                                                    unauthenticModalRetries = 0
+                                                    if (captureSamplesNow) {
+                                                        trainingDataRepository.recordEnemyModalSample(
+                                                            rawFrame = bmpCopy,
+                                                            domain = modalKind.name,
+                                                            activeWaveChips = snapshotWaveChips,
+                                                            captureMode = captureModeName
+                                                        )
+                                                    }
+                                                    if (parseRes.allBlocks.isNotEmpty()) {
+                                                        // Archive every genuine skill block (including greyed-out bypassed skills)
+                                                        trainingDataRepository.recordCapturedEnemySkills(
+                                                            parseRes.allBlocks.map { blk ->
+                                                                CapturedEnemySkillInput(
+                                                                    skillHash = blk.skillHash,
+                                                                    titleZhTw = blk.titleZhTw,
+                                                                    rawBodyZhTw = blk.rawBodyZhTw,
+                                                                    sourceType = modalKind.name,
+                                                                    parseStatus = blk.parseStatus,
+                                                                    mappedChips = blk.chips
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+
+                                                    if (modalKind == DarkModalKind.STAGE_INFO_MODAL) {
+                                                        // Strictly Pre-Battle Stage Info route (never bleeds into In-Battle route)
+                                                        val stageParsed = StageWaveScriptParser.parseStageInfoLines(ocrRes.lines, parser)
+                                                        if (stageParsed != null) {
+                                                            stageWaveScriptRepository.saveScript(stageParsed.script)
+                                                            val entry = ActiveStageScriptStore.activateScript(
+                                                                stageParsed.script,
+                                                                stageParsed.detectedCurrentWave ?: 1
+                                                            )
+                                                            waveTransitionDetector.reset()
+                                                            lastAnnouncedAutoStrategySig = currentAutoStrategySignature()
+                                                            withContext(Dispatchers.Main) {
+                                                                toast(
+                                                                    lctx.getString(
+                                                                        R.string.ov_toast_stage_script_loaded_fmt,
+                                                                        stageParsed.script.waves.size,
+                                                                        entry?.waveIndex ?: 1
+                                                                    ),
+                                                                    durationMs = 2600L
+                                                                )
+                                                            }
+                                                        } else if (parseRes.allBlocks.isNotEmpty()) {
+                                                            val summaryTitles = parseRes.allBlocks
+                                                                .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
+                                                                .distinct()
+                                                                .take(3)
+                                                                .joinToString(" / ")
+                                                            withContext(Dispatchers.Main) {
+                                                                if (summaryTitles.isNotBlank()) {
+                                                                    toast(lctx.getString(R.string.ov_ocr_pre_battle_done_fmt, summaryTitles), durationMs = 2400L)
+                                                                } else {
+                                                                    toast(lctx.getString(R.string.ov_toast_ocr_stage_archived_fmt, parseRes.allBlocks.size), durationMs = 2400L)
+                                                                }
+                                                            }
+                                                        } else if (parseRes.hasNoSkillBanner) {
+                                                            withContext(Dispatchers.Main) {
+                                                                toast(lctx.getString(R.string.ov_ocr_pre_battle_no_skill), durationMs = 1700L)
+                                                            }
+                                                        } else {
+                                                            withContext(Dispatchers.Main) {
+                                                                hidePersistentHudIfActive()
+                                                            }
+                                                        }
                                                     } else {
+                                                        // Strictly In-Battle Enemy Skill route (ENEMY_LONG_PRESS_POPUP)
+                                                        val bypassedInputs = parseRes.bypassedBlocks
+                                                            .filter { it.chips.isNotEmpty() }
+                                                            .map { BypassedEnemySkill(it.titleZhTw, it.chips) }
+                                                        val applied = ActiveStrategyStore.applyAutoDetectedChips(
+                                                            incoming = parseRes.activeChips,
+                                                            bypassed = bypassedInputs
+                                                        )
+                                                        ActiveStrategyStore.setActiveVisualHints(parseRes.combinedHints)
+                                                        waveTransitionDetector.reset()
+                                                        val nextSig = currentAutoStrategySignature()
+                                                        val sigChanged = nextSig != lastAnnouncedAutoStrategySig
+                                                        lastAnnouncedAutoStrategySig = nextSig
                                                         withContext(Dispatchers.Main) {
-                                                            if (parseRes.hasNoSkillBanner) {
-                                                                toast(lctx.getString(R.string.ov_ocr_stage_no_skill), durationMs = 1700L)
+                                                            val summaryTitles = parseRes.allBlocks
+                                                                .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
+                                                                .distinct()
+                                                                .take(3)
+                                                                .joinToString(" / ")
+                                                            if (currentPhase != OverlayPhase.IDLE) {
+                                                                hidePersistentHudIfActive()
+                                                            } else if ((applied > 0 || bypassedInputs.isNotEmpty() || parseRes.combinedHints.hasMonochrome || parseRes.combinedHints.hasSticky || parseRes.combinedHints.hasOrbProtection) && sigChanged) {
+                                                                val detail = buildString {
+                                                                    if (applied > 0) {
+                                                                        append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
+                                                                    }
+                                                                    if (bypassedInputs.isNotEmpty()) {
+                                                                        append(lctx.getString(R.string.ov_toast_ocr_bypassed_fmt, bypassedInputs.size))
+                                                                    }
+                                                                    if (parseRes.combinedHints.hasMonochrome) {
+                                                                        if (isNotEmpty()) append(' ')
+                                                                        append(lctx.getString(R.string.ov_toast_monochrome_ai_boost))
+                                                                    }
+                                                                    if (applied == 0 && parseRes.combinedHints.hasSticky) {
+                                                                        if (isNotEmpty()) append(' ')
+                                                                        append(summaryTitles.ifBlank { lctx.getString(R.string.ov_hint_sticky_pill) })
+                                                                    }
+                                                                    if (isEmpty() && summaryTitles.isNotBlank()) {
+                                                                        append(summaryTitles)
+                                                                    }
+                                                                }.trim()
+                                                                toast(lctx.getString(R.string.ov_ocr_in_battle_done_fmt, detail), durationMs = 2600L)
+                                                            } else if (!sigChanged && (parseRes.activeChips.isNotEmpty() || parseRes.combinedHints.hasSticky || parseRes.combinedHints.hasMonochrome || parseRes.combinedHints.hasOrbProtection)) {
+                                                                toast(lctx.getString(R.string.ov_ocr_in_battle_unchanged), durationMs = 1700L)
+                                                            } else if (summaryTitles.isNotBlank()) {
+                                                                toast(lctx.getString(R.string.ov_ocr_in_battle_done_fmt, summaryTitles), durationMs = 2400L)
+                                                            } else if (parseRes.hasNoSkillBanner) {
+                                                                toast(lctx.getString(R.string.ov_ocr_in_battle_no_skill), durationMs = 1700L)
                                                             } else {
                                                                 hidePersistentHudIfActive()
                                                             }
                                                         }
                                                     }
-                                                    return@launch
-                                                }
-                                                unauthenticModalRetries = 0
-                                                if (captureSamplesNow) {
-                                                    trainingDataRepository.recordEnemyModalSample(
-                                                        rawFrame = bmpCopy,
-                                                        domain = modalKind.name,
-                                                        activeWaveChips = snapshotWaveChips,
-                                                        captureMode = captureModeName
-                                                    )
-                                                }
-                                                if (parseRes.allBlocks.isNotEmpty() &&
-                                                    ((modalKind == DarkModalKind.ENEMY_LONG_PRESS_POPUP && allowInBattleEnemyOcr) ||
-                                                        (modalKind == DarkModalKind.STAGE_INFO_MODAL && allowPreBattleStageOcr) ||
-                                                        captureSamplesNow)
-                                                ) {
-                                                    // Always archive EVERY genuine skill block (including greyed-out bypassed skills!)
-                                                    trainingDataRepository.recordCapturedEnemySkills(
-                                                        parseRes.allBlocks.map { blk ->
-                                                            CapturedEnemySkillInput(
-                                                                skillHash = blk.skillHash,
-                                                                titleZhTw = blk.titleZhTw,
-                                                                rawBodyZhTw = blk.rawBodyZhTw,
-                                                                sourceType = modalKind.name,
-                                                                parseStatus = blk.parseStatus,
-                                                                mappedChips = blk.chips
-                                                            )
-                                                        }
-                                                    )
-                                                }
-                                                val stageParsed = if (modalKind == DarkModalKind.STAGE_INFO_MODAL && allowPreBattleStageOcr) {
-                                                    StageWaveScriptParser.parseStageInfoLines(ocrRes.lines, parser)
-                                                } else null
-
-                                                if (stageParsed != null) {
-                                                    stageWaveScriptRepository.saveScript(stageParsed.script)
-                                                    val entry = ActiveStageScriptStore.activateScript(
-                                                        stageParsed.script,
-                                                        stageParsed.detectedCurrentWave ?: 1
-                                                    )
-                                                    waveTransitionDetector.reset()
-                                                    lastAnnouncedAutoStrategySig = currentAutoStrategySignature()
+                                                } catch (_: Throwable) {
                                                     withContext(Dispatchers.Main) {
-                                                        toast(
-                                                            lctx.getString(
-                                                                R.string.ov_toast_stage_script_loaded_fmt,
-                                                                stageParsed.script.waves.size,
-                                                                entry?.waveIndex ?: 1
-                                                            ),
-                                                            durationMs = 2600L
-                                                        )
-                                                    }
-                                                } else if (modalKind == DarkModalKind.ENEMY_LONG_PRESS_POPUP ||
-                                                    (allowInBattleEnemyOcr && (parseRes.activeChips.isNotEmpty() || parseRes.bypassedBlocks.isNotEmpty() || parseRes.combinedHints.hasAny()))
-                                                ) {
-                                                    if (!allowInBattleEnemyOcr) {
                                                         hidePersistentHudIfActive()
-                                                        return@launch
                                                     }
-                                                    val bypassedInputs = parseRes.bypassedBlocks
-                                                        .filter { it.chips.isNotEmpty() }
-                                                        .map { BypassedEnemySkill(it.titleZhTw, it.chips) }
-                                                    val applied = ActiveStrategyStore.applyAutoDetectedChips(
-                                                        incoming = parseRes.activeChips,
-                                                        bypassed = bypassedInputs
-                                                    )
-                                                    ActiveStrategyStore.setActiveVisualHints(parseRes.combinedHints)
-                                                    waveTransitionDetector.reset()
-                                                    val nextSig = currentAutoStrategySignature()
-                                                    val sigChanged = nextSig != lastAnnouncedAutoStrategySig
-                                                    lastAnnouncedAutoStrategySig = nextSig
-                                                    withContext(Dispatchers.Main) {
-                                                        // If user already started Calculate/Move, do not emit a late duplicate toast!
-                                                        val summaryTitles = parseRes.allBlocks
-                                                            .mapNotNull { it.titleZhTw.takeIf { t -> t.isNotBlank() } }
-                                                            .distinct()
-                                                            .take(3)
-                                                            .joinToString(" / ")
-                                                        if (currentPhase != OverlayPhase.IDLE) {
-                                                            hidePersistentHudIfActive()
-                                                        } else if ((applied > 0 || bypassedInputs.isNotEmpty() || parseRes.combinedHints.hasMonochrome || parseRes.combinedHints.hasSticky) && sigChanged) {
-                                                            val detail = buildString {
-                                                                if (applied > 0) {
-                                                                    append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
-                                                                }
-                                                                if (bypassedInputs.isNotEmpty()) {
-                                                                    append(lctx.getString(R.string.ov_toast_ocr_bypassed_fmt, bypassedInputs.size))
-                                                                }
-                                                                if (parseRes.combinedHints.hasMonochrome) {
-                                                                    if (isNotEmpty()) append(' ')
-                                                                    append(lctx.getString(R.string.ov_toast_monochrome_ai_boost))
-                                                                }
-                                                                if (applied == 0 && parseRes.combinedHints.hasSticky) {
-                                                                    if (isNotEmpty()) append(' ')
-                                                                    append(summaryTitles.ifBlank { lctx.getString(R.string.ov_hint_sticky_pill) })
-                                                                }
-                                                            }.trim()
-                                                            toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, detail), durationMs = 2600L)
-                                                        } else if (!sigChanged && (parseRes.activeChips.isNotEmpty() || parseRes.combinedHints.hasSticky || parseRes.combinedHints.hasMonochrome)) {
-                                                            toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1700L)
-                                                        } else if (summaryTitles.isNotBlank()) {
-                                                            toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, summaryTitles), durationMs = 2400L)
-                                                        } else if (parseRes.hasNoSkillBanner) {
-                                                            toast(lctx.getString(R.string.ov_ocr_stage_no_skill), durationMs = 1700L)
-                                                        } else {
-                                                            hidePersistentHudIfActive()
-                                                        }
-                                                    }
-                                                } else if (allowPreBattleStageOcr && parseRes.allBlocks.isNotEmpty()) {
-                                                    withContext(Dispatchers.Main) {
-                                                        toast(lctx.getString(R.string.ov_toast_ocr_stage_archived_fmt, parseRes.allBlocks.size), durationMs = 2400L)
-                                                    }
-                                                } else {
-                                                    hidePersistentHudIfActive()
+                                                } finally {
+                                                    if (!bmpCopy.isRecycled) bmpCopy.recycle()
+                                                    isEnemyOcrRunning = false
                                                 }
-                                            } catch (_: Throwable) {
-                                                hidePersistentHudIfActive()
-                                            } finally {
-                                                if (!bmpCopy.isRecycled) bmpCopy.recycle()
-                                                isEnemyOcrRunning = false
                                             }
                                         }
                                     }
+                                } else {
+                                    hidePersistentHudIfActive()
                                 }
                             }
                         }
@@ -4439,18 +4504,21 @@ class OverlayControllerService : Service() {
                 FlashRevealMemoryTracker.isDarkModalCoveringBoard(DirectBitmapVisionFrame(bmp))
             }
             if (isDarkModal) {
-                showPersistentHud(lctx.getString(R.string.ov_ocr_stage_starting))
                 val modalKind = withContext(Dispatchers.Default) {
                     val k = FlashRevealMemoryTracker.classifyDarkModalForCapture(DirectBitmapVisionFrame(bmp))
                     if (k == DarkModalKind.NONE) DarkModalKind.ENEMY_LONG_PRESS_POPUP else k
                 }
+                val startRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) R.string.ov_ocr_pre_battle_starting else R.string.ov_ocr_in_battle_starting
+                val runRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) R.string.ov_ocr_pre_battle_running else R.string.ov_ocr_in_battle_running
+                val doneFmtRes = if (modalKind == DarkModalKind.STAGE_INFO_MODAL) R.string.ov_ocr_pre_battle_done_fmt else R.string.ov_ocr_in_battle_done_fmt
+                showPersistentHud(lctx.getString(startRes))
                 val parser = enemySkillParserHolder.current()
                 val ocrRes = withContext(Dispatchers.Default) {
                     paddleOcrOnnxEngine.recognize(
                         screenBitmap = bmp,
                         modalKind = modalKind,
                         onStageRecognizing = {
-                            showPersistentHud(lctx.getString(R.string.ov_ocr_stage_running))
+                            showPersistentHud(lctx.getString(runRes))
                         }
                     )
                 }
@@ -4507,15 +4575,15 @@ class OverlayControllerService : Service() {
                             if (applied > 0) append(lctx.getString(R.string.ov_toast_ocr_applied_fmt, applied))
                             if (bypassedInputs.isNotEmpty()) append(lctx.getString(R.string.ov_toast_ocr_bypassed_fmt, bypassedInputs.size))
                         }.trim()
-                        if (msg.isNotEmpty()) toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, msg), durationMs = 2600L)
-                        else toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1800L)
+                        if (msg.isNotEmpty()) toast(lctx.getString(doneFmtRes, msg), durationMs = 2600L)
+                        else toast(lctx.getString(R.string.ov_ocr_in_battle_unchanged), durationMs = 1800L)
                     }
                     parseRes.activeChips.isNotEmpty() -> {
-                        toast(lctx.getString(R.string.ov_ocr_stage_unchanged), durationMs = 1800L)
+                        toast(lctx.getString(R.string.ov_ocr_in_battle_unchanged), durationMs = 1800L)
                     }
                     parseRes.allBlocks.isNotEmpty() -> {
                         val titles = parseRes.allBlocks.mapNotNull { it.titleZhTw.takeIf(String::isNotBlank) }.distinct().take(3).joinToString(" / ")
-                        if (titles.isNotBlank()) toast(lctx.getString(R.string.ov_ocr_stage_done_fmt, titles), durationMs = 2400L)
+                        if (titles.isNotBlank()) toast(lctx.getString(doneFmtRes, titles), durationMs = 2400L)
                         else hidePersistentHudIfActive()
                     }
                     else -> toast(lctx.getString(R.string.ov_toast_manual_scan_none))

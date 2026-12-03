@@ -205,6 +205,8 @@ class V3DualBoardDataset(Dataset):
         real_only: bool = False,
         real_domain_boost: float = 1.0,
         synth_domain_scale: float = 1.0,
+        extra_npz_path: Path | None = None,
+        extra_weight: float = 5.0,
     ) -> None:
         with np.load(npz_path, allow_pickle=False) as d:
             fa = d["frame_a"]
@@ -226,6 +228,21 @@ class V3DualBoardDataset(Dataset):
             is_real = is_real[is_real]
         else:
             weights = np.where(is_real, weights * real_domain_boost, weights * synth_domain_scale).astype(np.float32)
+
+        if extra_npz_path is not None and extra_npz_path.is_file():
+            with np.load(extra_npz_path, allow_pickle=False) as ed:
+                efa = ed["frame_a"]
+                efb = ed["frame_b"]
+                etg = ed["targets"].astype(np.float32)
+                emk = ed["masks"].astype(np.float32)
+                ew = np.full((len(efa),), float(extra_weight) * real_domain_boost, dtype=np.float32)
+                er = np.ones((len(efa),), dtype=bool)
+                fa = np.concatenate([fa, efa], axis=0)
+                fb = np.concatenate([fb, efb], axis=0)
+                targets = np.concatenate([targets, etg], axis=0)
+                masks = np.concatenate([masks, emk], axis=0)
+                weights = np.concatenate([weights, ew], axis=0)
+                is_real = np.concatenate([is_real, er], axis=0)
 
         self.fa = fa
         self.fb = fb
@@ -582,6 +599,7 @@ def train_and_export_board_master_v3(
     real_boost = 3.20 if stage2_finetune else 1.35
     synth_scale = 0.28 if stage2_finetune else 0.85
 
+    supp_6x5 = data_dir / "supplement_20261203" / "boards_6x5_20261203.npz"
     tr65 = V3DualBoardDataset(
         data_dir / "boards_6x5_train.npz",
         rows=5,
@@ -590,6 +608,8 @@ def train_and_export_board_master_v3(
         seed=101,
         real_domain_boost=real_boost,
         synth_domain_scale=synth_scale,
+        extra_npz_path=supp_6x5 if supp_6x5.is_file() else None,
+        extra_weight=6.5,
     )
     va65 = V3DualBoardDataset(data_dir / "boards_6x5_val.npz", rows=5, augment=False, seed=102)
     tr68 = V3DualBoardDataset(

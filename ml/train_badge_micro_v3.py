@@ -252,6 +252,13 @@ def train_and_export_badge_micro(
     tr_all = _merge_micro_dicts(_merge_micro_dicts(tr_base, tr_b65), tr_b68)
     va_all = _merge_micro_dicts(_merge_micro_dicts(va_base, va_b65), va_b68)
 
+    supp_tr = data_dir / "supplement_20261203" / "badge_micro_20261203_train.npz"
+    supp_va = data_dir / "supplement_20261203" / "badge_micro_20261203_val.npz"
+    if supp_tr.is_file():
+        tr_all = _merge_micro_dicts(tr_all, dict(np.load(supp_tr, allow_pickle=False)))
+    if supp_va.is_file():
+        va_all = _merge_micro_dicts(va_all, dict(np.load(supp_va, allow_pickle=False)))
+
     # Gentle inverse-frequency class weights for 8 Races & 7 Corner Marks (`NONE` kept >= 0.75 for zero normal-orb FP!)
     race_counts = np.bincount(tr_all["race_idx"], minlength=NUM_MICRO_RACES).astype(np.float32)
     race_w = np.clip((race_counts.sum() / (NUM_MICRO_RACES * np.maximum(1.0, race_counts))) ** 0.42, 0.65, 3.6)

@@ -829,6 +829,15 @@
     <string name="ov_ocr_stage_done_fmt">✓ 敵技辨識完成：%1$s</string>
     <string name="ov_ocr_stage_unchanged">✓ 敵技辨識完成（目前策略已就緒）</string>
     <string name="ov_ocr_stage_no_skill">✓ 敵技辨識完成（無附加技能）</string>
+    <string name="ov_ocr_pre_battle_starting">📋 開始採集戰前關卡資訊…</string>
+    <string name="ov_ocr_pre_battle_running">⏳ 戰前關卡資訊解析中…</string>
+    <string name="ov_ocr_pre_battle_done_fmt">✓ 戰前關卡資訊採集完成：%1$s</string>
+    <string name="ov_ocr_pre_battle_no_skill">✓ 戰前關卡資訊採集完成（未檢出附加敵技）</string>
+    <string name="ov_ocr_in_battle_starting">⚔️ 開始辨識戰中敵人技能…</string>
+    <string name="ov_ocr_in_battle_running">⏳ 戰中敵人技能辨識中…</string>
+    <string name="ov_ocr_in_battle_done_fmt">✓ 戰中敵技辨識完成：%1$s</string>
+    <string name="ov_ocr_in_battle_unchanged">✓ 戰中敵技辨識完成（目前策略已就緒）</string>
+    <string name="ov_ocr_in_battle_no_skill">✓ 戰中敵技辨識完成（該敵人無附加技能）</string>
     <string name="ov_hint_sticky_pill">✦AI 光牢/黏腐禁碰</string>
     <string name="ov_drag_resize_hint">══ 拖曳調整高度 ══</string>
     <string name="diag_move_strategy_label">斜轉路徑策略覆蓋</string>

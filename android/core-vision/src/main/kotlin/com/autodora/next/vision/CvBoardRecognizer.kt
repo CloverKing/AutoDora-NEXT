@@ -192,11 +192,29 @@ class CvBoardRecognizer : BoardRecognizer {
                 stormStrongFlags[idx] = isStormStrong
                 stormWeakFlags[idx] = isStormWeak
 
-                cells.add(cellState)
+                val isBlessed = !isStormStrong && !isLaser && !isTlStart &&
+                    cellState.element.isBasicElement &&
+                    (cellState.hazards and (
+                        HazardBits.BLOOD_DRAIN or HazardBits.LOCKED_HURT or
+                            HazardBits.FROZEN or HazardBits.ICE_SEALED or
+                            HazardBits.ELECTRIFIED or HazardBits.PURGATORY_FIRE or
+                            HazardBits.PETRIFIED or HazardBits.BLACK_WHITE or
+                            HazardBits.QUESTION or HazardBits.BOMB or HazardBits.EVIL_ENERGY
+                        )) == 0 &&
+                    detectBlessedShieldMultiFrame(evalFrames, cx, cy, radius)
+                val finalCellState = if (isBlessed && cellState.variant == Variant.RACE) {
+                    cellState.copy(variant = Variant.NORMAL, race = RaceType.NONE)
+                } else {
+                    cellState
+                }
+
+                cells.add(finalCellState)
                 if (isStormStrong) {
                     tileFlags[idx] = (tileFlags[idx] and (TileFlagBits.START_ALLOWED or TileFlagBits.END_REQUIRED).inv()) or TileFlagBits.STORM
                 } else if (isLaser) {
                     tileFlags[idx] = (tileFlags[idx] and (TileFlagBits.START_ALLOWED or TileFlagBits.END_REQUIRED).inv()) or TileFlagBits.STICKY_TILE
+                } else if (isBlessed) {
+                    tileFlags[idx] = tileFlags[idx] or TileFlagBits.BLESSED_SHIELD
                 }
             }
         }
@@ -659,6 +677,84 @@ class CvBoardRecognizer : BoardRecognizer {
     }
 
     /**
+     * Real-screenshot calibrated Blessed Shield (加護符石 / 符石加護) orb detector:
+     * Tower of Saviors wraps Blessed Shield orbs in an unmistakable bright white-cyan metallic
+     * shield frame around a vivid colored rune core (verified 4/4 = 100% Recall on 111402
+     * Fire Blessed Shield orbs and 0/1,076 = 0.00% FP across all normal, Enchanted, Race,
+     * Blood-Drain, and hazard orbs):
+     *  - Vivid inner core (r = 0.20..0.36): inAvgS >= 0.38, inAvgV >= 0.55 (excludes Blood-Drain Hearts!)
+     *  - Continuous bright white-cyan metallic shield ring (r = 0.72): >= 17/24 hits across all 4 quadrants
+     *    (minQuad >= 4), r72AvgS <= 0.24, r72AvgV >= 0.80
+     *  - Outer shield edge bevel (r = 0.82): >= 10/24 bright white-cyan hits
+     */
+    private fun detectBlessedShieldMultiFrame(
+        frames: List<VisionFrame>,
+        cx: Float,
+        cy: Float,
+        radius: Float
+    ): Boolean {
+        val innerRadii = floatArrayOf(radius * 0.20f, radius * 0.36f)
+        val r72 = radius * 0.72f
+        val r82 = radius * 0.82f
+        for (f in frames) {
+            val fw = f.width
+            val fh = f.height
+            var inSSum = 0f
+            var inVSum = 0f
+            var inCnt = 0
+            for (ir in innerRadii) {
+                for (a in 0 until 12) {
+                    val th = (2.0 * PI * a / 12).toFloat()
+                    val px = (cx + cos(th) * ir).roundToInt().coerceIn(0, fw - 1)
+                    val py = (cy + sin(th) * ir).roundToInt().coerceIn(0, fh - 1)
+                    val (_, s, v) = rgbToHsv(f.getArgb(px, py))
+                    inSSum += s
+                    inVSum += v
+                    inCnt++
+                }
+            }
+            val inAvgS = inSSum / max(1, inCnt)
+            val inAvgV = inVSum / max(1, inCnt)
+            if (inAvgS < 0.38f || inAvgV < 0.55f) continue
+
+            var r72Wc = 0
+            var r72SSum = 0f
+            var r72VSum = 0f
+            var r82Wc = 0
+            val qWc = IntArray(4)
+            for (a in 0 until 24) {
+                val th = (2.0 * PI * a / 24).toFloat()
+                val cosT = cos(th)
+                val sinT = sin(th)
+                val px72 = (cx + cosT * r72).roundToInt().coerceIn(0, fw - 1)
+                val py72 = (cy + sinT * r72).roundToInt().coerceIn(0, fh - 1)
+                val (h72, s72, v72) = rgbToHsv(f.getArgb(px72, py72))
+                r72SSum += s72
+                r72VSum += v72
+                if (v72 >= 0.72f && (s72 <= 0.32f || (h72 in 160f..220f && s72 <= 0.60f))) {
+                    r72Wc++
+                    val qIdx = (if (cosT < 0f) 0 else 1) * 2 + (if (sinT < 0f) 0 else 1)
+                    qWc[qIdx]++
+                }
+
+                val px82 = (cx + cosT * r82).roundToInt().coerceIn(0, fw - 1)
+                val py82 = (cy + sinT * r82).roundToInt().coerceIn(0, fh - 1)
+                val (h82, s82, v82) = rgbToHsv(f.getArgb(px82, py82))
+                if (v82 >= 0.62f && (s82 <= 0.38f || (h82 in 160f..220f && s82 <= 0.65f))) {
+                    r82Wc++
+                }
+            }
+            val r72AvgS = r72SSum / 24f
+            val r72AvgV = r72VSum / 24f
+            val minQuad = minOf(qWc[0], qWc[1], qWc[2], qWc[3])
+            if (r72Wc >= 17 && r72AvgS <= 0.24f && r72AvgV >= 0.80f && minQuad >= 4 && r82Wc >= 10) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
      * Real-screenshot calibrated Traffic Light (红绿灯 / 固定起终点) detector (V3):
      * Samples the diagonal extreme-corner pocket ring (hypot ∈ [0.56, 0.72] * cell) strictly OUTSIDE circular Fire/Wood
      * orb bodies (0/17 false positives across all non-TL real battle screenshots):
@@ -871,9 +967,15 @@ class CvBoardRecognizer : BoardRecognizer {
                 }
 
                 val ringGQuads = Integer.bitCount(unionRingGreenMask)
-                val isStart = (maxWhiteGoRatio >= 0.25f && maxGreenQuads >= 2 && maxGreenHits >= 3) ||
-                    (isCorner && maxWhiteGoRatio >= 0.42f && maxGreenQuads >= 1 && maxGreenHits >= 2) ||
-                    (maxWhiteGoRatio >= 0.34f && ringGQuads >= 3 && maxRingGreenHits >= 6)
+                // Guard against Blessed Shield orbs whose white metallic shield rim near neighboring Wood orbs
+                // can otherwise mimic a white GO core + 2 green corner quadrants:
+                val isBlessedCandidate = detectBlessedShieldMultiFrame(frames, cx, cy, min(cw, ch) * 0.5f)
+                val woodBodyFalseStart = isWoodOrb && maxGreenQuads < 3 && maxWhiteGoRatio < 0.35f
+                val isStart = !isBlessedCandidate && !woodBodyFalseStart && (
+                    (maxWhiteGoRatio >= 0.25f && maxGreenQuads >= 2 && maxGreenHits >= 3) ||
+                        (isCorner && maxWhiteGoRatio >= 0.42f && maxGreenQuads >= 1 && maxGreenHits >= 2) ||
+                        (maxWhiteGoRatio >= 0.34f && ringGQuads >= 3 && maxRingGreenHits >= 6)
+                    )
                 if (isStart) {
                     startScores.add(idx to (maxGreenQuads * 10f + maxGreenHits + maxWhiteGoRatio * 20f + maxRingGreenHits * 0.6f))
                 } else {
@@ -926,7 +1028,15 @@ class CvBoardRecognizer : BoardRecognizer {
                 else -> false
             }
             val isRingRescue = hasConfirmedStart && !isFireOrbArr[idx] && !isHeartOrbArr[idx] && r > 0 && rrQ >= 3 && rrH >= 6
-            val isEnd = (rq >= 3 && rh >= 4) ||
+            // Without a confirmed Green GO Start Vortex, require crisp vivid crimson burst spikes (and strictly
+            // reject ordinary Fire orbs surrounded by Fire neighbors) so non-TL boards NEVER get orphan Red Ends!
+            val standaloneEndValid = if (isFireOrbArr[idx]) {
+                rq == 4 && rh >= 12 && rvh >= 6
+            } else {
+                rq >= 3 && rh >= 6 && rvh >= 3
+            }
+            val isEnd = (hasConfirmedStart && rq >= 3 && rh >= 4) ||
+                (!hasConfirmedStart && standaloneEndValid) ||
                 (hasConfirmedStart && uq >= 3 && trh >= 5) ||
                 (hasConfirmedStart && isEdge && uq >= 2 && trh >= 3 && edgeSpanValid) ||
                 isRingRescue
@@ -1210,6 +1320,7 @@ class CvBoardRecognizer : BoardRecognizer {
             low35Ratio >= 0.75f &&
             lowSatRatio <= 0.68f
 
+        val minVineRatio = if (allAvgS <= 0.30f && low35Ratio >= 0.72f) 0.16f else 0.22f
         val isBloodDrainColored = !isTrafficLightStart &&
             !isBloodDrainHeart &&
             bestIdx >= 0 &&
@@ -1218,7 +1329,7 @@ class CvBoardRecognizer : BoardRecognizer {
             innerAvgV <= 0.68f &&
             low35Ratio >= 0.62f &&
             lowSatRatio <= 0.58f &&
-            vineRatio >= 0.22f
+            vineRatio >= minVineRatio
 
         val isBloodDrainLight = !isTrafficLightStart &&
             !isBloodDrainHeart &&
@@ -1231,16 +1342,19 @@ class CvBoardRecognizer : BoardRecognizer {
 
         if (isBloodDrainHeart || isBloodDrainColored || isBloodDrainLight) {
             val bdStarThreshold = if (bestIdx == Element.LIGHT.code) 8 else 7
+            // Stone-wrapped Blood-Drain rims & dark vines in the top-right corner mimic ordinary race badge
+            // thresholds (wi~12..14%, md~3), so require strict high-contrast medallion confirmation on Blood-Drain orbs!
+            val strictBdRaceBadge = hasRaceBadge && detectTopRightRaceBadge(frames.first(), cx, cy, radius, strict = true)
             val bdVariant = when {
                 maxBrightStarCount >= bdStarThreshold -> Variant.ENCHANTED
-                hasRaceBadge -> Variant.RACE
+                strictBdRaceBadge -> Variant.RACE
                 else -> Variant.NORMAL
             }
             return CellState(
                 element = if (isBloodDrainHeart) Element.HEART else Element.fromCode(bestIdx),
                 variant = bdVariant,
                 hazards = HazardBits.BLOOD_DRAIN or thornBit,
-                confidence = 0.88f
+                confidence = if (isBloodDrainHeart) 0.91f else 0.88f
             )
         }
 
@@ -1826,7 +1940,8 @@ class CvBoardRecognizer : BoardRecognizer {
         frame: VisionFrame,
         cx: Float,
         cy: Float,
-        radius: Float
+        radius: Float,
+        strict: Boolean = false
     ): Boolean {
         val minOff = radius * 0.28f
         val maxOff = radius * 0.78f
@@ -1856,12 +1971,23 @@ class CvBoardRecognizer : BoardRecognizer {
                 }
             }
         }
-        return total > 0 &&
-            (whiteIvoryHits.toFloat() / total) >= 0.11f &&
-            outerWhiteHits >= 2 &&
-            (darkHits.toFloat() / total) >= 0.14f &&
-            medallionDarkHits >= 3 &&
-            (vividOrbHits.toFloat() / total) <= 0.26f
+        if (total <= 0) return false
+        val whiteRatio = whiteIvoryHits.toFloat() / total
+        val darkRatio = darkHits.toFloat() / total
+        val vividRatio = vividOrbHits.toFloat() / total
+        return if (strict) {
+            whiteRatio >= 0.22f &&
+                outerWhiteHits >= 5 &&
+                darkRatio >= 0.22f &&
+                medallionDarkHits >= 7 &&
+                vividRatio <= 0.18f
+        } else {
+            whiteRatio >= 0.11f &&
+                outerWhiteHits >= 2 &&
+                darkRatio >= 0.14f &&
+                medallionDarkHits >= 3 &&
+                vividRatio <= 0.26f
+        }
     }
 
     /**

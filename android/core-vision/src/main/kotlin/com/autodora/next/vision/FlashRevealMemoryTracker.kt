@@ -275,7 +275,53 @@ class FlashRevealMemoryTracker(
                 )
             }
 
-            // 1) Dual-region enemy skill / stage info modal:
+            fun measureTealBottomRatio(): Float {
+                val bx0 = (w * 0.12f).toInt()
+                val bx1 = (w * 0.88f).toInt()
+                val by0 = (h * 0.88f).toInt()
+                val by1 = (h * 0.96f).toInt()
+                val bStepX = max(2, (bx1 - bx0) / 20)
+                val bStepY = max(2, (by1 - by0) / 6)
+                var tealButtons = 0
+                var botTotal = 0
+                var y = by0
+                while (y <= by1) {
+                    var x = bx0
+                    while (x <= bx1) {
+                        val argb = frame.getArgb(x, y)
+                        val r = (argb ushr 16) and 0xFF
+                        val g = (argb ushr 8) and 0xFF
+                        val b = argb and 0xFF
+                        val maxC = max(r, max(g, b))
+                        if (b > r + 15 && b >= 65 && maxC <= 185) tealButtons++
+                        botTotal++
+                        x += bStepX
+                    }
+                    y += bStepY
+                }
+                return if (botTotal > 0) tealButtons.toFloat() / botTotal else 0f
+            }
+
+            // 1) Full-screen Stage Info modal (including short 1-2 wave expanded/collapsed Gear modals
+            //    where the dark wave card sits in [0.12..0.52] above dimmed background + bottom teal buttons):
+            val topCard = measureDarkRegion(0.14f, 0.86f, 0.12f, 0.46f)
+            val leftSide = measureDarkRegion(0.005f, 0.085f, 0.53f, 0.87f)
+            val rightSide = measureDarkRegion(0.915f, 0.995f, 0.53f, 0.87f)
+            val sideBoardVividMax = max(leftSide.vividColoredRatio, rightSide.vividColoredRatio)
+            val leftPort = measureDarkRegion(0.01f, 0.085f, 0.43f, 0.52f)
+            val rightPort = measureDarkRegion(0.915f, 0.99f, 0.43f, 0.52f)
+            val portraitEdgeVividMax = max(leftPort.vividColoredRatio, rightPort.vividColoredRatio)
+            val tealRatio = measureTealBottomRatio()
+            if (tealRatio >= 0.18f &&
+                topCard.darkNeutralRatio >= 0.55f &&
+                topCard.vividColoredRatio <= 0.12f &&
+                sideBoardVividMax <= 0.06f &&
+                portraitEdgeVividMax <= 0.08f
+            ) {
+                return true
+            }
+
+            // 2) Dual-region enemy skill / tall stage info modal:
             //    Upper header/title band (41%..53%) tolerates golden attribute icons & yellow 【技能】 titles
             //    (vivid <= 0.28f) on top of >= 55% dark modal background, paired with dark lower body (58%..78%).
             val upper = measureDarkRegion(0.18f, 0.82f, 0.41f, 0.53f)
@@ -286,7 +332,16 @@ class FlashRevealMemoryTracker(
                 return true
             }
 
-            // 2) Pitch-black board-covering modal body (54%..84%):
+            // 3) In-battle enemy popup WITH AutoDora's own path overlay / colored orb badges still drawn
+            //    over the lower half: header [0.41..0.53] stays pitch-black (pureBlack >= 0.65, vivid <= 0.10)
+            //    while lower body retains >= 52% pure-black backdrop with vivid <= 0.24!
+            if (upper.pureBlackRatio >= 0.65f && upper.vividColoredRatio <= 0.10f &&
+                lower.pureBlackRatio >= 0.52f && lower.vividColoredRatio <= 0.24f
+            ) {
+                return true
+            }
+
+            // 4) Pitch-black board-covering modal body (54%..84%):
             //    Even if a compact popup begins below the portraits, >= 58% pure-black neutral pixels
             //    with <= 8% vivid pixels cleanly separates text modals from real 30/30 '?' or locked orb boards
             //    (where slate-blue '?' orbs and stone-locked orbs keep pureBlack <= 0.30).
@@ -295,9 +350,10 @@ class FlashRevealMemoryTracker(
         }
 
         /**
-         * Classifies whether a detected dark modal frame contains readable text suitable for training capture,
-         * separating full-screen Stage Info modals (top dark backdrop + bottom teal action buttons) from
-         * in-battle enemy long-press skill popups while rejecting pure-black transition/blank screens.
+         * Classifies whether a detected dark modal frame contains readable text suitable for OCR/capture,
+         * cleanly separating full-screen Stage Info modals (0.2%..0.5% peeking side-board color + bottom teal buttons)
+         * from in-battle Enemy Long-Press Popups (34%..66% colorful battle orbs & 24%..46% team portraits peeking
+         * along left/right edges, EVEN on dark gothic/abyss stages or when blue Water orbs sit in Row 4!).
          */
         fun classifyDarkModalForCapture(frame: VisionFrame): DarkModalKind {
             if (!isDarkModalCoveringBoard(frame)) return DarkModalKind.NONE
@@ -305,108 +361,83 @@ class FlashRevealMemoryTracker(
             val h = frame.height
             if (w < 120 || h < 200) return DarkModalKind.NONE
 
-            // Check modal interior [14%..86%] x [42%..82%] for crisp readable white/grey/yellow skill text lines
-            val ix0 = (w * 0.14f).toInt()
-            val ix1 = (w * 0.86f).toInt()
-            val iy0 = (h * 0.42f).toInt()
-            val iy1 = (h * 0.82f).toInt()
-            val iStepX = max(2, (ix1 - ix0) / 24)
-            val iStepY = max(2, (iy1 - iy0) / 16)
-            var readableTextPx = 0
-            var totalInteriorPx = 0
-            var y = iy0
-            while (y <= iy1) {
-                var x = ix0
-                while (x <= ix1) {
-                    val argb = frame.getArgb(x, y)
-                    val r = (argb ushr 16) and 0xFF
-                    val g = (argb ushr 8) and 0xFF
-                    val b = argb and 0xFF
-                    val maxC = max(r, max(g, b))
-                    val minC = min(r, min(g, b))
-                    if (maxC >= 85 && (maxC - minC) <= 68) {
-                        readableTextPx++
+            fun measureReadableTextRatio(yFrac0: Float, yFrac1: Float): Float {
+                val ix0 = (w * 0.14f).toInt()
+                val ix1 = (w * 0.86f).toInt()
+                val iy0 = (h * yFrac0).toInt()
+                val iy1 = (h * yFrac1).toInt()
+                val iStepX = max(2, (ix1 - ix0) / 24)
+                val iStepY = max(2, (iy1 - iy0) / 16)
+                var readableTextPx = 0
+                var totalInteriorPx = 0
+                var y = iy0
+                while (y <= iy1) {
+                    var x = ix0
+                    while (x <= ix1) {
+                        val argb = frame.getArgb(x, y)
+                        val r = (argb ushr 16) and 0xFF
+                        val g = (argb ushr 8) and 0xFF
+                        val b = argb and 0xFF
+                        val maxC = max(r, max(g, b))
+                        val minC = min(r, min(g, b))
+                        if (maxC >= 85 && (maxC - minC) <= 68) {
+                            readableTextPx++
+                        }
+                        totalInteriorPx++
+                        x += iStepX
                     }
-                    totalInteriorPx++
-                    x += iStepX
+                    y += iStepY
                 }
-                y += iStepY
+                return if (totalInteriorPx > 0) readableTextPx.toFloat() / totalInteriorPx else 0f
             }
-            val textRatio = if (totalInteriorPx > 0) readableTextPx.toFloat() / totalInteriorPx else 0f
-            if (textRatio < 0.004f || textRatio > 0.38f) return DarkModalKind.NONE
 
-            // Distinguish full-screen Stage Info modals (top header + covered portrait/HP strip + bottom teal buttons)
-            // from in-battle Enemy Long-Press Popups on dark/abyss battle backgrounds (where portraits/HP strip remain visible).
-            val ux0 = (w * 0.15f).toInt()
-            val ux1 = (w * 0.85f).toInt()
-            val uy0 = (h * 0.09f).toInt()
-            val uy1 = (h * 0.28f).toInt()
-            val uStepX = max(2, (ux1 - ux0) / 16)
-            val uStepY = max(2, (uy1 - uy0) / 10)
-            var upperDark = 0
-            var upperVivid = 0
-            var upperTotal = 0
-            y = uy0
-            while (y <= uy1) {
-                var x = ux0
-                while (x <= ux1) {
-                    val argb = frame.getArgb(x, y)
-                    val r = (argb ushr 16) and 0xFF
-                    val g = (argb ushr 8) and 0xFF
-                    val b = argb and 0xFF
-                    val maxC = max(r, max(g, b))
-                    val minC = min(r, min(g, b))
-                    if (maxC <= 62 && (maxC - minC) <= 24) upperDark++
-                    else if (maxC >= 115 && (maxC - minC) >= 48) upperVivid++
-                    upperTotal++
-                    x += uStepX
+            fun measureVividAndDark(xFrac0: Float, xFrac1: Float, yFrac0: Float, yFrac1: Float): Pair<Float, Float> {
+                val x0 = (w * xFrac0).toInt()
+                val x1 = (w * xFrac1).toInt()
+                val y0 = (h * yFrac0).toInt()
+                val y1 = (h * yFrac1).toInt()
+                val stepX = max(2, (x1 - x0) / 12)
+                val stepY = max(2, (y1 - y0) / 12)
+                var vivid = 0
+                var dark = 0
+                var tot = 0
+                var y = y0
+                while (y <= y1) {
+                    var x = x0
+                    while (x <= x1) {
+                        val argb = frame.getArgb(x, y)
+                        val r = (argb ushr 16) and 0xFF
+                        val g = (argb ushr 8) and 0xFF
+                        val b = argb and 0xFF
+                        val maxC = max(r, max(g, b))
+                        val minC = min(r, min(g, b))
+                        if (maxC >= 115 && (maxC - minC) >= 48) vivid++
+                        else if (maxC <= 62 && (maxC - minC) <= 24) dark++
+                        tot++
+                        x += stepX
+                    }
+                    y += stepY
                 }
-                y += uStepY
+                if (tot <= 0) return 0f to 0f
+                return (vivid.toFloat() / tot) to (dark.toFloat() / tot)
             }
-            val upperDarkRatio = if (upperTotal > 0) upperDark.toFloat() / upperTotal else 0f
-            val upperVividRatio = if (upperTotal > 0) upperVivid.toFloat() / upperTotal else 0f
 
-            // Check battle team-portrait & pink HP bar strip [0.33..0.41]:
-            // In-battle long-press popups sit over the board while team portraits / HP bar stay vivid above the popup;
-            // full-screen Stage Info modals cover [0.06..0.93] with dark neutral list rows.
-            val mx0 = (w * 0.08f).toInt()
-            val mx1 = (w * 0.92f).toInt()
-            val my0 = (h * 0.33f).toInt()
-            val my1 = (h * 0.41f).toInt()
-            val mStepX = max(2, (mx1 - mx0) / 20)
-            val mStepY = max(2, (my1 - my0) / 6)
-            var midDark = 0
-            var midVivid = 0
-            var midTotal = 0
-            y = my0
-            while (y <= my1) {
-                var x = mx0
-                while (x <= mx1) {
-                    val argb = frame.getArgb(x, y)
-                    val r = (argb ushr 16) and 0xFF
-                    val g = (argb ushr 8) and 0xFF
-                    val b = argb and 0xFF
-                    val maxC = max(r, max(g, b))
-                    val minC = min(r, min(g, b))
-                    if (maxC <= 65 && (maxC - minC) <= 26) midDark++
-                    else if (maxC >= 120 && (maxC - minC) >= 50) midVivid++
-                    midTotal++
-                    x += mStepX
-                }
-                y += mStepY
-            }
-            val midDarkRatio = if (midTotal > 0) midDark.toFloat() / midTotal else 0f
-            val midVividRatio = if (midTotal > 0) midVivid.toFloat() / midTotal else 0f
+            val (lv, _) = measureVividAndDark(0.005f, 0.085f, 0.53f, 0.87f)
+            val (rv, _) = measureVividAndDark(0.915f, 0.995f, 0.53f, 0.87f)
+            val sideBoardVividMax = max(lv, rv)
+            val (plv, _) = measureVividAndDark(0.01f, 0.085f, 0.43f, 0.52f)
+            val (prv, _) = measureVividAndDark(0.915f, 0.99f, 0.43f, 0.52f)
+            val portraitEdgeVividMax = max(plv, prv)
 
             val bx0 = (w * 0.12f).toInt()
             val bx1 = (w * 0.88f).toInt()
-            val by0 = (h * 0.89f).toInt()
-            val by1 = (h * 0.95f).toInt()
+            val by0 = (h * 0.88f).toInt()
+            val by1 = (h * 0.96f).toInt()
             val bStepX = max(2, (bx1 - bx0) / 20)
             val bStepY = max(2, (by1 - by0) / 6)
             var tealButtons = 0
             var botTotal = 0
-            y = by0
+            var y = by0
             while (y <= by1) {
                 var x = bx0
                 while (x <= bx1) {
@@ -423,18 +454,60 @@ class FlashRevealMemoryTracker(
             }
             val tealRatio = if (botTotal > 0) tealButtons.toFloat() / botTotal else 0f
 
-            val isFullScreenStageModal = tealRatio >= 0.08f || (
-                upperDarkRatio >= 0.72f &&
-                    upperVividRatio <= 0.06f &&
-                    midDarkRatio >= 0.62f &&
-                    midVividRatio <= 0.08f
-                )
+            val lowerTextRatio = measureReadableTextRatio(0.42f, 0.82f)
+            val upperTextRatio = measureReadableTextRatio(0.16f, 0.50f)
 
-            return if (isFullScreenStageModal) {
-                DarkModalKind.STAGE_INFO_MODAL
-            } else {
-                DarkModalKind.ENEMY_LONG_PRESS_POPUP
+            // 1) In-battle Enemy Long-Press Popup: colorful battle orbs (sideBoardVividMax 0.34..0.66)
+            //    or team portraits (portraitEdgeVividMax 0.24..0.46) clearly peek along the left/right edges!
+            val hasBattleEdgesPeeking = sideBoardVividMax >= 0.14f ||
+                (sideBoardVividMax >= 0.08f && portraitEdgeVividMax >= 0.10f) ||
+                portraitEdgeVividMax >= 0.16f
+            if (hasBattleEdgesPeeking) {
+                return if (lowerTextRatio in 0.004f..0.38f) {
+                    DarkModalKind.ENEMY_LONG_PRESS_POPUP
+                } else {
+                    DarkModalKind.NONE
+                }
             }
+
+            // 2) Full-screen Stage Info Modal: bottom teal buttons (tealRatio ~ 0.41) or full-screen dark wave list
+            //    with ZERO peeking colorful battle orbs/portraits on the sides.
+            val (topVivid, topDark) = measureVividAndDark(0.14f, 0.86f, 0.12f, 0.46f)
+            val isFullScreenStageModal = tealRatio >= 0.16f || (
+                topDark >= 0.68f &&
+                    topVivid <= 0.08f &&
+                    sideBoardVividMax <= 0.06f &&
+                    portraitEdgeVividMax <= 0.08f
+                )
+            if (isFullScreenStageModal) {
+                val stageTextRatio = max(lowerTextRatio, upperTextRatio)
+                return if (stageTextRatio in 0.004f..0.44f) {
+                    DarkModalKind.STAGE_INFO_MODAL
+                } else {
+                    DarkModalKind.NONE
+                }
+            }
+
+            return if (lowerTextRatio in 0.004f..0.38f) {
+                DarkModalKind.ENEMY_LONG_PRESS_POPUP
+            } else {
+                DarkModalKind.NONE
+            }
+        }
+
+        /**
+         * Strictly independent switch gate separating Pre-Battle Stage Info capture (`STAGE_INFO_MODAL`)
+         * from In-Battle Enemy Skill OCR (`ENEMY_LONG_PRESS_POPUP`). Neither switch can block or leak
+         * into the other, and background training-sample collection never overrides an explicitly disabled switch.
+         */
+        fun isModalOcrAllowed(
+            modalKind: DarkModalKind,
+            allowPreBattleStageInfo: Boolean,
+            allowInBattleEnemyInfo: Boolean
+        ): Boolean = when (modalKind) {
+            DarkModalKind.STAGE_INFO_MODAL -> allowPreBattleStageInfo
+            DarkModalKind.ENEMY_LONG_PRESS_POPUP -> allowInBattleEnemyInfo
+            DarkModalKind.NONE -> false
         }
     }
 }

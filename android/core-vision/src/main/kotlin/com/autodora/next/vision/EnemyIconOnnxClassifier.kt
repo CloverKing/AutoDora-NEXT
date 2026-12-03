@@ -339,6 +339,7 @@ object EnemyIconChipMapper {
         var hasMonochrome = false
         var hasBurning = false
         var hasSticky = false
+        var hasOrbProtection = false
 
         val clsIndexMap = HashMap<String, Int>(config.classes.size)
         for (i in config.classes.indices) {
@@ -518,6 +519,7 @@ object EnemyIconChipMapper {
                     }
                 }
                 "ICON_ORB_PROTECTION" -> {
+                    hasOrbProtection = true
                     if (mask != 0) {
                         rawChips.add(WaveShieldChip("keep_element_at_least_one", "留底${formatMaskCn(mask)}≥1(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
                     }
@@ -571,7 +573,8 @@ object EnemyIconChipMapper {
         val hints = BoardVisualHints(
             hasMonochrome = hasMonochrome,
             hasBurning = hasBurning,
-            hasSticky = hasSticky
+            hasSticky = hasSticky,
+            hasOrbProtection = hasOrbProtection
         )
         return EnemyIconInferenceResult(
             detectedClasses = detectedSet.toList(),

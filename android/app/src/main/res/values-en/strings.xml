@@ -829,6 +829,15 @@
     <string name="ov_ocr_stage_done_fmt">✓ OCR Complete: %1$s</string>
     <string name="ov_ocr_stage_unchanged">✓ OCR Complete (Strategy Ready)</string>
     <string name="ov_ocr_stage_no_skill">✓ OCR Complete (No Active Skill)</string>
+    <string name="ov_ocr_pre_battle_starting">📋 Capturing Pre-Battle Stage Info…</string>
+    <string name="ov_ocr_pre_battle_running">⏳ Parsing Stage Info Waves…</string>
+    <string name="ov_ocr_pre_battle_done_fmt">✓ Stage Info Captured: %1$s</string>
+    <string name="ov_ocr_pre_battle_no_skill">✓ Stage Info Captured (No Extra Skills)</string>
+    <string name="ov_ocr_in_battle_starting">⚔️ Recognizing In-Battle Enemy Skills…</string>
+    <string name="ov_ocr_in_battle_running">⏳ Reading In-Battle Skill Text…</string>
+    <string name="ov_ocr_in_battle_done_fmt">✓ In-Battle Enemy Skill: %1$s</string>
+    <string name="ov_ocr_in_battle_unchanged">✓ In-Battle Enemy Skill Ready</string>
+    <string name="ov_ocr_in_battle_no_skill">✓ In-Battle Enemy Has No Extra Skills</string>
     <string name="ov_hint_sticky_pill">✦AI Laser/Sticky Stop</string>
     <string name="ov_drag_resize_hint">══ Drag to Resize ══</string>
     <string name="diag_move_strategy_label">8-Dir Diagonal Override</string>
