@@ -448,18 +448,42 @@ object PaddleOcrPostprocess {
     }
 
     /**
+     * Builds a per-token boolean mask marking authentic ToS domain characters (Traditional/Simplified
+     * Chinese skill terms, digits, English, and skill brackets/operators) plus CTC blank & space.
+     * Used by [ctcGreedyDecode] to softly suppress Japanese Shinjitai / alien lookalikes (`撃→擊`)
+     * without ever blocking genuinely confident novel characters.
+     */
+    fun buildDomainPriorMask(vocab: List<String>, domainChars: Set<Char>): BooleanArray {
+        val mask = BooleanArray(vocab.size)
+        if (domainChars.isEmpty()) {
+            mask.fill(true)
+            return mask
+        }
+        for (i in vocab.indices) {
+            val tok = vocab[i]
+            mask[i] = i == 0 || tok == "blank" || tok == " " || (tok.length == 1 && tok[0] in domainChars)
+        }
+        return mask
+    }
+
+    /**
      * CTC greedy decoder supporting BOTH post-softmax probabilities (RapidOCR PP-OCRv5 ONNX default,
      * row sum ~ 1.0) and unnormalized logits cleanly.
      *
      * [vocab] uses RapidOCR layout: index 0 = CTC blank ("blank"), 1..N = dictionary characters,
      * optional trailing " " at N+1.
+     * When [domainPriorMask] is provided, out-of-domain alien glyphs receive a gentle scoring penalty
+     * ([nonDomainPenalty] multiplier on probabilities / log-penalty on logits) before argmax while
+     * preserving original unpenalized confidence values for downstream fallback thresholds.
      */
     fun ctcGreedyDecode(
         output: FloatArray,
         seqLen: Int,
         vocabSize: Int,
         vocab: List<String>,
-        blankIndex: Int = 0
+        blankIndex: Int = 0,
+        domainPriorMask: BooleanArray? = null,
+        nonDomainPenalty: Float = 0.80f
     ): Pair<String, Float> {
         if (seqLen <= 0 || vocabSize <= 0 || output.size < seqLen * vocabSize || vocab.isEmpty()) {
             return "" to 0f
@@ -475,6 +499,8 @@ object PaddleOcrPostprocess {
             row0Sum += valAt
         }
         val alreadyProbs = row0Sum in 0.95f..1.05f
+        val usePrior = domainPriorMask != null && domainPriorMask.size >= vocabSize && nonDomainPenalty in 0.05f..0.999f
+        val logitPenalty = if (usePrior && !alreadyProbs) kotlin.math.ln(nonDomainPenalty.toDouble()).toFloat() else 0f
 
         val sb = StringBuilder()
         var prevIdx = -1
@@ -484,11 +510,20 @@ object PaddleOcrPostprocess {
         for (t in 0 until seqLen) {
             val base = t * vocabSize
             var bestIdx = 0
-            var bestVal = output[base]
+            var bestScore = output[base]
+            var bestRawVal = output[base]
             for (v in 1 until vocabSize) {
-                val cur = output[base + v]
-                if (cur > bestVal) {
-                    bestVal = cur
+                val raw = output[base + v]
+                val score = if (!usePrior || domainPriorMask!![v]) {
+                    raw
+                } else if (alreadyProbs) {
+                    raw * nonDomainPenalty
+                } else {
+                    raw + logitPenalty
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestRawVal = raw
                     bestIdx = v
                 }
             }
@@ -497,13 +532,18 @@ object PaddleOcrPostprocess {
                 if (token.isNotEmpty() && token != "blank") {
                     sb.append(token)
                     val prob = if (alreadyProbs) {
-                        bestVal.coerceIn(0f, 1f)
+                        bestRawVal.coerceIn(0f, 1f)
                     } else {
+                        var maxRaw = output[base]
+                        for (v in 1 until vocabSize) {
+                            val r = output[base + v]
+                            if (r > maxRaw) maxRaw = r
+                        }
                         var expSum = 0.0
                         for (v in 0 until vocabSize) {
-                            expSum += exp((output[base + v] - bestVal).toDouble())
+                            expSum += exp((output[base + v] - maxRaw).toDouble())
                         }
-                        if (expSum > 0.0) (1.0 / expSum).toFloat() else 0f
+                        if (expSum > 0.0) (exp((bestRawVal - maxRaw).toDouble()) / expSum).toFloat() else 0f
                     }
                     confSum += prob
                     emitted++

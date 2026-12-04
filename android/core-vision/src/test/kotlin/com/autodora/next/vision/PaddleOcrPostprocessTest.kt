@@ -227,4 +227,37 @@ class PaddleOcrPostprocessTest {
         assertEquals(122, merged[2].left)
         assertEquals(260, merged[2].right)
     }
+
+    @Test
+    fun `ctcGreedyDecode domain prior rescues alien Shinjitai glyphs without blocking confident novel chars`() {
+        // index 0=blank, 1=連(domain), 2=擊(domain), 3=撃(Japanese non-domain), 4=龖(novel non-domain)
+        val vocab = listOf("blank", "連", "擊", "撃", "龖", " ")
+        val mask = PaddleOcrPostprocess.buildDomainPriorMask(vocab, setOf('連', '擊'))
+        val vocabSize = vocab.size
+        // 3 timesteps:
+        // t=0: '連' (0.94)
+        // t=1: close tie between Japanese '撃' (0.49) and authentic '擊' (0.45) -> prior MUST rescue '擊'!
+        // t=2: strongly confident novel char '龖' (0.92 vs 0.02) -> MUST NOT be blocked!
+        val probs = FloatArray(3 * vocabSize) { 0.01f }
+        probs[0 * vocabSize + 1] = 0.94f
+        probs[1 * vocabSize + 3] = 0.49f
+        probs[1 * vocabSize + 2] = 0.45f
+        probs[2 * vocabSize + 4] = 0.92f
+        probs[2 * vocabSize + 1] = 0.02f
+
+        val (withoutPrior, _) = PaddleOcrPostprocess.ctcGreedyDecode(probs, 3, vocabSize, vocab, blankIndex = 0)
+        assertEquals("連撃龖", withoutPrior)
+
+        val (withPrior, conf) = PaddleOcrPostprocess.ctcGreedyDecode(
+            output = probs,
+            seqLen = 3,
+            vocabSize = vocabSize,
+            vocab = vocab,
+            blankIndex = 0,
+            domainPriorMask = mask,
+            nonDomainPenalty = 0.80f
+        )
+        assertEquals("連擊龖", withPrior)
+        assertTrue("Unpenalized avg confidence should remain ~0.77, got $conf", conf in 0.70f..0.85f)
+    }
 }

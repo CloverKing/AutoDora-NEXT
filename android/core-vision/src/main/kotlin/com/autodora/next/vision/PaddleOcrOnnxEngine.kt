@@ -45,7 +45,14 @@ class PaddleOcrOnnxEngine(private val context: Context) {
     private var vocab: List<String> = emptyList()
 
     @Volatile
+    private var domainPriorMask: BooleanArray? = null
+
+    @Volatile
     private var digitWhitelistIndices: IntArray = IntArray(0)
+
+    // Reusable scratch buffers guarded by `sessionLock` to avoid per-line GC churn on 20~40 line Stage Info scans
+    private var scratchPixels: IntArray = IntArray(0)
+    private var scratchFloats: FloatArray = FloatArray(0)
 
     @Volatile
     private var digitWhitelistChars: CharArray = CharArray(0)
@@ -84,13 +91,27 @@ class PaddleOcrOnnxEngine(private val context: Context) {
             fullVocab.add(" ")
 
             val (dIndices, dChars) = EnemyBadgeDigitExtractor.buildDigitWhitelistIndices(fullVocab)
+            val domainChars = loadDomainChars()
             recMapped = rOpened
             vocab = fullVocab
+            domainPriorMask = if (domainChars.isNotEmpty()) {
+                PaddleOcrPostprocess.buildDomainPriorMask(fullVocab, domainChars)
+            } else null
             digitWhitelistIndices = dIndices
             digitWhitelistChars = dChars
             true
         }.getOrElse { false }
     }
+
+    private fun loadDomainChars(): Set<Char> = runCatching {
+        context.assets.open(DOMAIN_CHARS_ASSET_PATH).bufferedReader(Charsets.UTF_8).use { reader ->
+            val set = HashSet<Char>(1536)
+            reader.forEachLine { line ->
+                if (line.length == 1) set.add(line[0])
+            }
+            set
+        }
+    }.getOrDefault(emptySet())
 
     private fun ensureFullPopupInitialized(): Boolean = synchronized(sessionLock) {
         lastUsedElapsedMs = SystemClock.elapsedRealtime()
@@ -310,7 +331,9 @@ class PaddleOcrOnnxEngine(private val context: Context) {
                                 seqLen = seqLen,
                                 vocabSize = vocabSize,
                                 vocab = curVocab,
-                                blankIndex = 0
+                                blankIndex = 0,
+                                domainPriorMask = domainPriorMask,
+                                nonDomainPenalty = DOMAIN_NON_MEMBER_PENALTY
                             )
                         }
                         // Tier-2 Selective Precision Verifier: invoke SVTRv2 server recognizer ONLY on uncertain crops!
@@ -334,7 +357,9 @@ class PaddleOcrOnnxEngine(private val context: Context) {
                                             seqLen = sSeq,
                                             vocabSize = sVocab,
                                             vocab = curVocab,
-                                            blankIndex = 0
+                                            blankIndex = 0,
+                                            domainPriorMask = domainPriorMask,
+                                            nonDomainPenalty = DOMAIN_NON_MEMBER_PENALTY
                                         )
                                     }
                                 }.getOrNull()
@@ -386,10 +411,11 @@ class PaddleOcrOnnxEngine(private val context: Context) {
         val w = bmp.width
         val h = bmp.height
         val plane = w * h
-        val pixels = IntArray(plane)
+        val pixels = if (scratchPixels.size >= plane) scratchPixels else IntArray(plane).also { scratchPixels = it }
         bmp.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val floats = FloatArray(3 * plane)
+        val needFloats = 3 * plane
+        val floats = if (scratchFloats.size >= needFloats) scratchFloats else FloatArray(needFloats).also { scratchFloats = it }
         val inv255 = 1f / 255f
         for (i in 0 until plane) {
             val argb = pixels[i]
@@ -408,7 +434,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
         }
         return OnnxTensor.createTensor(
             ortEnv,
-            FloatBuffer.wrap(floats),
+            FloatBuffer.wrap(floats, 0, needFloats),
             longArrayOf(1L, 3L, h.toLong(), w.toLong())
         )
     }
@@ -522,21 +548,25 @@ class PaddleOcrOnnxEngine(private val context: Context) {
         recMapped = null
         recServerMapped = null
         vocab = emptyList()
+        domainPriorMask = null
+        scratchPixels = IntArray(0)
+        scratchFloats = FloatArray(0)
     }
 
     companion object {
         const val DET_ASSET_PATH = "ocr/ch_PP-OCRv5_det_mobile.onnx"
         const val REC_ASSET_PATH = "ocr/ch_PP-OCRv5_rec_mobile.onnx"
-        const val DET_SERVER_ASSET_PATH = "ocr/ch_PP-OCRv5_det_server.onnx"
         const val REC_SERVER_ASSET_PATH = "ocr/ch_PP-OCRv5_rec_server.onnx"
         const val DICT_ASSET_PATH = "ocr/ppocrv5_dict.txt"
+        const val DOMAIN_CHARS_ASSET_PATH = "ocr/tos_domain_chars.txt"
         const val DEFAULT_IDLE_UNLOAD_MS = 60_000L
         private const val DET_MAX_SIDE = 736
         private const val REC_IMG_H = 48
-        private const val REC_MAX_W = 640
+        private const val REC_MAX_W = 832
         private const val MAX_BOXES_PER_FRAME = 64
         private const val MIN_LINE_CONFIDENCE = 0.45f
         private const val SERVER_FALLBACK_CONF_THRESH = 0.84f
         private const val MAX_SERVER_FALLBACK_LINES = 2
+        private const val DOMAIN_NON_MEMBER_PENALTY = 0.80f
     }
 }

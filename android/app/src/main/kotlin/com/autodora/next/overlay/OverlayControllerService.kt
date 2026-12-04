@@ -3448,9 +3448,13 @@ class OverlayControllerService : Service() {
                                                         // Strictly Pre-Battle Stage Info route (never bleeds into In-Battle route)
                                                         val stageParsed = StageWaveScriptParser.parseStageInfoLines(ocrRes.lines, parser)
                                                         if (stageParsed != null) {
-                                                            stageWaveScriptRepository.saveScript(stageParsed.script)
+                                                            val stitchedScript = StageWaveScriptParser.mergeScrolledStageScripts(
+                                                                existing = ActiveStageScriptStore.activeScript.value,
+                                                                incoming = stageParsed.script
+                                                            )
+                                                            stageWaveScriptRepository.saveScript(stitchedScript)
                                                             val entry = ActiveStageScriptStore.activateScript(
-                                                                stageParsed.script,
+                                                                stitchedScript,
                                                                 stageParsed.detectedCurrentWave ?: 1
                                                             )
                                                             waveTransitionDetector.reset()
@@ -3459,7 +3463,7 @@ class OverlayControllerService : Service() {
                                                                 toast(
                                                                     lctx.getString(
                                                                         R.string.ov_toast_stage_script_loaded_fmt,
-                                                                        stageParsed.script.waves.size,
+                                                                        stitchedScript.waves.size,
                                                                         entry?.waveIndex ?: 1
                                                                     ),
                                                                     durationMs = 2600L
@@ -4544,9 +4548,13 @@ class OverlayControllerService : Service() {
                         StageWaveScriptParser.parseStageInfoLines(ocrRes.lines, parser)
                     }
                     if (stageParsed != null) {
-                        stageWaveScriptRepository.saveScript(stageParsed.script)
+                        val stitchedScript = StageWaveScriptParser.mergeScrolledStageScripts(
+                            existing = ActiveStageScriptStore.activeScript.value,
+                            incoming = stageParsed.script
+                        )
+                        stageWaveScriptRepository.saveScript(stitchedScript)
                         val entry = ActiveStageScriptStore.activateScript(
-                            stageParsed.script,
+                            stitchedScript,
                             stageParsed.detectedCurrentWave ?: 1
                         )
                         waveTransitionDetector.reset()
@@ -4554,7 +4562,7 @@ class OverlayControllerService : Service() {
                         toast(
                             lctx.getString(
                                 R.string.ov_toast_stage_script_loaded_fmt,
-                                stageParsed.script.waves.size,
+                                stitchedScript.waves.size,
                                 entry?.waveIndex ?: 1
                             ),
                             durationMs = 2600L

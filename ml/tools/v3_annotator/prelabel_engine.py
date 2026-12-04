@@ -329,8 +329,10 @@ class FourTeacherPrelabeler:
         bm_path = bm_v3 if bm_v3.is_file() else (self.repo_root / "android/app/src/main/assets/models/board_master_v2.onnx")
         ei_path = self.repo_root / "android/app/src/main/assets/models/enemy_icon_v1.onnx"
         ei_meta_path = self.repo_root / "android/app/src/main/assets/models/enemy_icon_meta.json"
-        det_srv = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_server.onnx"
-        det_path = det_srv if det_srv.is_file() else (self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_mobile.onnx")
+        det_srv_offline = self.repo_root / "backups/offline_ocr_tools/ch_PP-OCRv5_det_server.onnx"
+        det_srv_legacy = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_server.onnx"
+        det_mob = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_mobile.onnx"
+        det_path = det_srv_offline if det_srv_offline.is_file() else (det_srv_legacy if det_srv_legacy.is_file() else det_mob)
         rec_srv = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_server.onnx"
         rec_path = rec_srv if rec_srv.is_file() else (self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_mobile.onnx")
         dict_path = self.repo_root / "android/app/src/main/assets/ocr/ppocrv5_dict.txt"
