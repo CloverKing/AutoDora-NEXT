@@ -6,17 +6,21 @@ to ONNX (opset 17) with numerical equivalence verification via onnxruntime (`max
 from __future__ import annotations
 
 import argparse
+import copy
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
 import torch
+import torch.nn as nn
 
 from ml.badge_micro_arch import MICRO_PATCH_SIZE, BadgeMicroNetXL
 from ml.board_master_arch import BoardMasterGridNet
 from ml.board_master_v3_arch import BoardMasterGridNetV3XL
+from ml.board_master_v4_arch import BoardMasterV4
 from ml.enemy_icon_arch import STRIP_H, STRIP_W, EnemyIconNet
 from ml.enemy_icon_v3_arch import STRIP_V3_H, STRIP_V3_W, EnemyIconNetV3XL
+from ml.enemy_icon_v4_arch import STRIP_V4_H, STRIP_V4_W, EnemyIconUnifiedV4
 from ml.icon_digit_arch import DIGIT_ROI_H, DIGIT_ROI_W, IconDigitRoIHeadXL
 from ml.pad0_board_arch import Pad0BoardNetV1
 from ml.pad_classic_board_arch import PadClassicBoardNetV1
@@ -413,6 +417,109 @@ def export_pad_classic_board_to_onnx(
     )
     if diff > 1e-4:
         raise RuntimeError(f"PadClassicBoardNetV1 ONNX parity error too large: {diff}")
+    return diff
+
+
+def export_enemy_icon_v4_to_onnx(
+    model: nn.Module,
+    dest_path: Path,
+    opset: int = 17,
+) -> float:
+    """Exports `#3 EnemyIconUnifiedV4` (in-graph two-stage GridSample verifier) to pure FP32 ONNX."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    model_cpu = copy.deepcopy(model).to("cpu").eval()
+    sample = torch.rand(1, 3, STRIP_V4_H, STRIP_V4_W, dtype=torch.float32)
+
+    with torch.no_grad():
+        torch_outs = [t.numpy() for t in model_cpu(sample)]
+
+    out_names = [
+        "icon_probs",
+        "det_boxes",
+        "det_scores",
+        "det_classes",
+        "det_attrs",
+        "det_bg_prob",
+        "det_race_probs",
+        "det_digit_val",
+        "det_digit_op",
+        "det_digit_unit",
+    ]
+    torch.onnx.export(
+        model_cpu,
+        (sample,),
+        str(dest_path),
+        input_names=["upper_strip_hd"],
+        output_names=out_names,
+        dynamic_axes={"upper_strip_hd": {0: "batch"}, **{n: {0: "batch"} for n in out_names}},
+        opset_version=opset,
+        dynamo=False,
+    )
+
+    so = ort.SessionOptions()
+    so.enable_mem_pattern = False
+    sess = ort.InferenceSession(str(dest_path), sess_options=so, providers=["CPUExecutionProvider"])
+    ort_outs = sess.run(out_names, {"upper_strip_hd": sample.numpy()})
+
+    max_diff = 0.0
+    for name, t_arr, o_arr in zip(out_names, torch_outs, ort_outs):
+        if name == "det_classes":
+            continue
+        d = float(np.max(np.abs(t_arr.astype(np.float32) - o_arr.astype(np.float32))))
+        max_diff = max(max_diff, d)
+    if max_diff > 1e-4:
+        raise RuntimeError(f"EnemyIconUnifiedV4 ONNX parity error too large: {max_diff}")
+    return max_diff
+
+
+def export_board_master_v4_to_onnx(
+    model: nn.Module,
+    dest_path: Path,
+    rows: int = 5,
+    cols: int = 6,
+    cell_px: int = 64,
+    opset: int = 17,
+) -> float:
+    """Exports `#1 BoardMasterV4` (single-backbone dual-head dynamic 6x5 & 6x8) to pure FP32 ONNX."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    model_cpu = copy.deepcopy(model).to("cpu").eval()
+
+    sample_5 = torch.rand(1, 6, rows * cell_px, cols * cell_px, dtype=torch.float32)
+    sample_8 = torch.rand(1, 6, 8 * cell_px, cols * cell_px, dtype=torch.float32)
+
+    with torch.no_grad():
+        t5_full, t5_real = [t.numpy() for t in model_cpu(sample_5)]
+        t8_full, t8_real = [t.numpy() for t in model_cpu(sample_8)]
+
+    torch.onnx.export(
+        model_cpu,
+        (sample_5,),
+        str(dest_path),
+        input_names=["dual_board"],
+        output_names=["cell_probs", "cell_probs_real"],
+        dynamic_axes={
+            "dual_board": {0: "batch", 2: "height", 3: "width"},
+            "cell_probs": {0: "batch", 1: "cells"},
+            "cell_probs_real": {0: "batch", 1: "cells"},
+        },
+        opset_version=opset,
+        dynamo=False,
+    )
+
+    so = ort.SessionOptions()
+    so.enable_mem_pattern = False
+    sess = ort.InferenceSession(str(dest_path), sess_options=so, providers=["CPUExecutionProvider"])
+    o5_full, o5_real = sess.run(["cell_probs", "cell_probs_real"], {"dual_board": sample_5.numpy()})
+    o8_full, o8_real = sess.run(["cell_probs", "cell_probs_real"], {"dual_board": sample_8.numpy()})
+
+    diff = max(
+        float(np.max(np.abs(t5_full - o5_full))),
+        float(np.max(np.abs(t5_real - o5_real))),
+        float(np.max(np.abs(t8_full - o8_full))),
+        float(np.max(np.abs(t8_real - o8_real))),
+    )
+    if diff > 1e-4:
+        raise RuntimeError(f"BoardMasterV4 ONNX parity error too large: {diff}")
     return diff
 
 
