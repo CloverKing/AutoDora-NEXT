@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "model_key": "tos_badge_micro_v3",
+  "game": "tos",
+  "base_checkpoint": "ml/base_checkpoints/tos_badge_micro_v3_base_v1.pt",
+  "base_sha256": "1db7c8dcd6979ea22bd2e92883fdc87d7f3cba0c26e0de53cd8c4e8daa9ded98",
+  "merge_method": "ties",
+  "ties_density": 0.25,
+  "adapters": [],
+  "updated_at": "2026-12-04T04:17:20.851810+00:00"
+}

@@ -29,6 +29,8 @@ ml/__pycache__/
 ml/datasets/
 ml/runs/
 ml/checkpoints/
+ml/base_checkpoints/
+ml/loras/**/*.pt
 
 # OS / Editors
 .DS_Store

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "model_key": "tos_board_master_v3",
+  "game": "tos",
+  "base_checkpoint": "ml/base_checkpoints/tos_board_master_v3_base_v1.pt",
+  "base_sha256": "c7929e1b62d7ba4166aec61cdfa0ff94574441e2d6771abb73649c44bd501b66",
+  "merge_method": "ties",
+  "ties_density": 0.25,
+  "adapters": [],
+  "updated_at": "2026-12-04T04:17:20.610637+00:00"
+}

@@ -35,6 +35,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from ml.export_onnx import export_pad0_board_to_onnx  # noqa: E402
+from ml.lora import (  # noqa: E402
+    add_lora_cli_args,
+    lora_parameters,
+    maybe_init_lora_session,
+    set_lora_train_mode,
+)
 from ml.pad0_board_arch import Pad0BoardNetV1  # noqa: E402
 from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
 from ml.supplement_loader import (  # noqa: E402
@@ -428,6 +434,13 @@ def train_and_export_pad0(
     max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
     force_promote: bool = False,
     skip_gate: bool = False,
+    base_ckpt: Path | None = None,
+    lora_name: str = "",
+    lora_rank: int = 8,
+    lora_alpha: float = 16.0,
+    lora_dropout: float = 0.05,
+    lora_resume: Path | None = None,
+    lora_out: Path | None = None,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -472,29 +485,48 @@ def train_and_export_pad0(
     va_loader = DataLoader(va_ds, batch_size=32, shuffle=False, num_workers=0, drop_last=False)
     real_va_loader = DataLoader(real_va_ds, batch_size=32, shuffle=False, num_workers=0) if real_va_ds else None
 
+    best_ckpt = run_dir / "pad0_board_v1_best.pt"
     model = Pad0BoardNetV1().to(device)
+    lora_session = maybe_init_lora_session(
+        model=model,
+        model_key="pad0_board_v1",
+        lora_name=lora_name,
+        base_ckpt=base_ckpt,
+        lora_rank=lora_rank,
+        lora_alpha=lora_alpha,
+        lora_dropout=lora_dropout,
+        lora_resume=lora_resume,
+        lora_out=lora_out,
+        fallback_ckpt=best_ckpt,
+    )
+    model = model.to(device)
     ema_model = copy.deepcopy(model).eval()
     n_params = sum(p.numel() for p in model.parameters())
     print(
         f"================================================================================\n"
-        f"[Pad0BoardNetV1] device={device} amp={amp_dtype} params={n_params:,} ({n_params/1e6:.2f}M)\n"
+        f"[Pad0BoardNetV1] device={device} amp={amp_dtype} params={n_params:,} ({n_params/1e6:.2f}M) "
+        f"lora={lora_session.lora_name if lora_session else 'OFF'}\n"
         f"  train={len(tr_ds):,} boards ({len(tr_ds)*30:,} cells) | val={len(va_ds):,} boards ({len(va_ds)*30:,} cells)\n"
         f"  elem_counts={el_cnt.astype(int).tolist()}\n"
         f"================================================================================",
         flush=True,
     )
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=2e-4)
+    opt_params = lora_parameters(model) if lora_session else list(model.parameters())
+    optimizer = torch.optim.AdamW(opt_params, lr=lr, weight_decay=2e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=lr * 0.02)
 
     best_score = -1.0
-    best_ckpt = run_dir / "pad0_board_v1_best.pt"
+    best_epoch_saved = 0
     history: list[dict[str, Any]] = []
 
     for ep in range(1, epochs + 1):
         t0 = time.time()
         tr_ds.set_epoch(ep)
-        model.train()
+        if lora_session:
+            set_lora_train_mode(model, freeze_bn_stats=True)
+        else:
+            model.train()
         grid_rng = random.Random(7000 + ep * 97)
         loss_sum = 0.0
         steps = 0
@@ -546,7 +578,11 @@ def train_and_export_pad0(
         marker = ""
         if score > best_score:
             best_score = score
-            torch.save({"model_state": ema_model.state_dict(), "epoch": ep, "val": val_m}, best_ckpt)
+            best_epoch_saved = ep
+            if lora_session:
+                lora_session.save_best(ema_model, epoch=ep, metrics=val_m)
+            else:
+                torch.save({"model_state": ema_model.state_dict(), "epoch": ep, "val": val_m}, best_ckpt)
             marker = " *"
 
         if ep <= 5 or ep % 3 == 0 or ep == epochs or marker:
@@ -557,14 +593,22 @@ def train_and_export_pad0(
                 flush=True,
             )
 
-    # Load best EMA checkpoint, calibrate thresholds, export ONNX, and verify!
-    best_st = torch.load(best_ckpt, map_location=device, weights_only=True)
-    ema_model.load_state_dict(best_st["model_state"])
+    # Load best EMA checkpoint (or merge trained LoRA onto frozen base), calibrate thresholds, export ONNX, and verify!
+    lora_merge_summary: dict[str, Any] | None = None
+    if lora_session:
+        ema_model, lora_merge_summary = lora_session.build_merged_export_model(Pad0BoardNetV1, device=device)
+        best_ep_num = best_epoch_saved
+    else:
+        best_st = torch.load(best_ckpt, map_location=device, weights_only=True)
+        ema_model.load_state_dict(best_st["model_state"])
+        best_ep_num = int(best_st["epoch"])
     final_val, P_val, T_val, M_val = evaluate_pad0_split(ema_model, va_loader, device)
     meta = calibrate_pad0_thresholds(P_val, T_val, M_val)
     meta["trained_epochs"] = epochs
-    meta["best_epoch"] = int(best_st["epoch"])
+    meta["best_epoch"] = best_ep_num
     meta["val_metrics"] = final_val
+    if lora_merge_summary is not None:
+        meta["lora_merge"] = lora_merge_summary
 
     if real_va_loader is not None:
         final_real, _, _, _ = evaluate_pad0_split(ema_model, real_va_loader, device)
@@ -613,6 +657,7 @@ def main() -> None:
     parser.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
     parser.add_argument("--force-promote", action="store_true")
     parser.add_argument("--skip-gate", action="store_true")
+    add_lora_cli_args(parser)
     args = parser.parse_args()
     train_and_export_pad0(
         data_dir=args.data_dir,
@@ -623,6 +668,13 @@ def main() -> None:
         max_supplement_share=args.max_supplement_share,
         force_promote=args.force_promote,
         skip_gate=args.skip_gate,
+        base_ckpt=args.base_ckpt,
+        lora_name=args.lora_name,
+        lora_rank=args.lora_rank,
+        lora_alpha=args.lora_alpha,
+        lora_dropout=args.lora_dropout,
+        lora_resume=args.lora_resume,
+        lora_out=args.lora_out,
     )
 
 

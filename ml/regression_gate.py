@@ -797,12 +797,13 @@ def evaluate_and_promote_candidate(
     suite_dir: Path | None = None,
     force_promote: bool = False,
     skip_gate: bool = False,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """
     Runs all 3 gates (Integrity, Validation Metadata Delta, Golden Real-Device A/B)
     and atomically promotes `candidate_onnx` + `candidate_meta` to production ONLY if all
-    gates pass (or `force_promote=True`). Otherwise leaves production assets untouched and
-    raises `RegressionGateError`!
+    gates pass (or `force_promote=True`) and `dry_run=False`. Otherwise leaves production
+    assets untouched and raises `RegressionGateError` when blocked!
     """
     run_dir.mkdir(parents=True, exist_ok=True)
     report_path = run_dir / "ab_gate_report.json"
@@ -825,7 +826,7 @@ def evaluate_and_promote_candidate(
     promoted = False
     backup_dir: str | None = None
 
-    if all_passed or force_promote or skip_gate:
+    if (all_passed or force_promote or skip_gate) and not dry_run:
         if has_baseline:
             ts = time.strftime("%Y%m%d_%H%M%S")
             bdir = run_dir / "backups" / ts
@@ -846,6 +847,7 @@ def evaluate_and_promote_candidate(
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "passed": all_passed,
         "promoted": promoted,
+        "dry_run": dry_run,
         "force_promote": force_promote,
         "skip_gate": skip_gate,
         "backup_dir": backup_dir,
@@ -857,7 +859,11 @@ def evaluate_and_promote_candidate(
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    status_tag = "PASS -> PROMOTED" if (all_passed and promoted) else ("FORCED PROMOTION" if promoted else "BLOCKED (PRODUCTION UNTOUCHED)")
+    status_tag = (
+        "PASS (DRY-RUN)"
+        if (all_passed and dry_run)
+        else ("PASS -> PROMOTED" if (all_passed and promoted) else ("FORCED PROMOTION" if promoted else "BLOCKED (PRODUCTION UNTOUCHED)"))
+    )
     print(
         f"\n[A/B Regression Gate | {model_key}] {status_tag}\n"
         f"  Integrity : {'OK' if integrity['passed'] else 'FAIL'} ({integrity.get('size_mb')} MiB FP32)\n"
@@ -873,7 +879,7 @@ def evaluate_and_promote_candidate(
     for line in integrity.get("issues", []) + meta_cmp.get("violations", []) + golden_ab.get("regressions", []):
         print(f"    ! {line}", flush=True)
 
-    if not promoted:
+    if not all_passed and not force_promote and not skip_gate:
         reasons = integrity.get("issues", []) + meta_cmp.get("violations", []) + golden_ab.get("regressions", [])
         raise RegressionGateError(
             f"Promotion BLOCKED for {model_key} ({len(reasons)} regression(s)). "
