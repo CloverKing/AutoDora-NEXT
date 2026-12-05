@@ -51,6 +51,7 @@ from ml.supplement_loader import (  # noqa: E402
     DEFAULT_MAX_SUPPLEMENT_SHARE,
     load_cumulative_badge_micro_supplements,
 )
+from ml.train_logger import UnifiedTrainLogger  # noqa: E402
 from ml.schema import (  # noqa: E402
     HAZARD_TO_IDX,
     RACE_NAMES,
@@ -294,7 +295,6 @@ def train_and_export_badge_micro(
     if supp_va_bundle is not None:
         supp_va_bundle.pop("sample_weights", None)
         va_all = _merge_micro_dicts(va_all, supp_va_bundle)
-    print(f"[BadgeMicro Supplements train] {json.dumps(supp_tr_audit, ensure_ascii=False)}", flush=True)
 
     # Gentle inverse-frequency class weights for 8 Races & 7 Corner Marks (`NONE` kept >= 0.75 for zero normal-orb FP!)
     race_counts = np.bincount(tr_all["race_idx"], minlength=NUM_MICRO_RACES).astype(np.float32)
@@ -327,29 +327,36 @@ def train_and_export_badge_micro(
         lora_out=lora_out,
         fallback_ckpt=best_ckpt,
     )
+    resumed_from = "none"
     if lora_session:
         model = model.to(device)
     elif stage2_finetune and best_ckpt.is_file():
         prev_st = torch.load(best_ckpt, map_location=device, weights_only=True)
         model.load_state_dict(prev_st["model_state"])
-        print(f"[BadgeMicro Stage-2] Resumed from {best_ckpt} (prev ep={prev_st.get('epoch')})", flush=True)
+        resumed_from = f"{best_ckpt.name}@ep{prev_st.get('epoch')}"
     ema_model = copy.deepcopy(model).eval()
     param_count = sum(p.numel() for p in model.parameters())
 
-    print(
-        f"================================================================================\n"
-        f"[#2 BadgeMicroNet-XL] device={device} amp={amp_dtype} params={param_count:,} ({param_count/1e6:.2f}M) "
-        f"lora={lora_session.lora_name if lora_session else 'OFF'}\n"
-        f"  train_patches={len(tr_ds):,} (micro={len(tr_base['images']):,}, b65={len(tr_b65['images']):,}, b68={len(tr_b68['images']):,})\n"
-        f"  val_patches  ={len(va_ds):,} (micro={len(va_base['images']):,}, b65={len(va_b65['images']):,}, b68={len(va_b68['images']):,})\n"
-        f"  race_support_val={dict(zip(RACE_NAMES, np.bincount(va_all['race_idx'], minlength=8).tolist()))}\n"
-        f"================================================================================",
-        flush=True,
+    tlog = UnifiedTrainLogger(game="tos", model_key="tos_badge_micro_v3", run_dir=run_dir)
+    tlog.run_start(
+        device=str(device),
+        amp=str(amp_dtype).replace("torch.", ""),
+        param_count=param_count,
+        mode="lora" if lora_session else ("stage2" if stage2_finetune else "full"),
+        lora_name=lora_session.lora_name if lora_session else "",
+        extra={"epochs": epochs, "batch_size": batch_size, "lr": lr, "resume": resumed_from},
+    )
+    tlog.data(
+        train_patches=len(tr_ds),
+        val_patches=len(va_ds),
+        supp_packs=len(supp_tr_audit.get("packs_loaded", [])),
+        supp_share=f"{supp_tr_audit.get('effective_share', 0.0)*100:.2f}%",
     )
 
     opt_params = lora_parameters(model) if lora_session else list(model.parameters())
     optimizer = torch.optim.AdamW(opt_params, lr=lr, weight_decay=1.5e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=lr * 0.02)
+    tlog.phase_start("main", epochs=epochs, batches_per_ep=len(tr_loader))
 
     best_score = -1.0
     best_epoch_saved = 0
@@ -373,7 +380,8 @@ def train_and_export_badge_micro(
         sum_ax = torch.zeros((), device=device)
         steps = 0
 
-        for b_u8, b_race, b_mark, b_traf, b_mono, b_aux in tr_loader:
+        total_steps = len(tr_loader)
+        for st_i, (b_u8, b_race, b_mark, b_traf, b_mono, b_aux) in enumerate(tr_loader, start=1):
             bx = b_u8.to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
             b_race = b_race.to(device, dtype=torch.long, non_blocking=True)
             b_mark = b_mark.to(device, dtype=torch.long, non_blocking=True)
@@ -417,6 +425,21 @@ def train_and_export_badge_micro(
             sum_mo += l_mono.detach()
             sum_ax += l_aux.detach()
             steps += 1
+            if st_i % 60 == 0 or st_i == total_steps:
+                tlog.step(
+                    phase="main",
+                    epoch=ep,
+                    total_epochs=epochs,
+                    step=st_i,
+                    total_steps=total_steps,
+                    elapsed_sec=time.time() - ep_t0,
+                    lr=optimizer.param_groups[0]["lr"],
+                    metrics={
+                        "loss": round(float(sum_tot.item()) / max(1, steps), 4),
+                        "loss_race": round(float(sum_r.item()) / max(1, steps), 4),
+                        "loss_mono": round(float(sum_mo.item()) / max(1, steps), 4),
+                    },
+                )
 
         cur_lr = optimizer.param_groups[0]["lr"]
         scheduler.step()
@@ -496,26 +519,43 @@ def train_and_export_badge_micro(
         }
         history.append(rec)
 
-        race_str = " ".join(f"{k[:3]}={v*100:.1f}%" for k, v in per_race_rec.items())
-        print(
-            f"[BadgeMicro ep {ep:02d}/{epochs}] lr={cur_lr:.5f} "
-            f"loss={rec['loss_total']:.4f} (race={rec['loss_race']:.3f} mark={rec['loss_mark']:.3f} "
-            f"mono={rec['loss_mono']:.3f} aux={rec['loss_aux']:.3f}) | "
-            f"race_mac={race_macro_rec*100:.2f}% mark_mac={mark_macro_rec*100:.2f}% "
-            f"mono={mono_acc*100:.2f}% traf={traf_acc*100:.2f}% "
-            f"blessed_f1={bl_f1:.3f} ({ep_sec}s)\n"
-            f"    per_race: {race_str}",
-            flush=True,
-        )
-
+        is_best = False
+        saved_p: Path | str = best_ckpt
         if joint_score > best_score:
             best_score = joint_score
             best_epoch_saved = ep
             best_rec_saved = rec
+            is_best = True
             if lora_session:
-                lora_session.save_best(eval_net, epoch=ep, metrics=rec)
+                saved_p = lora_session.save_best(eval_net, epoch=ep, metrics=rec)
             else:
                 torch.save({"model_state": eval_net.state_dict(), "epoch": ep, "metrics": rec}, best_ckpt)
+
+        tlog.epoch(
+            phase="main",
+            epoch=ep,
+            total_epochs=epochs,
+            metrics={
+                "loss": rec["loss_total"],
+                "loss_race": rec["loss_race"],
+                "loss_mark": rec["loss_mark"],
+                "loss_mono": rec["loss_mono"],
+                "loss_aux": rec["loss_aux"],
+                "race_mac": round(race_macro_rec, 4),
+                "mark_mac": round(mark_macro_rec, 4),
+                "mono": round(mono_acc, 4),
+                "traf": round(traf_acc, 4),
+                "q_f1": round(q_f1, 4),
+                "blessed_f1": round(bl_f1, 4),
+                "music_f1": round(mu_f1, 4),
+            },
+            score=joint_score,
+            is_best=is_best,
+            ep_sec=ep_sec,
+            lr=cur_lr,
+        )
+        if is_best:
+            tlog.best_saved(epoch=ep, score=joint_score, path=saved_p)
 
     lora_merge_summary: dict[str, Any] | None = None
     if lora_session:
@@ -565,7 +605,14 @@ def train_and_export_badge_micro(
     summary = {**meta_payload, "elapsed_sec": round(time.time() - t_start, 1), "history": history}
     (run_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    evaluate_and_promote_candidate(
+    tlog.export(
+        onnx_mb=onnx_mb,
+        parity=float(f"{parity_diff:.2e}"),
+        cpu_b4_ms=ms_b4,
+        path=candidate_onnx,
+    )
+
+    gate_rep = evaluate_and_promote_candidate(
         model_key="tos_badge_micro_v3",
         candidate_onnx=candidate_onnx,
         candidate_meta=meta_payload,
@@ -575,13 +622,14 @@ def train_and_export_badge_micro(
         force_promote=force_promote,
         skip_gate=skip_gate,
     )
-
-    print(
-        f"[OK] Exported & Promoted {onnx_out} ({onnx_mb} MB FP32, parity={parity_diff:.2e}, batch4_4t={ms_b4}ms) | "
-        f"best_ep={best_st['epoch']} race_mac={best_st['metrics']['val_race_macro_recall']*100:.2f}% "
-        f"mono={best_st['metrics']['val_mono_elem_acc']*100:.2f}%",
-        flush=True,
+    tlog.gate(
+        verdict="PASS_PROMOTED" if gate_rep.get("promoted") else "BLOCKED",
+        golden=f"{gate_rep['golden_ab_gate'].get('candidate_passed', 0)}/{gate_rep['golden_ab_gate'].get('total_cases', 0)}",
+        regressions=len(gate_rep["golden_ab_gate"].get("regressions", [])),
+        improvements=len(gate_rep["golden_ab_gate"].get("improvements", [])),
+        report=run_dir / "ab_gate_report.json",
     )
+    tlog.run_end(status="OK", best_epoch=int(best_st["epoch"]), extra={"onnx_mb": onnx_mb})
     return summary
 
 

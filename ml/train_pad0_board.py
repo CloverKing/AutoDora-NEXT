@@ -47,6 +47,7 @@ from ml.supplement_loader import (  # noqa: E402
     DEFAULT_MAX_SUPPLEMENT_SHARE,
     load_cumulative_pad_board_supplements,
 )
+from ml.train_logger import UnifiedTrainLogger  # noqa: E402
 from ml.pad0_schema import (  # noqa: E402
     PAD0_ELEMENT_NAMES,
     PAD0_FLAG_NAMES,
@@ -456,7 +457,6 @@ def train_and_export_pad0(
         supplements_data_dir=data_dir,
         max_supplement_share=max_supplement_share,
     )
-    print(f"[Pad0 Supplements] {json.dumps(tr_ds.supplement_audit, ensure_ascii=False)}", flush=True)
     va_ds = Pad0DualBoardDataset(data_dir / "boards_6x5_val.npz", augment=False, seed=202)
     real_va_path = data_dir / "boards_6x5_val_real.npz"
     real_va_ds = Pad0DualBoardDataset(real_va_path, augment=False, seed=303) if real_va_path.is_file() else None
@@ -502,19 +502,27 @@ def train_and_export_pad0(
     model = model.to(device)
     ema_model = copy.deepcopy(model).eval()
     n_params = sum(p.numel() for p in model.parameters())
-    print(
-        f"================================================================================\n"
-        f"[Pad0BoardNetV1] device={device} amp={amp_dtype} params={n_params:,} ({n_params/1e6:.2f}M) "
-        f"lora={lora_session.lora_name if lora_session else 'OFF'}\n"
-        f"  train={len(tr_ds):,} boards ({len(tr_ds)*30:,} cells) | val={len(va_ds):,} boards ({len(va_ds)*30:,} cells)\n"
-        f"  elem_counts={el_cnt.astype(int).tolist()}\n"
-        f"================================================================================",
-        flush=True,
+    tlog = UnifiedTrainLogger(game="pad0", model_key="pad0_board_v1", run_dir=run_dir)
+    tlog.run_start(
+        device=str(device),
+        amp=str(amp_dtype).replace("torch.", ""),
+        param_count=n_params,
+        mode="lora" if lora_session else "full",
+        lora_name=lora_session.lora_name if lora_session else "",
+        extra={"epochs": epochs, "batch_size": batch_size, "lr": lr},
+    )
+    tlog.data(
+        train_boards=len(tr_ds),
+        val_boards=len(va_ds),
+        real_val_boards=len(real_va_ds) if real_va_ds else 0,
+        supp_packs=len(tr_ds.supplement_audit.get("packs_loaded", [])),
+        supp_share=f"{tr_ds.supplement_audit.get('effective_share', 0.0)*100:.2f}%",
     )
 
     opt_params = lora_parameters(model) if lora_session else list(model.parameters())
     optimizer = torch.optim.AdamW(opt_params, lr=lr, weight_decay=2e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=lr * 0.02)
+    tlog.phase_start("main", epochs=epochs, batches_per_ep=len(tr_loader))
 
     best_score = -1.0
     best_epoch_saved = 0
@@ -531,7 +539,8 @@ def train_and_export_pad0(
         loss_sum = 0.0
         steps = 0
 
-        for step_idx, (dual, tgt, msk, _) in enumerate(tr_loader):
+        total_steps = len(tr_loader)
+        for step_idx, (dual, tgt, msk, _) in enumerate(tr_loader, start=1):
             dual = dual.to(device, non_blocking=True)
             tgt = tgt.to(device, non_blocking=True)
             msk = msk.to(device, non_blocking=True)
@@ -561,6 +570,17 @@ def train_and_export_pad0(
 
             loss_sum += float(loss.detach().item())
             steps += 1
+            if step_idx % 40 == 0 or step_idx == total_steps:
+                tlog.step(
+                    phase="main",
+                    epoch=ep,
+                    total_epochs=epochs,
+                    step=step_idx,
+                    total_steps=total_steps,
+                    elapsed_sec=time.time() - t0,
+                    lr=optimizer.param_groups[0]["lr"],
+                    metrics={"loss": round(loss_sum / max(1, steps), 4)},
+                )
 
         scheduler.step()
         val_m, _, _, _ = evaluate_pad0_split(ema_model, va_loader, device)
@@ -575,23 +595,39 @@ def train_and_export_pad0(
         dt = time.time() - t0
         history.append({"epoch": ep, "train_loss": round(loss_sum / max(1, steps), 4), "val": val_m, "score": round(score, 4)})
 
-        marker = ""
+        is_best = False
+        saved_p: Path | str = best_ckpt
         if score > best_score:
             best_score = score
             best_epoch_saved = ep
+            is_best = True
             if lora_session:
-                lora_session.save_best(ema_model, epoch=ep, metrics=val_m)
+                saved_p = lora_session.save_best(ema_model, epoch=ep, metrics=val_m)
             else:
                 torch.save({"model_state": ema_model.state_dict(), "epoch": ep, "val": val_m}, best_ckpt)
-            marker = " *"
 
-        if ep <= 5 or ep % 3 == 0 or ep == epochs or marker:
-            print(
-                f"  Ep {ep:02d}/{epochs} ({dt:.1f}s) | loss={loss_sum/max(1,steps):.4f} | "
-                f"ib={val_m['is_board_acc']:.4f} el={val_m['element_acc']:.4f} "
-                f"b6={val_m['basic6_acc']:.4f} fl_f1={val_m['flag_macro_f1']:.4f}{real_str}{marker}",
-                flush=True,
-            )
+        ep_metrics = {
+            "loss": round(loss_sum / max(1, steps), 4),
+            "is_board": val_m["is_board_acc"],
+            "elem": val_m["element_acc"],
+            "basic6": val_m["basic6_acc"],
+            "flag_f1": val_m["flag_macro_f1"],
+        }
+        if real_va_loader is not None:
+            ep_metrics["real_basic6"] = rm["basic6_acc"]
+            ep_metrics["real_elem"] = rm["element_acc"]
+        tlog.epoch(
+            phase="main",
+            epoch=ep,
+            total_epochs=epochs,
+            metrics=ep_metrics,
+            score=score,
+            is_best=is_best,
+            ep_sec=dt,
+            lr=optimizer.param_groups[0]["lr"],
+        )
+        if is_best:
+            tlog.best_saved(epoch=ep, score=score, path=saved_p)
 
     # Load best EMA checkpoint (or merge trained LoRA onto frozen base), calibrate thresholds, export ONNX, and verify!
     lora_merge_summary: dict[str, Any] | None = None
@@ -626,7 +662,8 @@ def train_and_export_pad0(
         encoding="utf-8",
     )
 
-    evaluate_and_promote_candidate(
+    tlog.export(onnx_mb=round(onnx_mb, 2), parity=float(f"{onnx_diff:.2e}"), path=candidate_onnx)
+    gate_rep = evaluate_and_promote_candidate(
         model_key="pad0_board_v1",
         candidate_onnx=candidate_onnx,
         candidate_meta=meta,
@@ -636,14 +673,14 @@ def train_and_export_pad0(
         force_promote=force_promote,
         skip_gate=skip_gate,
     )
-
-    print(
-        f"\n[Pad0BoardNetV1 EXPORTED & PROMOTED] {onnx_out} ({onnx_mb:.2f} MB FP32, ORT parity={onnx_diff:.2e})\n"
-        f"  Val: is_board={final_val['is_board_acc']:.4f} | element={final_val['element_acc']:.4f} | "
-        f"basic6={final_val['basic6_acc']:.4f} | flag_f1={final_val['flag_macro_f1']:.4f}\n"
-        f"  Calibrated flag_thresholds: {meta['flag_thresholds']}",
-        flush=True,
+    tlog.gate(
+        verdict="PASS_PROMOTED" if gate_rep.get("promoted") else "BLOCKED",
+        golden=f"{gate_rep['golden_ab_gate'].get('candidate_passed', 0)}/{gate_rep['golden_ab_gate'].get('total_cases', 0)}",
+        regressions=len(gate_rep["golden_ab_gate"].get("regressions", [])),
+        improvements=len(gate_rep["golden_ab_gate"].get("improvements", [])),
+        report=run_dir / "ab_gate_report.json",
     )
+    tlog.run_end(status="OK", best_epoch=best_ep_num, extra={"onnx_mb": round(onnx_mb, 2)})
     return meta
 
 

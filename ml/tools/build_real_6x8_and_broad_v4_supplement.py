@@ -61,31 +61,37 @@ def _build_consensus_target_and_mask(
     p_v3: np.ndarray,
     p_v2: np.ndarray,
     bm_meta: dict[str, Any],
+    is_6x8: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """
     Combines `#1 V3-XL` (`p_v3: [N, 47]`) and `#1B V2-Real` (`p_v2: [N, 47]`) into strict
     high-consensus `(targets [N, 47], masks [N, 47], consensus_elem_rate)`.
+    On `6x8` Weijian boards, `#1B V2-Real` has limited `6x8` exposure while `#1 V3-XL` has
+    `99.64%` validated `6x8` accuracy, so high-confidence V3 cells (`>= 0.92`) are also trusted
+    while uncertain cells stay strictly masked (`mask = 0`).
     """
     n = p_v3.shape[0]
     tgt = np.zeros((n, OUTPUT_DIM), dtype=np.float32)
     msk = np.zeros((n, OUTPUT_DIM), dtype=np.float32)
-    haz_ths = bm_meta.get("hazard_thresholds", {})
-    ovl_ths = bm_meta.get("tile_overlay_thresholds", {})
 
     elem_agree = 0
     for i in range(n):
-        # 1. is_rune: high confidence agreement
+        # 1. is_rune: high confidence agreement (or V3 >= 0.90 on 6x8)
         ir3, ir2 = float(p_v3[i, 0]), float(p_v2[i, 0])
-        if ir3 >= 0.85 and ir2 >= 0.80:
+        if (ir3 >= 0.85 and ir2 >= 0.80) or (is_6x8 and ir3 >= 0.90):
             tgt[i, 0] = 1.0
             msk[i, 0] = 1.0
 
-        # 2. element: BOTH V3 and V2 must agree AND both >= 0.82 (or V3 >= 0.96 & V2 >= 0.70)
+        # 2. element: dual-teacher consensus on 6x5; V3 high-confidence (>=0.92) or dual consensus on 6x8
         e3 = int(np.argmax(p_v3[i, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]]))
         e2 = int(np.argmax(p_v2[i, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]]))
         c3 = float(p_v3[i, SLICE_ELEMENT[0] + e3])
         c2 = float(p_v2[i, SLICE_ELEMENT[0] + e2])
-        if e3 == e2 and ((c3 >= 0.82 and c2 >= 0.82) or (c3 >= 0.96 and c2 >= 0.68)):
+        ok_elem = (
+            (e3 == e2 and ((c3 >= 0.82 and c2 >= 0.82) or (c3 >= 0.96 and c2 >= 0.68)))
+            or (is_6x8 and (c3 >= 0.92 or (e3 == e2 and c3 >= 0.80)))
+        )
+        if ok_elem:
             tgt[i, SLICE_ELEMENT[0] + e3] = 1.0
             msk[i, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]] = 1.0
             elem_agree += 1
@@ -93,25 +99,27 @@ def _build_consensus_target_and_mask(
         # 3. variant: agree with high confidence
         v3 = int(np.argmax(p_v3[i, SLICE_VARIANT[0] : SLICE_VARIANT[1]]))
         v2 = int(np.argmax(p_v2[i, SLICE_VARIANT[0] : SLICE_VARIANT[1]]))
-        if v3 == v2 and float(p_v3[i, SLICE_VARIANT[0] + v3]) >= 0.82:
+        cv3 = float(p_v3[i, SLICE_VARIANT[0] + v3])
+        if (v3 == v2 and cv3 >= 0.82) or (is_6x8 and cv3 >= 0.90):
             tgt[i, SLICE_VARIANT[0] + v3] = 1.0
             msk[i, SLICE_VARIANT[0] : SLICE_VARIANT[1]] = 1.0
 
         # 4. race: agree with high confidence (protects against race hallucination!)
         r3 = int(np.argmax(p_v3[i, SLICE_RACE[0] : SLICE_RACE[1]]))
         r2 = int(np.argmax(p_v2[i, SLICE_RACE[0] : SLICE_RACE[1]]))
-        if r3 == r2 and float(p_v3[i, SLICE_RACE[0] + r3]) >= 0.85 and float(p_v2[i, SLICE_RACE[0] + r2]) >= 0.75:
+        cr3 = float(p_v3[i, SLICE_RACE[0] + r3])
+        if (r3 == r2 and cr3 >= 0.85 and float(p_v2[i, SLICE_RACE[0] + r2]) >= 0.75) or (is_6x8 and cr3 >= 0.92):
             tgt[i, SLICE_RACE[0] + r3] = 1.0
             msk[i, SLICE_RACE[0] : SLICE_RACE[1]] = 1.0
 
-        # 5. hazards: unambiguous strong positive (both > 0.75) OR unambiguous clean negative (both < 0.08)
+        # 5. hazards: unambiguous strong positive OR unambiguous clean negative
         for hi in range(SLICE_HAZARDS[1] - SLICE_HAZARDS[0]):
             bit = SLICE_HAZARDS[0] + hi
             h3, h2 = float(p_v3[i, bit]), float(p_v2[i, bit])
-            if h3 >= 0.82 and h2 >= 0.55:
+            if (h3 >= 0.82 and h2 >= 0.55) or (is_6x8 and h3 >= 0.90):
                 tgt[i, bit] = 1.0
                 msk[i, bit] = 1.0
-            elif h3 <= 0.06 and h2 <= 0.12:
+            elif (h3 <= 0.06 and h2 <= 0.12) or (is_6x8 and h3 <= 0.04):
                 tgt[i, bit] = 0.0
                 msk[i, bit] = 1.0
 
@@ -119,10 +127,10 @@ def _build_consensus_target_and_mask(
         for oi in range(SLICE_TILE_OVERLAY[1] - SLICE_TILE_OVERLAY[0]):
             bit = SLICE_TILE_OVERLAY[0] + oi
             o3, o2 = float(p_v3[i, bit]), float(p_v2[i, bit])
-            if o3 >= 0.82 and o2 >= 0.55:
+            if (o3 >= 0.82 and o2 >= 0.55) or (is_6x8 and o3 >= 0.90):
                 tgt[i, bit] = 1.0
                 msk[i, bit] = 1.0
-            elif o3 <= 0.06 and o2 <= 0.12:
+            elif (o3 <= 0.06 and o2 <= 0.12) or (is_6x8 and o3 <= 0.04):
                 tgt[i, bit] = 0.0
                 msk[i, bit] = 1.0
 
@@ -184,11 +192,12 @@ def build_real_yt_npzs(
                     p3 = v3_sess.run(["cell_probs"], {"dual_board": x6})[0][0]
                     p2 = v2_sess.run(["cell_probs"], {"dual_board": x6})[0][0]
 
-                    if float(p3[:, 0].mean()) < 0.90 or float(p2[:, 0].mean()) < 0.85:
+                    is_6x8 = (rows == 8)
+                    if float(p3[:, 0].mean()) < 0.90 or ((not is_6x8) and float(p2[:, 0].mean()) < 0.85):
                         skipped_non_board += 1
                         continue
-                    tgt, msk, agree = _build_consensus_target_and_mask(p3, p2, bm_meta)
-                    if agree < 0.72:
+                    tgt, msk, agree = _build_consensus_target_and_mask(p3, p2, bm_meta, is_6x8=is_6x8)
+                    if agree < (0.68 if is_6x8 else 0.72):
                         skipped_low_agree += 1
                         continue
 

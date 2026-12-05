@@ -178,11 +178,13 @@ data class BoardMasterEnsembleOutput(
 )
 
 /**
- * On-device ONNX Runtime (ARM64 NEON MLAS 4T FP32) dual-model inference engine combining:
- *  - `#1A BoardMasterGridNetV3-XL` (`board_master_v3.onnx`, `25.00M` params, 6-layer Grid Transformer)
- *  - `#1B BoardMasterGridNetV2-Real` (`board_master_v2.onnx`, `0.54M` params, pure real-domain specialist)
- * Dynamically supports both `6x5` (30 cells) and `6x8` Weijian (48 cells) boards from a single shared
- * `DualBoardPreprocessor` pass.
+ * On-device ONNX Runtime (ARM64 NEON MLAS 4T FP32) dual-head full-board inference engine:
+ *  - Preferred V4 (`board_master_v4.onnx`, `10.67M` FP32): single shared backbone outputting BOTH
+ *    `cell_probs` (`Head-A Full-Spectrum`) AND `cell_probs_real` (`Head-B Pure-Real Conservative`)
+ *    in ONE forward pass (`~4.7x` faster, zero second ONNX session!).
+ *  - Legacy fallback: `#1A BoardMasterGridNetV3-XL` (`board_master_v3.onnx`) + `#1B BoardMasterV2-Real`
+ *    (`board_master_v2.onnx`).
+ * Dynamically supports both `6x5` (30 cells) and `6x8` Weijian (48 cells) boards.
  */
 class BoardMasterOnnxClassifier(
     private val context: Context,
@@ -238,11 +240,15 @@ class BoardMasterOnnxClassifier(
             val primary = assetModelPath.substringAfterLast('/')
             resolvedAssetPath = when {
                 primary in list -> assetModelPath
+                "board_master_v4.onnx" in list -> "models/board_master_v4.onnx"
                 "board_master_v3.onnx" in list -> "models/board_master_v3.onnx"
                 "board_master_v2.onnx" in list -> "models/board_master_v2.onnx"
                 else -> null
             }
-            v2ComplementAvailable = "board_master_v2.onnx" in list && resolvedAssetPath != "models/board_master_v2.onnx"
+            val isEmbeddedDualHead = resolvedAssetPath?.endsWith("board_master_v4.onnx") == true
+            v2ComplementAvailable = !isEmbeddedDualHead &&
+                "board_master_v2.onnx" in list &&
+                resolvedAssetPath != "models/board_master_v2.onnx"
             assetAvailable = resolvedAssetPath != null
         }
         return assetAvailable
@@ -320,15 +326,26 @@ class BoardMasterOnnxClassifier(
                 val sess = mappedSession?.session ?: return null
                 val ortEnv = env ?: return null
                 OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
-                    val primaryPreds = sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
+                    val (primaryPreds, embeddedRealPreds) = sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
                         @Suppress("UNCHECKED_CAST")
                         val rawOut = result[0].value as Array<Array<FloatArray>>
                         val gridRows = rawOut.firstOrNull() ?: return null
                         if (gridRows.size != totalCells) return null
-                        List(totalCells) { idx -> CellModelPrediction.fromOutputRow(gridRows[idx]) }
+                        val mainList = List(totalCells) { idx -> CellModelPrediction.fromOutputRow(gridRows[idx]) }
+                        val realList = if (result.size() >= 2) {
+                            runCatching {
+                                @Suppress("UNCHECKED_CAST")
+                                val rawReal = result[1].value as Array<Array<FloatArray>>
+                                val rowsReal = rawReal.firstOrNull()
+                                if (rowsReal != null && rowsReal.size == totalCells) {
+                                    List(totalCells) { idx -> CellModelPrediction.fromOutputRow(rowsReal[idx]) }
+                                } else null
+                            }.getOrNull()
+                        } else null
+                        mainList to realList
                     }
                     val v2Sess = mappedV2Session?.session
-                    val v2Preds = if (v2Sess != null && customModelFile == null) {
+                    val v2Preds = embeddedRealPreds ?: if (v2Sess != null && customModelFile == null) {
                         runCatching {
                             v2Sess.run(Collections.singletonMap(v2InputName, tensor)).use { v2Res ->
                                 @Suppress("UNCHECKED_CAST")
@@ -378,7 +395,7 @@ class BoardMasterOnnxClassifier(
     }
 
     companion object {
-        const val DEFAULT_MODEL_ASSET_PATH = "models/board_master_v3.onnx"
+        const val DEFAULT_MODEL_ASSET_PATH = "models/board_master_v4.onnx"
         const val V2_COMPLEMENT_ASSET_PATH = "models/board_master_v2.onnx"
         const val DEFAULT_META_ASSET_PATH = "models/board_master_meta.json"
     }

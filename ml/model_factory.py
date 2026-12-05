@@ -16,11 +16,15 @@ import torch.nn as nn
 
 from ml.badge_micro_arch import BadgeMicroNetXL
 from ml.board_master_v3_arch import BoardMasterGridNetV3XL
+from ml.board_master_v4_arch import BoardMasterV4
 from ml.enemy_icon_v3_arch import EnemyIconNetV3XL
+from ml.enemy_icon_v4_arch import EnemyIconUnifiedV4
 from ml.export_onnx import (
     export_badge_micro_v3_to_onnx,
     export_board_master_v3_to_onnx,
+    export_board_master_v4_to_onnx,
     export_enemy_icon_v3_to_onnx,
+    export_enemy_icon_v4_to_onnx,
     export_pad0_board_to_onnx,
     export_pad_classic_board_to_onnx,
 )
@@ -47,6 +51,10 @@ class ModelSpec:
 
 def _export_board_v3(model: nn.Module, out_path: Path) -> float:
     return float(export_board_master_v3_to_onnx(model, out_path, rows=5, cols=6))
+
+
+def _export_board_v4(model: nn.Module, out_path: Path) -> float:
+    return float(export_board_master_v4_to_onnx(model, out_path, rows=5, cols=6))
 
 
 MODEL_SPECS: dict[str, ModelSpec] = {
@@ -84,6 +92,30 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         prod_onnx_path=ASSETS_MODELS_DIR / "enemy_icon_v3.onnx",
         prod_meta_path=ASSETS_MODELS_DIR / "enemy_icon_meta.json",
         run_dir=REPO_ROOT / "ml" / "runs" / "enemy_icon_v3",
+        base_version="v1",
+    ),
+    "tos_board_master_v4": ModelSpec(
+        model_key="tos_board_master_v4",
+        game="tos",
+        arch_name="BoardMasterV4",
+        builder=BoardMasterV4,
+        exporter=_export_board_v4,
+        default_train_ckpt=REPO_ROOT / "ml" / "runs" / "board_master_v4" / "board_master_v4_best.pt",
+        prod_onnx_path=ASSETS_MODELS_DIR / "board_master_v4.onnx",
+        prod_meta_path=ASSETS_MODELS_DIR / "board_master_meta.json",
+        run_dir=REPO_ROOT / "ml" / "runs" / "board_master_v4",
+        base_version="v1",
+    ),
+    "tos_enemy_icon_v4": ModelSpec(
+        model_key="tos_enemy_icon_v4",
+        game="tos",
+        arch_name="EnemyIconUnifiedV4",
+        builder=EnemyIconUnifiedV4,
+        exporter=export_enemy_icon_v4_to_onnx,
+        default_train_ckpt=REPO_ROOT / "ml" / "runs" / "enemy_icon_v4" / "enemy_icon_v4_best.pt",
+        prod_onnx_path=ASSETS_MODELS_DIR / "enemy_icon_v4.onnx",
+        prod_meta_path=ASSETS_MODELS_DIR / "enemy_icon_meta.json",
+        run_dir=REPO_ROOT / "ml" / "runs" / "enemy_icon_v4",
         base_version="v1",
     ),
     "pad0_board_v1": ModelSpec(

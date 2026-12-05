@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import android.content.Context
 import android.graphics.Bitmap
 import com.autodora.next.model.BoardVisualHints
+import com.autodora.next.model.RaceType
 import com.autodora.next.model.ShieldCategory
 import com.autodora.next.model.WaveShieldChip
 import kotlinx.serialization.json.Json
@@ -106,7 +107,10 @@ data class EnemyIconDetectedInstance(
     val isStrict: Boolean,
     val isEnchanted: Boolean,
     val hasDigit: Boolean,
-    val digitPrediction: IconDigitPrediction? = null
+    val digitPrediction: IconDigitPrediction? = null,
+    val bgProb: Float = 0f,
+    val raceIdx: Int = 0,
+    val raceProb: Float = 0f
 )
 
 data class EnemyIconInferenceResult(
@@ -307,6 +311,77 @@ object EnemyIconChipMapper {
         return sb.toString()
     }
 
+    fun formatRaceMaskCn(raceMask: Int): String {
+        val sb = StringBuilder(7)
+        for (r in RaceType.ALL_RACES) {
+            if ((raceMask and r.bitMask) != 0) {
+                sb.append(
+                    when (r) {
+                        RaceType.GOD -> "神"
+                        RaceType.DEMON -> "魔"
+                        RaceType.HUMAN -> "人"
+                        RaceType.BEAST -> "兽"
+                        RaceType.DRAGON -> "龙"
+                        RaceType.ELF -> "妖"
+                        RaceType.MACHINA -> "机"
+                        RaceType.NONE -> ""
+                    }
+                )
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Decodes already-softmaxed V4 in-graph `IconRoIVerifierXL` digit/op/unit probability vectors
+     * into an [IconDigitPrediction] (`0..99`, `100=NO_DIGIT`, `NONE/>=/=/<=`, `NONE/COM/NUM/STEP/PCT/CD_IGNORE`).
+     */
+    fun decodeV4DigitProbs(
+        valProbs: FloatArray,
+        opProbs: FloatArray,
+        unitProbs: FloatArray,
+        ops: List<String> = IconDigitMetaConfig.DEFAULT_OPS,
+        units: List<String> = IconDigitMetaConfig.DEFAULT_UNITS,
+        minValueConfidence: Float = 0.50f
+    ): IconDigitPrediction {
+        var bestValIdx = 100
+        var bestValProb = -1f
+        for (i in valProbs.indices) {
+            if (valProbs[i] > bestValProb) {
+                bestValProb = valProbs[i]
+                bestValIdx = i
+            }
+        }
+        var bestOpIdx = 0
+        var bestOpProb = -1f
+        for (i in opProbs.indices) {
+            if (opProbs[i] > bestOpProb) {
+                bestOpProb = opProbs[i]
+                bestOpIdx = i
+            }
+        }
+        var bestUnitIdx = 0
+        var bestUnitProb = -1f
+        for (i in unitProbs.indices) {
+            if (unitProbs[i] > bestUnitProb) {
+                bestUnitProb = unitProbs[i]
+                bestUnitIdx = i
+            }
+        }
+        val opStr = ops.getOrElse(bestOpIdx) { "NONE" }
+        val unitStr = units.getOrElse(bestUnitIdx) { "NONE" }
+        val isCd = unitStr == "CD_IGNORE" && bestUnitProb >= 0.50f
+        val numVal = if (!isCd && bestValIdx in 0..99 && bestValProb >= minValueConfidence) bestValIdx else null
+        return IconDigitPrediction(
+            digitValue = numVal,
+            valueConfidence = bestValProb.coerceIn(0f, 1f),
+            op = opStr,
+            opConfidence = bestOpProb.coerceIn(0f, 1f),
+            unit = if (isCd) "CD_IGNORE" else unitStr,
+            unitConfidence = bestUnitProb.coerceIn(0f, 1f)
+        )
+    }
+
     private fun lowestBitIndex(mask: Int): Int {
         for (e in 0..5) {
             if (((mask ushr e) and 1) != 0) return e
@@ -368,8 +443,8 @@ object EnemyIconChipMapper {
                     continue
                 }
             }
-            // Reject enemy `CD 1..9` turn counters flagged by `#4 IconDigitRoIHead-XL`
-            if (inst.digitPrediction?.isCdIgnore == true) {
+            // Reject Stage-2 V4 explicit `BACKGROUND` hard-negative veto OR enemy `CD 1..9` turn counters
+            if (inst.bgProb >= 0.45f || inst.digitPrediction?.isCdIgnore == true) {
                 continue
             }
 
@@ -525,7 +600,27 @@ object EnemyIconChipMapper {
                     }
                 }
                 "ICON_RACE_SHIELD" -> {
-                    rawChips.add(WaveShieldChip("race_orb_shield", "种族符石盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                    val raceType = if (inst.raceIdx in 1..7 && inst.raceProb >= 0.58f) {
+                        RaceType.fromCode(inst.raceIdx)
+                    } else {
+                        RaceType.NONE
+                    }
+                    val raceMask = raceType.bitMask
+                    val lbl = if (raceMask != 0) {
+                        "${formatRaceMaskCn(raceMask)}族符石盾(图标)"
+                    } else {
+                        "种族符石盾(图标)"
+                    }
+                    rawChips.add(
+                        WaveShieldChip(
+                            id = "race_orb_shield",
+                            label = lbl,
+                            category = ShieldCategory.COUNT_AND_ELEMENT,
+                            autoDetected = true,
+                            paramInt = raceMask,
+                            paramElementMask = mask
+                        )
+                    )
                 }
                 "ICON_UNMATCHABLE" -> {
                     if (mask != 0) {
@@ -613,8 +708,29 @@ object EnemyIconChipMapper {
                     paramInt = maxOf(prev.paramInt, c.paramInt),
                     paramElementMask = unionMask
                 )
+            } else if (c.id == "race_orb_shield") {
+                val unionRace = (prev.paramInt or c.paramInt) and 0x7F
+                val unionElem = (prev.paramElementMask or c.paramElementMask) and 0x3F
+                val rLbl = if (unionRace != 0) "${formatRaceMaskCn(unionRace)}族符石盾(图标)" else "种族符石盾(图标)"
+                merged[c.id] = prev.copy(
+                    label = rLbl,
+                    paramInt = unionRace,
+                    paramElementMask = unionElem
+                )
             } else if (c.id == "puzzle_shield") {
                 merged[c.id] = if (c.paramInt > prev.paramInt) c else prev
+            } else if (c.id == "min_combo") {
+                val best = maxOf(prev.paramInt, c.paramInt)
+                merged[c.id] = prev.copy(label = "≥${best}C(图标)", paramInt = best)
+            } else if (c.id == "max_combo") {
+                val best = if (prev.paramInt > 0 && c.paramInt > 0) minOf(prev.paramInt, c.paramInt) else maxOf(prev.paramInt, c.paramInt)
+                merged[c.id] = prev.copy(label = "≤${best}C(图标)", paramInt = best)
+            } else if (c.id == "step_limit") {
+                val best = if (prev.paramInt > 0 && c.paramInt > 0) minOf(prev.paramInt, c.paramInt) else maxOf(prev.paramInt, c.paramInt)
+                merged[c.id] = prev.copy(label = "限${best}步(图标)", paramInt = best)
+            } else if (c.id == "max_elem_orbs" && prev.paramElementMask == c.paramElementMask) {
+                val best = if (prev.paramInt > 0 && c.paramInt > 0) minOf(prev.paramInt, c.paramInt) else maxOf(prev.paramInt, c.paramInt)
+                merged[c.id] = prev.copy(paramInt = best)
             }
         }
         return merged.values.toList()
@@ -672,8 +788,9 @@ object EnemyIconChipMapper {
 }
 
 /**
- * On-device `#3 EnemyIconNetV3-XL` (`10.36M FP32`) + `#4 IconDigitRoIHead-XL` (`3.38M FP32`)
- * collaborative upper-strip multi-instance enemy skill & numeric badge detector (`ORT NEON 4T FP32`, `mmap`).
+ * On-device unified `#3 EnemyIconUnifiedV4` (`9.79M FP32`, in-graph two-stage `448x768` 12-slot proposal +
+ * `48x64` `GridSample` Dual-Path 2D+1D all-icon verifier + 7-Race & `0..99` digit reader) with graceful legacy
+ * fallback to `#3 EnemyIconNetV3-XL` + `#4 IconDigitRoIHead-XL` (`ORT NEON 4T FP32`, `mmap`).
  */
 class EnemyIconOnnxClassifier(
     private val context: Context,
@@ -712,6 +829,7 @@ class EnemyIconOnnxClassifier(
             val primary = assetModelPath.substringAfterLast('/')
             resolvedModelPath = when {
                 primary in list -> assetModelPath
+                "enemy_icon_v4.onnx" in list -> "models/enemy_icon_v4.onnx"
                 "enemy_icon_v3.onnx" in list -> "models/enemy_icon_v3.onnx"
                 "enemy_icon_v1.onnx" in list -> "models/enemy_icon_v1.onnx"
                 else -> null
@@ -720,7 +838,10 @@ class EnemyIconOnnxClassifier(
         return resolvedModelPath != null
     }
 
-    fun hasDigitModel(): Boolean = iconDigitRecognizer.hasModel()
+    fun hasDigitModel(): Boolean {
+        hasModel()
+        return resolvedModelPath?.endsWith("enemy_icon_v4.onnx") == true || iconDigitRecognizer.hasModel()
+    }
 
     private fun ensureLoaded(): Boolean = synchronized(sessionLock) {
         if (mappedSession != null) return true
@@ -763,7 +884,12 @@ class EnemyIconOnnxClassifier(
                 val v3Scores: FloatArray?,
                 val v3ClsIds: LongArray?,
                 val v3Attrs: Array<FloatArray>?,
-                val legacyPeaks: Array<FloatArray>?
+                val v4BgProbs: FloatArray? = null,
+                val v4RaceProbs: Array<FloatArray>? = null,
+                val v4DigitVal: Array<FloatArray>? = null,
+                val v4DigitOp: Array<FloatArray>? = null,
+                val v4DigitUnit: Array<FloatArray>? = null,
+                val legacyPeaks: Array<FloatArray>? = null
             )
 
             val runOut = synchronized(sessionLock) {
@@ -773,7 +899,7 @@ class EnemyIconOnnxClassifier(
                     sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
                         @Suppress("UNCHECKED_CAST")
                         val probs = (result[0].value as Array<FloatArray>).firstOrNull() ?: return null
-                        if (result.size() >= 5) {
+                        if (result.size() >= 10) {
                             @Suppress("UNCHECKED_CAST")
                             val boxes = (result[1].value as Array<Array<FloatArray>>)[0]
                             @Suppress("UNCHECKED_CAST")
@@ -782,13 +908,33 @@ class EnemyIconOnnxClassifier(
                             val clsIds = (result[3].value as Array<LongArray>)[0]
                             @Suppress("UNCHECKED_CAST")
                             val attrs = (result[4].value as Array<Array<FloatArray>>)[0]
-                            RawIconRun(probs, boxes, scores, clsIds, attrs, null)
+                            @Suppress("UNCHECKED_CAST")
+                            val bgProbs = (result[5].value as Array<FloatArray>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val raceProbs = (result[6].value as Array<Array<FloatArray>>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val digVal = (result[7].value as Array<Array<FloatArray>>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val digOp = (result[8].value as Array<Array<FloatArray>>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val digUnit = (result[9].value as Array<Array<FloatArray>>)[0]
+                            RawIconRun(probs, boxes, scores, clsIds, attrs, bgProbs, raceProbs, digVal, digOp, digUnit, null)
+                        } else if (result.size() >= 5) {
+                            @Suppress("UNCHECKED_CAST")
+                            val boxes = (result[1].value as Array<Array<FloatArray>>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val scores = (result[2].value as Array<FloatArray>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val clsIds = (result[3].value as Array<LongArray>)[0]
+                            @Suppress("UNCHECKED_CAST")
+                            val attrs = (result[4].value as Array<Array<FloatArray>>)[0]
+                            RawIconRun(probs, boxes, scores, clsIds, attrs)
                         } else {
                             @Suppress("UNCHECKED_CAST")
                             val rawPeaks = if (result.size() >= 2) {
                                 runCatching { (result[1].value as? Array<Array<FloatArray>>)?.firstOrNull() }.getOrNull()
                             } else null
-                            RawIconRun(probs, null, null, null, null, rawPeaks)
+                            RawIconRun(probs, null, null, null, null, legacyPeaks = rawPeaks)
                         }
                     }
                 }
@@ -800,6 +946,11 @@ class EnemyIconOnnxClassifier(
                 val scores = runOut.v3Scores
                 val clsIds = runOut.v3ClsIds
                 val attrs = runOut.v3Attrs
+                val isUnifiedV4 = runOut.v4BgProbs != null &&
+                    runOut.v4RaceProbs != null &&
+                    runOut.v4DigitVal != null &&
+                    runOut.v4DigitOp != null &&
+                    runOut.v4DigitUnit != null
 
                 val rawCandidates = ArrayList<EnemyIconDetectedInstance>(boxes.size)
                 val digitRoiBoxes = ArrayList<FloatArray>()
@@ -813,6 +964,9 @@ class EnemyIconOnnxClassifier(
                     if (probs.getOrElse(cIdx) { 0f } < th || scores[k] < (th - 0.04f).coerceAtLeast(0.45f)) {
                         continue
                     }
+                    val bgProb = if (isUnifiedV4) runOut.v4BgProbs!!.getOrElse(k) { 0f } else 0f
+                    if (bgProb >= 0.45f) continue
+
                     val at = attrs[k]
                     var eMask = 0
                     for (bit in 0..5) {
@@ -824,6 +978,24 @@ class EnemyIconOnnxClassifier(
                     val ench = at.getOrElse(7) { 0f } >= 0.50f
                     val hasDig = at.getOrElse(8) { 0f } >= 0.38f || clsName in EnemyIconChipMapper.NUMERIC_ELIGIBLE_V3_CLASSES
 
+                    var raceIdx = 0
+                    var raceProb = 0f
+                    var embeddedDigit: IconDigitPrediction? = null
+                    if (isUnifiedV4) {
+                        val rp = runOut.v4RaceProbs!![k]
+                        for (ri in 1 until minOf(8, rp.size)) {
+                            if (rp[ri] > raceProb) {
+                                raceProb = rp[ri]
+                                raceIdx = ri
+                            }
+                        }
+                        embeddedDigit = EnemyIconChipMapper.decodeV4DigitProbs(
+                            valProbs = runOut.v4DigitVal!![k],
+                            opProbs = runOut.v4DigitOp!![k],
+                            unitProbs = runOut.v4DigitUnit!![k]
+                        )
+                    }
+
                     val instIdx = rawCandidates.size
                     rawCandidates.add(
                         EnemyIconDetectedInstance(
@@ -833,18 +1005,22 @@ class EnemyIconOnnxClassifier(
                             elemMask = eMask,
                             isStrict = strict,
                             isEnchanted = ench,
-                            hasDigit = hasDig
+                            hasDigit = hasDig,
+                            digitPrediction = embeddedDigit,
+                            bgProb = bgProb,
+                            raceIdx = raceIdx,
+                            raceProb = raceProb
                         )
                     )
-                    if (hasDig) {
+                    if (!isUnifiedV4 && hasDig) {
                         digitSlotIndices.add(instIdx)
                         digitRoiBoxes.add(boxes[k])
                         digitRoiClasses.add(clsName)
                     }
                 }
 
-                var usedDigitHead = false
-                if (digitRoiBoxes.isNotEmpty() && iconDigitRecognizer.hasModel()) {
+                var usedDigitHead = isUnifiedV4
+                if (!isUnifiedV4 && digitRoiBoxes.isNotEmpty() && iconDigitRecognizer.hasModel()) {
                     val preds = iconDigitRecognizer.recognizeStripBoxes(frame, digitRoiBoxes, digitRoiClasses)
                     usedDigitHead = true
                     for (j in digitSlotIndices.indices) {
@@ -879,7 +1055,7 @@ class EnemyIconOnnxClassifier(
     }
 
     companion object {
-        const val DEFAULT_MODEL_ASSET_PATH = "models/enemy_icon_v3.onnx"
+        const val DEFAULT_MODEL_ASSET_PATH = "models/enemy_icon_v4.onnx"
         const val DEFAULT_META_ASSET_PATH = "models/enemy_icon_meta.json"
     }
 }

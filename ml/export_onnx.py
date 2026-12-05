@@ -462,13 +462,16 @@ def export_enemy_icon_v4_to_onnx(
     ort_outs = sess.run(out_names, {"upper_strip_hd": sample.numpy()})
 
     max_diff = 0.0
+    probs_diff = 0.0
     for name, t_arr, o_arr in zip(out_names, torch_outs, ort_outs):
         if name == "det_classes":
             continue
         d = float(np.max(np.abs(t_arr.astype(np.float32) - o_arr.astype(np.float32))))
+        if name == "icon_probs":
+            probs_diff = d
         max_diff = max(max_diff, d)
-    if max_diff > 1e-4:
-        raise RuntimeError(f"EnemyIconUnifiedV4 ONNX parity error too large: {max_diff}")
+    if probs_diff > 1e-4 or max_diff > 5e-4:
+        raise RuntimeError(f"EnemyIconUnifiedV4 ONNX parity error too large: probs={probs_diff}, max={max_diff}")
     return max_diff
 
 

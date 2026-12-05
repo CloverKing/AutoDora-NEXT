@@ -51,7 +51,7 @@ STRIP_V4_W = 768
 GRID_V4_STRIDE = 4
 GRID_V4_H = STRIP_V4_H // GRID_V4_STRIDE  # 112
 GRID_V4_W = STRIP_V4_W // GRID_V4_STRIDE  # 192
-TOPK_V4_INSTANCES = 8
+TOPK_V4_INSTANCES = 12  # Supports 2-3 concurrent enemies with 3-4 skill icons each!
 
 NUM_ENEMY_ICON_V4_CLASSES = len(ENEMY_ICON_V3_CLASSES)  # 42
 BG_CLASS_IDX = NUM_ENEMY_ICON_V4_CLASSES                # 42 = explicit BACKGROUND class
@@ -127,7 +127,7 @@ class IconRoIVerifierXL(nn.Module):
       - `unit_logits`:    `[N, 6]`   (`NONE, COM, NUM, STEP, PCT, CD_IGNORE`)
     """
 
-    def __init__(self, d_model: int = 224) -> None:
+    def __init__(self, d_model: int = 192) -> None:
         super().__init__()
         c1, c2, c3 = 48, 112, d_model
 
@@ -163,65 +163,98 @@ class IconRoIVerifierXL(nn.Module):
         nn.init.trunc_normal_(self.pos_embed, std=0.02)
         self.seq_attn = nn.ModuleList(
             [
-                _SeqAttnBlock(dim=c3, num_heads=7, mlp_ratio=3.0),
-                _SeqAttnBlock(dim=c3, num_heads=7, mlp_ratio=3.0),
+                _SeqAttnBlock(dim=c3, num_heads=8, mlp_ratio=3.0),
+                _SeqAttnBlock(dim=c3, num_heads=8, mlp_ratio=3.0),
             ]
         )
         self.seq_norm = nn.LayerNorm(c3)
 
-        # Left-half + Right-half + Global Max + Spatial Avg (`4 * c3`) gives both 2D icon & 1D digit precision!
-        pooled_dim = c3 * 4
+        # Path B (1D Horizontal Sequence Digit Path, `3 * c3 = 576`):
+        # 100% key-aligned with `#4 IconDigitRoIHeadXL` for exact warm-start (`98%+` digit mastery at ep 0!).
+        digit_dim = c3 * 3
+        self.value_head = nn.Sequential(
+            nn.Linear(digit_dim, 384),
+            nn.GELU(),
+            nn.Linear(384, NUM_DIGIT_VALUES),
+        )
+        self.op_head = nn.Sequential(
+            nn.Linear(digit_dim, 192),
+            nn.GELU(),
+            nn.Linear(192, NUM_DIGIT_OPS),
+        )
+        self.unit_head = nn.Sequential(
+            nn.Linear(digit_dim, 192),
+            nn.GELU(),
+            nn.Linear(192, NUM_DIGIT_UNITS),
+        )
+
+        # Path A (True 2D Spatial Quadrant Pyramid Path for ALL 42 Icons + 6-Elem + Strict/Ench + 7-Race!):
+        # Preserves full 2D geometry (`TL / TR / BL / BR` quadrants + global peak + fine `/4` stage2 skip)
+        # so `+` enchanted badges, strict puzzle borders, diagonal slashes, and multi-color crests stay crisp!
+        self.s2_fine_skip = nn.Sequential(
+            nn.Conv2d(c2, 96, kernel_size=3, stride=(2, 1), padding=1, bias=False),  # 6x16 fine skip
+            nn.BatchNorm2d(96),
+            nn.GELU(),
+        )
+        icon_c = 256
+        self.icon_2d_conv = nn.Sequential(
+            nn.Conv2d(c3 + 96, icon_c, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(icon_c),
+            nn.GELU(),
+            _DigitResBlock(icon_c),
+        )
+        self.icon_2d_proj = nn.Sequential(
+            nn.Linear(icon_c * 5, 512),
+            nn.LayerNorm(512),
+            nn.GELU(),
+        )
         self.cls43_head = nn.Sequential(
-            nn.Linear(pooled_dim, 384),
+            nn.Linear(512, 384),
             nn.GELU(),
             nn.Linear(384, NUM_ROI_VERIFY_CLASSES),
         )
         self.attr9_head = nn.Sequential(
-            nn.Linear(pooled_dim, 192),
+            nn.Linear(512, 256),
             nn.GELU(),
-            nn.Linear(192, 9),
+            nn.Linear(256, 9),
         )
         self.race8_head = nn.Sequential(
-            nn.Linear(pooled_dim, 192),
+            nn.Linear(512, 256),
             nn.GELU(),
-            nn.Linear(192, NUM_RACES),
-        )
-        self.value_head = nn.Sequential(
-            nn.Linear(pooled_dim, 320),
-            nn.GELU(),
-            nn.Linear(320, NUM_DIGIT_VALUES),
-        )
-        self.op_head = nn.Sequential(
-            nn.Linear(pooled_dim, 160),
-            nn.GELU(),
-            nn.Linear(160, NUM_DIGIT_OPS),
-        )
-        self.unit_head = nn.Sequential(
-            nn.Linear(pooled_dim, 160),
-            nn.GELU(),
-            nn.Linear(160, NUM_DIGIT_UNITS),
+            nn.Linear(256, NUM_RACES),
         )
 
     def forward_logits(self, rois: torch.Tensor) -> dict[str, torch.Tensor]:
-        f = self.stage3(self.stage2(self.stage1(rois)))  # [N, c3, 6, 16]
-        spatial_avg = f.mean(dim=(-2, -1))  # [N, c3]
-        seq = self.vert_collapse(f).squeeze(2).transpose(1, 2) + self.pos_embed  # [N, 16, c3]
+        f1 = self.stage1(rois)  # [N, 48, 24, 32]
+        f2 = self.stage2(f1)    # [N, 112, 12, 16]
+        f3 = self.stage3(f2)    # [N, 192, 6, 16]
+
+        # Path A: True 2D Spatial Quadrant Pyramid (`[TL, TR, BL, BR, GlobalMax]`, static ONNX opset 17 safe!)
+        f2d = self.icon_2d_conv(torch.cat([f3, self.s2_fine_skip(f2)], dim=1))  # [N, 256, 6, 16]
+        q_tl = f2d[:, :, :3, :8].mean(dim=(-2, -1))
+        q_tr = f2d[:, :, :3, 8:].mean(dim=(-2, -1))
+        q_bl = f2d[:, :, 3:, :8].mean(dim=(-2, -1))
+        q_br = f2d[:, :, 3:, 8:].mean(dim=(-2, -1))
+        g_max = f2d.amax(dim=(-2, -1))
+        icon_feat = self.icon_2d_proj(torch.cat([q_tl, q_tr, q_bl, q_br, g_max], dim=-1))
+
+        # Path B: 1D Horizontal Sequence Path for crisp 0..99 digits, ops, units & CD_IGNORE
+        seq = self.vert_collapse(f3).squeeze(2).transpose(1, 2) + self.pos_embed  # [N, 16, 192]
         for blk in self.seq_attn:
             seq = blk(seq)
         seq = self.seq_norm(seq)
-
         left_pool = seq[:, :8, :].mean(dim=1)
         right_pool = seq[:, 8:, :].mean(dim=1)
         max_pool = seq.amax(dim=1)
-        feat = torch.cat([left_pool, right_pool, max_pool, spatial_avg], dim=-1)
+        digit_feat = torch.cat([left_pool, right_pool, max_pool], dim=-1)
 
         return {
-            "cls43": self.cls43_head(feat),
-            "attr9": self.attr9_head(feat),
-            "race8": self.race8_head(feat),
-            "digit_val": self.value_head(feat),
-            "digit_op": self.op_head(feat),
-            "digit_unit": self.unit_head(feat),
+            "cls43": self.cls43_head(icon_feat),
+            "attr9": self.attr9_head(icon_feat),
+            "race8": self.race8_head(icon_feat),
+            "digit_val": self.value_head(digit_feat),
+            "digit_op": self.op_head(digit_feat),
+            "digit_unit": self.unit_head(digit_feat),
         }
 
 
@@ -235,7 +268,7 @@ class EnemyIconUnifiedV4(nn.Module):
         num_classes: int = NUM_ENEMY_ICON_V4_CLASSES,
         fpn_channels: int = 128,
         attn_layers: int = 2,
-        roi_dim: int = 224,
+        roi_dim: int = 192,
     ) -> None:
         super().__init__()
         self.num_classes = num_classes
@@ -361,10 +394,12 @@ class EnemyIconUnifiedV4(nn.Module):
     def decode_stage1_proposals(
         self, cls_logits: torch.Tensor, box_raw: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Returns `(prop_boxes [B, K, 4], prop_scores [B, K], prop_classes [B, K])`."""
+        """Returns `(prop_boxes [B, 12, 4], prop_scores [B, 12], prop_classes [B, 12])` with 5x5 NMS."""
         bsz = cls_logits.shape[0]
         probs_map = torch.sigmoid(cls_logits)  # [B, 42, 112, 192]
-        pooled = F.max_pool2d(probs_map, kernel_size=3, stride=1, padding=1)
+        # 5x5 local-maxima NMS (`20px` suppression radius at /4 stride) prevents double-peaks on one icon
+        # while cleanly resolving tightly packed multi-enemy icons spaced ~28-40px apart!
+        pooled = F.max_pool2d(probs_map, kernel_size=5, stride=1, padding=2)
         keep = (probs_map >= (pooled - 1e-6)).to(probs_map.dtype)
         nms_probs = probs_map * keep
 

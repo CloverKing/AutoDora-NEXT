@@ -24,8 +24,7 @@ class TestPhase4V3Step6(unittest.TestCase):
         expected_large = [
             assets / "models/board_master_v3.onnx",
             assets / "models/badge_micro_v3.onnx",
-            assets / "models/enemy_icon_v3.onnx",
-            assets / "models/icon_digit_v3.onnx",
+            assets / "models/enemy_icon_v4.onnx",
             assets / "ocr/ch_PP-OCRv5_rec_server.onnx",
         ]
         expected_complements = [
@@ -36,6 +35,9 @@ class TestPhase4V3Step6(unittest.TestCase):
         retired = [
             assets / "models/orb_multihead_v1.tflite",
             assets / "models/enemy_icon_v1.onnx",
+            assets / "models/enemy_icon_v3.onnx",
+            assets / "models/icon_digit_v3.onnx",
+            assets / "models/icon_digit_meta.json",
             assets / "ocr/ch_PP-OCRv5_det_server.onnx",
         ]
         for r in retired:

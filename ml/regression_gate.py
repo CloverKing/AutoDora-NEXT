@@ -101,6 +101,20 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
         "meta_name": "enemy_icon_meta.json",
         "run_dir": REPO_ROOT / "ml" / "runs" / "enemy_icon_v3",
     },
+    "tos_board_master_v4": {
+        "game": "tos",
+        "onnx_name": "board_master_v4.onnx",
+        "meta_name": "board_master_meta.json",
+        "run_dir": REPO_ROOT / "ml" / "runs" / "board_master_v4",
+        "golden_manifest_key": "tos_board_master_v3",
+    },
+    "tos_enemy_icon_v4": {
+        "game": "tos",
+        "onnx_name": "enemy_icon_v4.onnx",
+        "meta_name": "enemy_icon_meta.json",
+        "run_dir": REPO_ROOT / "ml" / "runs" / "enemy_icon_v4",
+        "golden_manifest_key": "tos_enemy_icon_v3",
+    },
     "pad0_board_v1": {
         "game": "pad0",
         "onnx_name": "pad0_board_v1.onnx",
@@ -143,6 +157,22 @@ METADATA_BUDGETS: dict[str, dict[str, tuple[str, float]]] = {
         "strict_acc": ("higher", 0.005),
         "enchanted_acc": ("higher", 0.010),
         "has_digit_acc": ("higher", 0.008),
+    },
+    "tos_board_master_v4": {
+        "active_total_25": ("higher", 0.0),
+        "val_is_rune_acc": ("higher", 0.005),
+        "val_clean6_elem_acc": ("higher", 0.008),
+        "val_clean6_6x8_acc": ("higher", 0.010),
+        "val_mono_elem_acc": ("higher", 0.010),
+        "val_race_macro_recall": ("higher", 0.012),
+        "val_haz_macro_f1_050": ("higher", 0.015),
+    },
+    "tos_enemy_icon_v4": {
+        "active_zero_fp_classes": ("higher", 0.0),
+        "val_calibrated_neg_fp": ("lower", 0.0),
+        "val_macro_f1_at_0_50": ("higher", 0.015),
+        "val_digit_acc": ("higher", 0.010),
+        "val_race7_acc": ("higher", 0.020),
     },
     "pad0_board_v1": {
         "is_board_acc": ("higher", 0.005),
@@ -226,7 +256,7 @@ def verify_onnx_asset_integrity(onnx_path: Path) -> dict[str, Any]:
 def extract_canonical_metrics(model_key: str, meta: dict[str, Any]) -> dict[str, float]:
     """Normalizes per-model metadata JSON into flat canonical metric keys."""
     out: dict[str, float] = {}
-    if model_key == "tos_board_master_v3":
+    if model_key in ("tos_board_master_v3", "tos_board_master_v4"):
         if "active_total_25" in meta:
             out["active_total_25"] = float(meta["active_total_25"])
         vs = meta.get("val_summary") or {}
@@ -248,10 +278,13 @@ def extract_canonical_metrics(model_key: str, meta: dict[str, Any]) -> dict[str,
         pr = m.get("val_per_race_recall") or {}
         if "NONE" in pr:
             out["val_race_none_recall"] = float(pr["NONE"])
-    elif model_key == "tos_enemy_icon_v3":
-        for k in ("active_zero_fp_classes", "val_calibrated_neg_fp", "val_macro_f1_at_0_50"):
+    elif model_key in ("tos_enemy_icon_v3", "tos_enemy_icon_v4"):
+        for k in ("active_zero_fp_classes", "val_calibrated_neg_fp", "val_macro_f1_at_0_50", "val_race7_acc"):
             if k in meta and meta[k] is not None:
                 out[k] = float(meta[k])
+        dm = meta.get("val_digit_metrics") or {}
+        if "val_acc" in dm and dm["val_acc"] is not None:
+            out["val_digit_acc"] = float(dm["val_acc"])
         am = meta.get("attribute_metrics") or {}
         for k in ("strict_acc", "enchanted_acc", "has_digit_acc"):
             if k in am and am[k] is not None:
@@ -524,11 +557,19 @@ def _eval_tos_badge_micro(onnx_path: Path, meta: dict[str, Any], cases: list[dic
     return _summarize_case_results("tos_badge_micro_v3", results)
 
 
-def _eval_tos_enemy_icon(onnx_path: Path, meta: dict[str, Any], cases: list[dict[str, Any]], suite_dir: Path) -> dict[str, Any]:
+def _eval_tos_enemy_icon(
+    onnx_path: Path,
+    meta: dict[str, Any],
+    cases: list[dict[str, Any]],
+    suite_dir: Path,
+    model_key: str = "tos_enemy_icon_v3",
+) -> dict[str, Any]:
     sess = _make_ort_session(onnx_path)
     in_name = sess.get_inputs()[0].name
     classes = list(meta.get("classes") or ENEMY_ICON_V3_CLASSES)
     th_map = meta["class_thresholds"]
+    strip_sz = meta.get("strip_size") or [STRIP_V3_H, STRIP_V3_W]
+    strip_h, strip_w = int(strip_sz[0]), int(strip_sz[1])
 
     results: list[dict[str, Any]] = []
     for case in cases:
@@ -541,7 +582,7 @@ def _eval_tos_enemy_icon(onnx_path: Path, meta: dict[str, Any], cases: list[dict
             w, h = im.size
             y0_r, y1_r = case.get("strip_y_ratios", [0.04, 0.40])
             im = im.crop((0, int(h * y0_r), w, int(h * y1_r)))
-        im = im.resize((STRIP_V3_W, STRIP_V3_H), Image.Resampling.BOX)
+        im = im.resize((strip_w, strip_h), Image.Resampling.BOX)
         x = np.transpose(np.asarray(im, dtype=np.float32) / 255.0, (2, 0, 1))[None, ...]
         probs = sess.run(None, {in_name: x})[0][0]
         fired = [classes[i] for i in range(len(classes)) if float(probs[i]) >= float(th_map.get(classes[i], 1.01))]
@@ -571,7 +612,7 @@ def _eval_tos_enemy_icon(onnx_path: Path, meta: dict[str, Any], cases: list[dict
                 "fired_icons": fired,
             }
         )
-    return _summarize_case_results("tos_enemy_icon_v3", results)
+    return _summarize_case_results(model_key, results)
 
 
 def _eval_pad_board(
@@ -685,16 +726,21 @@ def evaluate_golden_suite_for_model(
         return {"model_key": model_key, "total_cases": 0, "passed_cases": 0, "failed_cases": 0, "all_passed": True, "cases": [], "missing_manifest": True}
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    all_cases = manifest.get("models", {}).get(model_key, [])
+    reg_cfg = MODEL_REGISTRY[model_key]
+    all_cases = manifest.get("models", {}).get(model_key) or manifest.get("models", {}).get(
+        reg_cfg.get("golden_manifest_key", ""), []
+    )
     if not all_cases:
         return {"model_key": model_key, "total_cases": 0, "passed_cases": 0, "failed_cases": 0, "all_passed": True, "cases": []}
 
-    if model_key == "tos_board_master_v3":
-        return _eval_tos_board_master(onnx_path, meta, all_cases, sdir)
+    if model_key in ("tos_board_master_v3", "tos_board_master_v4"):
+        res = _eval_tos_board_master(onnx_path, meta, all_cases, sdir)
+        res["model_key"] = model_key
+        return res
     if model_key == "tos_badge_micro_v3":
         return _eval_tos_badge_micro(onnx_path, meta, all_cases, sdir)
-    if model_key == "tos_enemy_icon_v3":
-        return _eval_tos_enemy_icon(onnx_path, meta, all_cases, sdir)
+    if model_key in ("tos_enemy_icon_v3", "tos_enemy_icon_v4"):
+        return _eval_tos_enemy_icon(onnx_path, meta, all_cases, sdir, model_key=model_key)
     if model_key == "pad0_board_v1":
         return _eval_pad_board(
             model_key, onnx_path, meta, all_cases, sdir,
