@@ -159,3 +159,35 @@ TEAM_BAR_ATTR_NAMES = ["WATER", "FIRE", "WOOD", "LIGHT", "DARK", "UNKNOWN"]
 NUM_TEAM_BAR_BUOY = len(TEAM_BAR_BUOY_NAMES)  # 7
 NUM_TEAM_BAR_ATTR = len(TEAM_BAR_ATTR_NAMES)  # 6
 
+# ---------------------------------------------------------------------------
+# Phase 4 V4 `#2 BadgeMicroV4` — Heterogeneous `96x96` Dual-Frame 1.20x Seam-Aware
+# Local Full-State + `#87` Out-of-Board Portrait Buoy Microscope Specification
+# ---------------------------------------------------------------------------
+MICRO_V4_PATCH_SIZE = 96
+MICRO_V4_CONTEXT_SCALE = 1.20  # +10% seam margin per side around cell or portrait slot
+
+TRAFFIC_SUBMODE_NAMES_V4 = [
+    "NONE",      # 0
+    "START_GO",  # 1 (绿灯起点漩涡)
+    "END_STOP",  # 2 (红灯终点漩涡)
+    "BOTH",      # 3 (单格双态)
+]
+PORTRAIT_BUOY_SLOT_NAMES_V4 = [
+    "NO_BUOY",     # 0 (普通棋盘格或无浮标队员头像)
+    "BUOY_WATER",  # 1 (#87 水属起动浮标)
+    "BUOY_FIRE",   # 2 (#87 火属起动浮标)
+    "BUOY_WOOD",   # 3 (#87 木属起动浮标)
+    "BUOY_LIGHT",  # 4 (#87 光属起动浮标)
+    "BUOY_DARK",   # 5 (#87 暗属起动浮标)
+    "BUOY_HEART",  # 6 (#87 心/通用起动浮标)
+]
+NUM_MICRO_V4_TRAFFIC = len(TRAFFIC_SUBMODE_NAMES_V4)              # 4
+NUM_MICRO_V4_MONO_ELEMS = 6                                       # WATER..HEART
+NUM_MICRO_V4_PORTRAIT_BUOY = len(PORTRAIT_BUOY_SLOT_NAMES_V4)     # 7
+
+# Cross-cell topology classes whose authoritative decision stays with `#1 BoardMasterV4`
+# global Transformer, while slots remain 1:1 aligned in `#2`'s 68-dim schema for future full retraining.
+CROSS_CELL_TOPOLOGY_OVERLAYS = ("PUZZLE", "STORM")
+CROSS_CELL_TOPOLOGY_EXTRAS = ("BARRIER_TERRAIN", "LIGHT_PRISON")
+
+

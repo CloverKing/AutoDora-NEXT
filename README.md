@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.11.0-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-67%20C%2B%2B%20%2B%20184%20JVM%20%2B%2043%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-67%20C%2B%2B%20%2B%20185%20JVM%20%2B%2046%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---

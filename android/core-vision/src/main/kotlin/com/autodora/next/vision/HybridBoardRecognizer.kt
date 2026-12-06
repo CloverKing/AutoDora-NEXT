@@ -89,6 +89,15 @@ class HybridBoardRecognizer(
                 cvResult = cvResult,
                 predictions = ensemble.primaryPreds,
                 visualHints = hints,
+                brightnessGain = gain,
+                frameB = visionFrames.last()
+            )
+            val refinedBuoy = badgeMicroVerifier.verifyAndRefinePortraitBuoy(
+                frameA = visionFrames.first(),
+                frameB = visionFrames.last(),
+                geometry = geometry,
+                baseMemberBuoyProbs = ensemble.memberBuoyProbs,
+                baseMemberAttrProbs = ensemble.memberAttrProbs,
                 brightnessGain = gain
             )
 
@@ -100,8 +109,8 @@ class HybridBoardRecognizer(
                 config = boardMasterClassifier.fusionConfig.copy(requireCvRaceGateOnCleanBrightOrbs = true),
                 visualHints = hints,
                 v2RealPredictions = ensemble.v2RealPreds,
-                memberBuoyProbs = ensemble.memberBuoyProbs,
-                memberAttrProbs = ensemble.memberAttrProbs
+                memberBuoyProbs = refinedBuoy.memberBuoyProbs,
+                memberAttrProbs = refinedBuoy.memberAttrProbs
             ).copy(engineName = name)
         }
 
@@ -140,6 +149,15 @@ class HybridBoardRecognizer(
             cvResult = cvResult,
             predictions = ensemble.primaryPreds,
             visualHints = hints,
+            brightnessGain = gain,
+            frameB = vf
+        )
+        val refinedBuoy = badgeMicroVerifier.verifyAndRefinePortraitBuoy(
+            frameA = vf,
+            frameB = vf,
+            geometry = geometry,
+            baseMemberBuoyProbs = ensemble.memberBuoyProbs,
+            baseMemberAttrProbs = ensemble.memberAttrProbs,
             brightnessGain = gain
         )
 
@@ -151,8 +169,8 @@ class HybridBoardRecognizer(
             config = boardMasterClassifier.fusionConfig.copy(requireCvRaceGateOnCleanBrightOrbs = true),
             visualHints = hints,
             v2RealPredictions = ensemble.v2RealPreds,
-            memberBuoyProbs = ensemble.memberBuoyProbs,
-            memberAttrProbs = ensemble.memberAttrProbs
+            memberBuoyProbs = refinedBuoy.memberBuoyProbs,
+            memberAttrProbs = refinedBuoy.memberAttrProbs
         ).copy(engineName = name)
     }
 }

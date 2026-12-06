@@ -19,6 +19,7 @@ import torch
 import torch.nn as nn
 
 from ml.badge_micro_arch import BadgeMicroNetXL
+from ml.badge_micro_v4_arch import BadgeMicroV4
 from ml.board_master_v3_arch import BoardMasterGridNetV3XL
 from ml.board_master_v4_arch import BoardMasterV4
 from ml.enemy_icon_v3_arch import EnemyIconNetV3XL
@@ -130,6 +131,7 @@ class TestTwoLevelMultiLoRA(unittest.TestCase):
             ("pad0_board_v1", Pad0BoardNetV1),
             ("pad_classic_board_v1", PadClassicBoardNetV1),
             ("tos_badge_micro_v3", BadgeMicroNetXL),
+            ("tos_badge_micro_v4", BadgeMicroV4),
             ("tos_enemy_icon_v3", EnemyIconNetV3XL),
             ("tos_enemy_icon_v4", EnemyIconUnifiedV4),
             ("tos_board_master_v3", BoardMasterGridNetV3XL),

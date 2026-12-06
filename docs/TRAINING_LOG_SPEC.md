@@ -16,10 +16,12 @@
 | 游戏 | `model_key` | 标准全量训练命令（默认配置） | 默认训练产物目录（gitignored） | 晋级正式目录方式 |
 |---|---|---|---|---|
 | **神魔之塔 (`tos`)** | `tos_enemy_icon_v4` | `.\ml\.venv\Scripts\python.exe -u ml/train_enemy_icon_v4.py --pretrain-epochs 15 --joint-epochs 22 --batch-size 6 --grad-accum 2 --dynamic-per-epoch 2000` | `ml/runs/enemy_icon_v4/` | 加 `--promote-to-assets`（先过黄金门禁再覆写） |
-| **神魔之塔 (`tos`)** | `tos_board_master_v4` | `.\ml\.venv\Scripts\python.exe -u ml/train_board_master_v4.py --epochs 45 --batch-size 16 --lr 1.1e-3` | `ml/runs/board_master_v4/` | 加 `--promote-to-assets`（先过黄金门禁再覆写） |
-| **神魔之塔 (`tos`)** | `tos_badge_micro_v3` | `.\ml\.venv\Scripts\python.exe -u ml/train_badge_micro_v3.py --epochs 26 --batch-size 128 --lr 1.6e-3` | `ml/runs/badge_micro_v3/` | 结束自动跑黄金门禁，全通才覆写 |
+| **神魔之塔 (`tos`)** | `tos_board_master_v4` | `.\ml\.venv\Scripts\python.exe -u ml/train_board_master_v4.py --epochs 55 --batch-size 12 --lr 1.0e-3` | `ml/runs/board_master_v4/` | 加 `--promote-to-assets`（先过黄金门禁再覆写） |
+| **神魔之塔 (`tos`)** | `tos_badge_micro_v4` | `.\ml\.venv\Scripts\python.exe -u ml/train_badge_micro_v4.py --epochs 42 --batch-size 64 --samples-per-epoch 24000 --lr 1.2e-3` | `ml/runs/badge_micro_v4/` | 加 `--promote-to-assets`（先过黄金门禁再覆写） |
 | **智龙迷城 0 (`pad0`)** | `pad0_board_v1` | `.\ml\.venv\Scripts\python.exe -u ml/train_pad0_board.py --epochs 36 --batch-size 24 --lr 1.2e-3` | `ml/runs/pad0_board_v1/` | 结束自动跑黄金门禁，全通才覆写 |
 | **经典智龙迷城 (`pad_classic`)** | `pad_classic_board_v1` | `.\ml\.venv\Scripts\python.exe -u ml/train_pad_classic_board.py --epochs 38 --batch-size 24 --lr 1.2e-3` | `ml/runs/pad_classic_board_v1/` | 结束自动跑黄金门禁，全通才覆写 |
+
+> **神魔纯真实双基座完整重训手册**：新增真机素材后对 `#1 BoardMasterV4` 与 `#2 BadgeMicroV4` 同步完整重训的 6 步 SOP、8 项预留缺口槽位状态表与解锁门槛详见 **[`docs/TOS_V4_FULL_RETRAIN_PLAYBOOK.md`](./TOS_V4_FULL_RETRAIN_PLAYBOOK.md)**。
 
 ### 1.2 通用扩展参数（全部 5 个训练脚本统一支持）
 

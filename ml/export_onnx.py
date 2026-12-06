@@ -15,6 +15,7 @@ import torch
 import torch.nn as nn
 
 from ml.badge_micro_arch import MICRO_PATCH_SIZE, BadgeMicroNetXL
+from ml.badge_micro_v4_arch import BadgeMicroV4
 from ml.board_master_arch import BoardMasterGridNet
 from ml.board_master_v3_arch import BoardMasterGridNetV3XL
 from ml.board_master_v4_arch import BoardMasterV4
@@ -22,7 +23,7 @@ from ml.enemy_icon_arch import STRIP_H, STRIP_W, EnemyIconNet
 from ml.enemy_icon_v3_arch import STRIP_V3_H, STRIP_V3_W, EnemyIconNetV3XL
 from ml.enemy_icon_v4_arch import STRIP_V4_H, STRIP_V4_W, EnemyIconUnifiedV4
 from ml.icon_digit_arch import DIGIT_ROI_H, DIGIT_ROI_W, IconDigitRoIHeadXL
-from ml.schema import TEAM_BAR_H, TEAM_BAR_W
+from ml.schema import MICRO_V4_PATCH_SIZE, TEAM_BAR_H, TEAM_BAR_W
 from ml.pad0_board_arch import Pad0BoardNetV1
 from ml.pad_classic_board_arch import PadClassicBoardNetV1
 
@@ -313,6 +314,51 @@ def export_badge_micro_v3_to_onnx(
     return diff
 
 
+def export_badge_micro_v4_to_onnx(
+    model: BadgeMicroV4,
+    dest_path: Path,
+    patch_px: int = MICRO_V4_PATCH_SIZE,
+    opset: int = 17,
+) -> float:
+    """Exports `#2 BadgeMicroV4` (`96x96` dual-frame 1.20x seam-aware) in pure FP32 with dynamic batch."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    model_cpu = model.eval().cpu().float()
+
+    s1 = torch.rand(1, 6, patch_px, patch_px, dtype=torch.float32)
+    s6 = torch.rand(6, 6, patch_px, patch_px, dtype=torch.float32)
+    with torch.no_grad():
+        t1 = model_cpu(s1)
+        t6 = model_cpu(s6)
+
+    output_names = ["cell_probs", "traffic_probs", "mono_elem_probs", "portrait_buoy_probs"]
+    torch.onnx.export(
+        model_cpu,
+        (s1,),
+        str(dest_path),
+        input_names=["micro_dual_patches"],
+        output_names=output_names,
+        dynamic_axes={
+            "micro_dual_patches": {0: "batch"},
+            **{name: {0: "batch"} for name in output_names},
+        },
+        opset_version=opset,
+        dynamo=False,
+    )
+
+    so = ort.SessionOptions()
+    so.enable_mem_pattern = False
+    sess = ort.InferenceSession(str(dest_path), sess_options=so, providers=["CPUExecutionProvider"])
+    o1 = sess.run(output_names, {"micro_dual_patches": s1.numpy()})
+    o6 = sess.run(output_names, {"micro_dual_patches": s6.numpy()})
+    diff = max(
+        max(float(np.max(np.abs(a.numpy() - b))) for a, b in zip(t1, o1)),
+        max(float(np.max(np.abs(a.numpy() - b))) for a, b in zip(t6, o6)),
+    )
+    if diff > 1e-4:
+        raise RuntimeError(f"BadgeMicroV4 ONNX parity error too large: {diff}")
+    return diff
+
+
 def export_pad0_board_to_onnx(
     model: Pad0BoardNetV1,
     dest_path: Path,
@@ -548,6 +594,7 @@ def main() -> None:
             "board_master_v3",
             "board_master_v4",
             "badge_micro_v3",
+            "badge_micro_v4",
             "enemy_icon",
             "enemy_icon_v3",
             "enemy_icon_v4",
@@ -593,6 +640,12 @@ def main() -> None:
             state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
             model.load_state_dict(state.get("model_state", state))
         diff = export_badge_micro_v3_to_onnx(model, Path(args.out))
+    elif args.arch == "badge_micro_v4":
+        model = BadgeMicroV4()
+        if args.ckpt:
+            state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+            model.load_state_dict(state.get("model_state", state))
+        diff = export_badge_micro_v4_to_onnx(model, Path(args.out))
     elif args.arch == "enemy_icon_v3":
         model = EnemyIconNetV3XL()
         if args.ckpt:

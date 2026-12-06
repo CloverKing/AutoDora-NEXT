@@ -114,6 +114,13 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
         "run_dir": REPO_ROOT / "ml" / "runs" / "board_master_v4",
         "golden_manifest_key": "tos_board_master_v3",
     },
+    "tos_badge_micro_v4": {
+        "game": "tos",
+        "onnx_name": "badge_micro_v4.onnx",
+        "meta_name": "badge_micro_meta.json",
+        "run_dir": REPO_ROOT / "ml" / "runs" / "badge_micro_v4",
+        "golden_manifest_key": "tos_badge_micro_v3",
+    },
     "tos_enemy_icon_v4": {
         "game": "tos",
         "onnx_name": "enemy_icon_v4.onnx",
@@ -172,6 +179,16 @@ METADATA_BUDGETS: dict[str, dict[str, tuple[str, float]]] = {
         "val_mono_elem_acc": ("higher", 0.010),
         "val_race_macro_recall": ("higher", 0.012),
         "val_haz_macro_f1_050": ("higher", 0.015),
+    },
+    "tos_badge_micro_v4": {
+        "val_clean6_elem_acc": ("higher", 0.008),
+        "val_relief_all_acc": ("higher", 0.010),
+        "val_mono_elem_acc": ("higher", 0.015),
+        "val_race_macro_recall": ("higher", 0.012),
+        "val_race_none_recall": ("higher", 0.006),
+        "val_mark_macro_recall": ("higher", 0.012),
+        "val_traffic_acc": ("higher", 0.008),
+        "val_portrait_buoy_acc": ("higher", 0.010),
     },
     "tos_enemy_icon_v4": {
         "active_zero_fp_classes": ("higher", 0.0),
@@ -276,9 +293,18 @@ def extract_canonical_metrics(model_key: str, meta: dict[str, Any]) -> dict[str,
         ):
             if k in vs and vs[k] is not None:
                 out[k] = float(vs[k])
-    elif model_key == "tos_badge_micro_v3":
+    elif model_key in ("tos_badge_micro_v3", "tos_badge_micro_v4"):
         m = meta.get("metrics") or {}
-        for k in ("val_race_macro_recall", "val_mark_macro_recall", "val_traffic_acc", "val_mono_elem_acc", "val_blessed_f1"):
+        for k in (
+            "val_clean6_elem_acc",
+            "val_relief_all_acc",
+            "val_race_macro_recall",
+            "val_mark_macro_recall",
+            "val_traffic_acc",
+            "val_mono_elem_acc",
+            "val_blessed_f1",
+            "val_portrait_buoy_acc",
+        ):
             if k in m and m[k] is not None:
                 out[k] = float(m[k])
         pr = m.get("val_per_race_recall") or {}
@@ -526,10 +552,26 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
     return _summarize_case_results("tos_board_master_v3", results)
 
 
-def _eval_tos_badge_micro(onnx_path: Path, meta: dict[str, Any], cases: list[dict[str, Any]], suite_dir: Path) -> dict[str, Any]:
+def _eval_tos_badge_micro(
+    onnx_path: Path,
+    meta: dict[str, Any],
+    cases: list[dict[str, Any]],
+    suite_dir: Path,
+    model_key: str = "tos_badge_micro_v3",
+) -> dict[str, Any]:
     sess = _make_ort_session(onnx_path)
-    in_name = sess.get_inputs()[0].name
-    race_th = float(meta.get("accept_race_prob", 0.72))
+    inp0 = sess.get_inputs()[0]
+    in_name = inp0.name
+    in_ch = int(inp0.shape[1]) if (len(inp0.shape) >= 2 and isinstance(inp0.shape[1], int)) else 3
+    is_v4_dual = in_ch == 6 or len(sess.get_outputs()) == 4
+    patch_px = int(meta.get("patch_size", 96 if is_v4_dual else 64))
+    ctx_scale = float(meta.get("context_scale", 1.20 if is_v4_dual else 1.0))
+    race_th = float(meta.get("accept_race_prob", 0.78 if is_v4_dual else 0.72))
+    extra_ths = meta.get("extra_state_thresholds") or {}
+    from ml.schema import EXTRA_STATE_NAMES_V4, SLICE_EXTRA_STATES_V4, SLICE_RACE
+    from ml.tools.build_tos_badge_micro_v4_pure_real_dataset import crop_dual_cell_96_seam_aware
+
+    bs_bit = SLICE_EXTRA_STATES_V4[0] + EXTRA_STATE_NAMES_V4.index("BLESSED_SHIELD")
 
     results: list[dict[str, Any]] = []
     for case in cases:
@@ -542,31 +584,72 @@ def _eval_tos_badge_micro(onnx_path: Path, meta: dict[str, Any], cases: list[dic
                 npz_p = suite_dir / npz_p
             with np.load(npz_p, allow_pickle=False) as z:
                 patches_u8 = z["images"] if "images" in z else z["patches"]
+            if is_v4_dual:
+                p_rs = np.stack(
+                    [np.asarray(Image.fromarray(img).resize((patch_px, patch_px), Image.Resampling.BOX), dtype=np.uint8) for img in patches_u8],
+                    axis=0,
+                )
+                xa = np.transpose(p_rs.astype(np.float32) / 255.0, (0, 3, 1, 2))
+                x = np.concatenate([xa, xa], axis=1)
+            else:
+                x = np.transpose(patches_u8.astype(np.float32) / 255.0, (0, 3, 1, 2))
+            n = len(patches_u8)
         else:
             pa = Path(case["frame_a"])
             if not pa.is_absolute():
                 pa = suite_dir / pa
-            im = Image.open(pa).convert("RGB")
+            im_a = Image.open(pa).convert("RGB")
+            pb_s = case.get("frame_b")
+            if pb_s:
+                pb = Path(pb_s)
+                if not pb.is_absolute():
+                    pb = suite_dir / pb
+                im_b = Image.open(pb).convert("RGB") if pb.is_file() else im_a
+            else:
+                im_b = im_a
             if case.get("board_crop_px") is not None:
-                im = im.crop(tuple(int(v) for v in case["board_crop_px"]))
-            w, h = im.size
-            cw, ch = w / float(cols), h / float(rows)
-            plist = []
-            for r in range(rows):
-                for c in range(cols):
-                    crop = im.crop((int(round(c * cw)), int(round(r * ch)), int(round((c + 1) * cw)), int(round((r + 1) * ch))))
-                    plist.append(np.asarray(crop.resize((64, 64), Image.Resampling.BOX), dtype=np.uint8))
-            patches_u8 = np.stack(plist, axis=0)
+                box = tuple(int(v) for v in case["board_crop_px"])
+                im_a = im_a.crop(box)
+                im_b = im_b.crop(box)
+            if is_v4_dual:
+                arr_a = np.asarray(im_a, dtype=np.uint8)
+                arr_b = np.asarray(im_b, dtype=np.uint8)
+                pa_l, pb_l = [], []
+                for ci in range(rows * cols):
+                    ca, cb = crop_dual_cell_96_seam_aware(arr_a, arr_b, rows, cols, ci, context_scale=ctx_scale, out_size=patch_px)
+                    pa_l.append(ca)
+                    pb_l.append(cb)
+                xa = np.transpose(np.stack(pa_l, axis=0).astype(np.float32) / 255.0, (0, 3, 1, 2))
+                xb = np.transpose(np.stack(pb_l, axis=0).astype(np.float32) / 255.0, (0, 3, 1, 2))
+                x = np.concatenate([xa, xb], axis=1)
+                n = rows * cols
+            else:
+                w, h = im_a.size
+                cw, ch = w / float(cols), h / float(rows)
+                plist = []
+                for r in range(rows):
+                    for c in range(cols):
+                        crop = im_a.crop((int(round(c * cw)), int(round(r * ch)), int(round((c + 1) * cw)), int(round((r + 1) * ch))))
+                        plist.append(np.asarray(crop.resize((64, 64), Image.Resampling.BOX), dtype=np.uint8))
+                patches_u8 = np.stack(plist, axis=0)
+                x = np.transpose(patches_u8.astype(np.float32) / 255.0, (0, 3, 1, 2))
+                n = len(patches_u8)
 
-        x = np.transpose(patches_u8.astype(np.float32) / 255.0, (0, 3, 1, 2))
-        race_p, _mark_p, traf_p, _mono_p, aux_p = sess.run(None, {in_name: x})
+        if is_v4_dual:
+            cell_p, traf_p, _mono_p, _buoy_p = sess.run(None, {in_name: x})
+            race_p = cell_p[:, SLICE_RACE[0] : SLICE_RACE[1]]
+            blessed_probs = cell_p[:, bs_bit]
+            blessed_th = float(extra_ths.get("BLESSED_SHIELD", case.get("blessed_threshold", 0.70)))
+            if blessed_th > 1.0:
+                blessed_th = float(case.get("blessed_threshold", 0.70))
+        else:
+            race_p, _mark_p, traf_p, _mono_p, aux_p = sess.run(None, {in_name: x})
+            blessed_probs = aux_p[:, 1]
+            blessed_th = float(case.get("blessed_threshold", 0.70))
 
-        n = len(patches_u8)
         race_pred = [RACE_NAMES[int(race_p[i].argmax())] if float(race_p[i].max()) >= race_th else "NONE" for i in range(n)]
         false_races = sum(1 for r in race_pred if r != "NONE")
         traf_hits = sum(1 for i in range(n) if int(traf_p[i].argmax()) != 0 and float(traf_p[i].max()) >= 0.75)
-        blessed_probs = aux_p[:, 1]
-        blessed_th = float(case.get("blessed_threshold", 0.70))
         blessed_indices = [i for i in range(n) if float(blessed_probs[i]) >= blessed_th]
 
         failures: list[str] = []
@@ -607,7 +690,7 @@ def _eval_tos_badge_micro(onnx_path: Path, meta: dict[str, Any], cases: list[dic
                 "traf_hits": traf_hits,
             }
         )
-    return _summarize_case_results("tos_badge_micro_v3", results)
+    return _summarize_case_results(model_key, results)
 
 
 def _eval_tos_enemy_icon(
@@ -790,8 +873,8 @@ def evaluate_golden_suite_for_model(
         res = _eval_tos_board_master(onnx_path, meta, all_cases, sdir)
         res["model_key"] = model_key
         return res
-    if model_key == "tos_badge_micro_v3":
-        return _eval_tos_badge_micro(onnx_path, meta, all_cases, sdir)
+    if model_key in ("tos_badge_micro_v3", "tos_badge_micro_v4"):
+        return _eval_tos_badge_micro(onnx_path, meta, all_cases, sdir, model_key=model_key)
     if model_key in ("tos_enemy_icon_v3", "tos_enemy_icon_v4"):
         return _eval_tos_enemy_icon(onnx_path, meta, all_cases, sdir, model_key=model_key)
     if model_key == "pad0_board_v1":

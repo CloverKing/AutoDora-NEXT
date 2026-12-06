@@ -2,7 +2,7 @@
 
 > **当前基线版本**：`v0.11.0`（`minSdk = 29` / `targetSdk = 35`，Android 10 ~ Android 16+）  
 > **项目定位**：面向《神魔之塔》（Tower of Saviors）、《智龙迷城 0》（Puzzle & Dragons 0 / `jp.gungho.hangerss`）与经典《智龙迷城》（パズル＆ドラゴンズ / `jp.gungho.pad*`）三游戏隔离架构的**免 Root、全规格动态棋盘自适应、可自由组合解盾与觉醒、高阶转盘取珠、自动主动技编排、1:1 实时盘面编排、C++20 端侧高速引擎驱动**的新一代智能转珠辅助工程。  
-> **设计基线**：全面继承并升级旧版 [AutoDora-V3.4.3](./LEGACY_AUTODORA_ANALYSIS.md) 经实战验证的悬浮窗交互、调参与「问号‧转/风化‧转」按珠重算精华；完整对照 [《神魔之塔》13 年全机制全景调研手册](./TOS_COMPLETE_MECHANICS_CATALOG.md)、[98 项官方敌技审计报告](./enemy_skill_audit.md)、[22 项符石状态核验报告](./runestone_status_audit.md) 与 [经典《智龙迷城》全机制调研与 24 视频语料清单](./PAD_CLASSIC_MECHANICS_CATALOG.md)。  
+> **设计基线**：全面继承并升级旧版 [AutoDora-V3.4.3](./LEGACY_AUTODORA_ANALYSIS.md) 经实战验证的悬浮窗交互、调参与「问号‧转/风化‧转」按珠重算精华；完整对照 [《神魔之塔》13 年全机制全景调研手册](./TOS_COMPLETE_MECHANICS_CATALOG.md)、[98 项官方敌技审计报告](./enemy_skill_audit.md)、[22 项符石状态核验报告](./runestone_status_audit.md)、[神魔纯真实 V4 双基座完整重训手册](./TOS_V4_FULL_RETRAIN_PLAYBOOK.md) 与 [经典《智龙迷城》全机制调研与 24 视频语料清单](./PAD_CLASSIC_MECHANICS_CATALOG.md)。  
 > **标定与合规原则**：所有棋盘几何探测、校准基准与视觉特征阈值均严格以**真实《神魔之塔》游戏画面**实测标定；仓库仅包含工程代码、结构化技术规范与应用自身纯净截图，严禁提交任何第三方版权游戏素材。
 
 ---

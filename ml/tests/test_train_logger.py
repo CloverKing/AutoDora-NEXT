@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ACTIVE_TRAINERS = [
     REPO_ROOT / "ml" / "train_enemy_icon_v4.py",
     REPO_ROOT / "ml" / "train_board_master_v4.py",
+    REPO_ROOT / "ml" / "train_badge_micro_v4.py",
     REPO_ROOT / "ml" / "train_badge_micro_v3.py",
     REPO_ROOT / "ml" / "train_pad0_board.py",
     REPO_ROOT / "ml" / "train_pad_classic_board.py",
