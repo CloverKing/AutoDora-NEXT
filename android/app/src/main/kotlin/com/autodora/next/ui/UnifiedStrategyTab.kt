@@ -317,6 +317,8 @@ internal fun UnifiedStrategyTab(
                             Text(
                                 text = stringResource(R.string.btn_reset_strategy),
                                 fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -1381,6 +1383,8 @@ internal fun UnifiedStrategyTab(
                         Text(
                             text = stringResource(R.string.btn_reset_matrix),
                             fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            maxLines = 1,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -1429,10 +1433,17 @@ internal fun UnifiedStrategyTab(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = badgeColor,
-                        modifier = Modifier.width(30.dp).height(30.dp)
+                        modifier = Modifier.width(30.dp).height(27.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(LocaleHelper.elementLabel(ctx, e), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = LocaleHelper.elementLabel(ctx, e),
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                     CompactChoicePill(
@@ -2169,8 +2180,8 @@ internal fun UnifiedStrategyTab(
                 )
             }
 
-            // Compute Slider + Follow System
-            val effBeam = if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth
+            // Compute Slider + Follow System (strictly isolated to TOS)
+            val effBeam = if (cfg.useSystemBeam) settings.beamWidthFor(GameProfile.TOS) else cfg.beamWidth
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2397,7 +2408,7 @@ private fun CompactDismissibleTag(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         ) {
-            Text(text = label, fontSize = 11.sp, color = fg, fontWeight = FontWeight.SemiBold)
+            Text(text = label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, color = fg, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(4.dp))
             Icon(Icons.Outlined.Close, contentDescription = null, tint = fg, modifier = Modifier.size(12.dp))
         }

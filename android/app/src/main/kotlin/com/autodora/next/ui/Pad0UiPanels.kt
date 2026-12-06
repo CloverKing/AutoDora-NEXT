@@ -111,6 +111,14 @@ internal fun Pad0ActiveSkillTab(
                         )
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val curWave = settings.currentWaveFor(GameProfile.PAD0)
+                NumericStepperRow(
+                    label = stringResource(R.string.pad_current_wave_label),
+                    valueText = "W$curWave",
+                    onMinus = { onUpdateSettings { it.withCurrentWaveFor(GameProfile.PAD0, (curWave - 1).coerceIn(1, 20)) } },
+                    onPlus = { onUpdateSettings { it.withCurrentWaveFor(GameProfile.PAD0, (curWave + 1).coerceIn(1, 20)) } }
+                )
             }
         }
 
@@ -171,7 +179,7 @@ internal fun Pad0ActiveSkillTab(
                                 )
                                 Spacer(Modifier.weight(1f))
                                 CompactChoicePill(
-                                    label = if (slot.enabled) "已启用" else "已关闭",
+                                    label = stringResource(if (slot.enabled) R.string.pad_slot_enabled else R.string.pad_slot_disabled),
                                     selected = slot.enabled,
                                     onClick = {
                                         updateSlot {
@@ -283,5 +291,6 @@ internal fun Pad0ActiveSkillTab(
                 }
             }
         }
+        Spacer(Modifier.height(6.dp))
     }
 }

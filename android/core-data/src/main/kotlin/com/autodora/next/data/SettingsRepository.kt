@@ -113,6 +113,27 @@ data class AppSettings(
     val pad0BoardSpec: Pad0BoardSpec = Pad0BoardSpec.AUTO,
     val pad0AllowDiagonal: Boolean = false,
     val pad0MaxSteps: Int = 52,                  // Isolated from TOS maxSteps (prevents 80–200 Weijian budgets bloating P&D 0 strokes!)
+    val pad0BeamWidth: Int = 180,
+    val pad0StepDurationMs: Long = 68L,
+    val pad0TestModeOnlyDraw: Boolean = true,
+    val pad0CountdownSeconds: Int = 0,
+    val pad0ShowEmergencyStop: Boolean = true,
+    val pad0ShowFloatingRecordButton: Boolean = true,
+    val pad0MultiFrameCount: Int = 2,
+    val pad0UseAiRecognizer: Boolean = true,
+    val pad0ShowOrbBadgesOnPath: Boolean = true,
+    val pad0TrainingDataCollectionEnabled: Boolean = true,
+    val pad0LockCustomBoardOpsAcrossTurns: Boolean = false,
+    val pad0CaptureMode: CaptureMode = CaptureMode.ACCESSIBILITY,
+    val pad0TouchEngineMode: TouchEngineMode = TouchEngineMode.AUTO_PREFER_SHIZUKU,
+    val pad0InvertDragX: Boolean = false,
+    val pad0InvertDragY: Boolean = false,
+    val pad0FloatingBarVertical: Boolean = false,
+    val pad0FloatingBarDockRight: Boolean = false,
+    val pad0FloatingBarPosXRatio: Float = -1f,
+    val pad0FloatingBarPosYRatio: Float = -1f,
+    val pad0FloatingPanelHeightDp: Int = 0,
+    val pad0CurrentWave: Int = 1,
     val pad0TouchMode: Pad0TouchMode = Pad0TouchMode.CHAINED_SMOOTH,
     val pad0AutoParkBottomLeft: Boolean = true,  // P&D 0 Accessibility mode: park virtual deviceId=-1 at bottom-left margin after swipe
     val pad0ActivePresetId: String = TeamPresetRepository.ID_PAD0_GENERAL,
@@ -130,6 +151,27 @@ data class AppSettings(
     val padClassicBoardSpec: Pad0BoardSpec = Pad0BoardSpec.AUTO,
     val padClassicAllowDiagonal: Boolean = true, // Classic P&D native OpenGL supports smooth 8-way diagonals!
     val padClassicMaxSteps: Int = 60,
+    val padClassicBeamWidth: Int = 180,
+    val padClassicStepDurationMs: Long = 68L,
+    val padClassicTestModeOnlyDraw: Boolean = true,
+    val padClassicCountdownSeconds: Int = 0,
+    val padClassicShowEmergencyStop: Boolean = true,
+    val padClassicShowFloatingRecordButton: Boolean = true,
+    val padClassicMultiFrameCount: Int = 2,
+    val padClassicUseAiRecognizer: Boolean = true,
+    val padClassicShowOrbBadgesOnPath: Boolean = true,
+    val padClassicTrainingDataCollectionEnabled: Boolean = true,
+    val padClassicLockCustomBoardOpsAcrossTurns: Boolean = false,
+    val padClassicCaptureMode: CaptureMode = CaptureMode.ACCESSIBILITY,
+    val padClassicTouchEngineMode: TouchEngineMode = TouchEngineMode.AUTO_PREFER_SHIZUKU,
+    val padClassicInvertDragX: Boolean = false,
+    val padClassicInvertDragY: Boolean = false,
+    val padClassicFloatingBarVertical: Boolean = false,
+    val padClassicFloatingBarDockRight: Boolean = false,
+    val padClassicFloatingBarPosXRatio: Float = -1f,
+    val padClassicFloatingBarPosYRatio: Float = -1f,
+    val padClassicFloatingPanelHeightDp: Int = 0,
+    val padClassicCurrentWave: Int = 1,
     val padClassicActivePresetId: String = TeamPresetRepository.ID_PAD_CLASSIC_GENERAL,
     val padClassicSkillConfig: PadClassicActiveSkillConfig = PadClassicActiveSkillConfig()
 ) {
@@ -146,6 +188,275 @@ data class AppSettings(
         GameProfile.TOS -> copy(maxSteps = steps.coerceIn(8, 300))
         GameProfile.PAD0 -> copy(pad0MaxSteps = steps.coerceIn(8, 120))
         GameProfile.PAD_CLASSIC -> copy(padClassicMaxSteps = steps.coerceIn(8, 160))
+    }
+
+    fun beamWidthFor(profile: GameProfile): Int = when (profile) {
+        GameProfile.TOS -> beamWidth
+        GameProfile.PAD0 -> pad0BeamWidth
+        GameProfile.PAD_CLASSIC -> padClassicBeamWidth
+    }
+
+    fun withBeamWidthFor(profile: GameProfile, width: Int): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(beamWidth = width.coerceIn(32, 800))
+        GameProfile.PAD0 -> copy(pad0BeamWidth = width.coerceIn(32, 800))
+        GameProfile.PAD_CLASSIC -> copy(padClassicBeamWidth = width.coerceIn(32, 800))
+    }
+
+    fun allowDiagonalFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> allowDiagonalMove
+        GameProfile.PAD0 -> pad0AllowDiagonal
+        GameProfile.PAD_CLASSIC -> padClassicAllowDiagonal
+    }
+
+    fun withAllowDiagonalFor(profile: GameProfile, allow: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(allowDiagonalMove = allow)
+        GameProfile.PAD0 -> copy(pad0AllowDiagonal = allow)
+        GameProfile.PAD_CLASSIC -> copy(padClassicAllowDiagonal = allow)
+    }
+
+    fun stepDurationMsFor(profile: GameProfile): Long = when (profile) {
+        GameProfile.TOS -> stepDurationMs
+        GameProfile.PAD0 -> pad0StepDurationMs
+        GameProfile.PAD_CLASSIC -> padClassicStepDurationMs
+    }
+
+    fun withStepDurationMsFor(profile: GameProfile, ms: Long): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(stepDurationMs = ms.coerceIn(20L, 140L))
+        GameProfile.PAD0 -> copy(pad0StepDurationMs = ms.coerceIn(20L, 140L))
+        GameProfile.PAD_CLASSIC -> copy(padClassicStepDurationMs = ms.coerceIn(20L, 140L))
+    }
+
+    fun testModeOnlyDrawFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> testModeOnlyDraw
+        GameProfile.PAD0 -> pad0TestModeOnlyDraw
+        GameProfile.PAD_CLASSIC -> padClassicTestModeOnlyDraw
+    }
+
+    fun withTestModeOnlyDrawFor(profile: GameProfile, enabled: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(testModeOnlyDraw = enabled)
+        GameProfile.PAD0 -> copy(pad0TestModeOnlyDraw = enabled)
+        GameProfile.PAD_CLASSIC -> copy(padClassicTestModeOnlyDraw = enabled)
+    }
+
+    fun countdownSecondsFor(profile: GameProfile): Int = when (profile) {
+        GameProfile.TOS -> countdownSeconds
+        GameProfile.PAD0 -> pad0CountdownSeconds
+        GameProfile.PAD_CLASSIC -> padClassicCountdownSeconds
+    }
+
+    fun withCountdownSecondsFor(profile: GameProfile, seconds: Int): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(countdownSeconds = seconds.coerceIn(0, 3))
+        GameProfile.PAD0 -> copy(pad0CountdownSeconds = seconds.coerceIn(0, 3))
+        GameProfile.PAD_CLASSIC -> copy(padClassicCountdownSeconds = seconds.coerceIn(0, 3))
+    }
+
+    fun showEmergencyStopFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> showEmergencyStop
+        GameProfile.PAD0 -> pad0ShowEmergencyStop
+        GameProfile.PAD_CLASSIC -> padClassicShowEmergencyStop
+    }
+
+    fun withShowEmergencyStopFor(profile: GameProfile, enabled: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(showEmergencyStop = enabled)
+        GameProfile.PAD0 -> copy(pad0ShowEmergencyStop = enabled)
+        GameProfile.PAD_CLASSIC -> copy(padClassicShowEmergencyStop = enabled)
+    }
+
+    fun showFloatingRecordButtonFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> showFloatingRecordButton
+        GameProfile.PAD0 -> pad0ShowFloatingRecordButton
+        GameProfile.PAD_CLASSIC -> padClassicShowFloatingRecordButton
+    }
+
+    fun withShowFloatingRecordButtonFor(profile: GameProfile, enabled: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(showFloatingRecordButton = enabled)
+        GameProfile.PAD0 -> copy(pad0ShowFloatingRecordButton = enabled)
+        GameProfile.PAD_CLASSIC -> copy(padClassicShowFloatingRecordButton = enabled)
+    }
+
+    fun multiFrameCountFor(profile: GameProfile): Int = when (profile) {
+        GameProfile.TOS -> multiFrameCount
+        GameProfile.PAD0 -> pad0MultiFrameCount
+        GameProfile.PAD_CLASSIC -> padClassicMultiFrameCount
+    }
+
+    fun withMultiFrameCountFor(profile: GameProfile, count: Int): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(multiFrameCount = count.coerceIn(1, 3))
+        GameProfile.PAD0 -> copy(pad0MultiFrameCount = count.coerceIn(1, 3))
+        GameProfile.PAD_CLASSIC -> copy(padClassicMultiFrameCount = count.coerceIn(1, 3))
+    }
+
+    fun useAiRecognizerFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> useAiRecognizer
+        GameProfile.PAD0 -> pad0UseAiRecognizer
+        GameProfile.PAD_CLASSIC -> padClassicUseAiRecognizer
+    }
+
+    fun withUseAiRecognizerFor(profile: GameProfile, enabled: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(useAiRecognizer = enabled)
+        GameProfile.PAD0 -> copy(pad0UseAiRecognizer = enabled)
+        GameProfile.PAD_CLASSIC -> copy(padClassicUseAiRecognizer = enabled)
+    }
+
+    fun showOrbBadgesOnPathFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> showOrbBadgesOnPath
+        GameProfile.PAD0 -> pad0ShowOrbBadgesOnPath
+        GameProfile.PAD_CLASSIC -> padClassicShowOrbBadgesOnPath
+    }
+
+    fun withShowOrbBadgesOnPathFor(profile: GameProfile, enabled: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(showOrbBadgesOnPath = enabled)
+        GameProfile.PAD0 -> copy(pad0ShowOrbBadgesOnPath = enabled)
+        GameProfile.PAD_CLASSIC -> copy(padClassicShowOrbBadgesOnPath = enabled)
+    }
+
+    fun trainingDataCollectionFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> trainingDataCollectionEnabled
+        GameProfile.PAD0 -> pad0TrainingDataCollectionEnabled
+        GameProfile.PAD_CLASSIC -> padClassicTrainingDataCollectionEnabled
+    }
+
+    fun withTrainingDataCollectionFor(profile: GameProfile, enabled: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(trainingDataCollectionEnabled = enabled)
+        GameProfile.PAD0 -> copy(pad0TrainingDataCollectionEnabled = enabled)
+        GameProfile.PAD_CLASSIC -> copy(padClassicTrainingDataCollectionEnabled = enabled)
+    }
+
+    fun lockCustomBoardOpsFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> lockCustomBoardOpsAcrossTurns
+        GameProfile.PAD0 -> pad0LockCustomBoardOpsAcrossTurns
+        GameProfile.PAD_CLASSIC -> padClassicLockCustomBoardOpsAcrossTurns
+    }
+
+    fun withLockCustomBoardOpsFor(profile: GameProfile, locked: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(lockCustomBoardOpsAcrossTurns = locked)
+        GameProfile.PAD0 -> copy(pad0LockCustomBoardOpsAcrossTurns = locked)
+        GameProfile.PAD_CLASSIC -> copy(padClassicLockCustomBoardOpsAcrossTurns = locked)
+    }
+
+    fun captureModeFor(profile: GameProfile): CaptureMode = when (profile) {
+        GameProfile.TOS -> captureMode
+        GameProfile.PAD0 -> pad0CaptureMode
+        GameProfile.PAD_CLASSIC -> padClassicCaptureMode
+    }
+
+    fun withCaptureModeFor(profile: GameProfile, mode: CaptureMode): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(captureMode = mode)
+        GameProfile.PAD0 -> copy(pad0CaptureMode = mode)
+        GameProfile.PAD_CLASSIC -> copy(padClassicCaptureMode = mode)
+    }
+
+    fun touchEngineModeFor(profile: GameProfile): TouchEngineMode = when (profile) {
+        GameProfile.TOS -> touchEngineMode
+        GameProfile.PAD0 -> pad0TouchEngineMode
+        GameProfile.PAD_CLASSIC -> padClassicTouchEngineMode
+    }
+
+    fun withTouchEngineModeFor(profile: GameProfile, mode: TouchEngineMode): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(touchEngineMode = mode)
+        GameProfile.PAD0 -> copy(pad0TouchEngineMode = mode)
+        GameProfile.PAD_CLASSIC -> copy(padClassicTouchEngineMode = mode)
+    }
+
+    fun invertDragXFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> invertDragX
+        GameProfile.PAD0 -> pad0InvertDragX
+        GameProfile.PAD_CLASSIC -> padClassicInvertDragX
+    }
+
+    fun invertDragYFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> invertDragY
+        GameProfile.PAD0 -> pad0InvertDragY
+        GameProfile.PAD_CLASSIC -> padClassicInvertDragY
+    }
+
+    fun withInvertDragFor(profile: GameProfile, invertX: Boolean, invertY: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(invertDragX = invertX, invertDragY = invertY)
+        GameProfile.PAD0 -> copy(pad0InvertDragX = invertX, pad0InvertDragY = invertY)
+        GameProfile.PAD_CLASSIC -> copy(padClassicInvertDragX = invertX, padClassicInvertDragY = invertY)
+    }
+
+    fun floatingBarVerticalFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> floatingBarVertical
+        GameProfile.PAD0 -> pad0FloatingBarVertical
+        GameProfile.PAD_CLASSIC -> padClassicFloatingBarVertical
+    }
+
+    fun withFloatingBarVerticalFor(profile: GameProfile, vertical: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(floatingBarVertical = vertical)
+        GameProfile.PAD0 -> copy(pad0FloatingBarVertical = vertical)
+        GameProfile.PAD_CLASSIC -> copy(padClassicFloatingBarVertical = vertical)
+    }
+
+    fun floatingBarDockRightFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> floatingBarDockRight
+        GameProfile.PAD0 -> pad0FloatingBarDockRight
+        GameProfile.PAD_CLASSIC -> padClassicFloatingBarDockRight
+    }
+
+    fun withFloatingBarDockRightFor(profile: GameProfile, dockRight: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(floatingBarDockRight = dockRight)
+        GameProfile.PAD0 -> copy(pad0FloatingBarDockRight = dockRight)
+        GameProfile.PAD_CLASSIC -> copy(padClassicFloatingBarDockRight = dockRight)
+    }
+
+    fun floatingBarPosXRatioFor(profile: GameProfile): Float = when (profile) {
+        GameProfile.TOS -> floatingBarPosXRatio
+        GameProfile.PAD0 -> pad0FloatingBarPosXRatio
+        GameProfile.PAD_CLASSIC -> padClassicFloatingBarPosXRatio
+    }
+
+    fun floatingBarPosYRatioFor(profile: GameProfile): Float = when (profile) {
+        GameProfile.TOS -> floatingBarPosYRatio
+        GameProfile.PAD0 -> pad0FloatingBarPosYRatio
+        GameProfile.PAD_CLASSIC -> padClassicFloatingBarPosYRatio
+    }
+
+    fun withFloatingBarPositionFor(
+        profile: GameProfile,
+        dockRight: Boolean,
+        posXRatio: Float,
+        posYRatio: Float
+    ): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(
+            floatingBarDockRight = dockRight,
+            floatingBarPosXRatio = posXRatio,
+            floatingBarPosYRatio = posYRatio
+        )
+        GameProfile.PAD0 -> copy(
+            pad0FloatingBarDockRight = dockRight,
+            pad0FloatingBarPosXRatio = posXRatio,
+            pad0FloatingBarPosYRatio = posYRatio
+        )
+        GameProfile.PAD_CLASSIC -> copy(
+            padClassicFloatingBarDockRight = dockRight,
+            padClassicFloatingBarPosXRatio = posXRatio,
+            padClassicFloatingBarPosYRatio = posYRatio
+        )
+    }
+
+    fun floatingPanelHeightDpFor(profile: GameProfile): Int = when (profile) {
+        GameProfile.TOS -> floatingPanelHeightDp
+        GameProfile.PAD0 -> pad0FloatingPanelHeightDp
+        GameProfile.PAD_CLASSIC -> padClassicFloatingPanelHeightDp
+    }
+
+    fun withFloatingPanelHeightDpFor(profile: GameProfile, heightDp: Int): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(floatingPanelHeightDp = heightDp)
+        GameProfile.PAD0 -> copy(pad0FloatingPanelHeightDp = heightDp)
+        GameProfile.PAD_CLASSIC -> copy(padClassicFloatingPanelHeightDp = heightDp)
+    }
+
+    fun currentWaveFor(profile: GameProfile): Int = when (profile) {
+        GameProfile.TOS -> 1
+        GameProfile.PAD0 -> pad0CurrentWave.coerceIn(1, 20)
+        GameProfile.PAD_CLASSIC -> padClassicCurrentWave.coerceIn(1, 20)
+    }
+
+    fun withCurrentWaveFor(profile: GameProfile, wave: Int): AppSettings = when (profile) {
+        GameProfile.TOS -> this
+        GameProfile.PAD0 -> copy(pad0CurrentWave = wave.coerceIn(1, 20))
+        GameProfile.PAD_CLASSIC -> copy(padClassicCurrentWave = wave.coerceIn(1, 20))
     }
 
     fun calibrationFor(profile: GameProfile, isLandscape: Boolean): BoardCalibration = when (profile) {
@@ -173,16 +484,20 @@ data class AppSettings(
         GameProfile.PAD0 -> copy(pad0ActivePresetId = presetId)
         GameProfile.PAD_CLASSIC -> copy(padClassicActivePresetId = presetId)
     }
-    fun toRuleConfig(): RuleConfig {
-        val scaledTimeMs = (550 + (maxSteps - 40).coerceAtLeast(0) * 8).coerceIn(550, 2200)
+
+    fun toRuleConfigFor(profile: GameProfile): RuleConfig {
+        val steps = maxStepsFor(profile)
+        val scaledTimeMs = (550 + (steps - 40).coerceAtLeast(0) * 8).coerceIn(550, 2200)
         return RuleConfig(
-            allowDiagonalMove = allowDiagonalMove,
-            maxSteps = maxSteps.coerceIn(8, 300),
-            beamWidth = beamWidth,
+            allowDiagonalMove = allowDiagonalFor(profile),
+            maxSteps = steps,
+            beamWidth = beamWidthFor(profile),
             maxTimeMs = scaledTimeMs,
             topK = 5
         )
     }
+
+    fun toRuleConfig(): RuleConfig = toRuleConfigFor(GameProfile.TOS)
 
     fun toSwipeConfig(): SwipeConfig = SwipeConfig(
         stepDurationMs = stepDurationMs,
@@ -211,30 +526,33 @@ data class AppSettings(
         screenWidthPx: Int = 0,
         screenHeightPx: Int = 0
     ): SwipeConfig {
+        val profileStepMs = stepDurationMsFor(profile)
+        val profileInvertX = invertDragXFor(profile)
+        val profileInvertY = invertDragYFor(profile)
         if (profile == GameProfile.PAD_CLASSIC) {
             // Classic P&D (jp.gungho.pad*) native OpenGL 60Hz board physics:
             //  - Zero waypoint jitter (humanMode = false) so 45° diagonals stay dead-center on exact cell vertices;
             //  - Crisp 22..32ms corner-jumping diagonal snap (diagonalSpeedFactor = 0.48f) skips the 0.50 4-cell boundary;
             //  - Firm 55ms pickup & 45ms final settle hold prevent missed first/last swaps.
             return SwipeConfig(
-                stepDurationMs = stepDurationMs.coerceIn(24L, 140L),
+                stepDurationMs = profileStepMs.coerceIn(24L, 140L),
                 startHoldMs = 55L,
                 endHoldMs = 45L,
                 diagonalSpeedFactor = 0.48f,
                 humanMode = false,
                 maxStepsPerSegment = 18,
-                invertX = invertDragX,
-                invertY = invertDragY
+                invertX = profileInvertX,
+                invertY = profileInvertY
             )
         }
         if (profile != GameProfile.PAD0) return toSwipeConfig()
         val pad0StepMs = when {
-            stepDurationMs <= 28L -> 48L
-            stepDurationMs <= 42L -> 56L
-            stepDurationMs <= 58L -> 62L
-            stepDurationMs <= 74L -> 70L
-            stepDurationMs <= 88L -> 82L
-            else -> stepDurationMs.coerceIn(48L, 140L)
+            profileStepMs <= 28L -> 48L
+            profileStepMs <= 42L -> 56L
+            profileStepMs <= 58L -> 62L
+            profileStepMs <= 74L -> 70L
+            profileStepMs <= 88L -> 82L
+            else -> profileStepMs.coerceIn(48L, 140L)
         }
         val edgeMarginPx = if (screenWidthPx > 0) screenWidthPx * 0.062f else 0f
         val bottomInsetPx = if (screenHeightPx > 0) screenHeightPx * 0.0385f else 0f
@@ -246,8 +564,8 @@ data class AppSettings(
                 endHoldMs = 65L,
                 humanMode = false,
                 maxStepsPerSegment = 18,
-                invertX = invertDragX,
-                invertY = invertDragY,
+                invertX = profileInvertX,
+                invertY = profileInvertY,
                 singleAtomicStroke = false,
                 primeStartTapBeforeSwipe = true,
                 startHoldLeadPx = 8f,
@@ -262,8 +580,8 @@ data class AppSettings(
                 startHoldMs = 75L,
                 endHoldMs = 60L,
                 humanMode = false,
-                invertX = invertDragX,
-                invertY = invertDragY,
+                invertX = profileInvertX,
+                invertY = profileInvertY,
                 singleAtomicStroke = true,
                 primeStartTapBeforeSwipe = true,
                 startHoldLeadPx = 6f,
@@ -279,8 +597,8 @@ data class AppSettings(
                 endHoldMs = 65L,
                 humanMode = false,
                 maxStepsPerSegment = 18,
-                invertX = invertDragX,
-                invertY = invertDragY,
+                invertX = profileInvertX,
+                invertY = profileInvertY,
                 singleAtomicStroke = false,
                 primeStartTapBeforeSwipe = false,
                 startHoldLeadPx = 8f,
@@ -355,6 +673,27 @@ class SettingsRepository(private val context: Context) {
         val PAD0_BOARD_SPEC = intPreferencesKey("pad0_board_spec")
         val PAD0_ALLOW_DIAGONAL = booleanPreferencesKey("pad0_allow_diagonal")
         val PAD0_MAX_STEPS = intPreferencesKey("pad0_max_steps")
+        val PAD0_BEAM_WIDTH = intPreferencesKey("pad0_beam_width")
+        val PAD0_STEP_DURATION_MS = longPreferencesKey("pad0_step_duration_ms")
+        val PAD0_TEST_MODE_ONLY_DRAW = booleanPreferencesKey("pad0_test_mode_draw")
+        val PAD0_COUNTDOWN_SECONDS = intPreferencesKey("pad0_countdown_sec")
+        val PAD0_SHOW_EMERGENCY_STOP = booleanPreferencesKey("pad0_show_emergency")
+        val PAD0_SHOW_FLOATING_RECORD_BUTTON = booleanPreferencesKey("pad0_show_floating_record_btn")
+        val PAD0_MULTI_FRAME_COUNT = intPreferencesKey("pad0_multi_frames")
+        val PAD0_USE_AI_RECOGNIZER = booleanPreferencesKey("pad0_use_ai_recognizer")
+        val PAD0_SHOW_ORB_BADGES = booleanPreferencesKey("pad0_show_orb_badges")
+        val PAD0_TRAINING_DATA_COLLECTION_ENABLED = booleanPreferencesKey("pad0_training_data_collection")
+        val PAD0_LOCK_CUSTOM_BOARD_OPS = booleanPreferencesKey("pad0_lock_custom_board_ops")
+        val PAD0_CAPTURE_MODE = intPreferencesKey("pad0_capture_mode")
+        val PAD0_TOUCH_ENGINE_MODE = intPreferencesKey("pad0_touch_engine_mode")
+        val PAD0_INVERT_DRAG_X = booleanPreferencesKey("pad0_invert_drag_x")
+        val PAD0_INVERT_DRAG_Y = booleanPreferencesKey("pad0_invert_drag_y")
+        val PAD0_FLOATING_BAR_VERTICAL = booleanPreferencesKey("pad0_floating_bar_vertical")
+        val PAD0_FLOATING_BAR_DOCK_RIGHT = booleanPreferencesKey("pad0_floating_bar_dock_right")
+        val PAD0_FLOATING_BAR_POS_X_RATIO = floatPreferencesKey("pad0_floating_bar_pos_x_ratio")
+        val PAD0_FLOATING_BAR_POS_Y_RATIO = floatPreferencesKey("pad0_floating_bar_pos_y_ratio")
+        val PAD0_FLOATING_PANEL_HEIGHT_DP = intPreferencesKey("pad0_floating_panel_height_dp")
+        val PAD0_CURRENT_WAVE = intPreferencesKey("pad0_current_wave")
         val PAD0_TOUCH_MODE = intPreferencesKey("pad0_touch_mode")
         val PAD0_AUTO_PARK_BOTTOM_LEFT = booleanPreferencesKey("pad0_auto_park_bottom_left")
         val PAD0_ACTIVE_PRESET_ID = stringPreferencesKey("pad0_active_preset_id")
@@ -368,6 +707,27 @@ class SettingsRepository(private val context: Context) {
         val PAD_CLASSIC_BOARD_SPEC = intPreferencesKey("pad_classic_board_spec")
         val PAD_CLASSIC_ALLOW_DIAGONAL = booleanPreferencesKey("pad_classic_allow_diagonal")
         val PAD_CLASSIC_MAX_STEPS = intPreferencesKey("pad_classic_max_steps")
+        val PAD_CLASSIC_BEAM_WIDTH = intPreferencesKey("pad_classic_beam_width")
+        val PAD_CLASSIC_STEP_DURATION_MS = longPreferencesKey("pad_classic_step_duration_ms")
+        val PAD_CLASSIC_TEST_MODE_ONLY_DRAW = booleanPreferencesKey("pad_classic_test_mode_draw")
+        val PAD_CLASSIC_COUNTDOWN_SECONDS = intPreferencesKey("pad_classic_countdown_sec")
+        val PAD_CLASSIC_SHOW_EMERGENCY_STOP = booleanPreferencesKey("pad_classic_show_emergency")
+        val PAD_CLASSIC_SHOW_FLOATING_RECORD_BUTTON = booleanPreferencesKey("pad_classic_show_floating_record_btn")
+        val PAD_CLASSIC_MULTI_FRAME_COUNT = intPreferencesKey("pad_classic_multi_frames")
+        val PAD_CLASSIC_USE_AI_RECOGNIZER = booleanPreferencesKey("pad_classic_use_ai_recognizer")
+        val PAD_CLASSIC_SHOW_ORB_BADGES = booleanPreferencesKey("pad_classic_show_orb_badges")
+        val PAD_CLASSIC_TRAINING_DATA_COLLECTION_ENABLED = booleanPreferencesKey("pad_classic_training_data_collection")
+        val PAD_CLASSIC_LOCK_CUSTOM_BOARD_OPS = booleanPreferencesKey("pad_classic_lock_custom_board_ops")
+        val PAD_CLASSIC_CAPTURE_MODE = intPreferencesKey("pad_classic_capture_mode")
+        val PAD_CLASSIC_TOUCH_ENGINE_MODE = intPreferencesKey("pad_classic_touch_engine_mode")
+        val PAD_CLASSIC_INVERT_DRAG_X = booleanPreferencesKey("pad_classic_invert_drag_x")
+        val PAD_CLASSIC_INVERT_DRAG_Y = booleanPreferencesKey("pad_classic_invert_drag_y")
+        val PAD_CLASSIC_FLOATING_BAR_VERTICAL = booleanPreferencesKey("pad_classic_floating_bar_vertical")
+        val PAD_CLASSIC_FLOATING_BAR_DOCK_RIGHT = booleanPreferencesKey("pad_classic_floating_bar_dock_right")
+        val PAD_CLASSIC_FLOATING_BAR_POS_X_RATIO = floatPreferencesKey("pad_classic_floating_bar_pos_x_ratio")
+        val PAD_CLASSIC_FLOATING_BAR_POS_Y_RATIO = floatPreferencesKey("pad_classic_floating_bar_pos_y_ratio")
+        val PAD_CLASSIC_FLOATING_PANEL_HEIGHT_DP = intPreferencesKey("pad_classic_floating_panel_height_dp")
+        val PAD_CLASSIC_CURRENT_WAVE = intPreferencesKey("pad_classic_current_wave")
         val PAD_CLASSIC_ACTIVE_PRESET_ID = stringPreferencesKey("pad_classic_active_preset_id")
         val PAD_CLASSIC_SKILL_CONFIG_JSON = stringPreferencesKey("pad_classic_skill_config_json")
     }
@@ -393,15 +753,15 @@ class SettingsRepository(private val context: Context) {
             autoDetectArbitraryGrid = p[Keys.AUTO_ARBITRARY] ?: false
         ),
         maxSteps = (p[Keys.MAX_STEPS] ?: 28).coerceIn(8, 300),
-        beamWidth = p[Keys.BEAM_WIDTH] ?: 180,
+        beamWidth = (p[Keys.BEAM_WIDTH] ?: 180).coerceIn(32, 800),
         allowDiagonalMove = p[Keys.ALLOW_DIAGONAL] ?: true,
         testModeOnlyDraw = p[Keys.TEST_MODE_ONLY_DRAW] ?: true,
-        countdownSeconds = p[Keys.COUNTDOWN_SECONDS] ?: 0,
+        countdownSeconds = (p[Keys.COUNTDOWN_SECONDS] ?: 0).coerceIn(0, 3),
         showEmergencyStop = p[Keys.SHOW_EMERGENCY_STOP] ?: true,
         showFloatingRecordButton = p[Keys.SHOW_FLOATING_RECORD_BUTTON] ?: true,
-        stepDurationMs = p[Keys.STEP_DURATION_MS] ?: 68L,
+        stepDurationMs = (p[Keys.STEP_DURATION_MS] ?: 68L).coerceIn(20L, 140L),
         humanMode = p[Keys.HUMAN_MODE] ?: false,
-        multiFrameCount = p[Keys.MULTI_FRAME_COUNT] ?: 2,
+        multiFrameCount = (p[Keys.MULTI_FRAME_COUNT] ?: 2).coerceIn(1, 3),
         useAiRecognizer = p[Keys.USE_AI_RECOGNIZER] ?: true,
         autoCapturePreBattleStageInfo = p[Keys.AUTO_CAPTURE_PRE_BATTLE_STAGE] ?: (p[Keys.AUTO_ENEMY_SKILL_OCR_ENABLED] ?: true),
         autoCaptureInBattleEnemyInfo = p[Keys.AUTO_CAPTURE_IN_BATTLE_ENEMY] ?: (p[Keys.AUTO_ENEMY_SKILL_OCR_ENABLED] ?: true),
@@ -437,6 +797,27 @@ class SettingsRepository(private val context: Context) {
         pad0BoardSpec = Pad0BoardSpec.fromOrdinalSafe(p[Keys.PAD0_BOARD_SPEC]),
         pad0AllowDiagonal = p[Keys.PAD0_ALLOW_DIAGONAL] ?: false,
         pad0MaxSteps = (p[Keys.PAD0_MAX_STEPS] ?: 52).coerceIn(8, 120),
+        pad0BeamWidth = (p[Keys.PAD0_BEAM_WIDTH] ?: 180).coerceIn(32, 800),
+        pad0StepDurationMs = (p[Keys.PAD0_STEP_DURATION_MS] ?: 68L).coerceIn(20L, 140L),
+        pad0TestModeOnlyDraw = p[Keys.PAD0_TEST_MODE_ONLY_DRAW] ?: true,
+        pad0CountdownSeconds = (p[Keys.PAD0_COUNTDOWN_SECONDS] ?: 0).coerceIn(0, 3),
+        pad0ShowEmergencyStop = p[Keys.PAD0_SHOW_EMERGENCY_STOP] ?: true,
+        pad0ShowFloatingRecordButton = p[Keys.PAD0_SHOW_FLOATING_RECORD_BUTTON] ?: true,
+        pad0MultiFrameCount = (p[Keys.PAD0_MULTI_FRAME_COUNT] ?: 2).coerceIn(1, 3),
+        pad0UseAiRecognizer = p[Keys.PAD0_USE_AI_RECOGNIZER] ?: true,
+        pad0ShowOrbBadgesOnPath = p[Keys.PAD0_SHOW_ORB_BADGES] ?: true,
+        pad0TrainingDataCollectionEnabled = p[Keys.PAD0_TRAINING_DATA_COLLECTION_ENABLED] ?: true,
+        pad0LockCustomBoardOpsAcrossTurns = p[Keys.PAD0_LOCK_CUSTOM_BOARD_OPS] ?: false,
+        pad0CaptureMode = CaptureMode.fromOrdinalSafe(p[Keys.PAD0_CAPTURE_MODE]),
+        pad0TouchEngineMode = TouchEngineMode.fromOrdinalSafe(p[Keys.PAD0_TOUCH_ENGINE_MODE]),
+        pad0InvertDragX = p[Keys.PAD0_INVERT_DRAG_X] ?: false,
+        pad0InvertDragY = p[Keys.PAD0_INVERT_DRAG_Y] ?: false,
+        pad0FloatingBarVertical = p[Keys.PAD0_FLOATING_BAR_VERTICAL] ?: false,
+        pad0FloatingBarDockRight = p[Keys.PAD0_FLOATING_BAR_DOCK_RIGHT] ?: false,
+        pad0FloatingBarPosXRatio = p[Keys.PAD0_FLOATING_BAR_POS_X_RATIO] ?: -1f,
+        pad0FloatingBarPosYRatio = p[Keys.PAD0_FLOATING_BAR_POS_Y_RATIO] ?: -1f,
+        pad0FloatingPanelHeightDp = (p[Keys.PAD0_FLOATING_PANEL_HEIGHT_DP] ?: 0).let { if (it <= 0) 0 else it.coerceIn(140, 760) },
+        pad0CurrentWave = (p[Keys.PAD0_CURRENT_WAVE] ?: 1).coerceIn(1, 20),
         pad0TouchMode = Pad0TouchMode.fromOrdinalSafe(p[Keys.PAD0_TOUCH_MODE]),
         pad0AutoParkBottomLeft = p[Keys.PAD0_AUTO_PARK_BOTTOM_LEFT] ?: true,
         pad0ActivePresetId = p[Keys.PAD0_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD0_GENERAL,
@@ -446,7 +827,7 @@ class SettingsRepository(private val context: Context) {
         padClassicCalibration = BoardCalibration(
             leftRatio = p[Keys.PAD_CLASSIC_LEFT] ?: 0.008f,
             rightRatio = p[Keys.PAD_CLASSIC_RIGHT] ?: 0.992f,
-            bottomRatio = p[Keys.PAD_CLASSIC_BOTTOM] ?: 0.992f,
+            bottomRatio = p[Keys.PAD_CLASSIC_BOTTOM] ?: 0.953f,
             heightScale = p[Keys.PAD_CLASSIC_HSCALE] ?: 1.000f,
             autoDetectWeijian = false,
             autoDetectArbitraryGrid = false
@@ -454,6 +835,27 @@ class SettingsRepository(private val context: Context) {
         padClassicBoardSpec = Pad0BoardSpec.fromOrdinalSafe(p[Keys.PAD_CLASSIC_BOARD_SPEC]),
         padClassicAllowDiagonal = p[Keys.PAD_CLASSIC_ALLOW_DIAGONAL] ?: true,
         padClassicMaxSteps = (p[Keys.PAD_CLASSIC_MAX_STEPS] ?: 60).coerceIn(8, 160),
+        padClassicBeamWidth = (p[Keys.PAD_CLASSIC_BEAM_WIDTH] ?: 180).coerceIn(32, 800),
+        padClassicStepDurationMs = (p[Keys.PAD_CLASSIC_STEP_DURATION_MS] ?: 68L).coerceIn(20L, 140L),
+        padClassicTestModeOnlyDraw = p[Keys.PAD_CLASSIC_TEST_MODE_ONLY_DRAW] ?: true,
+        padClassicCountdownSeconds = (p[Keys.PAD_CLASSIC_COUNTDOWN_SECONDS] ?: 0).coerceIn(0, 3),
+        padClassicShowEmergencyStop = p[Keys.PAD_CLASSIC_SHOW_EMERGENCY_STOP] ?: true,
+        padClassicShowFloatingRecordButton = p[Keys.PAD_CLASSIC_SHOW_FLOATING_RECORD_BUTTON] ?: true,
+        padClassicMultiFrameCount = (p[Keys.PAD_CLASSIC_MULTI_FRAME_COUNT] ?: 2).coerceIn(1, 3),
+        padClassicUseAiRecognizer = p[Keys.PAD_CLASSIC_USE_AI_RECOGNIZER] ?: true,
+        padClassicShowOrbBadgesOnPath = p[Keys.PAD_CLASSIC_SHOW_ORB_BADGES] ?: true,
+        padClassicTrainingDataCollectionEnabled = p[Keys.PAD_CLASSIC_TRAINING_DATA_COLLECTION_ENABLED] ?: true,
+        padClassicLockCustomBoardOpsAcrossTurns = p[Keys.PAD_CLASSIC_LOCK_CUSTOM_BOARD_OPS] ?: false,
+        padClassicCaptureMode = CaptureMode.fromOrdinalSafe(p[Keys.PAD_CLASSIC_CAPTURE_MODE]),
+        padClassicTouchEngineMode = TouchEngineMode.fromOrdinalSafe(p[Keys.PAD_CLASSIC_TOUCH_ENGINE_MODE]),
+        padClassicInvertDragX = p[Keys.PAD_CLASSIC_INVERT_DRAG_X] ?: false,
+        padClassicInvertDragY = p[Keys.PAD_CLASSIC_INVERT_DRAG_Y] ?: false,
+        padClassicFloatingBarVertical = p[Keys.PAD_CLASSIC_FLOATING_BAR_VERTICAL] ?: false,
+        padClassicFloatingBarDockRight = p[Keys.PAD_CLASSIC_FLOATING_BAR_DOCK_RIGHT] ?: false,
+        padClassicFloatingBarPosXRatio = p[Keys.PAD_CLASSIC_FLOATING_BAR_POS_X_RATIO] ?: -1f,
+        padClassicFloatingBarPosYRatio = p[Keys.PAD_CLASSIC_FLOATING_BAR_POS_Y_RATIO] ?: -1f,
+        padClassicFloatingPanelHeightDp = (p[Keys.PAD_CLASSIC_FLOATING_PANEL_HEIGHT_DP] ?: 0).let { if (it <= 0) 0 else it.coerceIn(140, 760) },
+        padClassicCurrentWave = (p[Keys.PAD_CLASSIC_CURRENT_WAVE] ?: 1).coerceIn(1, 20),
         padClassicActivePresetId = p[Keys.PAD_CLASSIC_ACTIVE_PRESET_ID] ?: TeamPresetRepository.ID_PAD_CLASSIC_GENERAL,
         padClassicSkillConfig = p[Keys.PAD_CLASSIC_SKILL_CONFIG_JSON]?.let { raw ->
             runCatching { pad0Json.decodeFromString<PadClassicActiveSkillConfig>(raw) }.getOrNull()
@@ -523,6 +925,27 @@ class SettingsRepository(private val context: Context) {
             p[Keys.PAD0_BOARD_SPEC] = next.pad0BoardSpec.ordinal
             p[Keys.PAD0_ALLOW_DIAGONAL] = next.pad0AllowDiagonal
             p[Keys.PAD0_MAX_STEPS] = next.pad0MaxSteps.coerceIn(8, 120)
+            p[Keys.PAD0_BEAM_WIDTH] = next.pad0BeamWidth.coerceIn(32, 800)
+            p[Keys.PAD0_STEP_DURATION_MS] = next.pad0StepDurationMs.coerceIn(20L, 140L)
+            p[Keys.PAD0_TEST_MODE_ONLY_DRAW] = next.pad0TestModeOnlyDraw
+            p[Keys.PAD0_COUNTDOWN_SECONDS] = next.pad0CountdownSeconds.coerceIn(0, 3)
+            p[Keys.PAD0_SHOW_EMERGENCY_STOP] = next.pad0ShowEmergencyStop
+            p[Keys.PAD0_SHOW_FLOATING_RECORD_BUTTON] = next.pad0ShowFloatingRecordButton
+            p[Keys.PAD0_MULTI_FRAME_COUNT] = next.pad0MultiFrameCount.coerceIn(1, 3)
+            p[Keys.PAD0_USE_AI_RECOGNIZER] = next.pad0UseAiRecognizer
+            p[Keys.PAD0_SHOW_ORB_BADGES] = next.pad0ShowOrbBadgesOnPath
+            p[Keys.PAD0_TRAINING_DATA_COLLECTION_ENABLED] = next.pad0TrainingDataCollectionEnabled
+            p[Keys.PAD0_LOCK_CUSTOM_BOARD_OPS] = next.pad0LockCustomBoardOpsAcrossTurns
+            p[Keys.PAD0_CAPTURE_MODE] = next.pad0CaptureMode.ordinal
+            p[Keys.PAD0_TOUCH_ENGINE_MODE] = next.pad0TouchEngineMode.ordinal
+            p[Keys.PAD0_INVERT_DRAG_X] = next.pad0InvertDragX
+            p[Keys.PAD0_INVERT_DRAG_Y] = next.pad0InvertDragY
+            p[Keys.PAD0_FLOATING_BAR_VERTICAL] = next.pad0FloatingBarVertical
+            p[Keys.PAD0_FLOATING_BAR_DOCK_RIGHT] = next.pad0FloatingBarDockRight
+            p[Keys.PAD0_FLOATING_BAR_POS_X_RATIO] = if (next.pad0FloatingBarPosXRatio < 0f) -1f else next.pad0FloatingBarPosXRatio.coerceIn(0f, 1f)
+            p[Keys.PAD0_FLOATING_BAR_POS_Y_RATIO] = if (next.pad0FloatingBarPosYRatio < 0f) -1f else next.pad0FloatingBarPosYRatio.coerceIn(0f, 0.96f)
+            p[Keys.PAD0_FLOATING_PANEL_HEIGHT_DP] = if (next.pad0FloatingPanelHeightDp <= 0) 0 else next.pad0FloatingPanelHeightDp.coerceIn(140, 760)
+            p[Keys.PAD0_CURRENT_WAVE] = next.pad0CurrentWave.coerceIn(1, 20)
             p[Keys.PAD0_TOUCH_MODE] = next.pad0TouchMode.ordinal
             p[Keys.PAD0_AUTO_PARK_BOTTOM_LEFT] = next.pad0AutoParkBottomLeft
             p[Keys.PAD0_ACTIVE_PRESET_ID] = next.pad0ActivePresetId
@@ -534,6 +957,27 @@ class SettingsRepository(private val context: Context) {
             p[Keys.PAD_CLASSIC_BOARD_SPEC] = next.padClassicBoardSpec.ordinal
             p[Keys.PAD_CLASSIC_ALLOW_DIAGONAL] = next.padClassicAllowDiagonal
             p[Keys.PAD_CLASSIC_MAX_STEPS] = next.padClassicMaxSteps.coerceIn(8, 160)
+            p[Keys.PAD_CLASSIC_BEAM_WIDTH] = next.padClassicBeamWidth.coerceIn(32, 800)
+            p[Keys.PAD_CLASSIC_STEP_DURATION_MS] = next.padClassicStepDurationMs.coerceIn(20L, 140L)
+            p[Keys.PAD_CLASSIC_TEST_MODE_ONLY_DRAW] = next.padClassicTestModeOnlyDraw
+            p[Keys.PAD_CLASSIC_COUNTDOWN_SECONDS] = next.padClassicCountdownSeconds.coerceIn(0, 3)
+            p[Keys.PAD_CLASSIC_SHOW_EMERGENCY_STOP] = next.padClassicShowEmergencyStop
+            p[Keys.PAD_CLASSIC_SHOW_FLOATING_RECORD_BUTTON] = next.padClassicShowFloatingRecordButton
+            p[Keys.PAD_CLASSIC_MULTI_FRAME_COUNT] = next.padClassicMultiFrameCount.coerceIn(1, 3)
+            p[Keys.PAD_CLASSIC_USE_AI_RECOGNIZER] = next.padClassicUseAiRecognizer
+            p[Keys.PAD_CLASSIC_SHOW_ORB_BADGES] = next.padClassicShowOrbBadgesOnPath
+            p[Keys.PAD_CLASSIC_TRAINING_DATA_COLLECTION_ENABLED] = next.padClassicTrainingDataCollectionEnabled
+            p[Keys.PAD_CLASSIC_LOCK_CUSTOM_BOARD_OPS] = next.padClassicLockCustomBoardOpsAcrossTurns
+            p[Keys.PAD_CLASSIC_CAPTURE_MODE] = next.padClassicCaptureMode.ordinal
+            p[Keys.PAD_CLASSIC_TOUCH_ENGINE_MODE] = next.padClassicTouchEngineMode.ordinal
+            p[Keys.PAD_CLASSIC_INVERT_DRAG_X] = next.padClassicInvertDragX
+            p[Keys.PAD_CLASSIC_INVERT_DRAG_Y] = next.padClassicInvertDragY
+            p[Keys.PAD_CLASSIC_FLOATING_BAR_VERTICAL] = next.padClassicFloatingBarVertical
+            p[Keys.PAD_CLASSIC_FLOATING_BAR_DOCK_RIGHT] = next.padClassicFloatingBarDockRight
+            p[Keys.PAD_CLASSIC_FLOATING_BAR_POS_X_RATIO] = if (next.padClassicFloatingBarPosXRatio < 0f) -1f else next.padClassicFloatingBarPosXRatio.coerceIn(0f, 1f)
+            p[Keys.PAD_CLASSIC_FLOATING_BAR_POS_Y_RATIO] = if (next.padClassicFloatingBarPosYRatio < 0f) -1f else next.padClassicFloatingBarPosYRatio.coerceIn(0f, 0.96f)
+            p[Keys.PAD_CLASSIC_FLOATING_PANEL_HEIGHT_DP] = if (next.padClassicFloatingPanelHeightDp <= 0) 0 else next.padClassicFloatingPanelHeightDp.coerceIn(140, 760)
+            p[Keys.PAD_CLASSIC_CURRENT_WAVE] = next.padClassicCurrentWave.coerceIn(1, 20)
             p[Keys.PAD_CLASSIC_ACTIVE_PRESET_ID] = next.padClassicActivePresetId
             p[Keys.PAD_CLASSIC_SKILL_CONFIG_JSON] = pad0Json.encodeToString(next.padClassicSkillConfig)
         }

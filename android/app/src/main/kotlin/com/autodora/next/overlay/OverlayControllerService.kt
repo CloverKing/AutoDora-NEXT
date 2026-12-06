@@ -161,20 +161,59 @@ class OverlayControllerService : Service() {
         GameProfile.TOS -> 6 to 5
     }
 
-    private fun computePad0Geometry(): BoardGeometry {
+    private fun computePad0Geometry(cols: Int? = null, rows: Int? = null): BoardGeometry {
         val land = isLandscapeScreen()
         val cal = settings.calibrationFor(GameProfile.PAD0, land)
-        val (cols, rows) = pad0GridDims()
+        val (c, r) = if (cols != null && rows != null) cols to rows else pad0GridDims()
         val base = cal.toBase6x5Geometry(screenW, screenH)
-        return base.copy(cols = cols, rows = rows, isWeijianExpanded = false)
+        val bw = base.rightPx - base.leftPx
+        val aspectH = bw * (r.toFloat() / c.toFloat()) * cal.heightScale
+        val topPx = (base.bottomPx - aspectH).coerceAtLeast(0f)
+        return BoardGeometry(
+            leftPx = base.leftPx,
+            topPx = topPx,
+            rightPx = base.rightPx,
+            bottomPx = base.bottomPx,
+            cols = c,
+            rows = r,
+            isWeijianExpanded = false
+        )
     }
 
-    private fun computePadClassicGeometry(): BoardGeometry {
+    private fun computePadClassicGeometry(cols: Int? = null, rows: Int? = null): BoardGeometry {
         resolvePhysicalScreenSize()
         val cal = settings.calibrationFor(GameProfile.PAD_CLASSIC, isLandscape = false)
-        val (cols, rows) = padClassicGridDims()
+        val (c, r) = if (cols != null && rows != null) cols to rows else padClassicGridDims()
         val base = cal.toBase6x5Geometry(screenW, screenH)
-        return base.copy(cols = cols, rows = rows, isWeijianExpanded = false)
+        val bw = base.rightPx - base.leftPx
+        val aspectH = bw * (r.toFloat() / c.toFloat()) * cal.heightScale
+        val topPx = (base.bottomPx - aspectH).coerceAtLeast(0f)
+        return BoardGeometry(
+            leftPx = base.leftPx,
+            topPx = topPx,
+            rightPx = base.rightPx,
+            bottomPx = base.bottomPx,
+            cols = c,
+            rows = r,
+            isWeijianExpanded = false
+        )
+    }
+
+    private fun resolvePadGeometryForFrame(profile: GameProfile, vFrame: com.autodora.next.vision.VisionFrame): BoardGeometry {
+        val isClassic = profile == GameProfile.PAD_CLASSIC
+        val spec = if (isClassic) settings.padClassicBoardSpec else settings.pad0BoardSpec
+        fun geomFor(c: Int, r: Int): BoardGeometry {
+            val auto = if (isClassic) {
+                padClassicRecognizer.autoDetectBoardBounds(vFrame, c, r)
+            } else {
+                pad0Recognizer.autoDetectBoardBounds(vFrame, c, r)
+            }
+            return auto ?: if (isClassic) computePadClassicGeometry(c, r) else computePad0Geometry(c, r)
+        }
+        val (cols, rows) = com.autodora.next.vision.PadGridSpecDetector.resolveDimensions(spec, vFrame) { c, r ->
+            geomFor(c, r)
+        }
+        return geomFor(cols, rows)
     }
 
     private fun computeGeometryFor(profile: GameProfile): BoardGeometry = when (profile) {
@@ -257,8 +296,20 @@ class OverlayControllerService : Service() {
     private var lastRecognition: RecognitionResult? = null
     private var lastPortraitElements: List<Element> = emptyList()
     private var editedBoard: BoardState? = null
-    private var savedEditedBoard: BoardState? = null
-    private var lockedCustomOpsTemplate: BoardState? = null
+    private val savedEditedBoardByGame = java.util.EnumMap<GameProfile, BoardState>(GameProfile::class.java)
+    private val lockedCustomOpsByGame = java.util.EnumMap<GameProfile, BoardState>(GameProfile::class.java)
+    private var savedEditedBoard: BoardState?
+        get() = savedEditedBoardByGame[settings.activeGameProfile]
+        set(value) {
+            if (value == null) savedEditedBoardByGame.remove(settings.activeGameProfile)
+            else savedEditedBoardByGame[settings.activeGameProfile] = value
+        }
+    private var lockedCustomOpsTemplate: BoardState?
+        get() = lockedCustomOpsByGame[settings.activeGameProfile]
+        set(value) {
+            if (value == null) lockedCustomOpsByGame.remove(settings.activeGameProfile)
+            else lockedCustomOpsByGame[settings.activeGameProfile] = value
+        }
     private var prePanelParkedY: Int? = null
     private var helpOverlayRoot: View? = null
     private var lastSolveOutput: SolveOutput? = null
@@ -338,34 +389,45 @@ class OverlayControllerService : Service() {
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { latest ->
                 val isFirstEmission = !hasRestoredPosition
-                val presetSwitched = settings.activePresetId != latest.activePresetId
-                val previewModeChanged = settings.testModeOnlyDraw != latest.testModeOnlyDraw
-                val emergencyBtnChanged = settings.showEmergencyStop != latest.showEmergencyStop
-                val recordBtnChanged = settings.showFloatingRecordButton != latest.showFloatingRecordButton
-                val solverSettingChanged = settings.allowDiagonalMove != latest.allowDiagonalMove ||
-                    settings.pad0AllowDiagonal != latest.pad0AllowDiagonal ||
-                    settings.maxSteps != latest.maxSteps ||
-                    settings.pad0MaxSteps != latest.pad0MaxSteps ||
-                    settings.beamWidth != latest.beamWidth
-                val verticalChanged = settings.floatingBarVertical != latest.floatingBarVertical
-                val dockChanged = settings.floatingBarDockRight != latest.floatingBarDockRight
-                val captureModeChanged = settings.captureMode != latest.captureMode
-                val swipeTimingChanged = settings.stepDurationMs != latest.stepDurationMs ||
+                val prevProfile = settings.activeGameProfile
+                val nextProfile = latest.activeGameProfile
+                val gameProfileSwitched = !isFirstEmission && prevProfile != nextProfile
+                val presetSwitched = settings.activePresetIdFor(prevProfile) != latest.activePresetIdFor(nextProfile)
+                val previewModeChanged = settings.testModeOnlyDrawFor(prevProfile) != latest.testModeOnlyDrawFor(nextProfile)
+                val emergencyBtnChanged = settings.showEmergencyStopFor(prevProfile) != latest.showEmergencyStopFor(nextProfile)
+                val recordBtnChanged = settings.showFloatingRecordButtonFor(prevProfile) != latest.showFloatingRecordButtonFor(nextProfile)
+                val solverSettingChanged = gameProfileSwitched ||
+                    settings.allowDiagonalFor(nextProfile) != latest.allowDiagonalFor(nextProfile) ||
+                    settings.maxStepsFor(nextProfile) != latest.maxStepsFor(nextProfile) ||
+                    settings.beamWidthFor(nextProfile) != latest.beamWidthFor(nextProfile) ||
+                    settings.pad0BoardSpec != latest.pad0BoardSpec ||
+                    settings.padClassicBoardSpec != latest.padClassicBoardSpec
+                val verticalChanged = settings.floatingBarVerticalFor(prevProfile) != latest.floatingBarVerticalFor(nextProfile)
+                val dockChanged = settings.floatingBarDockRightFor(prevProfile) != latest.floatingBarDockRightFor(nextProfile)
+                val captureModeChanged = settings.captureModeFor(prevProfile) != latest.captureModeFor(nextProfile)
+                val swipeTimingChanged = settings.stepDurationMsFor(nextProfile) != latest.stepDurationMsFor(nextProfile) ||
                     settings.pad0TouchMode != latest.pad0TouchMode ||
-                    settings.touchEngineMode != latest.touchEngineMode ||
+                    settings.touchEngineModeFor(nextProfile) != latest.touchEngineModeFor(nextProfile) ||
                     settings.pad0AutoParkBottomLeft != latest.pad0AutoParkBottomLeft ||
-                    settings.humanMode != latest.humanMode
+                    settings.humanMode != latest.humanMode ||
+                    settings.invertDragXFor(nextProfile) != latest.invertDragXFor(nextProfile) ||
+                    settings.invertDragYFor(nextProfile) != latest.invertDragYFor(nextProfile)
                 settings = latest
-                (touchExecutor as? DualEngineTouchExecutor)?.setMode(latest.touchEngineMode)
+
+                val activeLockCustomOps = latest.lockCustomBoardOpsFor(nextProfile)
+                val activeCaptureMode = latest.captureModeFor(nextProfile)
+                val activeDockRight = latest.floatingBarDockRightFor(nextProfile)
+                (touchExecutor as? DualEngineTouchExecutor)?.setMode(latest.touchEngineModeFor(nextProfile))
                 if (::boardEditor.isInitialized) {
-                    boardEditor.setLockCustomOpsState(latest.lockCustomBoardOpsAcrossTurns)
+                    boardEditor.setLockCustomOpsState(activeLockCustomOps)
                 }
-                if (!latest.lockCustomBoardOpsAcrossTurns) {
+                if (!activeLockCustomOps) {
                     lockedCustomOpsTemplate = null
                 }
                 (boardRecognizer as? com.autodora.next.vision.HybridBoardRecognizer)?.useAiModel = latest.useAiRecognizer
-                pad0Recognizer.useAiModel = latest.useAiRecognizer
-                if (CaptureRouter.effectiveMode(latest.captureMode) == CaptureMode.ACCESSIBILITY &&
+                pad0Recognizer.useAiModel = latest.pad0UseAiRecognizer
+                padClassicRecognizer.useAiModel = latest.padClassicUseAiRecognizer
+                if (CaptureRouter.effectiveMode(activeCaptureMode) == CaptureMode.ACCESSIBILITY &&
                     ScreenCaptureSession.capturer.value != null
                 ) {
                     CaptureRouter.releaseMediaProjectionIfRunning(this@OverlayControllerService)
@@ -373,31 +435,48 @@ class OverlayControllerService : Service() {
                         toast(lctx.getString(R.string.ov_toast_media_released))
                     }
                 }
-                if (presetSwitched || previewModeChanged || solverSettingChanged) {
+                if (gameProfileSwitched) {
+                    // Strictly isolate runtime caches across all 3 games (never leak TOS boards/masks/solutions into P&D!)
+                    lastRecognition = null
+                    editedBoard = null
+                    currentGeometry = null
+                    lastRoulettePlan = null
+                    pendingPad0BlindMode = null
+                    pendingPad0BlindRules = null
+                    enemyPopupCoveringBoard = false
+                    flashMemoryTracker.clearLock()
+                    clearLastBoardSnapshot()
+                    resetIdleBoardStabilityCache()
+                    if (::boardEditor.isInitialized) {
+                        boardEditor.setSavedState(savedEditedBoard != null)
+                    }
+                    invalidateLastSolution()
+                } else if (presetSwitched || previewModeChanged || solverSettingChanged) {
                     invalidateLastSolution()
                 } else if (swipeTimingChanged && lastSolveOutput != null) {
                     updateSummaryStrip()
                 }
-                stopIconBtn.visibility = if (latest.showEmergencyStop) View.VISIBLE else View.GONE
+                stopIconBtn.visibility = if (latest.showEmergencyStopFor(nextProfile)) View.VISIBLE else View.GONE
                 applyOverlayTheme()
                 when {
                     isFirstEmission -> {
                         hasRestoredPosition = true
                         restoreRememberedPosition(latest)
                     }
-                    dockChanged -> {
-                        snapToDockEdge(latest.floatingBarDockRight, animate = true)
+                    gameProfileSwitched -> {
+                        restoreRememberedPosition(latest)
                     }
-                    verticalChanged || (latest.floatingBarDockRight && (previewModeChanged || emergencyBtnChanged || captureModeChanged || recordBtnChanged)) -> {
-                        snapToDockEdge(latest.floatingBarDockRight, animate = false)
+                    dockChanged -> {
+                        snapToDockEdge(activeDockRight, animate = true)
+                    }
+                    verticalChanged || (activeDockRight && (previewModeChanged || emergencyBtnChanged || captureModeChanged || recordBtnChanged)) -> {
+                        snapToDockEdge(activeDockRight, animate = false)
                     }
                 }
                 ensureAlwaysOnBackgroundWatcher()
-                boardEditor.setGameProfile(latest.activeGameProfile)
-                pad0Recognizer.useAiModel = latest.useAiRecognizer
-                padClassicRecognizer.useAiModel = latest.useAiRecognizer
+                boardEditor.setGameProfile(nextProfile)
                 if (calibrationMode) {
-                    currentGeometry = computeGeometryFor(latest.activeGameProfile)
+                    currentGeometry = computeGeometryFor(nextProfile)
                     refreshPathCanvas()
                 }
             }
@@ -516,7 +595,7 @@ class OverlayControllerService : Service() {
         super.onConfigurationChanged(newConfig)
         resolvePhysicalScreenSize()
         applyOverlayTheme()
-        snapToDockEdge(settings.floatingBarDockRight, animate = false)
+        snapToDockEdge(settings.floatingBarDockRightFor(settings.activeGameProfile), animate = false)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -604,6 +683,7 @@ class OverlayControllerService : Service() {
         resetIdleBoardStabilityCache()
         runCatching { (boardRecognizer as? com.autodora.next.vision.HybridBoardRecognizer)?.close() }
         runCatching { pad0Recognizer.close() }
+        runCatching { padClassicRecognizer.close() }
         runCatching { enemyIconOnnxClassifier.close() }
         runCatching { paddleOcrOnnxEngine.release() }
         dismissOverlayHelpPopup()
@@ -617,10 +697,10 @@ class OverlayControllerService : Service() {
     }
 
     private fun activeCapturer(): ScreenCapturer? =
-        CaptureRouter.resolveActiveCapturer(this, settings.captureMode)
+        CaptureRouter.resolveActiveCapturer(this, settings.captureModeFor(settings.activeGameProfile))
 
     private fun captureNotReadyMessage(): String = lctx.getString(
-        if (CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.ACCESSIBILITY) {
+        if (CaptureRouter.effectiveMode(settings.captureModeFor(settings.activeGameProfile)) == CaptureMode.ACCESSIBILITY) {
             R.string.ov_toast_capture_need_a11y
         } else {
             R.string.toast_capture_denied
@@ -1176,16 +1256,19 @@ class OverlayControllerService : Service() {
             context = this,
             onSaveEditedBoard = {
                 val cur = editedBoard ?: return@OverlayBoardEditorController
+                val prof = settings.activeGameProfile
                 savedEditedBoard = cur
-                ActiveStrategyStore.reconcileWithEditedBoard(cur)
+                if (!prof.isPadFamily) {
+                    ActiveStrategyStore.reconcileWithEditedBoard(cur)
+                }
                 if (OverlayBoardEditorController.hasCustomOps(cur)) {
                     lockedCustomOpsTemplate = cur
-                } else if (!settings.lockCustomBoardOpsAcrossTurns) {
+                } else if (!settings.lockCustomBoardOpsFor(prof)) {
                     lockedCustomOpsTemplate = null
                 }
                 val cachedA = lastRawBoardFrameA
                 val cachedGeom = lastRawBoardGeom
-                if (settings.trainingDataCollectionEnabled &&
+                if (settings.trainingDataCollectionFor(prof) &&
                     cachedA != null && !cachedA.isRecycled &&
                     cachedGeom != null
                 ) {
@@ -1196,9 +1279,9 @@ class OverlayControllerService : Service() {
                         aiBoard = lastRawBoardAiBoard ?: cur,
                         avgConfidence = lastRawBoardAvgConf,
                         lowConfidenceIndices = lastRawBoardLowConf,
-                        activeWaveChips = activeWaveChips,
-                        captureMode = settings.captureMode.name,
-                        domain = when (settings.activeGameProfile) {
+                        activeWaveChips = if (prof.isPadFamily) emptyList() else activeWaveChips,
+                        captureMode = settings.captureModeFor(prof).name,
+                        domain = when (prof) {
                             GameProfile.PAD0 -> TrainingSampleDomains.PAD0_BOARD_EDITOR_CORRECTION
                             GameProfile.PAD_CLASSIC -> TrainingSampleDomains.PAD_CLASSIC_BOARD_EDITOR_CORRECTION
                             GameProfile.TOS -> TrainingSampleDomains.BOARD_EDITOR_CORRECTION
@@ -1228,7 +1311,9 @@ class OverlayControllerService : Service() {
                         startingBuoyElement = Element.UNKNOWN
                     )
                     editedBoard = cleared
-                    ActiveStrategyStore.reconcileWithEditedBoard(cleared)
+                    if (!settings.activeGameProfile.isPadFamily) {
+                        ActiveStrategyStore.reconcileWithEditedBoard(cleared)
+                    }
                 }
                 savedEditedBoard = null
                 lockedCustomOpsTemplate = null
@@ -1251,7 +1336,8 @@ class OverlayControllerService : Service() {
                 toast(lctx.getString(R.string.ov_toast_custom_ops_cleared))
             },
             onToggleLockCustomOps = {
-                val nextLock = !settings.lockCustomBoardOpsAcrossTurns
+                val prof = settings.activeGameProfile
+                val nextLock = !settings.lockCustomBoardOpsFor(prof)
                 if (nextLock) {
                     val src = editedBoard ?: savedEditedBoard
                     if (src != null && OverlayBoardEditorController.hasCustomOps(src)) {
@@ -1261,7 +1347,7 @@ class OverlayControllerService : Service() {
                     lockedCustomOpsTemplate = null
                 }
                 serviceScope.launch {
-                    settingsRepository.update { it.copy(lockCustomBoardOpsAcrossTurns = nextLock) }
+                    settingsRepository.update { it.withLockCustomBoardOpsFor(prof, nextLock) }
                 }
             },
             onRescanLiveBoard = { scanLiveBoardForEditor(clearSavedFirst = true, explicitTrigger = true) },
@@ -1270,7 +1356,7 @@ class OverlayControllerService : Service() {
             onPanelHeightChanged = { clampControlWindowToScreen(currentRightAnchorIfPinned()) },
             onManualHeightDrag = { totalPx, finished -> handleManualPanelHeightDrag(totalPx, finished) }
         )
-        boardEditor.setLockCustomOpsState(settings.lockCustomBoardOpsAcrossTurns)
+        boardEditor.setLockCustomOpsState(settings.lockCustomBoardOpsFor(settings.activeGameProfile))
         panelsColumn.addView(boardEditor.rootView)
 
         // Full-Feature 3-Tab Unified Floating Drawer (快捷 | 策略 | 设置)
@@ -1285,10 +1371,12 @@ class OverlayControllerService : Service() {
             },
             onResetStrategy = {
                 serviceScope.launch {
+                    val profile = settings.activeGameProfile
                     val cur = activeTeamPreset()
-                    val rec = presetRecords.firstOrNull { it.preset.id == cur.id }
+                    val rec = presetRecords.firstOrNull { it.preset.id == cur.id && it.preset.gameProfile == profile }
+                    val factoryCfg = TeamPresetRepository.defaultBaseConfigFor(cur.id, profile)
                     teamPresetRepository.savePreset(
-                        cur.copy(baseConfig = RuleConfig()),
+                        cur.copy(baseConfig = factoryCfg),
                         isBuiltIn = rec?.isBuiltIn ?: false
                     )
                     toast(lctx.getString(R.string.toast_strategy_reset))
@@ -1376,7 +1464,7 @@ class OverlayControllerService : Service() {
                             prePanelParkedY = null
                         }
                         val maxX = (screenW - controlRoot.width.coerceAtLeast(dp(40))).coerceAtLeast(0)
-                        val maxY = if (hasAnyExpandedSubPanel() && settings.floatingPanelHeightDp <= 0) {
+                        val maxY = if (hasAnyExpandedSubPanel() && settings.floatingPanelHeightDpFor(settings.activeGameProfile) <= 0) {
                             val ceilingY = computeTeamAvatarSafeCeilingPx()
                             val panelsBottomH = currentPanelsBottomInRoot()
                             minOf((screenH - controlRoot.height.coerceAtLeast(dp(48))).coerceAtLeast(0), (ceilingY - panelsBottomH).coerceAtLeast(getTopSafeInsetPx()))
@@ -1416,11 +1504,13 @@ class OverlayControllerService : Service() {
                         } else {
                             -1f
                         }
-                        val dockChanged = nextDockRight != settings.floatingBarDockRight
-                        settings = settings.copy(
-                            floatingBarDockRight = nextDockRight,
-                            floatingBarPosXRatio = -1f,
-                            floatingBarPosYRatio = yRatio
+                        val activeProfile = settings.activeGameProfile
+                        val dockChanged = nextDockRight != settings.floatingBarDockRightFor(activeProfile)
+                        settings = settings.withFloatingBarPositionFor(
+                            profile = activeProfile,
+                            dockRight = nextDockRight,
+                            posXRatio = -1f,
+                            posYRatio = yRatio
                         )
                         if (dockChanged) {
                             applyFloatingBarLayout()
@@ -1428,10 +1518,11 @@ class OverlayControllerService : Service() {
                         snapToDockEdge(nextDockRight, animate = true)
                         serviceScope.launch {
                             settingsRepository.update {
-                                it.copy(
-                                    floatingBarDockRight = nextDockRight,
-                                    floatingBarPosXRatio = -1f,
-                                    floatingBarPosYRatio = yRatio
+                                it.withFloatingBarPositionFor(
+                                    profile = activeProfile,
+                                    dockRight = nextDockRight,
+                                    posXRatio = -1f,
+                                    posYRatio = yRatio
                                 )
                             }
                         }
@@ -1447,11 +1538,12 @@ class OverlayControllerService : Service() {
 
     // ==================== Unified Execution ('行') ====================
     private fun handleUnifiedExecute() {
-        if (settings.holdReplanEnabled) {
+        val activeProfile = settings.activeGameProfile
+        if (!activeProfile.isPadFamily && settings.holdReplanEnabled) {
             startHoldAndReplanExecution()
             return
         }
-        if (!settings.testModeOnlyDraw) {
+        if (!settings.testModeOnlyDrawFor(activeProfile)) {
             // Preview-Confirm OFF: 1-tap Play directly captures, solves, and auto-swipes!
             startCaptureAndSolve(autoExecuteAfterSolve = true)
             return
@@ -2315,21 +2407,25 @@ class OverlayControllerService : Service() {
     private fun triggerPad0ManualSkillCast() {
         if (currentPhase != OverlayPhase.IDLE) return
         val capturer = activeCapturer() ?: return
-        val isClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
+        val activeProfile = settings.activeGameProfile
+        val isClassic = activeProfile == GameProfile.PAD_CLASSIC
+        val padWave = settings.currentWaveFor(activeProfile)
         activeJob = serviceScope.launch {
             setPhase(OverlayPhase.MOVING)
+            var frame: android.graphics.Bitmap? = null
             try {
-                val geom = computeGeometryFor(settings.activeGameProfile)
-                val frame = capturer.captureSingleFrame() ?: return@launch
+                frame = capturer.captureSingleFrame() ?: return@launch
+                val vFrame = DirectBitmapVisionFrame(frame)
+                val geom = withContext(Dispatchers.Default) { resolvePadGeometryForFrame(activeProfile, vFrame) }
                 val land = isLandscapeScreen()
                 val cast = if (isClassic) {
                     val rec = padClassicRecognizer.recognize(listOf(frame), geom)
-                    val ready = padClassicRecognizer.detectReadySkillSlots(DirectBitmapVisionFrame(frame), geom)
+                    val ready = padClassicRecognizer.detectReadySkillSlots(vFrame, geom)
                     val slots = PadClassicSkillAutomator.evaluateTriggeredSlots(
                         config = settings.padClassicSkillConfig,
                         board = rec.board,
                         readySlots = ready,
-                        currentWave = activeStageWaveIndex,
+                        currentWave = padWave,
                         ignoreReadyCheck = true
                     )
                     if (slots.isEmpty()) 0 else PadClassicSkillAutomator.executeTriggeredSkills(
@@ -2342,12 +2438,12 @@ class OverlayControllerService : Service() {
                     )
                 } else {
                     val rec = pad0Recognizer.recognize(listOf(frame), geom)
-                    val ready = pad0Recognizer.detectReadySkillSlots(DirectBitmapVisionFrame(frame), geom, land)
+                    val ready = pad0Recognizer.detectReadySkillSlots(vFrame, geom, land)
                     val slots = Pad0SkillAutomator.evaluateTriggeredSlots(
                         config = settings.pad0SkillConfig,
                         board = rec.board,
                         readySlots = ready,
-                        currentWave = activeStageWaveIndex,
+                        currentWave = padWave,
                         ignoreReadyCheck = true
                     )
                     if (slots.isEmpty()) 0 else Pad0SkillAutomator.executeTriggeredSkills(
@@ -2366,6 +2462,7 @@ class OverlayControllerService : Service() {
                     toast(lctx.getString(R.string.pad0_toast_skills_cast_fmt, cast))
                 }
             } finally {
+                frame?.let { if (!it.isRecycled) it.recycle() }
                 setPhase(OverlayPhase.IDLE)
                 refreshMainToggleChips()
             }
@@ -2375,17 +2472,21 @@ class OverlayControllerService : Service() {
     private fun solvePad0Board(autoExecuteAfterSolve: Boolean) {
         val capturer = activeCapturer()
         if (capturer == null || !capturer.isReady.value) {
-            toast(lctx.getString(R.string.ov_toast_capture_stalled))
+            toast(captureNotReadyMessage())
             return
         }
         val activeProfile = settings.activeGameProfile
         val isClassic = activeProfile == GameProfile.PAD_CLASSIC
         val editedToSolve = savedEditedBoard
+        val customLocked = lockedCustomOpsTemplate
+        val padWave = settings.currentWaveFor(activeProfile)
         activeJob = serviceScope.launch {
             setPhase(OverlayPhase.CALCULATING)
             lastRoulettePlan = null
             pendingPad0BlindMode = null
             pendingPad0BlindRules = null
+            val frames = ArrayList<android.graphics.Bitmap>(3)
+            var preFrame: android.graphics.Bitmap? = null
             try {
                 val land = isLandscapeScreen()
                 var geom = computeGeometryFor(activeProfile)
@@ -2401,48 +2502,59 @@ class OverlayControllerService : Service() {
 
                 var autoUnmatchableMask = 0
                 val effectiveBoard: BoardState
-                if (editedToSolve != null && editedToSolve.cols == geom.cols && editedToSolve.rows == geom.rows) {
+                if (editedToSolve != null) {
+                    geom = if (isClassic) {
+                        computePadClassicGeometry(editedToSolve.cols, editedToSolve.rows)
+                    } else {
+                        computePad0Geometry(editedToSolve.cols, editedToSolve.rows)
+                    }
+                    currentGeometry = geom
                     effectiveBoard = editedToSolve
                 } else {
                     // 1. Optional pre-solve Active Skill Automation (1-5 slots for P&D 0, 1-6 slots for Classic P&D!)
                     val skillAutoOn = if (isClassic) settings.padClassicSkillConfig.autoCastEnabled else settings.pad0SkillConfig.autoCastEnabled
                     if (skillAutoOn && touchExecutor.isAvailable.value) {
-                        val preFrame = capturer.captureSingleFrame()
-                        if (preFrame != null) {
+                        preFrame = capturer.captureSingleFrame()
+                        val pf = preFrame
+                        if (pf != null) {
+                            val preVFrame = DirectBitmapVisionFrame(pf)
+                            val preGeom = withContext(Dispatchers.Default) { resolvePadGeometryForFrame(activeProfile, preVFrame) }
+                            geom = preGeom
+                            currentGeometry = geom
                             val castCnt = if (isClassic) {
-                                val preRec = padClassicRecognizer.recognize(listOf(preFrame), geom)
-                                val ready = padClassicRecognizer.detectReadySkillSlots(DirectBitmapVisionFrame(preFrame), geom)
+                                val preRec = padClassicRecognizer.recognize(listOf(pf), preGeom)
+                                val ready = padClassicRecognizer.detectReadySkillSlots(preVFrame, preGeom)
                                 val triggered = PadClassicSkillAutomator.evaluateTriggeredSlots(
                                     config = settings.padClassicSkillConfig,
                                     board = preRec.board,
                                     readySlots = ready,
-                                    currentWave = activeStageWaveIndex
+                                    currentWave = padWave
                                 )
                                 if (triggered.isNotEmpty()) {
                                     PadClassicSkillAutomator.executeTriggeredSkills(
                                         touchExecutor = touchExecutor,
                                         config = settings.padClassicSkillConfig,
                                         slotsToCast = triggered,
-                                        geometry = geom,
+                                        geometry = preGeom,
                                         screenWidthPx = screenW,
                                         screenHeightPx = screenH
                                     )
                                 } else 0
                             } else {
-                                val preRec = pad0Recognizer.recognize(listOf(preFrame), geom)
-                                val ready = pad0Recognizer.detectReadySkillSlots(DirectBitmapVisionFrame(preFrame), geom, land)
+                                val preRec = pad0Recognizer.recognize(listOf(pf), preGeom)
+                                val ready = pad0Recognizer.detectReadySkillSlots(preVFrame, preGeom, land)
                                 val triggered = Pad0SkillAutomator.evaluateTriggeredSlots(
                                     config = settings.pad0SkillConfig,
                                     board = preRec.board,
                                     readySlots = ready,
-                                    currentWave = activeStageWaveIndex
+                                    currentWave = padWave
                                 )
                                 if (triggered.isNotEmpty()) {
                                     Pad0SkillAutomator.executeTriggeredSkills(
                                         touchExecutor = touchExecutor,
                                         config = settings.pad0SkillConfig,
                                         slotsToCast = triggered,
-                                        geometry = geom,
+                                        geometry = preGeom,
                                         screenWidthPx = screenW,
                                         screenHeightPx = screenH,
                                         isLandscape = land
@@ -2457,8 +2569,7 @@ class OverlayControllerService : Service() {
 
                     // 2. Multi-frame strictly isolated ONNX + CV recognition (3 frames for Roulette period measurement)
                     val presetCfg = activeTeamPreset().baseConfig
-                    val burstCnt = if (presetCfg.pad0RouletteExtractEnabled) 3 else settings.multiFrameCount.coerceIn(1, 3)
-                    val frames = ArrayList<android.graphics.Bitmap>(burstCnt)
+                    val burstCnt = if (presetCfg.pad0RouletteExtractEnabled) 3 else settings.multiFrameCountFor(activeProfile).coerceIn(1, 3)
                     val timestamps = ArrayList<Long>(burstCnt)
                     for (i in 0 until burstCnt) {
                         if (i > 0) delay(240L)
@@ -2473,15 +2584,10 @@ class OverlayControllerService : Service() {
                         return@launch
                     }
                     val vFrames = frames.map { DirectBitmapVisionFrame(it) }
-                    val (cols, rows) = padGridDimsFor(activeProfile)
-                    val autoGeom = withContext(Dispatchers.Default) {
-                        if (isClassic) padClassicRecognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
-                        else pad0Recognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
+                    geom = withContext(Dispatchers.Default) {
+                        resolvePadGeometryForFrame(activeProfile, vFrames.first())
                     }
-                    if (autoGeom != null) {
-                        geom = autoGeom
-                        currentGeometry = geom
-                    }
+                    currentGeometry = geom
                     val rec = withContext(Dispatchers.Default) {
                         if (isClassic) {
                             padClassicRecognizer.autoDetectFixedStart = presetCfg.padClassicAutoFixedStart
@@ -2499,9 +2605,27 @@ class OverlayControllerService : Service() {
                             toast(lctx.getString(R.string.pad_classic_toast_fixed_start_fmt, fr, fc))
                         }
                     }
-                    effectiveBoard = rec.board
+                    val calibSrc = when {
+                        isClassic -> "PAD_CLASSIC_PORTRAIT"
+                        land -> "PAD0_LANDSCAPE"
+                        else -> "PAD0_PORTRAIT"
+                    }
+                    cacheLastBoardSnapshot(
+                        frameA = frames.first(),
+                        frameB = frames.getOrNull(1),
+                        geom = geom,
+                        aiBoard = rec.board,
+                        avgConf = rec.averageConfidence,
+                        lowConf = rec.lowConfidenceIndices,
+                        calibSource = calibSrc
+                    )
+                    effectiveBoard = if (settings.lockCustomBoardOpsFor(activeProfile) && customLocked != null) {
+                        OverlayBoardEditorController.mergeLockedCustomOpsOntoBoard(customLocked, rec.board)
+                    } else {
+                        rec.board
+                    }
 
-                    if (settings.trainingDataCollectionEnabled) {
+                    if (settings.trainingDataCollectionFor(activeProfile)) {
                         trainingDataRepository.recordBoardSample(
                             rawFrameA = frames.first(),
                             rawFrameB = frames.getOrNull(1),
@@ -2511,25 +2635,20 @@ class OverlayControllerService : Service() {
                             avgConfidence = rec.averageConfidence,
                             lowConfidenceIndices = rec.lowConfidenceIndices,
                             activeWaveChips = emptyList(),
-                            captureMode = settings.captureMode.name,
+                            captureMode = settings.captureModeFor(activeProfile).name,
                             domain = if (isClassic) TrainingSampleDomains.PAD_CLASSIC_BOARD_SOLVE else TrainingSampleDomains.PAD0_BOARD_SOLVE,
-                            calibrationSource = when {
-                                isClassic -> "PAD_CLASSIC_PORTRAIT"
-                                land -> "PAD0_LANDSCAPE"
-                                else -> "PAD0_PORTRAIT"
-                            }
+                            calibrationSource = calibSrc
                         )
                     }
                 }
 
-                // 3. Compose P&D 0 or Classic P&D rules & plan Roulette Extraction if missing required orbs
+                // 3. Compose P&D 0 or Classic P&D rules (strictly isolated per-game budget & time scaling!)
                 val preset = activeTeamPreset()
                 val baseCfg = preset.baseConfig
+                val globalRule = settings.toRuleConfigFor(activeProfile)
                 val effMaxSteps = if (baseCfg.useSystemSteps) settings.maxStepsFor(activeProfile) else baseCfg.maxSteps
-                val effBeam = if (baseCfg.useSystemBeam) settings.beamWidth else baseCfg.beamWidth
-                val effDiag = if (baseCfg.useSystemDiagonal) {
-                    if (isClassic) settings.padClassicAllowDiagonal else settings.pad0AllowDiagonal
-                } else baseCfg.allowDiagonalMove
+                val effBeam = if (baseCfg.useSystemBeam) settings.beamWidthFor(activeProfile) else baseCfg.beamWidth
+                val effDiag = if (baseCfg.useSystemDiagonal) settings.allowDiagonalFor(activeProfile) else baseCfg.allowDiagonalMove
                 val composedBase = RuleComposer.compose(preset, emptyList(), effectiveBoard)
                 val effectiveRules = composedBase.copy(
                     pad0Mode = !isClassic,
@@ -2537,16 +2656,15 @@ class OverlayControllerService : Service() {
                     unmatchableElementsMask = composedBase.unmatchableElementsMask or autoUnmatchableMask,
                     maxSteps = effMaxSteps.coerceIn(8, 200),
                     beamWidth = effBeam.coerceIn(32, 800),
+                    maxTimeMs = maxOf(globalRule.maxTimeMs, composedBase.maxTimeMs),
                     allowDiagonalMove = effDiag
                 )
 
                 val activeRecognizerName = if (isClassic) padClassicRecognizer.name else pad0Recognizer.name
 
                 // 3B. P&D Blind / Full-Dark Board Sweep Planning (Normal Blind reveals on touch in both P&D 0 & Classic P&D!)
-                // Note: If the user explicitly saved an editedBoard with START_ALLOWED/END_REQUIRED (e.g., Fixed Start),
-                // do NOT override it into a 0-combo sweep unless FORCE_SWEEP_AND_SOLVE is explicitly chosen.
                 val blindMode = effectiveRules.pad0BlindBoardMode
-                val editedHasExplicitStartEnd = (editedBoard != null) && effectiveBoard.tileFlags.any {
+                val editedHasExplicitStartEnd = (editedToSolve != null) && effectiveBoard.tileFlags.any {
                     (it and (TileFlagBits.START_ALLOWED or TileFlagBits.END_REQUIRED)) != 0
                 }
                 val allowBlindSweep = !editedHasExplicitStartEnd || blindMode == Pad0BlindBoardMode.FORCE_SWEEP_AND_SOLVE
@@ -2581,7 +2699,7 @@ class OverlayControllerService : Service() {
                         updateSummaryStrip()
                         refreshPathCanvas()
                         setPhase(OverlayPhase.IDLE)
-                        if (autoExecuteAfterSolve) {
+                        if (autoExecuteAfterSolve || !settings.testModeOnlyDrawFor(activeProfile)) {
                             executeSelectedSolution()
                         } else {
                             toast(
@@ -2620,7 +2738,7 @@ class OverlayControllerService : Service() {
                 refreshPathCanvas()
                 setPhase(OverlayPhase.IDLE)
 
-                if (autoExecuteAfterSolve && solveOut.solutions.isNotEmpty()) {
+                if ((autoExecuteAfterSolve || !settings.testModeOnlyDrawFor(activeProfile)) && solveOut.solutions.isNotEmpty()) {
                     executeSelectedSolution()
                 }
             } catch (e: CancellationException) {
@@ -2630,6 +2748,10 @@ class OverlayControllerService : Service() {
                 toast("${LocaleHelper.gameProfileLabel(lctx, activeProfile)} 求解失败: ${e.message}")
                 setPhase(OverlayPhase.IDLE)
             } finally {
+                preFrame?.let { if (!it.isRecycled) it.recycle() }
+                for (bmp in frames) {
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
                 pathOverlayView.visibility = View.VISIBLE
                 refreshPathCanvas()
                 refreshMainToggleChips()
@@ -2653,17 +2775,19 @@ class OverlayControllerService : Service() {
         activeJob = serviceScope.launch {
             setPhase(OverlayPhase.MOVING)
 
-            if (settings.countdownSeconds > 0) {
-                for (sec in settings.countdownSeconds downTo 1) {
+            val execProfile = settings.activeGameProfile
+            val countdownSec = settings.countdownSecondsFor(execProfile)
+            if (countdownSec > 0) {
+                for (sec in countdownSec downTo 1) {
                     refreshPathCanvas(countdown = "$sec")
                     delay(1000)
                 }
                 refreshPathCanvas(countdown = null)
             }
 
-            val isPad0Exec = settings.activeGameProfile == GameProfile.PAD0
-            val isPadClassicExec = settings.activeGameProfile == GameProfile.PAD_CLASSIC
-            val isPadFamilyExec = settings.activeGameProfile.isPadFamily
+            val isPad0Exec = execProfile == GameProfile.PAD0
+            val isPadClassicExec = execProfile == GameProfile.PAD_CLASSIC
+            val isPadFamilyExec = execProfile.isPadFamily
             if (isPad0Exec) {
                 // CRITICAL Android 12-17 / HyperOS BLOCK_UNTRUSTED fix:
                 // `jp.gungho.hangerss` sets `touchOcclusionMode=BLOCK_UNTRUSTED`. Completely removing
@@ -2676,11 +2800,11 @@ class OverlayControllerService : Service() {
             setControlBarTouchable(!overlapsBoard(geom))
             try {
                 delay(if (isPad0Exec) 150L else 35L)
-                val swipeCfg = settings.toSwipeConfigFor(settings.activeGameProfile, screenW, screenH)
+                val swipeCfg = settings.toSwipeConfigFor(execProfile, screenW, screenH)
                 Log.i(
                     TAG,
-                    "Executing ${settings.activeGameProfile.code} path: engine=${touchExecutor.engineName} " +
-                        "engineMode=${settings.touchEngineMode.name} start=${sol.start} steps=${sol.stepCount} " +
+                    "Executing ${execProfile.code} path: engine=${touchExecutor.engineName} " +
+                        "engineMode=${settings.touchEngineModeFor(execProfile).name} start=${sol.start} steps=${sol.stepCount} " +
                         "stepMs=${swipeCfg.stepDurationMs} mode=${settings.pad0TouchMode.name} " +
                         "atomic=${swipeCfg.singleAtomicStroke} prime=${swipeCfg.primeStartTapBeforeSwipe} " +
                         "parkBL=${swipeCfg.parkPointerBottomLeftAfterSwipe} " +
@@ -2940,7 +3064,7 @@ class OverlayControllerService : Service() {
             controlRoot.postInvalidate()
             try {
                 delay(95L)
-                val scanCount = if (capturer.isAccessibilityBased) 1 else minOf(settings.multiFrameCount, 3).coerceAtLeast(2)
+                val scanCount = if (capturer.isAccessibilityBased) 1 else minOf(settings.multiFrameCountFor(settings.activeGameProfile), 3).coerceAtLeast(2)
                 var captured = capturer.captureMultiFrames(count = scanCount, intervalMs = 45L)
                 if (captured.isEmpty() && !capturer.lastPermissionError) {
                     controlRoot.postInvalidate()
@@ -2976,13 +3100,12 @@ class OverlayControllerService : Service() {
                 }
 
                 if (settings.activeGameProfile.isPadFamily) {
-                    val isClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
-                    val (cols, rows) = padGridDimsFor(settings.activeGameProfile)
+                    val activeProf = settings.activeGameProfile
+                    val isClassic = activeProf == GameProfile.PAD_CLASSIC
                     val vFrames = frames.map { DirectBitmapVisionFrame(it) }
                     val padGeom = withContext(Dispatchers.Default) {
-                        if (isClassic) padClassicRecognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
-                        else pad0Recognizer.autoDetectBoardBounds(vFrames.first(), cols, rows)
-                    } ?: computeGeometryFor(settings.activeGameProfile)
+                        resolvePadGeometryForFrame(activeProf, vFrames.first())
+                    }
                     val padRec = withContext(Dispatchers.Default) {
                         if (isClassic) {
                             padClassicRecognizer.autoDetectFixedStart = activeTeamPreset().baseConfig.padClassicAutoFixedStart
@@ -3182,13 +3305,21 @@ class OverlayControllerService : Service() {
                 val activeProf = settings.activeGameProfile
                 val detected = withContext(Dispatchers.Default) {
                     when (activeProf) {
-                        GameProfile.PAD0 -> {
-                            val (cols, rows) = pad0GridDims()
-                            pad0Recognizer.autoDetectBoardBounds(DirectBitmapVisionFrame(bmp), cols, rows)
-                        }
-                        GameProfile.PAD_CLASSIC -> {
-                            val (cols, rows) = padClassicGridDims()
-                            padClassicRecognizer.autoDetectBoardBounds(DirectBitmapVisionFrame(bmp), cols, rows)
+                        GameProfile.PAD0, GameProfile.PAD_CLASSIC -> {
+                            val vFrame = DirectBitmapVisionFrame(bmp)
+                            val spec = if (activeProf == GameProfile.PAD_CLASSIC) settings.padClassicBoardSpec else settings.pad0BoardSpec
+                            val (cols, rows) = com.autodora.next.vision.PadGridSpecDetector.resolveDimensions(spec, vFrame) { c, r ->
+                                if (activeProf == GameProfile.PAD_CLASSIC) {
+                                    padClassicRecognizer.autoDetectBoardBounds(vFrame, c, r) ?: computePadClassicGeometry(c, r)
+                                } else {
+                                    pad0Recognizer.autoDetectBoardBounds(vFrame, c, r) ?: computePad0Geometry(c, r)
+                                }
+                            }
+                            if (activeProf == GameProfile.PAD_CLASSIC) {
+                                padClassicRecognizer.autoDetectBoardBounds(vFrame, cols, rows)
+                            } else {
+                                pad0Recognizer.autoDetectBoardBounds(vFrame, cols, rows)
+                            }
                         }
                         GameProfile.TOS -> {
                             val frame = com.autodora.next.capture.BitmapPixelFrame(bmp)
@@ -3263,7 +3394,7 @@ class OverlayControllerService : Service() {
             var consecutiveBlankTicks = 0
             while (isActive) {
                 val loopDelayMs = when {
-                    CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.ACCESSIBILITY ->
+                    CaptureRouter.effectiveMode(settings.captureModeFor(settings.activeGameProfile)) == CaptureMode.ACCESSIBILITY ->
                         if (consecutiveEnemyModalTicks >= 1) 420L else 560L
                     consecutiveEnemyModalTicks >= 1 -> 130L
                     else -> 290L
@@ -4034,8 +4165,9 @@ class OverlayControllerService : Service() {
 
     private fun applyFloatingBarLayout() {
         if (!::controlRoot.isInitialized || !::barRow.isInitialized || !::panelsColumn.isInitialized) return
-        val vertical = settings.floatingBarVertical
-        val dockRight = settings.floatingBarDockRight
+        val activeProf = settings.activeGameProfile
+        val vertical = settings.floatingBarVerticalFor(activeProf)
+        val dockRight = settings.floatingBarDockRightFor(activeProf)
         val vertRight = vertical && dockRight
         val horizRight = !vertical && dockRight
 
@@ -4154,23 +4286,26 @@ class OverlayControllerService : Service() {
     private fun refreshMainToggleChips() {
         if (!::solveIconBtn.isInitialized || !::palette.isInitialized) return
         val p = palette
+        val activeProf = settings.activeGameProfile
+        val previewOn = settings.testModeOnlyDrawFor(activeProf)
+        val holdReplanActive = !activeProf.isPadFamily && settings.holdReplanEnabled
 
         // Preview-Confirm State Machine:
         //  - Preview OFF: hide '算' icon; clicking '行' calculates & auto-swipes in 1 tap!
-        //  - Preview ON:  show '算' icon; '行' stays disabled until '算' produces a solution (or Hold-Replan is ON)!
-        solveIconBtn.visibility = if (settings.testModeOnlyDraw) View.VISIBLE else View.GONE
+        //  - Preview ON:  show '算' icon; '行' stays disabled until '算' produces a solution (or TOS Hold-Replan is ON)!
+        solveIconBtn.visibility = if (previewOn) View.VISIBLE else View.GONE
         styleIconBtn(solveIconBtn, bgColor = p.primary, iconTint = p.onPrimary, strokeColor = null, enabled = true)
 
         val hasSol = currentSolution() != null
-        val canExecute = !settings.testModeOnlyDraw || settings.holdReplanEnabled || hasSol
+        val canExecute = !previewOn || holdReplanActive || hasSol
         executeIconBtn.setImageResource(
-            if (settings.holdReplanEnabled) R.drawable.ic_ov_hold else R.drawable.ic_ov_play
+            if (holdReplanActive) R.drawable.ic_ov_hold else R.drawable.ic_ov_play
         )
         executeIconBtn.isEnabled = canExecute
         executeIconBtn.isClickable = canExecute
         if (!canExecute) {
             styleIconBtn(executeIconBtn, bgColor = p.chipOffBg, iconTint = p.onSurfaceVariant, strokeColor = p.chipOffStroke, enabled = false)
-        } else if (settings.holdReplanEnabled) {
+        } else if (holdReplanActive) {
             styleIconBtn(executeIconBtn, bgColor = p.tertiaryContainer, iconTint = p.onTertiaryContainer, strokeColor = p.tertiary, enabled = true)
         } else {
             styleIconBtn(executeIconBtn, bgColor = p.primaryContainer, iconTint = p.onPrimaryContainer, strokeColor = p.primary, enabled = true)
@@ -4211,8 +4346,8 @@ class OverlayControllerService : Service() {
 
         // Built-in MP4 Screen Recorder toggle (ONLY visible in Fast Screen Cast mode when enabled in Settings!)
         if (::recordIconBtn.isInitialized) {
-            val showRec = CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.MEDIA_PROJECTION &&
-                settings.showFloatingRecordButton
+            val showRec = CaptureRouter.effectiveMode(settings.captureModeFor(activeProf)) == CaptureMode.MEDIA_PROJECTION &&
+                settings.showFloatingRecordButtonFor(activeProf)
             recordIconBtn.visibility = if (showRec) View.VISIBLE else View.GONE
             if (showRec) {
                 when (currentRecordingState) {
@@ -4298,17 +4433,21 @@ class OverlayControllerService : Service() {
         if (!::activeShieldRow.isInitialized || !::palette.isInitialized) return
         val anchorRight = currentRightAnchorIfPinned()
         activeShieldRow.removeAllViews()
-        val hasSaved = savedEditedBoard != null || (settings.lockCustomBoardOpsAcrossTurns && lockedCustomOpsTemplate != null)
-        val hasBypassed = bypassedGreySkills.isNotEmpty()
-        val hasScript = activeStageScript != null
-        val hasVisualBadges = activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise || activeVisualHints.hasSticky
-        if ((activeWaveChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
+        val activeProf = settings.activeGameProfile
+        val isPadFamily = activeProf.isPadFamily
+        val hasSaved = savedEditedBoard != null || (settings.lockCustomBoardOpsFor(activeProf) && lockedCustomOpsTemplate != null)
+        val tosChips = if (isPadFamily) emptyList() else activeWaveChips
+        val tosBypassed = if (isPadFamily) emptyList() else bypassedGreySkills
+        val activeScriptNow = if (isPadFamily) null else activeStageScript
+        val hasBypassed = tosBypassed.isNotEmpty()
+        val hasScript = activeScriptNow != null
+        val hasVisualBadges = !isPadFamily && (activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise || activeVisualHints.hasSticky)
+        if ((tosChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
             activeShieldScroll.visibility = View.GONE
             clampControlWindowToScreen(anchorRight)
             return
         }
         val p = palette
-        val activeScriptNow = activeStageScript
         if (activeScriptNow != null && activeScriptNow.waves.isNotEmpty()) {
             val stepperBg = if (p.isDark) Color.rgb(28, 48, 72) else Color.rgb(227, 242, 253)
             val stepperFg = if (p.isDark) Color.rgb(144, 202, 249) else Color.rgb(13, 71, 161)
@@ -4369,7 +4508,7 @@ class OverlayControllerService : Service() {
             }
             activeShieldRow.addView(pill)
         }
-        if (activeVisualHints.hasMonochrome) {
+        if (!isPadFamily && activeVisualHints.hasMonochrome) {
             addDismissibleHintPill(
                 lctx.getString(R.string.ov_hint_monochrome_pill),
                 if (p.isDark) Color.rgb(48, 28, 62) else Color.rgb(243, 229, 245),
@@ -4378,7 +4517,7 @@ class OverlayControllerService : Service() {
                 "monochrome"
             )
         }
-        if (activeVisualHints.hasSticky) {
+        if (!isPadFamily && activeVisualHints.hasSticky) {
             addDismissibleHintPill(
                 lctx.getString(R.string.ov_hint_sticky_pill),
                 if (p.isDark) Color.rgb(18, 56, 46) else Color.rgb(224, 242, 241),
@@ -4387,7 +4526,7 @@ class OverlayControllerService : Service() {
                 "sticky"
             )
         }
-        if (activeVisualHints.hasDisguise) {
+        if (!isPadFamily && activeVisualHints.hasDisguise) {
             val dWrap = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -4445,7 +4584,7 @@ class OverlayControllerService : Service() {
             }
             activeShieldRow.addView(savedPill)
         }
-        for (chip in activeWaveChips) {
+        for (chip in tosChips) {
             val isAuto = chip.autoDetected
             val prefix = when {
                 chip.fromKnowledgeFallback -> lctx.getString(R.string.ov_kb_chip_prefix)
@@ -4501,7 +4640,7 @@ class OverlayControllerService : Service() {
             }
             activeShieldRow.addView(bypassedPill)
         }
-        if (activeWaveChips.isNotEmpty()) {
+        if (tosChips.isNotEmpty()) {
             val clearAll = TextView(this).apply {
                 text = lctx.getString(R.string.btn_clear)
                 textSize = 9f
@@ -4546,7 +4685,7 @@ class OverlayControllerService : Service() {
     }
 
     private fun touchNotReadyMessage(): String =
-        if (settings.touchEngineMode == TouchEngineMode.SHIZUKU) {
+        if (settings.touchEngineModeFor(settings.activeGameProfile) == TouchEngineMode.SHIZUKU) {
             lctx.getString(R.string.ov_toast_need_shizuku)
         } else {
             lctx.getString(R.string.ov_toast_need_a11y)
@@ -4701,7 +4840,8 @@ class OverlayControllerService : Service() {
         solutionSwitcherBox.visibility = if (out.solutions.size > 1) View.VISIBLE else View.GONE
 
         val activeBoard = savedEditedBoard ?: editedBoard ?: lastRecognition?.board
-        val verdicts = if (activeBoard != null) {
+        val isPadFamily = settings.activeGameProfile.isPadFamily
+        val verdicts = if (!isPadFamily && activeBoard != null) {
             ShieldVerdictEvaluator.evaluate(activeWaveChips, activeBoard, sol)
         } else {
             emptyList()
@@ -4801,9 +4941,13 @@ class OverlayControllerService : Service() {
             shieldStatusRow.addView(pill)
         }
         val dismissedPolicyCodes = ActiveStrategyStore.dismissedAutoPolicyCodes.value
-        val autoPolicies = activeBoard?.let { BoardAutoPolicySummary.analyze(it) }
-            .orEmpty()
-            .filterNot { it.code in dismissedPolicyCodes }
+        val autoPolicies = if (!isPadFamily) {
+            activeBoard?.let { BoardAutoPolicySummary.analyze(it) }
+                .orEmpty()
+                .filterNot { it.code in dismissedPolicyCodes }
+        } else {
+            emptyList()
+        }
         for (policy in autoPolicies.take(5)) {
             val policyPill = TextView(this).apply {
                 text = "🛡 ${LocaleHelper.formatBoardPolicyItem(lctx, policy)} ×"
@@ -4875,7 +5019,7 @@ class OverlayControllerService : Service() {
             lowConfidence = if (usedMemorizedSnapshot || boardEditorMode || savedEditedBoard != null) emptyList() else (lastRecognition?.lowConfidenceIndices ?: emptyList()),
             solution = currentSolution(),
             showPath = showPath,
-            showOrbBadges = settings.showOrbBadgesOnPath,
+            showOrbBadges = settings.showOrbBadgesOnPathFor(settings.activeGameProfile),
             calibrationMode = calibrationMode,
             countdownText = countdown,
             memorizedOverlayBoard = memBoard,
@@ -4959,25 +5103,28 @@ class OverlayControllerService : Service() {
     }
 
     private fun currentRightAnchorIfPinned(): Int? {
-        if (!settings.floatingBarDockRight) return null
+        if (!settings.floatingBarDockRightFor(settings.activeGameProfile)) return null
         val w = controlRoot.width
         return if (w > 0) (controlParams.x + w).coerceIn(dp(44), screenW) else null
     }
 
     private fun restoreRememberedPosition(s: AppSettings) {
+        val prof = s.activeGameProfile
+        val dockRight = s.floatingBarDockRightFor(prof)
+        val posYRatio = s.floatingBarPosYRatioFor(prof)
         controlRoot.post {
             val w = controlRoot.width.coerceAtLeast(dp(44))
             val h = controlRoot.height.coerceAtLeast(dp(44))
             val maxX = (screenW - w).coerceAtLeast(0)
             val maxY = (screenH - h).coerceAtLeast(0)
             val edgePad = dp(4)
-            val targetX = if (s.floatingBarDockRight) {
+            val targetX = if (dockRight) {
                 (screenW - w - edgePad).coerceIn(0, maxX)
             } else {
                 edgePad.coerceIn(0, maxX)
             }
-            val targetY = if (s.floatingBarPosYRatio >= 0f) {
-                (s.floatingBarPosYRatio * screenH).toInt().coerceIn(0, maxY)
+            val targetY = if (posYRatio >= 0f) {
+                (posYRatio * screenH).toInt().coerceIn(0, maxY)
             } else {
                 dp(38).coerceIn(0, maxY)
             }
@@ -5066,53 +5213,55 @@ class OverlayControllerService : Service() {
 
     private fun currentPanelsBottomInRoot(): Int {
         if (!::controlRoot.isInitialized) return dp(48)
-        if (!settings.floatingBarVertical) return controlRoot.height.coerceAtLeast(dp(48))
+        if (!settings.floatingBarVerticalFor(settings.activeGameProfile)) return controlRoot.height.coerceAtLeast(dp(48))
         if (!::panelsColumn.isInitialized) return dp(48)
         val pcH = panelsColumn.height
         return if (pcH > 0) panelsColumn.top + pcH else dp(48)
     }
 
     private fun handleManualPanelHeightDrag(totalHeightPx: Int, finished: Boolean) {
-        val barOverhead = if (settings.floatingBarVertical) 0 else (barRow.height.takeIf { it > 0 } ?: dp(36))
+        val activeProf = settings.activeGameProfile
+        val barOverhead = if (settings.floatingBarVerticalFor(activeProf)) 0 else (barRow.height.takeIf { it > 0 } ?: dp(36))
         val screenCapPx = (screenH - controlParams.y.coerceAtLeast(getTopSafeInsetPx()) - barOverhead - dp(10))
             .coerceAtLeast(dp(145))
         if (totalHeightPx <= 0 && finished) {
-            settings = settings.copy(floatingPanelHeightDp = 0)
+            settings = settings.withFloatingPanelHeightDpFor(activeProf, 0)
             if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(dp(240), manualPinned = false)
             if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(dp(240), manualPinned = false)
             clampControlWindowToScreen(currentRightAnchorIfPinned())
             serviceScope.launch {
-                settingsRepository.update { it.copy(floatingPanelHeightDp = 0) }
+                settingsRepository.update { it.withFloatingPanelHeightDpFor(activeProf, 0) }
             }
             return
         }
         val clampedPx = totalHeightPx.coerceIn(dp(145), screenCapPx)
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
         val nextDp = ((clampedPx / density) + 0.5f).toInt().coerceIn(140, 760)
-        settings = settings.copy(floatingPanelHeightDp = nextDp)
+        settings = settings.withFloatingPanelHeightDpFor(activeProf, nextDp)
         if (::tuningDrawer.isInitialized) tuningDrawer.setMaxPanelHeight(clampedPx, manualPinned = true)
         if (::boardEditor.isInitialized) boardEditor.setMaxPanelHeight(clampedPx, manualPinned = true)
         if (finished) {
             clampControlWindowToScreen(currentRightAnchorIfPinned())
             serviceScope.launch {
-                settingsRepository.update { it.copy(floatingPanelHeightDp = nextDp) }
+                settingsRepository.update { it.withFloatingPanelHeightDpFor(activeProf, nextDp) }
             }
         }
     }
 
     private fun clampControlWindowToScreen(anchorRightEdgePx: Int? = null) {
+        val activeProf = settings.activeGameProfile
         val topSafe = getTopSafeInsetPx()
         val ceilingY = computeTeamAvatarSafeCeilingPx()
         val majorPanelOpen = toolbarExpanded && (tuningDrawerOpen || boardEditorMode)
         val anySubPanelOpen = hasAnyExpandedSubPanel()
-        val manualHeightDp = settings.floatingPanelHeightDp
+        val manualHeightDp = settings.floatingPanelHeightDpFor(activeProf)
         val hasManualHeight = manualHeightDp > 0
 
         if (majorPanelOpen) {
             if (prePanelParkedY == null) {
                 prePanelParkedY = controlParams.y
             }
-            val barOverhead = if (settings.floatingBarVertical) {
+            val barOverhead = if (settings.floatingBarVerticalFor(activeProf)) {
                 0
             } else {
                 barRow.height.takeIf { it > 0 } ?: dp(36)
@@ -5152,7 +5301,7 @@ class OverlayControllerService : Service() {
             val postCeilingY = computeTeamAvatarSafeCeilingPx()
             val postSubOpen = hasAnyExpandedSubPanel()
             val panelsBottomInRoot = currentPanelsBottomInRoot()
-            val manualActive = settings.floatingPanelHeightDp > 0 && (tuningDrawerOpen || boardEditorMode)
+            val manualActive = settings.floatingPanelHeightDpFor(settings.activeGameProfile) > 0 && (tuningDrawerOpen || boardEditorMode)
 
             // Closed-loop guarantee when using automatic height (before manual drag override):
             if (!manualActive && toolbarExpanded && (tuningDrawerOpen || boardEditorMode)) {
@@ -5173,7 +5322,7 @@ class OverlayControllerService : Service() {
             } else {
                 screenMaxY
             }
-            val desiredX = if (anchorRightEdgePx != null && settings.floatingBarDockRight) {
+            val desiredX = if (anchorRightEdgePx != null && settings.floatingBarDockRightFor(settings.activeGameProfile)) {
                 anchorRightEdgePx - w
             } else {
                 controlParams.x

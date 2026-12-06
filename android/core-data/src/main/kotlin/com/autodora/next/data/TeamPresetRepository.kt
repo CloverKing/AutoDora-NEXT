@@ -397,5 +397,52 @@ class TeamPresetRepository(private val dao: TeamPresetDao) {
 
         fun defaultBuiltInPresetsForGame(profile: GameProfile): List<TeamBasePreset> =
             defaultBuiltInPresets().filter { it.gameProfile == profile }
+
+        /**
+         * Returns the factory-default [RuleConfig] for [presetId] under [profile].
+         * Built-in presets restore their exact factory recipe; custom presets restore the game's
+         * clean general baseline (always preserving `pad0Mode` / `padClassicMode` and safety flags).
+         */
+        fun defaultBaseConfigFor(presetId: String, profile: GameProfile): RuleConfig {
+            val builtIns = defaultBuiltInPresetsForGame(profile)
+            return builtIns.firstOrNull { it.id == presetId }?.baseConfig
+                ?: builtIns.firstOrNull()?.baseConfig
+                ?: when (profile) {
+                    GameProfile.TOS -> RuleConfig(
+                        allowDiagonalMove = true,
+                        preferEnchanted = true,
+                        fourPlusPolicy = FourPlusPolicy.MAX_COMBO
+                    )
+                    GameProfile.PAD0 -> RuleConfig(
+                        allowDiagonalMove = false,
+                        preferEnchanted = true,
+                        fourPlusPolicy = FourPlusPolicy.MAX_COMBO,
+                        pad0Mode = true,
+                        pad0MustClearBombs = true,
+                        pad0AvoidPoison = true,
+                        pad0AvoidMortalPoison = true,
+                        pad0JammerPolicy = 1,
+                        pad0PreferLUnlock = true,
+                        pad0AvoidRouletteMatches = true,
+                        pad0RouletteExtractEnabled = true
+                    )
+                    GameProfile.PAD_CLASSIC -> RuleConfig(
+                        allowDiagonalMove = true,
+                        preferEnchanted = true,
+                        fourPlusPolicy = FourPlusPolicy.MAX_COMBO,
+                        padClassicMode = true,
+                        padClassicDamageStyle = PadClassicDamageStyle.COMBO_FIRST,
+                        padClassicCrossClearSuperBlind = true,
+                        padClassicPrioritizeNail = true,
+                        pad0MustClearBombs = true,
+                        pad0AvoidPoison = true,
+                        pad0AvoidMortalPoison = true,
+                        pad0JammerPolicy = 1,
+                        pad0PreferLUnlock = true,
+                        pad0AvoidRouletteMatches = true,
+                        pad0RouletteExtractEnabled = true
+                    )
+                }
+        }
     }
 }

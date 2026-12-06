@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
     private val overlayGrantedState = MutableStateFlow(false)
     private val notificationsGrantedState = MutableStateFlow(true)
     private val accessibilityEnabledInSettingsState = MutableStateFlow(false)
-    private val benchmarkReportState = MutableStateFlow<String?>(null)
+    private val benchmarkReportsState = MutableStateFlow<Map<GameProfile, String?>>(emptyMap())
     private val isBenchmarkingState = MutableStateFlow(false)
     private val isExportingTrainingState = MutableStateFlow(false)
     private val customRulesTagState = MutableStateFlow("")
@@ -186,12 +186,15 @@ class MainActivity : ComponentActivity() {
                     val a11yConnected by AccessibilityServiceBridge.isConnected.collectAsState()
                     val shizukuStatus by ShizukuBridge.status.collectAsState()
                     val activeTouchBackend by dualEngineTouchExecutor.activeBackend.collectAsState()
-                    LaunchedEffect(settings.touchEngineMode) {
-                        dualEngineTouchExecutor.setMode(settings.touchEngineMode)
+                    val activeProfile = settings.activeGameProfile
+                    val activeTouchMode = settings.touchEngineModeFor(activeProfile)
+                    val activeUseAi = settings.useAiRecognizerFor(activeProfile)
+                    LaunchedEffect(activeTouchMode) {
+                        dualEngineTouchExecutor.setMode(activeTouchMode)
                     }
                     val capturer by ScreenCaptureSession.capturer.collectAsState()
                     val mediaReady by (capturer?.isReady ?: remember { MutableStateFlow(false) }).collectAsState()
-                    val effectiveCaptureMode = CaptureRouter.effectiveMode(settings.captureMode)
+                    val effectiveCaptureMode = CaptureRouter.effectiveMode(settings.captureModeFor(activeProfile))
                     val captureReady = if (effectiveCaptureMode == CaptureMode.ACCESSIBILITY) {
                         a11yConnected
                     } else {
@@ -205,7 +208,8 @@ class MainActivity : ComponentActivity() {
                     val overlayRunning by OverlayServiceState.isRunning.collectAsState()
                     val presets by teamPresetRepository.observePresets().collectAsState(initial = emptyList())
                     val activeWaveChips by ActiveStrategyStore.activeChips.collectAsState()
-                    val benchReport by benchmarkReportState.collectAsState()
+                    val benchReports by benchmarkReportsState.collectAsState()
+                    val benchReport = benchReports[activeProfile]
                     val isBench by isBenchmarkingState.collectAsState()
                     val trainingStats by trainingDataRepository.observeStats().collectAsState(initial = TrainingStorageStats())
                     val isExportingTraining by isExportingTrainingState.collectAsState()
@@ -219,8 +223,14 @@ class MainActivity : ComponentActivity() {
                     val bypassedGreySkills by ActiveStrategyStore.bypassedGreySkills.collectAsState()
                     val activeVisualHints by ActiveStrategyStore.activeVisualHints.collectAsState()
 
-                    LaunchedEffect(settings.useAiRecognizer) {
+                    LaunchedEffect(
+                        settings.useAiRecognizer,
+                        settings.pad0UseAiRecognizer,
+                        settings.padClassicUseAiRecognizer
+                    ) {
                         (boardRecognizer as? HybridBoardRecognizer)?.useAiModel = settings.useAiRecognizer
+                        pad0BoardRecognizer.useAiModel = settings.pad0UseAiRecognizer
+                        padClassicBoardRecognizer.useAiModel = settings.padClassicUseAiRecognizer
                     }
                     LaunchedEffect(capturedEnemySkills) {
                         knowledgeMatcher.updateLocalRecords(
@@ -240,32 +250,41 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         autoSeedBuiltInStageScriptsOnce()
                     }
-                    val aiModelsStatus = remember(settings.useAiRecognizer, settings.activeGameProfile) {
-                        pad0BoardRecognizer.useAiModel = settings.useAiRecognizer
-                        padClassicBoardRecognizer.useAiModel = settings.useAiRecognizer
-                        val hasBm = when (settings.activeGameProfile) {
+                    val aiModelsStatus = remember(activeProfile, activeUseAi) {
+                        val hasTosBm = (boardRecognizer as? HybridBoardRecognizer)?.hasAiModel() ?: runCatching {
+                            assets.list("models")?.contains("board_master_v4.onnx") == true
+                        }.getOrDefault(false)
+                        val hasPadOnnx = when (activeProfile) {
                             GameProfile.PAD0 -> pad0BoardRecognizer.hasAiModel()
                             GameProfile.PAD_CLASSIC -> padClassicBoardRecognizer.hasAiModel()
-                            GameProfile.TOS -> (boardRecognizer as? HybridBoardRecognizer)?.hasAiModel() ?: runCatching {
-                                assets.list("models")?.contains("board_master_v4.onnx") == true
-                            }.getOrDefault(false)
+                            GameProfile.TOS -> false
                         }
                         val hasIcon = enemyIconOnnxClassifier.hasModel()
                         val hasOcr = runCatching {
                             val ocrList = assets.list("ocr")?.toSet() ?: emptySet()
                             "ch_PP-OCRv5_rec_mobile.onnx" in ocrList && "ch_PP-OCRv5_det_mobile.onnx" in ocrList
                         }.getOrDefault(false)
-                        val engineLbl = when (settings.activeGameProfile) {
-                            GameProfile.PAD0 -> pad0BoardRecognizer.modelDisplayStatus()
-                            GameProfile.PAD_CLASSIC -> padClassicBoardRecognizer.modelDisplayStatus()
-                            GameProfile.TOS -> (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
-                                ?: boardRecognizer.name
+                        val engineLbl = when (activeProfile) {
+                            GameProfile.PAD0 -> {
+                                pad0BoardRecognizer.useAiModel = settings.pad0UseAiRecognizer
+                                pad0BoardRecognizer.modelDisplayStatus()
+                            }
+                            GameProfile.PAD_CLASSIC -> {
+                                padClassicBoardRecognizer.useAiModel = settings.padClassicUseAiRecognizer
+                                padClassicBoardRecognizer.modelDisplayStatus()
+                            }
+                            GameProfile.TOS -> {
+                                (boardRecognizer as? HybridBoardRecognizer)?.useAiModel = settings.useAiRecognizer
+                                (boardRecognizer as? HybridBoardRecognizer)?.modelDisplayStatus()
+                                    ?: boardRecognizer.name
+                            }
                         }
                         AiModelsStatus(
                             boardEngineLabel = engineLbl,
-                            hasBoardMasterOnnx = hasBm,
+                            hasBoardMasterOnnx = hasTosBm,
                             hasEnemyIconOnnx = hasIcon,
-                            hasOcrOnnx = hasOcr
+                            hasOcrOnnx = hasOcr,
+                            hasPadBoardOnnx = hasPadOnnx
                         )
                     }
 
@@ -302,7 +321,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onRequestNotifications = { requestNotificationPermission() },
                         onToggleOverlayService = { toggleOverlayService() },
-                        onRunNativeBenchmark = { runOnDeviceBenchmark() },
+                        onRunNativeBenchmark = { runOnDeviceBenchmark(activeProfile) },
                         trainingStats = trainingStats,
                         isExportingTrainingData = isExportingTraining,
                         onExportTrainingData = { exportAndShareTrainingData() },
@@ -371,7 +390,7 @@ class MainActivity : ComponentActivity() {
                             lifecycleScope.launch {
                                 val next = transform(settings)
                                 settingsRepository.update(transform)
-                                if (CaptureRouter.effectiveMode(next.captureMode) == CaptureMode.ACCESSIBILITY && wasMediaRunning) {
+                                if (CaptureRouter.effectiveMode(next.captureModeFor(next.activeGameProfile)) == CaptureMode.ACCESSIBILITY && wasMediaRunning) {
                                     CaptureRouter.releaseMediaProjectionIfRunning(this@MainActivity)
                                     Toast.makeText(
                                         this@MainActivity,
@@ -388,11 +407,19 @@ class MainActivity : ComponentActivity() {
                         },
                         onResetStrategy = {
                             lifecycleScope.launch {
-                                val current = presets.firstOrNull { it.preset.id == settings.activePresetId }
-                                    ?: presets.firstOrNull()
-                                    ?: TeamPresetRecord(TeamPresetRepository.defaultBuiltInPresets().first(), true, 0L)
+                                val profile = settings.activeGameProfile
+                                val activeId = settings.activePresetIdFor(profile)
+                                val current = presets.firstOrNull {
+                                    it.preset.id == activeId && it.preset.gameProfile == profile
+                                } ?: presets.firstOrNull { it.preset.gameProfile == profile }
+                                    ?: TeamPresetRecord(
+                                        TeamPresetRepository.defaultBuiltInPresetsForGame(profile).first(),
+                                        isBuiltIn = true,
+                                        updatedAtMs = 0L
+                                    )
+                                val factoryCfg = TeamPresetRepository.defaultBaseConfigFor(current.preset.id, profile)
                                 teamPresetRepository.savePreset(
-                                    current.preset.copy(baseConfig = RuleConfig()),
+                                    current.preset.copy(baseConfig = factoryCfg),
                                     isBuiltIn = current.isBuiltIn
                                 )
                                 Toast.makeText(
@@ -512,7 +539,7 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, ctx.getString(R.string.toast_overlay_started), Toast.LENGTH_SHORT).show()
     }
 
-    private fun runOnDeviceBenchmark() {
+    private fun runOnDeviceBenchmark(profile: GameProfile) {
         if (isBenchmarkingState.value) return
         lifecycleScope.launch {
             isBenchmarkingState.value = true
@@ -527,66 +554,120 @@ class MainActivity : ComponentActivity() {
                         CellState(element = el)
                     }
                 )
-                val out65 = NativeSolver.solve(board65, RuleConfig(maxSteps = 26, beamWidth = 180, maxTimeMs = 500))
-
-                // 6x8 Weijian test board
-                val str68 = "WFGLDHFGLDHWGLDHWFLDHWFGDHWFGLHWFGLDWFLGDHGHDWFL"
-                val board68 = BoardState(
-                    cols = 6,
-                    rows = 8,
-                    cells = str68.map { ch ->
-                        val el = Element.entries.first { it.symbol == ch }
-                        CellState(element = el)
-                    }
-                )
-                val out68 = NativeSolver.solve(board68, RuleConfig(maxSteps = 30, beamWidth = 140, maxTimeMs = 700))
-
-                val s65 = out65.solutions.firstOrNull()
-                val s68 = out68.solutions.firstOrNull()
-
-                // Also verify live ARM64 ONNX Runtime 4T FP32 board + enemy-icon inference end-to-end
-                val (onnxBoardMs, onnxIconMs) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    val bmp = Bitmap.createBitmap(540, 1200, Bitmap.Config.ARGB_8888)
-                    try {
-                        val geom = BoardGeometry(leftPx = 12f, topPx = 640f, rightPx = 528f, bottomPx = 1070f, cols = 6, rows = 5)
-                        // Warmup + timed board ONNX pass
-                        boardRecognizer.recognize(listOf(bmp), geom)
-                        val t0 = System.nanoTime()
-                        boardRecognizer.recognize(listOf(bmp), geom)
-                        val bMs = ((System.nanoTime() - t0) / 1_000_000L).toInt()
-
-                        enemyIconOnnxClassifier.classifyBitmap(bmp)
-                        val t1 = System.nanoTime()
-                        enemyIconOnnxClassifier.classifyBitmap(bmp)
-                        val iMs = ((System.nanoTime() - t1) / 1_000_000L).toInt()
-                        bMs to iMs
-                    } finally {
-                        bmp.recycle()
-                    }
-                }
-
                 val ctx = lctx()
-                benchmarkReportState.value = buildString {
-                    appendLine(
-                        ctx.getString(
-                            R.string.bench_line_65,
-                            s65?.totalCombo ?: 0,
-                            s65?.stepCount ?: 0,
-                            out65.elapsedMs.toInt()
+                val report = when (profile) {
+                    GameProfile.TOS -> {
+                        val out65 = NativeSolver.solve(board65, RuleConfig(maxSteps = 26, beamWidth = 180, maxTimeMs = 500))
+                        val str68 = "WFGLDHFGLDHWGLDHWFLDHWFGDHWFGLHWFGLDWFLGDHGHDWFL"
+                        val board68 = BoardState(
+                            cols = 6,
+                            rows = 8,
+                            cells = str68.map { ch ->
+                                val el = Element.entries.first { it.symbol == ch }
+                                CellState(element = el)
+                            }
                         )
-                    )
-                    appendLine(
-                        ctx.getString(
-                            R.string.bench_line_68,
-                            s68?.totalCombo ?: 0,
-                            s68?.stepCount ?: 0,
-                            out68.elapsedMs.toInt()
+                        val out68 = NativeSolver.solve(board68, RuleConfig(maxSteps = 30, beamWidth = 140, maxTimeMs = 700))
+                        val s65 = out65.solutions.firstOrNull()
+                        val s68 = out68.solutions.firstOrNull()
+
+                        val (onnxBoardMs, onnxIconMs) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val bmp = Bitmap.createBitmap(540, 1200, Bitmap.Config.ARGB_8888)
+                            try {
+                                val geom = BoardGeometry(leftPx = 12f, topPx = 640f, rightPx = 528f, bottomPx = 1070f, cols = 6, rows = 5)
+                                boardRecognizer.recognize(listOf(bmp), geom)
+                                val t0 = System.nanoTime()
+                                boardRecognizer.recognize(listOf(bmp), geom)
+                                val bMs = ((System.nanoTime() - t0) / 1_000_000L).toInt()
+
+                                enemyIconOnnxClassifier.classifyBitmap(bmp)
+                                val t1 = System.nanoTime()
+                                enemyIconOnnxClassifier.classifyBitmap(bmp)
+                                val iMs = ((System.nanoTime() - t1) / 1_000_000L).toInt()
+                                bMs to iMs
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+
+                        buildString {
+                            appendLine(ctx.getString(R.string.bench_line_65, s65?.totalCombo ?: 0, s65?.stepCount ?: 0, out65.elapsedMs.toInt()))
+                            appendLine(ctx.getString(R.string.bench_line_68, s68?.totalCombo ?: 0, s68?.stepCount ?: 0, out68.elapsedMs.toInt()))
+                            append("ONNX FP32 4T -> BoardMasterV4: ${onnxBoardMs}ms | EnemyIconV4: ${onnxIconMs}ms")
+                        }
+                    }
+
+                    GameProfile.PAD0 -> {
+                        val cfg65 = RuleConfig(allowDiagonalMove = false, maxSteps = 44, beamWidth = 180, maxTimeMs = 550, pad0Mode = true)
+                        val out65 = NativeSolver.solve(board65, cfg65)
+                        val str76 = "WFGLDHFGLWFGLWDFGLGWFLHWFLDGWHWFGLDHFGLWFG"
+                        val board76 = BoardState(
+                            cols = 7,
+                            rows = 6,
+                            cells = str76.map { ch ->
+                                val el = Element.entries.first { it.symbol == ch }
+                                CellState(element = el)
+                            }
                         )
-                    )
-                    append("ONNX FP32 4T -> Board: ${onnxBoardMs}ms | EnemyIcon: ${onnxIconMs}ms")
+                        val out76 = NativeSolver.solve(board76, cfg65.copy(maxSteps = 56, beamWidth = 150, maxTimeMs = 700))
+                        val s65 = out65.solutions.firstOrNull()
+                        val s76 = out76.solutions.firstOrNull()
+                        val pad0Ms = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val bmp = Bitmap.createBitmap(540, 1200, Bitmap.Config.ARGB_8888)
+                            try {
+                                val geom = BoardGeometry(leftPx = 10f, topPx = 740f, rightPx = 530f, bottomPx = 1173f, cols = 6, rows = 5)
+                                pad0BoardRecognizer.recognize(listOf(bmp), geom)
+                                val t0 = System.nanoTime()
+                                pad0BoardRecognizer.recognize(listOf(bmp), geom)
+                                ((System.nanoTime() - t0) / 1_000_000L).toInt()
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                        buildString {
+                            appendLine(ctx.getString(R.string.bench_line_65, s65?.totalCombo ?: 0, s65?.stepCount ?: 0, out65.elapsedMs.toInt()))
+                            appendLine("7×6 -> ${s76?.totalCombo ?: 0}C · ${s76?.stepCount ?: 0}步 · ${out76.elapsedMs.toInt()}ms")
+                            append("ONNX FP32 4T -> Pad0BoardNet-v1: ${pad0Ms}ms")
+                        }
+                    }
+
+                    GameProfile.PAD_CLASSIC -> {
+                        val cfg65 = RuleConfig(allowDiagonalMove = true, maxSteps = 48, beamWidth = 180, maxTimeMs = 550, padClassicMode = true)
+                        val out65 = NativeSolver.solve(board65, cfg65)
+                        val str76 = "WFGLDHFGLWFGLWDFGLGWFLHWFLDGWHWFGLDHFGLWFG"
+                        val board76 = BoardState(
+                            cols = 7,
+                            rows = 6,
+                            cells = str76.map { ch ->
+                                val el = Element.entries.first { it.symbol == ch }
+                                CellState(element = el)
+                            }
+                        )
+                        val out76 = NativeSolver.solve(board76, cfg65.copy(maxSteps = 60, beamWidth = 150, maxTimeMs = 700))
+                        val s65 = out65.solutions.firstOrNull()
+                        val s76 = out76.solutions.firstOrNull()
+                        val classicMs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val bmp = Bitmap.createBitmap(540, 1200, Bitmap.Config.ARGB_8888)
+                            try {
+                                val geom = BoardGeometry(leftPx = 6f, topPx = 700f, rightPx = 534f, bottomPx = 1140f, cols = 6, rows = 5)
+                                padClassicBoardRecognizer.recognize(listOf(bmp), geom)
+                                val t0 = System.nanoTime()
+                                padClassicBoardRecognizer.recognize(listOf(bmp), geom)
+                                ((System.nanoTime() - t0) / 1_000_000L).toInt()
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                        buildString {
+                            appendLine(ctx.getString(R.string.bench_line_65, s65?.totalCombo ?: 0, s65?.stepCount ?: 0, out65.elapsedMs.toInt()))
+                            appendLine("7×6 -> ${s76?.totalCombo ?: 0}C · ${s76?.stepCount ?: 0}步 · ${out76.elapsedMs.toInt()}ms")
+                            append("ONNX FP32 4T -> PadClassicBoardNet-v1: ${classicMs}ms")
+                        }
+                    }
                 }
+                benchmarkReportsState.value = benchmarkReportsState.value + (profile to report)
             } catch (e: Exception) {
-                benchmarkReportState.value = lctx().getString(R.string.bench_error_fmt, e.message ?: "")
+                benchmarkReportsState.value = benchmarkReportsState.value + (profile to lctx().getString(R.string.bench_error_fmt, e.message ?: ""))
             } finally {
                 isBenchmarkingState.value = false
             }

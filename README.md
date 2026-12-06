@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.11.0-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-67%20C%2B%2B%20%2B%20185%20JVM%20%2B%2046%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-68%20C%2B%2B%20%2B%20199%20JVM%20%2B%2046%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -208,7 +208,7 @@ AutoDora-NEXT/
   - **专属 25 维 `PadClassicBoardNetV1` v1.1 纯 `FP32` ONNX（`pad_classic_board_v1.onnx`, `7.50 MB`, `1.96M` 参数）**：融合 16 部高清多规格 YouTube 实况与真机小米 15 实录标定样本（精确区分白骷髅毒珠、暗青锯齿妨碍珠、枝豆、金锁、四角白金轮盘环与暗化强化心），在 RTX 4050 完成零视频泄漏重训（`6×5` 独立验证 `basic6 = 98.34%` / 纯实拍 `98.42%` / 12 标记宏 F1 `93.75%`；零样本实拍 `7×6 = 97.90%`、`5×4 = 96.06%`；实机盲测 `30/30`；ORT parity `1.07e-06`），并自动将检出的红 `×` 不可消除色实时同步至求解器。
 
 - [x] **三游戏隔离架构全面合流 + Shizuku 120Hz 双触控 + 神魔真机实战精修 + 三游戏防回退门禁（`v0.11.0` · 当前版本）**：
-  - **三游戏原生隔离合流（神魔之塔 / 智龙迷城 0 / 经典智龙迷城）**：单 APK 完整集成 P&D 0（21 维 `pad0_board_v1.onnx` v1.1、暗闇一笔破黑续解、5 槽主动技、Shizuku 120Hz + 左下角归零）与经典 P&D 四区服（25 维 `pad_classic_board_v1.onnx` v1.1 动态 `6×5/7×6/5×4`、亚像素 2D 锁框防算 C 偏差、钉珠/枝豆/心 L/固定起手提亮、6 槽主动技），并将双游戏启动页与悬浮面板 1:1 统一为对标神魔的 6 色抽屉分组、5 列单色规则矩阵、零括号文案与全抽屉 `(?)` 深度说明。
+  - **三游戏原生彻底隔离合流（神魔之塔 / 智龙迷城 0 / 经典智龙迷城）**：单 APK 完整集成 P&D 0（21 维 `pad0_board_v1.onnx` v1.1、暗闇一笔破黑续解、5 槽主动技、Shizuku 120Hz + 左下角归零）与经典 P&D 四区服（25 维 `pad_classic_board_v1.onnx` v1.1 动态 `6×5/7×6/5×4`、亚像素 2D 锁框防算 C 偏差、钉珠/枝豆/心 L/固定起手提亮、6 槽主动技），并将三游戏的 **划动速度、算力宽度、步数上限、斜转、预览确认、倒计时、颠倒操控、触控/采集引擎、AI 混合识盘与珠色角标、素材采集、跨回合锁定自定义格标、悬浮栏横竖排/停靠/位置/高度、独立手绘编排版面、独立本地测速报告、独立 P&D 波次步进与工厂策略还原** 全部按 `GameProfile` 严格隔离（仅全局主题/语言/自动切换共用）；同时统一三游戏 Tab 3（敌技/主动技）卡片边距与 Tab 2（策略）全芯片 `27dp` 紧凑高度，实装 `PadGridSpecDetector` `AUTO` 真 `6×5/7×6/5×4` 自动网格判别并清理 P&D 模式中全部神魔专属无效开关与旧 V3 文案。
   - **神魔之塔 2026-12-03 真机实战闭环 + 3 模型 RTX 4050 重训**：实装加护符石（`TileFlagBits.BLESSED_SHIELD`）CV+AI 联检与自动挂载 `keep_element_at_least_one`（留底≥1）；全版 30/30 暗化化血复色由 `24/30` 跃升至 **`30/30`** 并修复 1.3s 路径闪消与伪种族角标；收紧起结有序 V4 与结构性敌技图标 2 帧一致门控消除误报；彻底解耦战前/战中双采集开关并分离 4 语言提示文案（`1,101` 词条），升级暗背景/路径遮挡弹窗识别 V3（`38/38 = 100%`）。
   - **三游戏独立防回退体系（`ml/supplement_loader.py` + `ml/regression_gate.py`）**：三游戏各自建立只增不减黄金真机回归库（神魔 `144` + P&D 0 `42` + 经典 P&D `60` = **`246` 条**）、强制新旧 `.onnx` A/B 晋级门禁与全量累积补丁 `≤ 15%` 权重封顶（`278 / 278` 自动化单测全通过）。
 
@@ -223,13 +223,13 @@ AutoDora-NEXT/
 2. 若在 Android 13+ / HyperOS / One UI / ColorOS 遇到无障碍开关受限，按概览页「无障碍受限设置指引」点击「应用详情 → 右上角 `⋮` → 允许受限设置」后即可开启；
 3. 后续版本可直接在 App 内「设置 → 关于与版本 → 检查更新 → 下载并安装」一键原地升级。
 
-### 2. C++20 解盘引擎单元测试（67/67）
+### 2. C++20 解盘引擎单元测试（68/68）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（184/184）与 APK 构建
+### 3. Android 全模块 JVM 单测（199/199）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK
