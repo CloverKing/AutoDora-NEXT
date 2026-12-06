@@ -108,6 +108,7 @@ class OverlayTuningDrawerController(
     private var burstOrbsVal = 15
     private var maxElemOrbsVal = 5
     private var elemLimitMode = 0
+    private var shapeShieldMode = 0
     private var lastAutoExpandedSig: String = ""
     private var digitalOrbsVal = 18
     private var stepLimitVal = 15
@@ -388,6 +389,22 @@ class OverlayTuningDrawerController(
             } ?: limitMasks.indexOfFirst { it != 0 }.takeIf { it >= 0 }
             if (nextMode != null) {
                 elemLimitMode = nextMode
+            }
+        }
+        val shapeSyncIds = listOf("cross_shield", "l_shape", "t_shape", "square_2x2", "square_3x3")
+        val shapeSyncActive = listOf(
+            byId["forbid_cross"] == null && (byId["cross_shield"] != null || byId["cross_shield_2"] != null || byId["cross_shield_3"] != null),
+            byId["l_shape"] != null,
+            byId["t_shape"] != null,
+            byId["square_2x2"] != null,
+            byId["square_3x3"] != null
+        )
+        if (!shapeSyncActive.getOrElse(shapeShieldMode) { false }) {
+            val nextShape = shapeSyncIds.indices.firstOrNull { idx ->
+                shapeSyncActive[idx] && (if (idx == 0) WaveShieldCatalog.CROSS_EXCLUSIVE_IDS.any { byId[it]?.autoDetected == true } else byId[shapeSyncIds[idx]]?.autoDetected == true)
+            } ?: shapeSyncActive.indexOfFirst { it }.takeIf { it >= 0 }
+            if (nextShape != null) {
+                shapeShieldMode = nextShape
             }
         }
 
@@ -2820,15 +2837,45 @@ class OverlayTuningDrawerController(
             body.addView(pzColRow)
         }
 
-        // Sub-group B: Independent Shape Shields (Cross 1..3 + Forbid Cross 十之诅咒 + L/T/2x2/3x3 + Color)
+        // Sub-group B: Independent Shape Shields — Unified "Shape + Count + Optional Element Color" model
         body.addView(makeSubDivider(p))
         body.addView(makeSubLabel(s(R.string.shape_shield_label), p))
         val forbidCrossOn = "forbid_cross" in activeIds
         val crossChip = byId["cross_shield"] ?: byId["cross_shield_2"] ?: byId["cross_shield_3"]
         val crossAi = WaveShieldCatalog.CROSS_EXCLUSIVE_IDS.any { isAi(it) }
-        val cCnt = if (forbidCrossOn) 0 else ((crossChip?.paramInt ?: 0) and 0x0F)
+        val cCnt = if (forbidCrossOn) 0 else ((crossChip?.paramInt ?: 0) and 0x0F).let { raw ->
+            when {
+                crossChip == null -> 0
+                raw > 0 -> raw.coerceIn(1, 3)
+                crossChip.id == "cross_shield_2" -> 2
+                crossChip.id == "cross_shield_3" -> 3
+                else -> 1
+            }
+        }
         val cDist = ((crossChip?.paramInt ?: 0) and 0x20) != 0
         val cColors = (crossChip?.paramElementMask ?: 0) and 0x3F
+        fun geoCnt(id: String, maxCnt: Int): Int {
+            val c = byId[id] ?: return 0
+            return (if (c.paramInt > 0) c.paramInt else 1).coerceIn(1, maxCnt)
+        }
+        val shapeCounts = listOf(cCnt, geoCnt("l_shape", 3), geoCnt("t_shape", 3), geoCnt("square_2x2", 3), geoCnt("square_3x3", 2))
+        val shapeAis = listOf(cCnt > 0 && crossAi, isAi("l_shape"), isAi("t_shape"), isAi("square_2x2"), isAi("square_3x3"))
+        val shapeNames = listOf(
+            s(R.string.shape_kind_cross),
+            s(R.string.shape_kind_l),
+            s(R.string.shape_kind_t),
+            s(R.string.shape_kind_sq2),
+            s(R.string.shape_kind_sq3)
+        )
+        val shapeFullNames = listOf(
+            s(R.string.shape_kind_cross),
+            s(R.string.shield_l_shape),
+            s(R.string.shield_t_shape),
+            s(R.string.shield_sq_2x2),
+            s(R.string.shield_sq_3x3)
+        )
+        val shapeIds = listOf("cross_shield", "l_shape", "t_shape", "square_2x2", "square_3x3")
+        val shapeMaxCnts = listOf(3, 3, 3, 3, 2)
         fun saveCross(cnt: Int, dist: Boolean, cols: Int) {
             if (cnt <= 0) { ActiveStrategyStore.replaceGroup(WaveShieldCatalog.CROSS_EXCLUSIVE_IDS, null); return }
             val safeCols = if (Integer.bitCount(cols) > cnt) 0 else cols
@@ -2836,67 +2883,101 @@ class OverlayTuningDrawerController(
             val packed = cnt or (if (safeDist) 0x20 else 0)
             ActiveStrategyStore.replaceGroup(WaveShieldCatalog.CROSS_EXCLUSIVE_IDS, WaveShieldChip("cross_shield", s(R.string.ov_cross_fmt, cnt), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = packed, paramElementMask = safeCols))
         }
-        val crRow = hRow(bottomMarginDp = 4)
-        listOf(0 to s(R.string.cross_off), 1 to s(R.string.cross_1), 2 to s(R.string.cross_2), 3 to s(R.string.cross_3)).forEachIndexed { i, (n, lbl) ->
-            crRow.addView(makeToggle(lbl, !forbidCrossOn && cCnt == n, p, weight = 1f, marginEndDp = if (i == 3) 0 else 3, aiHighlighted = n > 0 && !forbidCrossOn && cCnt == n && crossAi) { saveCross(n, cDist, cColors) })
+        fun saveGeoShape(idx: Int, cnt: Int, cols: Int) {
+            val id = shapeIds[idx]
+            if (cnt <= 0) { ActiveStrategyStore.removeChip(id); return }
+            val safeCnt = cnt.coerceIn(1, shapeMaxCnts[idx])
+            val lbl = shapeFullNames[idx] + if (safeCnt >= 2) "×$safeCnt" else ""
+            onUpsertWaveChip(WaveShieldChip(id, lbl, ShieldCategory.SHAPE_AND_PUZZLE, paramInt = safeCnt, paramElementMask = cols and 0x3F))
         }
-        body.addView(crRow)
-        val fcRow = hRow(bottomMarginDp = 4)
+        fun fmtShapeTab(idx: Int): String = if (shapeCounts[idx] > 0) "${shapeNames[idx]}×${shapeCounts[idx]}" else shapeNames[idx]
+
+        // Row 1: Cross | L-Shape | T-Shape
+        val shRow1 = hRow(bottomMarginDp = 3)
+        for (i in 0..2) {
+            shRow1.addView(makeToggle(fmtShapeTab(i), shapeShieldMode == i, p, weight = 1f, marginEndDp = if (i == 2) 0 else 3, aiHighlighted = shapeAis[i]) {
+                shapeShieldMode = i; rebuildContent(preserveScroll = true)
+            })
+        }
+        body.addView(shRow1)
+        // Row 2: 2x2 | 3x3 | Forbid Cross
+        val shRow2 = hRow(bottomMarginDp = 4)
+        for (i in 3..4) {
+            shRow2.addView(makeToggle(fmtShapeTab(i), shapeShieldMode == i, p, weight = 1f, marginEndDp = 3, aiHighlighted = shapeAis[i]) {
+                shapeShieldMode = i; rebuildContent(preserveScroll = true)
+            })
+        }
         val forbidCrossLbl = s(R.string.shield_forbid_cross)
-        fcRow.addView(makeToggle(forbidCrossLbl, forbidCrossOn, p, weight = 1f, marginEndDp = 0, aiHighlighted = isAi("forbid_cross")) {
+        shRow2.addView(makeToggle(s(R.string.shape_forbid_cross_short), forbidCrossOn, p, weight = 1f, marginEndDp = 0, aiHighlighted = isAi("forbid_cross")) {
             if (forbidCrossOn) ActiveStrategyStore.removeChip("forbid_cross")
             else ActiveStrategyStore.replaceGroup(
                 WaveShieldCatalog.CROSS_EXCLUSIVE_IDS,
                 WaveShieldChip("forbid_cross", forbidCrossLbl, ShieldCategory.SHAPE_AND_PUZZLE)
             )
         })
-        body.addView(fcRow)
-        if (cCnt > 0) {
-            if (cCnt >= 2) {
-                val cdRow = hRow(bottomMarginDp = 3)
-                cdRow.addView(makeToggle(s(R.string.cross_distinct_switch), cDist, p, weight = 1f, marginEndDp = 0, aiHighlighted = cDist && crossAi) { saveCross(cCnt, !cDist, cColors) })
-                body.addView(cdRow)
-            }
-            val ccRow = hRow(bottomMarginDp = 4)
-            for (e in 0..5) {
-                val bit = 1 shl e
-                ccRow.addView(makeElementBtn(e, (cColors and bit) != 0, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3, aiHighlighted = crossAi) {
-                    val nxt = cColors xor bit
-                    if ((nxt and bit) == 0 || Integer.bitCount(nxt) <= cCnt) saveCross(cCnt, cDist, nxt)
-                })
-            }
-            body.addView(ccRow)
-        }
-        val shRow1 = hRow(bottomMarginDp = 4)
-        shRow1.addView(makeToggle(s(R.string.shield_l_shape), "l_shape" in activeIds, p, weight = 1f, aiHighlighted = isAi("l_shape")) { onToggleWaveChip(WaveShieldChip("l_shape", s(R.string.shield_l_shape), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1)) })
-        shRow1.addView(makeToggle(s(R.string.shield_t_shape), "t_shape" in activeIds, p, weight = 1f, aiHighlighted = isAi("t_shape")) { onToggleWaveChip(WaveShieldChip("t_shape", s(R.string.shield_t_shape), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1)) })
-        shRow1.addView(makeToggle(s(R.string.shield_sq_2x2), "square_2x2" in activeIds, p, weight = 1f, marginEndDp = 0, aiHighlighted = isAi("square_2x2")) { onToggleWaveChip(WaveShieldChip("square_2x2", s(R.string.shield_sq_2x2), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1)) })
-        body.addView(shRow1)
-        val shRow2 = hRow(bottomMarginDp = 4)
-        shRow2.addView(makeToggle(s(R.string.shield_sq_3x3), "square_3x3" in activeIds, p, weight = 1f, aiHighlighted = isAi("square_3x3")) { onToggleWaveChip(WaveShieldChip("square_3x3", s(R.string.shield_sq_3x3), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1)) })
-        shRow2.addView(makeToggle(s(R.string.shield_all_cols), "all_columns_ameliorate" in activeIds, p, weight = 1.15f, marginEndDp = 0, aiHighlighted = isAi("all_columns_ameliorate")) { onToggleWaveChip(WaveShieldChip("all_columns_ameliorate", s(R.string.shield_all_cols), ShieldCategory.SHAPE_AND_PUZZLE)) })
         body.addView(shRow2)
 
-        val activeGeoChip = listOf("l_shape", "t_shape", "square_2x2", "square_3x3").firstOrNull { it in activeIds }?.let { byId[it] }
-        if (activeGeoChip != null) {
-            val geoMask = activeGeoChip.paramElementMask and 0x3F
-            body.addView(makeSubLabel(s(R.string.shape_elem_opt_label), p))
-            val geoRow = hRow(bottomMarginDp = 4)
-            geoRow.addView(makeToggle(s(R.string.puzzle_elem_any), geoMask == 0, p, weight = 1.4f) {
-                onUpsertWaveChip(activeGeoChip.copy(paramElementMask = 0, autoDetected = false))
+        // Focused Shape Count + Optional Color Box
+        val curShCnt = shapeCounts[shapeShieldMode]
+        val curShMax = shapeMaxCnts[shapeShieldMode]
+        val curShMask = if (shapeShieldMode == 0) cColors else ((byId[shapeIds[shapeShieldMode]]?.paramElementMask ?: 0) and 0x3F)
+        val curShAi = shapeAis[shapeShieldMode]
+        body.addView(makeSubLabel(s(R.string.shape_count_label_fmt, shapeNames[shapeShieldMode]), p))
+        val cntRow = hRow(bottomMarginDp = 4)
+        cntRow.addView(makeToggle(s(R.string.cross_off), curShCnt == 0, p, weight = 1f, marginEndDp = 3) {
+            if (shapeShieldMode == 0) saveCross(0, false, 0) else saveGeoShape(shapeShieldMode, 0, 0)
+        })
+        for (cnt in 1..curShMax) {
+            cntRow.addView(makeToggle(s(R.string.shape_count_fmt, cnt), curShCnt == cnt, p, weight = 1f, marginEndDp = if (cnt == curShMax) 0 else 3, aiHighlighted = curShCnt == cnt && curShAi) {
+                if (shapeShieldMode == 0) {
+                    val nxtCols = if (cnt != cCnt && Integer.bitCount(cColors) > cnt) 0 else cColors
+                    saveCross(cnt, cDist && cnt >= 2, nxtCols)
+                } else {
+                    saveGeoShape(shapeShieldMode, cnt, curShMask)
+                }
+            })
+        }
+        body.addView(cntRow)
+        if (curShCnt > 0) {
+            if (shapeShieldMode == 0 && curShCnt >= 2) {
+                val cdRow = hRow(bottomMarginDp = 3)
+                cdRow.addView(makeToggle(s(R.string.cross_distinct_switch), cDist, p, weight = 1f, marginEndDp = 0, aiHighlighted = cDist && crossAi) {
+                    saveCross(cCnt, !cDist, if (cDist && Integer.bitCount(cColors) >= 2) 0 else cColors)
+                })
+                body.addView(cdRow)
+            }
+            val colorCap = if (shapeShieldMode == 0) s(R.string.cross_colors_label, curShCnt) else s(R.string.shape_elem_opt_fmt, shapeNames[shapeShieldMode])
+            body.addView(makeSubLabel(colorCap, p))
+            val colRow = hRow(bottomMarginDp = 4)
+            colRow.addView(makeToggle(s(R.string.puzzle_elem_any), curShMask == 0, p, weight = 1.35f, marginEndDp = 3) {
+                if (shapeShieldMode == 0) saveCross(cCnt, cDist, 0) else saveGeoShape(shapeShieldMode, curShCnt, 0)
             })
             for (e in 0..5) {
                 val bit = 1 shl e
-                geoRow.addView(makeElementBtn(e, (geoMask and bit) != 0, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3, aiHighlighted = activeGeoChip.autoDetected) {
-                    onUpsertWaveChip(activeGeoChip.copy(paramElementMask = geoMask xor bit, autoDetected = false))
+                colRow.addView(makeElementBtn(e, (curShMask and bit) != 0, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3, aiHighlighted = curShAi) {
+                    if (shapeShieldMode == 0) {
+                        val isOn = (cColors and bit) != 0
+                        val nxt = if (isOn) cColors and bit.inv()
+                        else if (Integer.bitCount(cColors) < cCnt) cColors or bit
+                        else { val lb = cColors and -cColors; (cColors and lb.inv()) or bit }
+                        saveCross(cCnt, cDist || Integer.bitCount(nxt) >= 2, nxt)
+                    } else {
+                        saveGeoShape(shapeShieldMode, curShCnt, curShMask xor bit)
+                    }
                 })
             }
-            body.addView(geoRow)
+            body.addView(colRow)
         }
 
-        // Sub-group C: Column Amelioration 1..6 & Row Elimination 1..5
+        // Sub-group C: Column Amelioration 1..6 (with 全直排 ≥ 4 消) & Row Elimination 1..5
         body.addView(makeSubDivider(p))
         body.addView(makeSubLabel(s(R.string.section_columns), p))
+        val allColRow = hRow(bottomMarginDp = 4)
+        val allColsLbl = s(R.string.shield_all_cols)
+        allColRow.addView(makeToggle(allColsLbl, "all_columns_ameliorate" in activeIds, p, weight = 1f, marginEndDp = 0, aiHighlighted = isAi("all_columns_ameliorate")) {
+            onToggleWaveChip(WaveShieldChip("all_columns_ameliorate", allColsLbl, ShieldCategory.SHAPE_AND_PUZZLE))
+        })
+        body.addView(allColRow)
         for (rowIdx in 0..1) {
             val cRow = hRow(bottomMarginDp = 4)
             for (offset in 0..2) {

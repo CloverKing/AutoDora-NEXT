@@ -809,6 +809,15 @@
     <string name="shield_forbid_cross">避消十字(十之詛咒)</string>
     <string name="shield_sq_3x3">正方 3×3 盾</string>
     <string name="shape_elem_opt_label">指定幾何盾顏色（選填）</string>
+    <string name="shape_kind_cross">十字</string>
+    <string name="shape_kind_l">L字</string>
+    <string name="shape_kind_t">T字</string>
+    <string name="shape_kind_sq2">田字2×2</string>
+    <string name="shape_kind_sq3">正方3×3</string>
+    <string name="shape_forbid_cross_short">禁十字</string>
+    <string name="shape_count_label_fmt">%1$s · 要求次數</string>
+    <string name="shape_count_fmt">%1$d 組</string>
+    <string name="shape_elem_opt_fmt">指定 %1$s 屬性（選填）</string>
     <string name="section_rows_amel">橫排消除（第 1～5 橫行）</string>
     <string name="row_off_fmt">行%1$d · 關</string>
     <string name="row_on_fmt">行%1$d · %2$d珠</string>

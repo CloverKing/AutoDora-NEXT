@@ -586,50 +586,69 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
                 )
             )
         }
-        val hasShapeExplicitCount = Regex("(?:≥|>=)[ \\t]*([23])[ \\t]*组").containsMatchIn(norm)
-        if (Regex("(?:(?<![a-zA-Z])l[ \\t]*(?:字形|形|字))(?:限?盾|消除)", RegexOption.IGNORE_CASE).containsMatchIn(norm)) {
+        fun extractShapeGroupCount(shapeWordRegex: String, maxCnt: Int = 3): Int {
+            // 1) Explicit group/count quantifier: "(≥2 组)", "≥2 组 5 粒", "2 组 L 字", "消除 2 个 T 形"
+            val explicit1 = Regex("(?:≥|>=|至少|首批消除|消除)?[ \\t]*([23])[ \\t]*(?:组|个)").find(norm)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (explicit1 != null) return explicit1.coerceIn(1, maxCnt)
+            // 2) Chinese numeral directly preceding shape keyword: "双 L 字盾", "两 组 L 形", "三 T 形盾"
+            if (maxCnt >= 3 && Regex("(?:三|3)[ \\t]*(?:组|个)?[ \\t]*(?:[水火木光暗心][ \\t]*)?$shapeWordRegex", RegexOption.IGNORE_CASE).containsMatchIn(norm)) {
+                return 3
+            }
+            if (Regex("(?:双|两|二|2)[ \\t]*(?:组|个)?[ \\t]*(?:[水火木光暗心][ \\t]*)?$shapeWordRegex", RegexOption.IGNORE_CASE).containsMatchIn(norm)) {
+                return 2.coerceAtMost(maxCnt)
+            }
+            return 1
+        }
+        val hasLShapeText = Regex("(?:(?<![a-zA-Z])l[ \\t]*(?:字形|形|字)(?:限?盾|消除)|以[ \\t]*[【\\[]?l[】\\]]?[ \\t]*形)", RegexOption.IGNORE_CASE).containsMatchIn(norm)
+        if (hasLShapeText) {
             val em = extractElementMaskNearKeywords(norm)
-            if (em != 0 || hasShapeExplicitCount) {
+            val cnt = extractShapeGroupCount("l[ \\t]*(?:字形|形|字)", maxCnt = 3)
+            if (em != 0 || cnt >= 2) {
                 matchedIds.add("typed_l_shape_elem")
                 chips.add(
                     WaveShieldChip(
                         id = "l_shape",
-                        label = "${if (em != 0) formatElementsCn(em) + " " else ""}L形盾",
+                        label = "${if (em != 0) formatElementsCn(em) + " " else ""}L形盾${if (cnt >= 2) "×$cnt" else ""}",
                         category = ShieldCategory.SHAPE_AND_PUZZLE,
                         autoDetected = true,
-                        paramInt = 0,
+                        paramInt = cnt,
                         paramElementMask = em
                     )
                 )
             }
         }
-        if (Regex("(?:(?<![a-zA-Z])t[ \\t]*(?:字形|形|字))(?:限?盾|消除)", RegexOption.IGNORE_CASE).containsMatchIn(norm)) {
+        val hasTShapeText = Regex("(?:(?<![a-zA-Z])t[ \\t]*(?:字形|形|字)(?:限?盾|消除)|以[ \\t]*[【\\[]?t[】\\]]?[ \\t]*形)", RegexOption.IGNORE_CASE).containsMatchIn(norm)
+        if (hasTShapeText) {
             val em = extractElementMaskNearKeywords(norm)
-            if (em != 0 || hasShapeExplicitCount) {
+            val cnt = extractShapeGroupCount("t[ \\t]*(?:字形|形|字)", maxCnt = 3)
+            if (em != 0 || cnt >= 2) {
                 matchedIds.add("typed_t_shape_elem")
                 chips.add(
                     WaveShieldChip(
                         id = "t_shape",
-                        label = "${if (em != 0) formatElementsCn(em) + " " else ""}T形盾",
+                        label = "${if (em != 0) formatElementsCn(em) + " " else ""}T形盾${if (cnt >= 2) "×$cnt" else ""}",
                         category = ShieldCategory.SHAPE_AND_PUZZLE,
                         autoDetected = true,
-                        paramInt = 0,
+                        paramInt = cnt,
                         paramElementMask = em
                     )
                 )
             }
         }
-        if (Regex("(?:田字(?:形)?|2\\s*[x×]\\s*2\\s*(?:田字)?)(?:限?盾|消除)", RegexOption.IGNORE_CASE).containsMatchIn(norm)) {
+        val hasSq2x2Text = Regex("(?:田字(?:形)?|2\\s*[x×]\\s*2\\s*(?:田字)?)(?:限?盾|消除)", RegexOption.IGNORE_CASE).containsMatchIn(norm)
+        if (hasSq2x2Text) {
             val em = extractElementMaskNearKeywords(norm)
-            if (em != 0 || hasShapeExplicitCount) {
+            val cnt = extractShapeGroupCount("(?:田字(?:形)?|2\\s*[x×]\\s*2)", maxCnt = 3)
+            if (em != 0 || cnt >= 2) {
                 matchedIds.add("typed_square_2x2_elem")
                 chips.add(
                     WaveShieldChip(
                         id = "square_2x2",
-                        label = "${if (em != 0) formatElementsCn(em) + " " else ""}田字 2×2 盾",
+                        label = "${if (em != 0) formatElementsCn(em) + " " else ""}田字 2×2 盾${if (cnt >= 2) "×$cnt" else ""}",
                         category = ShieldCategory.SHAPE_AND_PUZZLE,
                         autoDetected = true,
-                        paramInt = 0,
+                        paramInt = cnt,
                         paramElementMask = em
                     )
                 )
@@ -698,14 +717,15 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
         }
         if (Regex("(?:正方\\s*3\\s*[x×]\\s*3|以\\s*3\\s*[x×]\\s*3|3\\s*[x×]\\s*3\\s*(?:正方)?(?:消除|盾))", RegexOption.IGNORE_CASE).containsMatchIn(norm)) {
             val em = extractElementMaskNearKeywords(norm)
+            val cnt = extractShapeGroupCount("(?:正方\\s*3\\s*[x×]\\s*3|3\\s*[x×]\\s*3)", maxCnt = 2)
             matchedIds.add("typed_square_3x3")
             chips.add(
                 WaveShieldChip(
                     id = "square_3x3",
-                    label = "${if (em != 0) formatElementsCn(em) + " " else ""}正方 3×3 盾",
+                    label = "${if (em != 0) formatElementsCn(em) + " " else ""}正方 3×3 盾${if (cnt >= 2) "×$cnt" else ""}",
                     category = ShieldCategory.SHAPE_AND_PUZZLE,
                     autoDetected = true,
-                    paramInt = 1,
+                    paramInt = cnt,
                     paramElementMask = em
                 )
             )
@@ -968,10 +988,18 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             "equal_pair_light_dark" -> prev.copy(
                 paramElementMask = 0x100 or (prev.paramElementMask and 0x3F) or (incoming.paramElementMask and 0x3F)
             )
-            "l_shape", "t_shape" -> prev.copy(
-                paramInt = maxOf(prev.paramInt, incoming.paramInt),
-                paramElementMask = prev.paramElementMask or incoming.paramElementMask
-            )
+            "l_shape", "t_shape", "square_2x2", "square_3x3" -> {
+                val maxCnt = if (incoming.id == "square_3x3") 2 else 3
+                val mergedCnt = maxOf(
+                    if (prev.paramInt > 0) prev.paramInt else 1,
+                    if (incoming.paramInt > 0) incoming.paramInt else 1
+                ).coerceIn(1, maxCnt)
+                val base = if (incoming.paramInt >= prev.paramInt) incoming else prev
+                base.copy(
+                    paramInt = mergedCnt,
+                    paramElementMask = prev.paramElementMask or incoming.paramElementMask
+                )
+            }
             else -> {
                 val base = if (incoming.paramInt >= prev.paramInt) incoming else prev
                 base.copy(paramElementMask = prev.paramElementMask or incoming.paramElementMask)

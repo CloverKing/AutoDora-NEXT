@@ -220,62 +220,84 @@ double computeCrossShaping(
     const BoardState& board,
     const SimulationResult& sim,
     const CrossShieldRule& cRule,
-    uint8_t cursorIdx
+    uint8_t cursorIdx,
+    uint64_t excludeCellsMask = 0,
+    uint8_t excludeElemMask = 0,
+    uint8_t neededCount = 1
 ) noexcept {
     const uint8_t cols = board.cols;
     const uint8_t rows = board.rows;
     const uint8_t n = board.cellCount();
 
-    double best1 = -1e9, best2 = -1e9;
-    for (uint8_t r = 1; r + 1 < rows; ++r) {
-        for (uint8_t c = 1; c + 1 < cols; ++c) {
-            const uint64_t crossMask =
-                bitOf(cellIndex(r, c, cols)) |
-                bitOf(cellIndex(static_cast<uint8_t>(r - 1), c, cols)) |
-                bitOf(cellIndex(static_cast<uint8_t>(r + 1), c, cols)) |
-                bitOf(cellIndex(r, static_cast<uint8_t>(c - 1), cols)) |
-                bitOf(cellIndex(r, static_cast<uint8_t>(c + 1), cols));
-            if ((crossMask & board.validMask) != crossMask) continue;
-            if ((crossMask & (board.stormMask | board.shatteredMask)) != 0) continue;
+    auto findBest = [&](uint64_t skipMask, uint8_t skipElems, uint64_t& outMask, uint8_t& outElem) -> double {
+        double best = -1e9;
+        outMask = 0;
+        outElem = 255;
+        for (uint8_t r = 1; r + 1 < rows; ++r) {
+            for (uint8_t c = 1; c + 1 < cols; ++c) {
+                const uint64_t crossMask =
+                    bitOf(cellIndex(r, c, cols)) |
+                    bitOf(cellIndex(static_cast<uint8_t>(r - 1), c, cols)) |
+                    bitOf(cellIndex(static_cast<uint8_t>(r + 1), c, cols)) |
+                    bitOf(cellIndex(r, static_cast<uint8_t>(c - 1), cols)) |
+                    bitOf(cellIndex(r, static_cast<uint8_t>(c + 1), cols));
+                if ((crossMask & board.validMask) != crossMask) continue;
+                if ((crossMask & (board.stormMask | board.shatteredMask | skipMask)) != 0) continue;
 
-            const uint64_t extMask = orthogonalNeighborsMask(crossMask, cols, rows) & ~crossMask;
+                const uint64_t extMask = orthogonalNeighborsMask(crossMask, cols, rows) & ~crossMask;
 
-            const uint8_t eStart = (cRule.requiredElement >= 0) ? static_cast<uint8_t>(cRule.requiredElement) : 0;
-            const uint8_t eEnd   = (cRule.requiredElement >= 0) ? static_cast<uint8_t>(cRule.requiredElement + 1) : kNumElements;
+                const uint8_t eStart = (cRule.requiredElement >= 0) ? static_cast<uint8_t>(cRule.requiredElement) : 0;
+                const uint8_t eEnd   = (cRule.requiredElement >= 0) ? static_cast<uint8_t>(cRule.requiredElement + 1) : kNumElements;
 
-            for (uint8_t e = eStart; e < eEnd; ++e) {
-                if (sim.initialElementCounts[e] < 5) continue;
-                const Element el = static_cast<Element>(e);
-                uint8_t filled = 0;
-                for (uint8_t i = 0; i < n; ++i) {
-                    if ((crossMask & bitOf(i)) != 0 && board.cells[i].element == el) filled++;
-                }
-                if (filled == 0) continue;
-
-                double val = static_cast<double>(filled) * 700.0;
-                val += computePullDistanceShaping(board, crossMask, el, false, cursorIdx, 130.0, 0.0);
-
-                if (cRule.strict5Orbs) {
-                    uint8_t leaks = 0;
+                for (uint8_t e = eStart; e < eEnd; ++e) {
+                    if (cRule.requiredElementsMask != 0 && (cRule.requiredElementsMask & (1u << e)) == 0) continue;
+                    if (cRule.requireDistinctColors && (skipElems & (1u << e)) != 0) continue;
+                    if (sim.initialElementCounts[e] < 5) continue;
+                    const Element el = static_cast<Element>(e);
+                    uint8_t filled = 0;
                     for (uint8_t i = 0; i < n; ++i) {
-                        if ((extMask & bitOf(i)) != 0 && board.cells[i].element == el) leaks++;
+                        if ((crossMask & bitOf(i)) != 0 && board.cells[i].element == el) filled++;
                     }
-                    val -= static_cast<double>(leaks) * 280.0;
-                }
+                    if (filled == 0) continue;
 
-                if (val > best1) {
-                    best2 = best1;
-                    best1 = val;
-                } else if (val > best2) {
-                    best2 = val;
+                    double val = static_cast<double>(filled) * 700.0;
+                    val += computePullDistanceShaping(board, crossMask, el, false, cursorIdx, 130.0, 0.0);
+
+                    if (cRule.strict5Orbs) {
+                        uint8_t leaks = 0;
+                        for (uint8_t i = 0; i < n; ++i) {
+                            if ((extMask & bitOf(i)) != 0 && board.cells[i].element == el) leaks++;
+                        }
+                        val -= static_cast<double>(leaks) * 280.0;
+                    }
+
+                    if (val > best) {
+                        best = val;
+                        outMask = crossMask;
+                        outElem = e;
+                    }
                 }
             }
         }
-    }
+        return best;
+    };
 
+    uint64_t best1Mask = 0;
+    uint8_t best1Elem = 255;
+    const double best1 = findBest(excludeCellsMask, excludeElemMask, best1Mask, best1Elem);
     double total = 0.0;
-    if (best1 > -1e8) total += best1;
-    if (cRule.requiredCount >= 2 && best2 > -1e8) total += best2 * 0.7;
+    if (best1 > -1e8) {
+        total += best1;
+        if (neededCount >= 2 && best1Mask != 0) {
+            uint64_t best2Mask = 0;
+            uint8_t best2Elem = 255;
+            const uint8_t nextSkipElems = (cRule.requireDistinctColors && best1Elem < kNumElements)
+                ? static_cast<uint8_t>(excludeElemMask | (1u << best1Elem))
+                : excludeElemMask;
+            const double best2 = findBest(excludeCellsMask | best1Mask, nextSkipElems, best2Mask, best2Elem);
+            if (best2 > -1e8) total += best2 * 0.72;
+        }
+    }
     return total;
 }
 
@@ -288,7 +310,11 @@ double computeLTShaping(
     uint8_t lElemMask,
     uint8_t tElemMask,
     bool strict5,
-    uint8_t cursorIdx
+    uint8_t cursorIdx,
+    uint64_t excludeLCells = 0,
+    uint64_t excludeTCells = 0,
+    uint8_t neededL = 1,
+    uint8_t neededT = 1
 ) noexcept {
     const uint8_t cols = board.cols;
     const uint8_t rows = board.rows;
@@ -308,48 +334,67 @@ double computeLTShaping(
         {{{0,2},{1,2},{2,2},{1,1},{1,0}}}  // ┤ pointing left
     }};
 
-    auto bestForTemplates = [&](const auto& templates, uint8_t allowedElemMask) -> double {
-        double best = -1e9;
-        for (uint8_t r0 = 0; r0 + 2 < rows; ++r0) {
-            for (uint8_t c0 = 0; c0 + 2 < cols; ++c0) {
-                for (const auto& tpl : templates) {
-                    uint64_t mask = 0;
-                    for (const auto& [dr, dc] : tpl) {
-                        mask |= bitOf(cellIndex(static_cast<uint8_t>(r0 + dr), static_cast<uint8_t>(c0 + dc), cols));
-                    }
-                    if ((mask & board.validMask) != mask) continue;
-                    if ((mask & (board.stormMask | board.shatteredMask | board.sealedStoneMask)) != 0) continue;
-                    const uint64_t extMask = orthogonalNeighborsMask(mask, cols, rows) & ~mask;
+    auto bestForTemplates = [&](const auto& templates, uint8_t allowedElemMask, uint64_t excludeCells, uint8_t neededCount) -> double {
+        auto findOne = [&](uint64_t skipCells, uint64_t& outMask) -> double {
+            double best = -1e9;
+            outMask = 0;
+            for (uint8_t r0 = 0; r0 + 2 < rows; ++r0) {
+                for (uint8_t c0 = 0; c0 + 2 < cols; ++c0) {
+                    for (const auto& tpl : templates) {
+                        uint64_t mask = 0;
+                        for (const auto& [dr, dc] : tpl) {
+                            mask |= bitOf(cellIndex(static_cast<uint8_t>(r0 + dr), static_cast<uint8_t>(c0 + dc), cols));
+                        }
+                        if ((mask & board.validMask) != mask) continue;
+                        if ((mask & (board.stormMask | board.shatteredMask | board.sealedStoneMask | skipCells)) != 0) continue;
+                        const uint64_t extMask = orthogonalNeighborsMask(mask, cols, rows) & ~mask;
 
-                    for (uint8_t e = 0; e < kNumElements; ++e) {
-                        if (allowedElemMask != 0 && (allowedElemMask & (1u << e)) == 0) continue;
-                        if (sim.initialElementCounts[e] < 5) continue;
-                        const Element el = static_cast<Element>(e);
-                        uint8_t filled = 0;
-                        for (uint8_t i = 0; i < n; ++i) {
-                            if ((mask & bitOf(i)) != 0 && board.cells[i].element == el) filled++;
-                        }
-                        if (filled < 2) continue;
-                        double val = static_cast<double>(filled) * 680.0;
-                        val += computePullDistanceShaping(board, mask, el, false, cursorIdx, 125.0, 0.0);
-                        if (strict5) {
-                            uint8_t leaks = 0;
+                        for (uint8_t e = 0; e < kNumElements; ++e) {
+                            if (allowedElemMask != 0 && (allowedElemMask & (1u << e)) == 0) continue;
+                            if (sim.initialElementCounts[e] < 5) continue;
+                            const Element el = static_cast<Element>(e);
+                            uint8_t filled = 0;
                             for (uint8_t i = 0; i < n; ++i) {
-                                if ((extMask & bitOf(i)) != 0 && board.cells[i].element == el) leaks++;
+                                if ((mask & bitOf(i)) != 0 && board.cells[i].element == el) filled++;
                             }
-                            val -= static_cast<double>(leaks) * (filled == 5 ? 460.0 : 110.0);
+                            if (filled < 2) continue;
+                            double val = static_cast<double>(filled) * 680.0;
+                            val += computePullDistanceShaping(board, mask, el, false, cursorIdx, 125.0, 0.0);
+                            if (strict5) {
+                                uint8_t leaks = 0;
+                                for (uint8_t i = 0; i < n; ++i) {
+                                    if ((extMask & bitOf(i)) != 0 && board.cells[i].element == el) leaks++;
+                                }
+                                val -= static_cast<double>(leaks) * (filled == 5 ? 460.0 : 110.0);
+                            }
+                            if (val > best) {
+                                best = val;
+                                outMask = mask;
+                            }
                         }
-                        if (val > best) best = val;
                     }
                 }
             }
+            return best;
+        };
+
+        uint64_t best1Mask = 0;
+        const double best1 = findOne(excludeCells, best1Mask);
+        double total = 0.0;
+        if (best1 > -1e8) {
+            total += best1;
+            if (neededCount >= 2 && best1Mask != 0) {
+                uint64_t best2Mask = 0;
+                const double best2 = findOne(excludeCells | best1Mask, best2Mask);
+                if (best2 > -1e8) total += best2 * 0.72;
+            }
         }
-        return (best > -1e8) ? best : 0.0;
+        return total;
     };
 
     double total = 0.0;
-    if (wantL) total += bestForTemplates(kLTemplates, lElemMask);
-    if (wantT) total += bestForTemplates(kTTemplates, tElemMask);
+    if (wantL) total += bestForTemplates(kLTemplates, lElemMask, excludeLCells, neededL);
+    if (wantT) total += bestForTemplates(kTTemplates, tElemMask, excludeTCells, neededT);
     return total;
 }
 
@@ -359,7 +404,9 @@ double computeSquareShaping(
     uint8_t sideLen,
     uint8_t allowedElemMask,
     bool strictExact,
-    uint8_t cursorIdx
+    uint8_t cursorIdx,
+    uint64_t excludeCells = 0,
+    uint8_t neededCount = 1
 ) noexcept {
     const uint8_t cols = board.cols;
     const uint8_t rows = board.rows;
@@ -367,42 +414,61 @@ double computeSquareShaping(
     const uint8_t targetOrbs = static_cast<uint8_t>(sideLen * sideLen);
     if (cols < sideLen || rows < sideLen) return 0.0;
 
-    double best = -1e9;
-    for (uint8_t r0 = 0; r0 + sideLen <= rows; ++r0) {
-        for (uint8_t c0 = 0; c0 + sideLen <= cols; ++c0) {
-            uint64_t mask = 0;
-            for (uint8_t dr = 0; dr < sideLen; ++dr) {
-                for (uint8_t dc = 0; dc < sideLen; ++dc) {
-                    mask |= bitOf(cellIndex(static_cast<uint8_t>(r0 + dr), static_cast<uint8_t>(c0 + dc), cols));
-                }
-            }
-            if ((mask & board.validMask) != mask) continue;
-            if ((mask & (board.stormMask | board.shatteredMask | board.sealedStoneMask)) != 0) continue;
-            const uint64_t extMask = orthogonalNeighborsMask(mask, cols, rows) & ~mask;
-
-            for (uint8_t e = 0; e < kNumElements; ++e) {
-                if (allowedElemMask != 0 && (allowedElemMask & (1u << e)) == 0) continue;
-                if (sim.initialElementCounts[e] < targetOrbs) continue;
-                const Element el = static_cast<Element>(e);
-                uint8_t filled = 0;
-                for (uint8_t i = 0; i < n; ++i) {
-                    if ((mask & bitOf(i)) != 0 && board.cells[i].element == el) filled++;
-                }
-                if (filled < 2) continue;
-                double val = static_cast<double>(filled) * (sideLen >= 3 ? 760.0 : 620.0);
-                val += computePullDistanceShaping(board, mask, el, false, cursorIdx, 135.0, 0.0);
-                if (strictExact) {
-                    uint8_t leaks = 0;
-                    for (uint8_t i = 0; i < n; ++i) {
-                        if ((extMask & bitOf(i)) != 0 && board.cells[i].element == el) leaks++;
+    auto findOne = [&](uint64_t skipCells, uint64_t& outMask) -> double {
+        double best = -1e9;
+        outMask = 0;
+        for (uint8_t r0 = 0; r0 + sideLen <= rows; ++r0) {
+            for (uint8_t c0 = 0; c0 + sideLen <= cols; ++c0) {
+                uint64_t mask = 0;
+                for (uint8_t dr = 0; dr < sideLen; ++dr) {
+                    for (uint8_t dc = 0; dc < sideLen; ++dc) {
+                        mask |= bitOf(cellIndex(static_cast<uint8_t>(r0 + dr), static_cast<uint8_t>(c0 + dc), cols));
                     }
-                    val -= static_cast<double>(leaks) * (filled == targetOrbs ? 440.0 : 80.0);
                 }
-                if (val > best) best = val;
+                if ((mask & board.validMask) != mask) continue;
+                if ((mask & (board.stormMask | board.shatteredMask | board.sealedStoneMask | skipCells)) != 0) continue;
+                const uint64_t extMask = orthogonalNeighborsMask(mask, cols, rows) & ~mask;
+
+                for (uint8_t e = 0; e < kNumElements; ++e) {
+                    if (allowedElemMask != 0 && (allowedElemMask & (1u << e)) == 0) continue;
+                    if (sim.initialElementCounts[e] < targetOrbs) continue;
+                    const Element el = static_cast<Element>(e);
+                    uint8_t filled = 0;
+                    for (uint8_t i = 0; i < n; ++i) {
+                        if ((mask & bitOf(i)) != 0 && board.cells[i].element == el) filled++;
+                    }
+                    if (filled < 2) continue;
+                    double val = static_cast<double>(filled) * (sideLen >= 3 ? 760.0 : 620.0);
+                    val += computePullDistanceShaping(board, mask, el, false, cursorIdx, 135.0, 0.0);
+                    if (strictExact) {
+                        uint8_t leaks = 0;
+                        for (uint8_t i = 0; i < n; ++i) {
+                            if ((extMask & bitOf(i)) != 0 && board.cells[i].element == el) leaks++;
+                        }
+                        val -= static_cast<double>(leaks) * (filled == targetOrbs ? 440.0 : 80.0);
+                    }
+                    if (val > best) {
+                        best = val;
+                        outMask = mask;
+                    }
+                }
             }
         }
+        return best;
+    };
+
+    uint64_t best1Mask = 0;
+    const double best1 = findOne(excludeCells, best1Mask);
+    double total = 0.0;
+    if (best1 > -1e8) {
+        total += best1;
+        if (neededCount >= 2 && best1Mask != 0) {
+            uint64_t best2Mask = 0;
+            const double best2 = findOne(excludeCells | best1Mask, best2Mask);
+            if (best2 > -1e8) total += best2 * 0.72;
+        }
     }
-    return (best > -1e8) ? best : 0.0;
+    return total;
 }
 
 double computeAnchorOrbShaping(const BoardState& board, uint8_t anchorIdx, uint8_t cursorIdx, double scale) noexcept {
@@ -1598,6 +1664,7 @@ EvalResult evaluateCandidate(
     if (rules.crossShield.requiredCount > 0 && !rules.crossShield.forbidCross) {
         uint8_t crossFound = 0;
         uint8_t crossColorsMask = 0;
+        uint64_t doneCrossMask = 0;
         for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
             const MatchGroup& g = sim.groups[gi];
             if (g.wave != 1) continue;
@@ -1605,13 +1672,18 @@ EvalResult evaluateCandidate(
                 static_cast<int8_t>(g.element) != rules.crossShield.requiredElement) {
                 continue;
             }
+            const uint8_t eb = elementBit(g.element);
+            if (rules.crossShield.requiredElementsMask != 0 &&
+                (rules.crossShield.requiredElementsMask & eb) == 0) {
+                continue;
+            }
             const bool isCross = rules.crossShield.strict5Orbs ? g.isExactCross5 : g.containsCross;
             if (!isCross) continue;
-            const uint8_t eb = elementBit(g.element);
             if (rules.crossShield.requireDistinctColors && (crossColorsMask & eb) != 0) {
                 continue;
             }
             crossColorsMask |= eb;
+            doneCrossMask |= g.cellMask;
             crossFound++;
         }
         const uint8_t missingCrossColors = static_cast<uint8_t>(rules.crossShield.requiredElementsMask & ~crossColorsMask);
@@ -1626,15 +1698,20 @@ EvalResult evaluateCandidate(
                 static_cast<int>(std::popcount(missingCrossColors))
             );
             markFail(ShieldStatusBits::CrossShield, static_cast<double>(std::max(1, missCount)) * 1.5);
-            shaping += 1200.0 * static_cast<double>(crossFound);
+            shaping += 1600.0 * static_cast<double>(std::min(crossFound, rules.crossShield.requiredCount));
             shaping += 900.0 * static_cast<double>(std::popcount(matchedReqCrossColors));
-            shaping += computeCrossShaping(boardAfterMoves, sim, rules.crossShield, path.endIdx);
+            shaping += computeCrossShaping(
+                boardAfterMoves, sim, rules.crossShield, path.endIdx,
+                doneCrossMask, crossColorsMask,
+                static_cast<uint8_t>(std::max(1, missCount))
+            );
         }
     }
 
     if (rules.shapeShield.requireLCount > 0 || rules.shapeShield.requireTCount > 0 ||
         rules.shapeShield.requireSquare2x2Count > 0 || rules.shapeShield.requireSquare3x3Count > 0) {
         uint8_t lFound = 0, tFound = 0, sqFound = 0, sq3Found = 0;
+        uint64_t doneLMask = 0, doneTMask = 0, doneSq2Mask = 0, doneSq3Mask = 0;
         for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
             const MatchGroup& g = sim.groups[gi];
             if (g.wave != 1) continue;
@@ -1643,54 +1720,76 @@ EvalResult evaluateCandidate(
             if (g.isLShape && (!rules.shapeShield.strictShape || g.orbCount == 5) &&
                 (rules.shapeShield.lElementsMask == 0 || (rules.shapeShield.lElementsMask & eb) != 0)) {
                 lFound++;
+                doneLMask |= g.cellMask;
             }
             if (g.isTShape && (!rules.shapeShield.strictShape || g.orbCount == 5) &&
                 (rules.shapeShield.tElementsMask == 0 || (rules.shapeShield.tElementsMask & eb) != 0)) {
                 tFound++;
+                doneTMask |= g.cellMask;
             }
             if (g.isSquare2x2 && (!rules.shapeShield.strictShape || g.orbCount == 4) &&
                 (rules.shapeShield.sq2x2ElementsMask == 0 || (rules.shapeShield.sq2x2ElementsMask & eb) != 0)) {
                 sqFound++;
+                doneSq2Mask |= g.cellMask;
             }
             if (g.isSquare3x3 && (!rules.shapeShield.strictShape || g.orbCount == 9) &&
                 (rules.shapeShield.sq3x3ElementsMask == 0 || (rules.shapeShield.sq3x3ElementsMask & eb) != 0)) {
                 sq3Found++;
+                doneSq3Mask |= g.cellMask;
             }
         }
         bool shapeOk = true;
         if (lFound < rules.shapeShield.requireLCount) {
             shapeOk = false;
             unmetFocusShield = true;
-            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireLCount - lFound));
+            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireLCount - lFound) * 1.5);
         }
         if (tFound < rules.shapeShield.requireTCount) {
             shapeOk = false;
             unmetFocusShield = true;
-            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireTCount - tFound));
+            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireTCount - tFound) * 1.5);
         }
         if (sqFound < rules.shapeShield.requireSquare2x2Count) {
             shapeOk = false;
             unmetFocusShield = true;
-            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireSquare2x2Count - sqFound));
+            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireSquare2x2Count - sqFound) * 1.3);
         }
         if (sq3Found < rules.shapeShield.requireSquare3x3Count) {
             shapeOk = false;
             unmetFocusShield = true;
-            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireSquare3x3Count - sq3Found) * 1.5);
+            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireSquare3x3Count - sq3Found) * 1.8);
         }
         if (shapeOk) {
             markSat(ShieldStatusBits::ShapeShield);
-            shaping += 2000.0 + (sq3Found > 0 ? 1200.0 : 0.0);
+            const uint8_t totalReq = static_cast<uint8_t>(
+                rules.shapeShield.requireLCount + rules.shapeShield.requireTCount + rules.shapeShield.requireSquare2x2Count
+            );
+            shaping += 2200.0 * static_cast<double>(std::max<uint8_t>(1, totalReq))
+                     + 3000.0 * static_cast<double>(rules.shapeShield.requireSquare3x3Count);
         } else {
+            // Preserve already-completed shapes while guiding beam search to assemble remaining disjoint instances!
+            shaping += 2100.0 * static_cast<double>(std::min(lFound, rules.shapeShield.requireLCount));
+            shaping += 2100.0 * static_cast<double>(std::min(tFound, rules.shapeShield.requireTCount));
+            shaping += 1700.0 * static_cast<double>(std::min(sqFound, rules.shapeShield.requireSquare2x2Count));
+            shaping += 2600.0 * static_cast<double>(std::min(sq3Found, rules.shapeShield.requireSquare3x3Count));
+            const uint64_t allDoneShapes = doneLMask | doneTMask | doneSq2Mask | doneSq3Mask;
             if (lFound < rules.shapeShield.requireLCount || tFound < rules.shapeShield.requireTCount) {
+                const uint8_t remL = (lFound < rules.shapeShield.requireLCount)
+                    ? static_cast<uint8_t>(rules.shapeShield.requireLCount - lFound) : 0;
+                const uint8_t remT = (tFound < rules.shapeShield.requireTCount)
+                    ? static_cast<uint8_t>(rules.shapeShield.requireTCount - tFound) : 0;
                 shaping += computeLTShaping(
                     boardAfterMoves, sim,
-                    lFound < rules.shapeShield.requireLCount,
-                    tFound < rules.shapeShield.requireTCount,
+                    remL > 0,
+                    remT > 0,
                     rules.shapeShield.lElementsMask,
                     rules.shapeShield.tElementsMask,
                     rules.shapeShield.strictShape,
-                    path.endIdx
+                    path.endIdx,
+                    allDoneShapes,
+                    allDoneShapes,
+                    std::max<uint8_t>(1, remL),
+                    std::max<uint8_t>(1, remT)
                 );
             }
             if (sqFound < rules.shapeShield.requireSquare2x2Count) {
@@ -1698,7 +1797,9 @@ EvalResult evaluateCandidate(
                     boardAfterMoves, sim, 2,
                     rules.shapeShield.sq2x2ElementsMask,
                     rules.shapeShield.strictShape,
-                    path.endIdx
+                    path.endIdx,
+                    allDoneShapes,
+                    static_cast<uint8_t>(rules.shapeShield.requireSquare2x2Count - sqFound)
                 );
             }
             if (sq3Found < rules.shapeShield.requireSquare3x3Count) {
@@ -1706,7 +1807,9 @@ EvalResult evaluateCandidate(
                     boardAfterMoves, sim, 3,
                     rules.shapeShield.sq3x3ElementsMask,
                     rules.shapeShield.strictShape,
-                    path.endIdx
+                    path.endIdx,
+                    allDoneShapes,
+                    static_cast<uint8_t>(rules.shapeShield.requireSquare3x3Count - sq3Found)
                 );
             }
         }

@@ -331,8 +331,14 @@ object RuleComposer {
                     cfg = cfg.copy(puzzle1 = cfg.puzzle1.copy(enabled = true, strictNoExternalTouch = true, requireEnchanted = true))
                     highDifficultyShield = true
                 }
-                "cross_shield" -> {
-                    val count = (chip.paramInt and 0x0F).coerceIn(1, 3)
+                "cross_shield", "cross_shield_2", "cross_shield_3" -> {
+                    val defaultCnt = when (chip.id) {
+                        "cross_shield_2" -> 2
+                        "cross_shield_3" -> 3
+                        else -> 1
+                    }
+                    val rawCnt = chip.paramInt and 0x0F
+                    val count = (if (rawCnt > 0) rawCnt else defaultCnt).coerceIn(1, 3)
                     val distinctColors = (chip.paramInt and 0x20) != 0
                     val elemMask = chip.paramElementMask and 0x3F
                     cfg = cfg.copy(
@@ -342,6 +348,10 @@ object RuleComposer {
                             requiredElementsMask = cfg.crossShield.requiredElementsMask or elemMask
                         )
                     )
+                    if (elemMask != 0) {
+                        cfg = cfg.copy(requiredFirstWaveElementsMask = cfg.requiredFirstWaveElementsMask or elemMask)
+                        for (e in 0 until 6) if ((elemMask and (1 shl e)) != 0) elemRules[e] = elemRules[e].copy(priority = ElementPriority.HIGH)
+                    }
                     highDifficultyShield = true
                 }
                 "forbid_cross" -> {
@@ -390,6 +400,10 @@ object RuleComposer {
                             sq2x2ElementsMask = cfg.shapeShield.sq2x2ElementsMask or em
                         )
                     )
+                    if (em != 0) {
+                        cfg = cfg.copy(requiredFirstWaveElementsMask = cfg.requiredFirstWaveElementsMask or em)
+                        for (e in 0 until 6) if ((em and (1 shl e)) != 0) elemRules[e] = elemRules[e].copy(priority = ElementPriority.HIGH)
+                    }
                     highDifficultyShield = true
                 }
                 "square_3x3" -> {
@@ -402,6 +416,10 @@ object RuleComposer {
                             strictShape = true
                         )
                     )
+                    if (em != 0) {
+                        cfg = cfg.copy(requiredFirstWaveElementsMask = cfg.requiredFirstWaveElementsMask or em)
+                        for (e in 0 until 6) if ((em and (1 shl e)) != 0) elemRules[e] = elemRules[e].copy(priority = ElementPriority.HIGH)
+                    }
                     highDifficultyShield = true
                 }
                 "all_columns_ameliorate" -> {

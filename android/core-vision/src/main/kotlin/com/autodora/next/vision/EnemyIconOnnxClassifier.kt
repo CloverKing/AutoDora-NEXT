@@ -559,20 +559,28 @@ object EnemyIconChipMapper {
                     rawChips.add(WaveShieldChip("forbid_cross", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramElementMask = m))
                 }
                 "ICON_L_SHAPE" -> {
-                    val nm = if (mask != 0) "${formatMaskCn(mask)}L字盾(图标)" else "L字限盾(图标)"
-                    rawChips.add(WaveShieldChip("l_shape", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
+                    val cnt = if (numVal != null && numVal in 1..3) numVal else 1
+                    val suffix = if (cnt >= 2) "×$cnt" else ""
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}L字盾$suffix(图标)" else "L字限盾$suffix(图标)"
+                    rawChips.add(WaveShieldChip("l_shape", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = cnt, paramElementMask = mask))
                 }
                 "ICON_T_SHAPE" -> {
-                    val nm = if (mask != 0) "${formatMaskCn(mask)}T字盾(图标)" else "T字限盾(图标)"
-                    rawChips.add(WaveShieldChip("t_shape", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
+                    val cnt = if (numVal != null && numVal in 1..3) numVal else 1
+                    val suffix = if (cnt >= 2) "×$cnt" else ""
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}T字盾$suffix(图标)" else "T字限盾$suffix(图标)"
+                    rawChips.add(WaveShieldChip("t_shape", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = cnt, paramElementMask = mask))
                 }
                 "ICON_SQUARE_2X2" -> {
-                    val nm = if (mask != 0) "${formatMaskCn(mask)}田字盾(图标)" else "田字盾(图标)"
-                    rawChips.add(WaveShieldChip("square_2x2", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
+                    val cnt = if (numVal != null && numVal in 1..3) numVal else 1
+                    val suffix = if (cnt >= 2) "×$cnt" else ""
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}田字盾$suffix(图标)" else "田字盾$suffix(图标)"
+                    rawChips.add(WaveShieldChip("square_2x2", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = cnt, paramElementMask = mask))
                 }
                 "ICON_SQUARE_3X3" -> {
-                    val nm = if (mask != 0) "${formatMaskCn(mask)}正方3×3(图标)" else "正方 3×3 盾(图标)"
-                    rawChips.add(WaveShieldChip("square_3x3", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = 1, paramElementMask = mask))
+                    val cnt = if (numVal != null && numVal in 1..2) numVal else 1
+                    val suffix = if (cnt >= 2) "×$cnt" else ""
+                    val nm = if (mask != 0) "${formatMaskCn(mask)}正方3×3$suffix(图标)" else "正方 3×3 盾$suffix(图标)"
+                    rawChips.add(WaveShieldChip("square_3x3", nm, ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true, paramInt = cnt, paramElementMask = mask))
                 }
                 "ICON_DIGITAL_COUNT" -> {
                     if (numVal != null && numVal in 3..36) {

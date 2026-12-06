@@ -1,0 +1,765 @@
+#!/usr/bin/env python3
+"""
+Standardized Three-Game User Media Ingestion, Region Separation & Visual Audit Pipeline
+=======================================================================================
+Unified mandatory pipeline for ALL user-supplied videos and screenshots (both chat attachments
+and ADB phone pulls) across all 3 isolated games:
+  - `tos`         : Tower of Saviors (`6x5` / `6x8` board + team portrait bar + `768x448` enemy HUD + popups)
+  - `pad0`        : Puzzle & Dragons 0 (`5x4` / `6x5` / `7x6` portrait/landscape board + enemy header)
+  - `pad_classic` : Classic Puzzle & Dragons (`5x4` / `6x5` / `7x6` board + enemy header)
+
+Outputs (all strictly under gitignored `backups/`):
+  1. Deduplicated raw archive: `backups/<game>_user_recordings/ingested_inbox/<YYYYMMDD_HHMMSS>_<stem>/`
+  2. Training-ready separated staging folder:
+     `backups/corpus_lake/<game>/user_media_staging/<batch_id>/`
+       - `boards/`        : cropped pure dual-frame boards (`*_board_a.png`, `*_board_b.png`)
+       - `team_bars/`     : (ToS) cropped team portrait bar pairs (`*_team_a.png`, `*_team_b.png`)
+       - `enemy_huds/`    : cropped enemy & skill-icon strips (`768x448` HD for ToS, native for P&D)
+       - `popups/`        : detected long-press enemy skill popup / modal frames
+       - `qa/`            : visual audit contact sheets (`qa_full_timeline.jpg`, `qa_boards_grid.jpg`,
+                            `qa_enemy_huds_grid.jpg`, `qa_popups.jpg`)
+       - `manifest.json`  : structured per-scene geometry, paths, and ONNX baseline model predictions
+  3. Registers clean board+HUD assets into `backups/corpus_lake/<game>/corpus_registry.sqlite`
+     (respecting `split_locks`, NEVER touching `golden_holdout`).
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import Any
+
+import numpy as np
+import onnxruntime as ort
+from PIL import Image, ImageDraw
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from ml.schema import (  # noqa: E402
+    ELEMENT_NAMES,
+    EXTRA_STATE_NAMES_V4,
+    HAZARD_NAMES,
+    RACE_NAMES,
+    SLICE_ELEMENT,
+    SLICE_EXTRA_STATES_V4,
+    SLICE_HAZARDS,
+    SLICE_IS_RUNE,
+    SLICE_RACE,
+    SLICE_TILE_OVERLAY,
+    TEAM_BAR_H,
+    TEAM_BAR_W,
+    TILE_OVERLAY_NAMES,
+)
+from ml.pad0_schema import (  # noqa: E402
+    PAD0_ELEMENT_NAMES,
+    PAD0_FLAG_NAMES,
+    PAD0_SLICE_ELEMENT,
+    PAD0_SLICE_FLAGS,
+    PAD0_SLICE_IS_BOARD,
+)
+from ml.pad_classic_schema import (  # noqa: E402
+    PAD_CLASSIC_ELEMENT_NAMES,
+    PAD_CLASSIC_FLAG_NAMES,
+    PAD_CLASSIC_SLICE_ELEMENT,
+    PAD_CLASSIC_SLICE_FLAGS,
+    PAD_CLASSIC_SLICE_IS_BOARD,
+)
+from ml.tools.clean_game_viewport import (  # noqa: E402
+    compute_laplacian_sharpness,
+    dhash64_hex,
+    locate_clean_viewport,
+    resolve_ffmpeg,
+)
+from ml.tools.corpus_registry import CorpusRegistry, VALID_GAMES  # noqa: E402
+
+ASSETS_MODELS = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models"
+VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+GAME_RAW_DIRS: dict[str, Path] = {
+    "tos": REPO_ROOT / "backups" / "tos_user_recordings" / "ingested_inbox",
+    "pad0": REPO_ROOT / "backups" / "pad0_user_recordings" / "ingested_inbox",
+    "pad_classic": REPO_ROOT / "backups" / "pad_classic_user_recordings" / "ingested_inbox",
+}
+
+
+def _sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _probe_video_duration(video_path: Path, ffmpeg: str) -> float:
+    proc = subprocess.run([ffmpeg, "-i", str(video_path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
+    if not m:
+        return 30.0
+    return int(m.group(1)) * 3600.0 + int(m.group(2)) * 60.0 + float(m.group(3))
+
+
+def _extract_video_pairs(video_path: Path, ffmpeg: str, target_pairs: int = 18) -> list[tuple[float, np.ndarray, np.ndarray]]:
+    dur = _probe_video_duration(video_path, ffmpeg)
+    # Sample evenly spaced (t, t+0.33s) pairs across the ENTIRE recording (including start & near end)
+    n_pts = max(4, min(target_pairs, int(max(4, round(dur / 2.0)))))
+    start_t = 0.4 if dur > 2.0 else 0.0
+    end_t = max(start_t + 0.5, dur - 0.6)
+    timestamps = np.linspace(start_t, end_t, n_pts).tolist()
+    pairs: list[tuple[float, np.ndarray, np.ndarray]] = []
+    with tempfile.TemporaryDirectory(prefix="ad_user_ingest_") as tmp:
+        tmp_p = Path(tmp)
+        for idx, ts in enumerate(timestamps):
+            pa = tmp_p / f"f_{idx:03d}_a.jpg"
+            pb = tmp_p / f"f_{idx:03d}_b.jpg"
+            t_b = min(dur - 0.1, ts + 0.33)
+            subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{ts:.2f}", "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(pa)], check=False, timeout=25)
+            subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t_b:.2f}", "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(pb)], check=False, timeout=25)
+            if pa.is_file():
+                arr_a = np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8)
+                arr_b = np.asarray(Image.open(pb).convert("RGB"), dtype=np.uint8) if pb.is_file() else arr_a.copy()
+                pairs.append((round(ts, 2), arr_a, arr_b))
+    return pairs
+
+
+def _detect_popup_modal(rgb: np.ndarray) -> bool:
+    """Detects ToS dark centered enemy long-press skill modal box (dark uniform center panel + dimmed board)."""
+    h, w, _ = rgb.shape
+    # Long-press skill dialog sits roughly in y in [0.22..0.75], x in [0.10..0.90] with dark brown/charcoal fill
+    center = rgb[int(h * 0.32) : int(h * 0.66), int(w * 0.12) : int(w * 0.88)]
+    gray = 0.299 * center[..., 0] + 0.587 * center[..., 1] + 0.114 * center[..., 2]
+    dark_frac = float((gray < 52.0).mean())
+    bright_text_frac = float((gray > 185.0).mean())
+    # Also check dimmed board area at bottom (saturation drops strongly when ToS popup modal dims the board)
+    bot = rgb[int(h * 0.72) : int(h * 0.90), int(w * 0.10) : int(w * 0.90)].astype(np.float32)
+    bot_v = bot.max(axis=-1).mean()
+    return dark_frac >= 0.48 and 0.008 <= bright_text_frac <= 0.18 and bot_v < 95.0
+
+
+def _classify_region_cleanliness(board_a: np.ndarray, hud_a: np.ndarray) -> tuple[bool, bool, str, str]:
+    """
+    Independently evaluates whether `board_a` and `hud_a` are pure un-occluded game regions
+    suitable for training staging (`boards/`, `enemy_huds/`, `CorpusRegistry`), separating
+    out AutoDora floating drawers, Board Editor badge overlays, active-skill modals, and
+    combo-damage flashes into `ui_audit_frames/`.
+    Returns `(board_clean, hud_clean, board_reason, hud_reason)`.
+    """
+    hf = hud_a.astype(np.float32)
+    bf = board_a.astype(np.float32)
+
+    # 1) AutoDora dark-slate floating drawer / board editor panel covering upper enemy HUD
+    hud_slate = float(
+        ((hf[..., 2] > hf[..., 0] + 4.0)
+         & (hf[..., 0] >= 14.0) & (hf[..., 0] <= 62.0)
+         & (hf[..., 1] >= 18.0) & (hf[..., 1] <= 72.0)
+         & (hf[..., 2] >= 26.0) & (hf[..., 2] <= 92.0)).mean()
+    )
+    hud_flat = float((np.abs(hf[:, 1:] - hf[:, :-1]).mean(axis=-1) < 2.5).mean()) if hf.shape[1] > 1 else 0.0
+    hud_overlay_drawer = (hud_slate >= 0.25 and hud_flat >= 0.65)
+    # Board editor panel has even denser flat navy chrome & draws text badges directly on orbs
+    board_editor_open = (hud_slate >= 0.54 and hud_flat >= 0.82)
+
+    # 2) Board modal / combo damage flash
+    bh, bw = bf.shape[:2]
+    bc = bf[: max(1, int(bh * 0.72)), int(bw * 0.12) : max(int(bw * 0.12) + 1, int(bw * 0.88))]
+    b_modal_dark = float((bc.max(axis=-1) < 62.0).mean())
+    b_top = float(bf[: max(1, bh // 3)].mean())
+    b_bot = float(bf[bh // 2 :].mean())
+    combo_flash = abs(b_top - b_bot) > 35.0
+    skill_modal = b_modal_dark >= 0.55
+
+    hud_clean = True
+    hud_reason = "clean"
+    if hud_overlay_drawer:
+        hud_clean, hud_reason = False, "autodora_drawer_overlay"
+    elif combo_flash:
+        hud_clean, hud_reason = False, "combo_attack_flash"
+    elif skill_modal:
+        hud_clean, hud_reason = False, "skill_modal_overlay"
+
+    board_clean = True
+    board_reason = "clean"
+    if skill_modal:
+        board_clean, board_reason = False, "skill_modal_overlay"
+    elif combo_flash:
+        board_clean, board_reason = False, "combo_attack_flash"
+    elif board_editor_open:
+        board_clean, board_reason = False, "board_editor_overlay"
+
+    return board_clean, hud_clean, board_reason, hud_reason
+
+
+def _fallback_phone_geometry(game: str, rgb: np.ndarray) -> dict[str, Any]:
+    """Deterministic portrait phone fallback when overlays/banners prevent automatic viewport detector."""
+    h, w, _ = rgb.shape
+    if game == "tos":
+        # Standard ToS portrait 6x5 board geometry on 16:9 ~ 20:9 phones (matching Android BoardGeometryDetector)
+        cell = w / 6.0
+        board_h = cell * 5.0
+        # On 20:9 (aspect >= 2.05) ToS centers a 16:9-ish gameplay frame with small top/bottom bezels
+        aspect = h / float(max(1, w))
+        by1 = int(round(h * (0.935 if aspect >= 2.05 else 0.985)))
+        by0 = max(0, int(round(by1 - board_h)))
+        bx0, bx1 = 0, w
+        hud = (int(round(w * 0.04)), int(round(h * 0.08)), int(round(w * 0.96)), int(round(h * 0.42)))
+        return {"rows": 5, "cols": 6, "board_box": (bx0, by0, bx1, by1), "hud_box": hud, "cell_px": cell, "vp_box": (0, 0, w, h)}
+    # P&D 0 / Classic P&D portrait 6x5 fallback
+    cell = w / 6.0
+    board_h = cell * 5.0
+    by1 = int(round(h * 0.96))
+    by0 = max(0, int(round(by1 - board_h)))
+    hud = (0, int(round(h * 0.04)), w, int(round(h * 0.44)))
+    return {"rows": 5, "cols": 6, "board_box": (0, by0, w, by1), "hud_box": hud, "cell_px": cell, "vp_box": (0, 0, w, h)}
+
+
+def _make_ort(onnx_p: Path) -> ort.InferenceSession | None:
+    if not onnx_p.is_file():
+        return None
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = 4
+    so.enable_mem_pattern = False
+    return ort.InferenceSession(str(onnx_p), sess_options=so, providers=["CPUExecutionProvider"])
+
+
+def _run_tos_baseline_models(
+    scenes: list[dict[str, Any]],
+) -> None:
+    bm_sess = _make_ort(ASSETS_MODELS / "board_master_v4.onnx")
+    ei_sess = _make_ort(ASSETS_MODELS / "enemy_icon_v4.onnx")
+    bm_meta = json.loads((ASSETS_MODELS / "board_master_meta.json").read_text(encoding="utf-8")) if (ASSETS_MODELS / "board_master_meta.json").is_file() else {}
+    ei_meta = json.loads((ASSETS_MODELS / "enemy_icon_meta.json").read_text(encoding="utf-8")) if (ASSETS_MODELS / "enemy_icon_meta.json").is_file() else {}
+    elem_short = ["W", "F", "G", "L", "D", "H", "?", "U"]
+    elem_zh = ["水", "火", "木", "光", "暗", "心"]
+
+    for sc in scenes:
+        preds: dict[str, Any] = {}
+        # 1) BoardMasterV4 readout
+        if bm_sess is not None and sc.get("board_a_path") and Path(sc["board_a_path"]).is_file():
+            rows, cols = int(sc["rows"]), int(sc["cols"])
+            tw, th = cols * 64, rows * 64
+            ba = np.asarray(Image.open(sc["board_a_path"]).convert("RGB").resize((tw, th), Image.Resampling.BOX), dtype=np.float32) / 255.0
+            bb = np.asarray(Image.open(sc["board_b_path"]).convert("RGB").resize((tw, th), Image.Resampling.BOX), dtype=np.float32) / 255.0
+            dual = np.concatenate([np.transpose(ba, (2, 0, 1)), np.transpose(bb, (2, 0, 1))], axis=0)[None, ...]
+            tb = np.zeros((1, 6, TEAM_BAR_H, TEAM_BAR_W), dtype=np.float32)
+            if sc.get("team_a_path") and Path(sc["team_a_path"]).is_file():
+                ta = np.asarray(Image.open(sc["team_a_path"]).convert("RGB").resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX), dtype=np.float32) / 255.0
+                tb_i = np.asarray(Image.open(sc["team_b_path"]).convert("RGB").resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX), dtype=np.float32) / 255.0
+                tb = np.concatenate([np.transpose(ta, (2, 0, 1)), np.transpose(tb_i, (2, 0, 1))], axis=0)[None, ...]
+            in_names = [i.name for i in bm_sess.get_inputs()]
+            feeds = {in_names[0]: dual}
+            if "team_bar" in in_names:
+                feeds["team_bar"] = tb
+            outs = bm_sess.run(None, feeds)
+            probs = outs[0][0]  # [R*C, 68]
+            is_rune = float((probs[:, SLICE_IS_RUNE[0]] >= 0.50).mean())
+            grid_str = "".join(elem_short[int(probs[i, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax())] for i in range(rows * cols))
+            haz_ths = bm_meta.get("hazard_thresholds", {})
+            ovl_ths = bm_meta.get("tile_overlay_thresholds", {})
+            ext_ths = bm_meta.get("extra_state_thresholds", {})
+            active_states: dict[str, int] = {}
+            for hi, hnm in enumerate(HAZARD_NAMES):
+                cnt = int((probs[:, SLICE_HAZARDS[0] + hi] >= float(haz_ths.get(hnm, 0.70))).sum())
+                if cnt > 0:
+                    active_states[hnm] = cnt
+            for oi, onm in enumerate(TILE_OVERLAY_NAMES):
+                cnt = int((probs[:, SLICE_TILE_OVERLAY[0] + oi] >= float(ovl_ths.get(onm, 0.70))).sum())
+                if cnt > 0:
+                    active_states[onm] = cnt
+            if probs.shape[-1] >= SLICE_EXTRA_STATES_V4[1]:
+                for ei_i, enm in enumerate(EXTRA_STATE_NAMES_V4):
+                    cnt = int((probs[:, SLICE_EXTRA_STATES_V4[0] + ei_i] >= float(ext_ths.get(enm, 1.01))).sum())
+                    if cnt > 0:
+                        active_states[enm] = cnt
+            races_hit = [RACE_NAMES[int(probs[i, SLICE_RACE[0] : SLICE_RACE[1]].argmax())] for i in range(rows * cols)]
+            race_cnts = {r: races_hit.count(r) for r in set(races_hit) if r != "NONE"}
+            preds["board_master_v4"] = {
+                "is_rune_rate": round(is_rune, 4),
+                "element_grid": grid_str,
+                "active_states": active_states,
+                "active_races": race_cnts,
+            }
+
+        # 2) EnemyIconUnifiedV4 readout
+        if ei_sess is not None and sc.get("hud_path") and Path(sc["hud_path"]).is_file():
+            im_h = Image.open(sc["hud_path"]).convert("RGB").resize((768, 448), Image.Resampling.BILINEAR)
+            xh = np.transpose(np.asarray(im_h, dtype=np.float32) / 255.0, (2, 0, 1))[None, ...]
+            outs = ei_sess.run(None, {ei_sess.get_inputs()[0].name: xh})
+            _, boxes, scores, cls_idx, attrs, bg_p, race_p, dv_p, do_p, du_p = [o[0] for o in outs]
+            classes = ei_meta.get("classes", [])
+            th_map = ei_meta.get("class_thresholds", {})
+            ops = ei_meta.get("digit_ops", [])
+            units = ei_meta.get("digit_units", [])
+            races = ei_meta.get("races", [])
+            dets = []
+            for k in range(len(scores)):
+                ci = int(cls_idx[k])
+                cname = classes[ci]
+                sc_v = float(scores[k])
+                bg_v = float(bg_p[k])
+                th = float(th_map.get(cname, 1.01))
+                if sc_v >= th and bg_v < 0.45:
+                    els = [elem_zh[b] for b in range(6) if float(attrs[k, b]) >= 0.50]
+                    vi, oi, ui = int(dv_p[k].argmax()), int(do_p[k].argmax()), int(du_p[k].argmax())
+                    dig = f"{ops[oi]}{vi}{units[ui]}" if (0 <= vi <= 99 and float(dv_p[k, vi]) >= 0.55 and units[ui] != "CD_IGNORE") else ""
+                    ri = int(race_p[k].argmax())
+                    rc = races[ri] if (ri > 0 and float(race_p[k, ri]) >= 0.60) else ""
+                    dets.append({
+                        "class_id": cname,
+                        "score": round(sc_v, 4),
+                        "bg": round(bg_v, 4),
+                        "elements": "".join(els),
+                        "digit": dig,
+                        "race": rc,
+                        "bbox_norm": [round(float(v), 4) for v in boxes[k].tolist()],
+                    })
+            top2_raw = [
+                {"class_id": classes[int(cls_idx[k])], "score": round(float(scores[k]), 4), "bg": round(float(bg_p[k]), 4)}
+                for k in range(min(3, len(scores)))
+            ]
+            preds["enemy_icon_v4"] = {"detections": dets, "top3_raw": top2_raw}
+        sc["model_predictions"] = preds
+
+
+def _run_pad_baseline_models(game: str, scenes: list[dict[str, Any]]) -> None:
+    is_c = game == "pad_classic"
+    onnx_p = ASSETS_MODELS / ("pad_classic_board_v1.onnx" if is_c else "pad0_board_v1.onnx")
+    meta_p = ASSETS_MODELS / ("pad_classic_board_meta.json" if is_c else "pad0_board_meta.json")
+    sess = _make_ort(onnx_p)
+    if sess is None:
+        return
+    meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {}
+    enames = PAD_CLASSIC_ELEMENT_NAMES if is_c else PAD0_ELEMENT_NAMES
+    fnames = PAD_CLASSIC_FLAG_NAMES if is_c else PAD0_FLAG_NAMES
+    sl_ib = PAD_CLASSIC_SLICE_IS_BOARD if is_c else PAD0_SLICE_IS_BOARD
+    sl_el = PAD_CLASSIC_SLICE_ELEMENT if is_c else PAD0_SLICE_ELEMENT
+    sl_fl = PAD_CLASSIC_SLICE_FLAGS if is_c else PAD0_SLICE_FLAGS
+    fl_ths = meta.get("flag_thresholds", {})
+
+    for sc in scenes:
+        if not sc.get("board_a_path") or not Path(sc["board_a_path"]).is_file():
+            continue
+        rows, cols = int(sc["rows"]), int(sc["cols"])
+        tw, th = cols * 64, rows * 64
+        ba = np.asarray(Image.open(sc["board_a_path"]).convert("RGB").resize((tw, th), Image.Resampling.BOX), dtype=np.float32) / 255.0
+        bb = np.asarray(Image.open(sc["board_b_path"]).convert("RGB").resize((tw, th), Image.Resampling.BOX), dtype=np.float32) / 255.0
+        dual = np.concatenate([np.transpose(ba, (2, 0, 1)), np.transpose(bb, (2, 0, 1))], axis=0)[None, ...]
+        probs = sess.run(None, {sess.get_inputs()[0].name: dual})[0][0]
+        is_b = float((probs[:, sl_ib[0]] >= 0.50).mean())
+        flags_hit = {}
+        for fi, fnm in enumerate(fnames):
+            cnt = int((probs[:, sl_fl[0] + fi] >= float(fl_ths.get(fnm, 0.72))).sum())
+            if cnt > 0:
+                flags_hit[fnm] = cnt
+        sc["model_predictions"] = {
+            f"{game}_board_v1": {
+                "is_board_rate": round(is_b, 4),
+                "element_counts": {enames[int(probs[i, sl_el[0] : sl_el[1]].argmax())]: 0 for i in range(rows * cols)},
+                "active_flags": flags_hit,
+            }
+        }
+        ec = sc["model_predictions"][f"{game}_board_v1"]["element_counts"]
+        for i in range(rows * cols):
+            en = enames[int(probs[i, sl_el[0] : sl_el[1]].argmax())]
+            ec[en] = ec.get(en, 0) + 1
+
+
+def _build_qa_sheets(staging_dir: Path, scenes: list[dict[str, Any]], popups: list[dict[str, Any]], full_thumbs: list[tuple[str, Image.Image]]) -> dict[str, str]:
+    qa_dir = staging_dir / "qa"
+    qa_dir.mkdir(parents=True, exist_ok=True)
+    out: dict[str, str] = {}
+
+    # 1) Timeline of full frames
+    if full_thumbs:
+        cols = min(6, max(1, len(full_thumbs)))
+        tw, th = 220, 440
+        rows = (len(full_thumbs) + cols - 1) // cols
+        sh = Image.new("RGB", (cols * tw, rows * th), (14, 14, 18))
+        dr = ImageDraw.Draw(sh)
+        for i, (lbl, im) in enumerate(full_thumbs):
+            r0, c0 = divmod(i, cols)
+            sh.paste(im.resize((tw - 4, th - 22), Image.Resampling.BILINEAR), (c0 * tw + 2, r0 * th + 20))
+            dr.text((c0 * tw + 4, r0 * th + 3), lbl[:28], fill=(255, 240, 80))
+        p_tl = qa_dir / "qa_full_timeline.jpg"
+        sh.save(p_tl, quality=88)
+        out["timeline"] = str(p_tl)
+
+    # 2) Separated Boards Grid
+    board_scenes = [s for s in scenes if s.get("board_a_path") and Path(s["board_a_path"]).is_file()]
+    if board_scenes:
+        cols = min(4, len(board_scenes))
+        bw, bh = 320, 290
+        rows = (len(board_scenes) + cols - 1) // cols
+        sh = Image.new("RGB", (cols * bw, rows * bh), (14, 14, 18))
+        dr = ImageDraw.Draw(sh)
+        for i, sc in enumerate(board_scenes):
+            r0, c0 = divmod(i, cols)
+            im = Image.open(sc["board_a_path"]).convert("RGB").resize((bw - 8, bh - 34), Image.Resampling.BILINEAR)
+            sh.paste(im, (c0 * bw + 4, r0 * bh + 30))
+            bm = (sc.get("model_predictions") or {}).get("board_master_v4") or {}
+            st_s = ",".join(f"{k[:6]}:{v}" for k, v in list((bm.get("active_states") or {}).items())[:3])
+            dr.text((c0 * bw + 4, r0 * bh + 2), f"#{i:02d} t={sc['ts']}s {sc['cols']}x{sc['rows']} r={bm.get('is_rune_rate','?')}", fill=(0, 255, 180))
+            if st_s:
+                dr.text((c0 * bw + 4, r0 * bh + 15), st_s[:42], fill=(255, 220, 80))
+        p_bd = qa_dir / "qa_boards_grid.jpg"
+        sh.save(p_bd, quality=90)
+        out["boards"] = str(p_bd)
+
+    # 3) Separated Enemy HUDs Grid with detected boxes drawn!
+    hud_scenes = [s for s in scenes if s.get("hud_path") and Path(s["hud_path"]).is_file()]
+    if hud_scenes:
+        cols = min(3, len(hud_scenes))
+        hw, hh = 512, 318
+        rows = (len(hud_scenes) + cols - 1) // cols
+        sh = Image.new("RGB", (cols * hw, rows * hh), (14, 14, 18))
+        dr = ImageDraw.Draw(sh)
+        for i, sc in enumerate(hud_scenes):
+            r0, c0 = divmod(i, cols)
+            im = Image.open(sc["hud_path"]).convert("RGB").resize((hw - 4, hh - 22), Image.Resampling.BILINEAR)
+            d_im = ImageDraw.Draw(im)
+            ei = (sc.get("model_predictions") or {}).get("enemy_icon_v4") or {}
+            dets = ei.get("detections") or []
+            for det in dets:
+                x1, y1, x2, y2 = det["bbox_norm"]
+                iw, ih = im.size
+                d_im.rectangle([x1 * iw, y1 * ih, x2 * iw, y2 * ih], outline=(0, 255, 80), width=2)
+                d_im.text((x1 * iw, max(0, y1 * ih - 13)), f"{det['class_id'].replace('ICON_','')[:12]} {det['score']:.2f}", fill=(255, 255, 0))
+            sh.paste(im, (c0 * hw + 2, r0 * hh + 20))
+            det_s = ";".join(f"{d['class_id'].replace('ICON_','')[:10]}={d['score']:.2f}" for d in dets[:3]) or "NONE"
+            dr.text((c0 * hw + 4, r0 * hh + 3), f"#{i:02d} t={sc['ts']}s | {det_s[:56]}", fill=(255, 230, 90))
+        p_hd = qa_dir / "qa_enemy_huds_grid.jpg"
+        sh.save(p_hd, quality=90)
+        out["enemy_huds"] = str(p_hd)
+
+    # 4) Detected Long-Press Popups
+    if popups:
+        cols = min(3, len(popups))
+        pw, ph = 420, 620
+        rows = (len(popups) + cols - 1) // cols
+        sh = Image.new("RGB", (cols * pw, rows * ph), (14, 14, 18))
+        dr = ImageDraw.Draw(sh)
+        for i, pp in enumerate(popups):
+            r0, c0 = divmod(i, cols)
+            im = Image.open(pp["popup_path"]).convert("RGB")
+            w0, h0 = im.size
+            # Crop middle dialog band for crystal-clear reading!
+            crop = im.crop((0, int(h0 * 0.14), w0, int(h0 * 0.78))).resize((pw - 6, ph - 24), Image.Resampling.BILINEAR)
+            sh.paste(crop, (c0 * pw + 3, r0 * ph + 22))
+            dr.text((c0 * pw + 4, r0 * ph + 4), f"POPUP #{i:02d} t={pp['ts']}s", fill=(0, 255, 200))
+        p_pp = qa_dir / "qa_popups.jpg"
+        sh.save(p_pp, quality=92)
+        out["popups"] = str(p_pp)
+
+    return out
+
+
+def ingest_user_game_media(
+    input_path: Path,
+    game: str,
+    origin: str = "phone_pull",
+    note: str = "",
+    target_pairs: int = 18,
+    register_corpus: bool = True,
+) -> dict[str, Any]:
+    assert game in VALID_GAMES, f"Unsupported game: {game}"
+    input_path = Path(input_path).resolve()
+    if not input_path.is_file():
+        raise FileNotFoundError(f"Input media not found: {input_path}")
+
+    ext = input_path.suffix.lower()
+    is_video = ext in VIDEO_EXTS
+    is_image = ext in IMAGE_EXTS
+    if not (is_video or is_image):
+        raise ValueError(f"Unsupported media extension: {ext}")
+
+    file_sha = _sha256_file(input_path)
+    ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
+    stem_clean = re.sub(r"[^A-Za-z0-9_\-]+", "_", input_path.stem)[:48]
+    batch_id = f"user_{origin}_{ts_tag}_{stem_clean}_{file_sha[:8]}"
+
+    # 1) Archive raw media into gitignored backups/<game>_user_recordings/ingested_inbox/
+    raw_root = GAME_RAW_DIRS[game]
+    raw_dir = raw_root / f"{stem_clean}_{file_sha[:8]}"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    archived_raw = raw_dir / input_path.name
+    if not archived_raw.is_file() or _sha256_file(archived_raw) != file_sha:
+        shutil.copy2(input_path, archived_raw)
+
+    # 2) Extract frame pairs
+    if is_video:
+        ffmpeg = resolve_ffmpeg()
+        pairs = _extract_video_pairs(archived_raw, ffmpeg, target_pairs=target_pairs)
+    else:
+        im_arr = np.asarray(Image.open(archived_raw).convert("RGB"), dtype=np.uint8)
+        pairs = [(0.0, im_arr, im_arr.copy())]
+
+    # 3) Separate Board vs Enemy HUD vs Popups into training-ready staging directory
+    staging_dir = REPO_ROOT / "backups" / "corpus_lake" / game / "user_media_staging" / batch_id
+    boards_dir = staging_dir / "boards"
+    teams_dir = staging_dir / "team_bars"
+    huds_dir = staging_dir / "enemy_huds"
+    popups_dir = staging_dir / "popups"
+    audit_dir = staging_dir / "ui_audit_frames"
+    for d in (boards_dir, teams_dir, huds_dir, popups_dir, audit_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    scenes: list[dict[str, Any]] = []
+    popups: list[dict[str, Any]] = []
+    full_thumbs: list[tuple[str, Image.Image]] = []
+    seen_hashes: set[str] = set()
+
+    for idx, (ts_s, fa, fb) in enumerate(pairs):
+        full_thumbs.append((f"#{idx:02d} t={ts_s:.1f}s", Image.fromarray(fa)))
+        # Detect enemy long-press skill popup modal (ToS)
+        if game == "tos" and _detect_popup_modal(fa):
+            pp_p = popups_dir / f"popup_{idx:03d}_t{ts_s:.1f}s.png"
+            Image.fromarray(fa).save(pp_p)
+            popups.append({"index": idx, "ts": ts_s, "popup_path": str(pp_p)})
+            continue
+
+        # Locate pure viewport + board + enemy HUD (with deterministic phone fallback if overlay covers edges)
+        vp = locate_clean_viewport(game, [fa])
+        if vp is not None:
+            bx0, by0, bx1, by1 = vp.board_box
+            hx0, hy0, hx1, hy1 = vp.hud_box
+            rows, cols = vp.rows, vp.cols
+            cell_px = vp.cell_px
+            layout = vp.layout
+            board_a = fa[by0:by1, bx0:bx1]
+            board_b = fb[by0:by1, bx0:bx1]
+            hud_a = fa[hy0:hy1, hx0:hx1]
+            used_fallback = False
+            abs_board = (bx0, by0, bx1, by1)
+            abs_hud = (hx0, hy0, hx1, hy1)
+        else:
+            fb_g = _fallback_phone_geometry(game, fa)
+            rows, cols, cell_px = fb_g["rows"], fb_g["cols"], fb_g["cell_px"]
+            layout = "landscape" if fa.shape[1] > fa.shape[0] else "portrait"
+            bx0, by0, bx1, by1 = fb_g["board_box"]
+            hx0, hy0, hx1, hy1 = fb_g["hud_box"]
+            board_a, board_b = fa[by0:by1, bx0:bx1], fb[by0:by1, bx0:bx1]
+            hud_a = fa[hy0:hy1, hx0:hx1]
+            used_fallback = True
+            abs_board, abs_hud = (bx0, by0, bx1, by1), (hx0, hy0, hx1, hy1)
+
+        if board_a.size == 0 or hud_a.size == 0:
+            continue
+
+        # Deduplicate near-identical consecutive scenes by combined board+hud hash
+        dh_b = dhash64_hex(board_a)
+        dh_h = dhash64_hex(hud_a)
+        combo_h = f"{dh_b[:10]}_{dh_h[:10]}"
+        if combo_h in seen_hashes and len(pairs) > 1:
+            continue
+        seen_hashes.add(combo_h)
+
+        # Classify cleanliness independently for board vs enemy HUD so occluded AutoDora UI
+        # frames NEVER contaminate training staging (`boards/`, `enemy_huds/`, `CorpusRegistry`).
+        board_clean, hud_clean, board_reason, hud_reason = _classify_region_cleanliness(board_a, hud_a)
+
+        ba_p_str, bb_p_str, hd_p_str, ta_p_str, tb_p_str, audit_p_str = "", "", "", "", "", ""
+        if board_clean:
+            ba_p = boards_dir / f"scene_{idx:03d}_t{ts_s:.1f}s_{cols}x{rows}_a.png"
+            bb_p = boards_dir / f"scene_{idx:03d}_t{ts_s:.1f}s_{cols}x{rows}_b.png"
+            Image.fromarray(board_a).save(ba_p)
+            Image.fromarray(board_b).save(bb_p)
+            ba_p_str, bb_p_str = str(ba_p), str(bb_p)
+            if game == "tos":
+                ch = (abs_board[3] - abs_board[1]) / float(max(1, rows))
+                ty0 = max(0, int(round(abs_board[1] - 1.50 * ch)))
+                ty1 = max(ty0 + 8, int(round(abs_board[1] - 0.38 * ch)))
+                if ty1 <= fa.shape[0] and abs_board[2] <= fa.shape[1]:
+                    ta_p = teams_dir / f"scene_{idx:03d}_t{ts_s:.1f}s_team_a.png"
+                    tb_p = teams_dir / f"scene_{idx:03d}_t{ts_s:.1f}s_team_b.png"
+                    Image.fromarray(fa[ty0:ty1, abs_board[0] : abs_board[2]]).save(ta_p)
+                    Image.fromarray(fb[ty0:ty1, abs_board[0] : abs_board[2]]).save(tb_p)
+                    ta_p_str, tb_p_str = str(ta_p), str(tb_p)
+
+        if hud_clean:
+            hd_p = huds_dir / f"scene_{idx:03d}_t{ts_s:.1f}s_hud.png"
+            if game == "tos":
+                Image.fromarray(hud_a).resize((768, 448), Image.Resampling.BILINEAR).save(hd_p)
+            else:
+                Image.fromarray(hud_a).save(hd_p)
+            hd_p_str = str(hd_p)
+
+        if not (board_clean and hud_clean):
+            au_p = audit_dir / f"audit_{idx:03d}_t{ts_s:.1f}s.png"
+            Image.fromarray(fa).save(au_p)
+            audit_p_str = str(au_p)
+
+        scenes.append({
+            "index": idx,
+            "ts": ts_s,
+            "layout": layout,
+            "rows": rows,
+            "cols": cols,
+            "cell_px": round(float(cell_px), 1),
+            "sharpness": round(float(compute_laplacian_sharpness(board_a)), 1),
+            "used_fallback_geom": used_fallback,
+            "board_clean": board_clean,
+            "hud_clean": hud_clean,
+            "board_reason": board_reason,
+            "hud_reason": hud_reason,
+            "board_box_px": list(abs_board),
+            "hud_box_px": list(abs_hud),
+            "board_dhash": dh_b,
+            "hud_dhash": dh_h,
+            "board_a_path": ba_p_str,
+            "board_b_path": bb_p_str,
+            "team_a_path": ta_p_str,
+            "team_b_path": tb_p_str,
+            "hud_path": hd_p_str,
+            "ui_audit_path": audit_p_str,
+        })
+
+    # 4) Run latest ONNX baseline models for automatic cross-verification
+    if game == "tos":
+        _run_tos_baseline_models(scenes)
+    else:
+        _run_pad_baseline_models(game, scenes)
+
+    # 5) Register staged clean pairs into CorpusRegistry (respecting split_locks, NEVER touching golden_holdout)
+    registered_cnt = 0
+    if register_corpus and scenes:
+        reg_batch = f"user_ingested_{game}_{datetime.now().strftime('%Y%m%d')}"
+        with CorpusRegistry(game) as reg:
+            reg.register_batch(
+                batch_id=reg_batch,
+                source_type=origin,
+                description=f"User-supplied {game} media ({origin}): {input_path.name} {note}".strip(),
+            )
+            src_id = f"user_{origin}_{file_sha[:12]}"
+            grp_id = f"user:{origin}:{file_sha[:12]}"
+            reg.register_source(
+                source_id=src_id,
+                batch_id=reg_batch,
+                source_type=origin,
+                video_id=file_sha[:12],
+                title=f"[{origin}] {input_path.name} {note}".strip(),
+                origin_path=str(archived_raw),
+                layout=str(scenes[0].get("layout", "portrait")),
+            )
+            reg.assign_or_get_split(group_id=grp_id, preferred_split="train", reason=f"user_ingest:{origin}")
+            for sc in scenes:
+                if not sc.get("board_clean"):
+                    continue
+                aid = f"{src_id}_s{sc['index']:03d}"
+                reg.register_asset(
+                    asset_id=aid,
+                    batch_id=reg_batch,
+                    group_id=grp_id,
+                    source_id=src_id,
+                    asset_kind="battle",
+                    layout=str(sc.get("layout", "portrait")),
+                    cols=int(sc["cols"]),
+                    rows=int(sc["rows"]),
+                    is_real=True,
+                    viewport_a_path=str(archived_raw) if is_image else sc["board_a_path"],
+                    viewport_b_path=str(archived_raw) if is_image else sc["board_b_path"],
+                    board_a_path=sc["board_a_path"],
+                    board_b_path=sc["board_b_path"],
+                    hud_path=sc["hud_path"] if sc.get("hud_clean") else "",
+                    dhash_board=sc["board_dhash"],
+                    sharpness=float(sc["sharpness"]),
+                    cell_px=float(sc["cell_px"]),
+                    meta={
+                        "origin": origin,
+                        "ts": sc["ts"],
+                        "note": note,
+                        "team_a_path": sc.get("team_a_path", ""),
+                        "team_b_path": sc.get("team_b_path", ""),
+                        "hud_clean": bool(sc.get("hud_clean")),
+                        "used_fallback_geom": sc.get("used_fallback_geom", False),
+                        "review_status": "unreviewed",
+                    },
+                    preferred_split="train",
+                )
+                registered_cnt += 1
+
+    # 6) Build Visual Audit Contact Sheets
+    qa_paths = _build_qa_sheets(staging_dir, scenes, popups, full_thumbs)
+
+    clean_boards = sum(1 for s in scenes if s.get("board_clean"))
+    clean_huds = sum(1 for s in scenes if s.get("hud_clean"))
+    ui_audit_cnt = sum(1 for s in scenes if s.get("ui_audit_path"))
+    manifest = {
+        "schema_version": 2,
+        "batch_id": batch_id,
+        "game": game,
+        "origin": origin,
+        "note": note,
+        "input_name": input_path.name,
+        "archived_raw_path": str(archived_raw),
+        "sha256": file_sha,
+        "media_type": "video" if is_video else "image",
+        "staging_dir": str(staging_dir),
+        "total_extracted_pairs": len(pairs),
+        "saved_scenes": len(scenes),
+        "clean_boards": clean_boards,
+        "clean_enemy_huds": clean_huds,
+        "ui_audit_frames": ui_audit_cnt,
+        "saved_popups": len(popups),
+        "registered_corpus_assets": registered_cnt,
+        "qa_sheets": qa_paths,
+        "scenes": scenes,
+        "popups": popups,
+    }
+    man_p = staging_dir / "manifest.json"
+    man_p.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print("=" * 76)
+    print(f"[USER MEDIA INGESTED | {game.upper()} | {origin}] {input_path.name}")
+    print(f"  Raw Archive : {archived_raw}")
+    print(f"  Staging Dir : {staging_dir}")
+    print(f"  Separated   : {clean_boards} clean boards | {clean_huds} clean enemy HUDs | {len(popups)} popups | {ui_audit_cnt} UI-audit | corpus_reg={registered_cnt}")
+    for k, v in qa_paths.items():
+        print(f"  QA [{k:10s}]: {v}")
+    print("=" * 76)
+    for sc in scenes:
+        mp = sc.get("model_predictions") or {}
+        if game == "tos":
+            bm = mp.get("board_master_v4") or {}
+            ei = mp.get("enemy_icon_v4") or {}
+            dets = ei.get("detections") or []
+            d_txt = "; ".join(f"{d['class_id'].replace('ICON_','')}={d['score']:.2f}(el={d['elements'] or '-'},d={d['digit'] or '-'})" for d in dets) or "NONE"
+            top1 = ei.get("top3_raw", [{}])[0]
+            t1_txt = f"{top1.get('class_id','').replace('ICON_','')}:{top1.get('score',0):.2f}(bg={top1.get('bg',1):.2f})" if top1 else ""
+            print(f"  [s{sc['index']:02d} t={sc['ts']:5.1f}s] {sc['cols']}x{sc['rows']} rune={bm.get('is_rune_rate','?')} states={bm.get('active_states',{})} | ICONS: {d_txt} [raw1={t1_txt}]")
+        else:
+            pm = mp.get(f"{game}_board_v1") or {}
+            print(f"  [s{sc['index']:02d} t={sc['ts']:5.1f}s] {sc['cols']}x{sc['rows']} is_board={pm.get('is_board_rate','?')} flags={pm.get('active_flags',{})}")
+    return manifest
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Standard 3-game user video/screenshot ingestion, region separation & visual audit.")
+    ap.add_argument("--input", type=Path, required=True, help="Path to user video or screenshot.")
+    ap.add_argument("--game", choices=sorted(VALID_GAMES), required=True, help="Target game (tos | pad0 | pad_classic).")
+    ap.add_argument("--origin", choices=("phone_pull", "chat_attachment"), default="phone_pull")
+    ap.add_argument("--note", default="", help="Brief context note.")
+    ap.add_argument("--target-pairs", type=int, default=18, help="Max evenly spaced pairs to sample from a video.")
+    ap.add_argument("--no-register", action="store_true", help="Skip CorpusRegistry SQLite registration.")
+    args = ap.parse_args()
+    ingest_user_game_media(
+        input_path=args.input,
+        game=args.game,
+        origin=args.origin,
+        note=args.note,
+        target_pairs=args.target_pairs,
+        register_corpus=not args.no_register,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

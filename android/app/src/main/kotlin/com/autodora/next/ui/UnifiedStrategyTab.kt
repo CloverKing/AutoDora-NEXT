@@ -1777,42 +1777,120 @@ internal fun UnifiedStrategyTab(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Cross Shield (1..3 Crosses + Forbid Cross 十之诅咒!)
+            // Independent Shape Shields — Unified "Shape + Count + Optional Element Color" model
             Text(stringResource(R.string.shape_shield_label), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val forbidCrossOn = "forbid_cross" in activeIds
             val crossChip = byId["cross_shield"] ?: byId["cross_shield_2"] ?: byId["cross_shield_3"]
-            val curCrossCount = if (forbidCrossOn) 0 else ((crossChip?.paramInt ?: 0) and 0x0F)
+            val curCrossCount = if (forbidCrossOn) 0 else ((crossChip?.paramInt ?: 0) and 0x0F).let { raw ->
+                when {
+                    crossChip == null -> 0
+                    raw > 0 -> raw.coerceIn(1, 3)
+                    crossChip.id == "cross_shield_2" -> 2
+                    crossChip.id == "cross_shield_3" -> 3
+                    else -> 1
+                }
+            }
             val curCrossDistinct = ((crossChip?.paramInt ?: 0) and 0x20) != 0
             val curCrossColorsMask = (crossChip?.paramElementMask ?: 0) and 0x3F
+            val crossAi = WaveShieldCatalog.CROSS_EXCLUSIVE_IDS.any { isAiChip(it) }
+
+            fun geoCountOf(id: String, maxCnt: Int): Int {
+                val c = byId[id] ?: return 0
+                return (if (c.paramInt > 0) c.paramInt else 1).coerceIn(1, maxCnt)
+            }
+            val shapeCounts = listOf(
+                curCrossCount,
+                geoCountOf("l_shape", 3),
+                geoCountOf("t_shape", 3),
+                geoCountOf("square_2x2", 3),
+                geoCountOf("square_3x3", 2)
+            )
+            val shapeAis = listOf(
+                curCrossCount > 0 && crossAi,
+                isAiChip("l_shape"),
+                isAiChip("t_shape"),
+                isAiChip("square_2x2"),
+                isAiChip("square_3x3")
+            )
+            val shapeBaseNames = listOf(
+                stringResource(R.string.shape_kind_cross),
+                stringResource(R.string.shape_kind_l),
+                stringResource(R.string.shape_kind_t),
+                stringResource(R.string.shape_kind_sq2),
+                stringResource(R.string.shape_kind_sq3)
+            )
+            val shapeFullLabels = listOf(
+                stringResource(R.string.shape_kind_cross),
+                stringResource(R.string.shield_l_shape),
+                stringResource(R.string.shield_t_shape),
+                stringResource(R.string.shield_sq_2x2),
+                stringResource(R.string.shield_sq_3x3)
+            )
+            val shapeChipIds = listOf("cross_shield", "l_shape", "t_shape", "square_2x2", "square_3x3")
+            val shapeMaxCounts = listOf(3, 3, 3, 3, 2)
+
+            var selectedShapeIdx by remember { mutableIntStateOf(0) }
+            val activeShapeSig = shapeCounts.joinToString(",") + ":" + shapeAis.joinToString(",")
+            LaunchedEffect(activeShapeSig) {
+                if (shapeCounts.getOrElse(selectedShapeIdx) { 0 } == 0) {
+                    val autoIdx = shapeAis.indexOfFirst { it }.takeIf { it >= 0 }
+                        ?: shapeCounts.indexOfFirst { it > 0 }.takeIf { it >= 0 }
+                    if (autoIdx != null) selectedShapeIdx = autoIdx
+                }
+            }
+
             fun saveCross(count: Int, distinct: Boolean, colorsMask: Int) {
                 if (count <= 0) { ActiveStrategyStore.replaceGroup(WaveShieldCatalog.CROSS_EXCLUSIVE_IDS, null); return }
-                val safeDistinct = (distinct && count >= 2) || Integer.bitCount(colorsMask) >= 2
+                val safeColors = if (Integer.bitCount(colorsMask) > count) 0 else colorsMask
+                val safeDistinct = (distinct && count >= 2) || Integer.bitCount(safeColors) >= 2
                 val packed = (count and 0x0F) or (if (safeDistinct) 0x20 else 0)
                 ActiveStrategyStore.replaceGroup(
                     WaveShieldCatalog.CROSS_EXCLUSIVE_IDS,
-                    WaveShieldChip("cross_shield", ctx.getString(R.string.ov_cross_fmt, count), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = packed, paramElementMask = colorsMask)
+                    WaveShieldChip("cross_shield", ctx.getString(R.string.ov_cross_fmt, count), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = packed, paramElementMask = safeColors)
                 )
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf(
-                    0 to stringResource(R.string.cross_off),
-                    1 to stringResource(R.string.cross_1),
-                    2 to stringResource(R.string.cross_2),
-                    3 to stringResource(R.string.cross_3)
-                ).forEach { (cnt, lbl) ->
+
+            fun saveGeoShape(idx: Int, count: Int, colorsMask: Int) {
+                val id = shapeChipIds[idx]
+                if (count <= 0) { ActiveStrategyStore.removeChip(id); return }
+                val safeCnt = count.coerceIn(1, shapeMaxCounts[idx])
+                val lbl = shapeFullLabels[idx] + if (safeCnt >= 2) "×$safeCnt" else ""
+                ActiveStrategyStore.upsertChip(
+                    WaveShieldChip(id, lbl, ShieldCategory.SHAPE_AND_PUZZLE, paramInt = safeCnt, paramElementMask = colorsMask and 0x3F)
+                )
+            }
+
+            fun fmtShapeTab(idx: Int): String {
+                val cnt = shapeCounts[idx]
+                return if (cnt > 0) "${shapeBaseNames[idx]}×$cnt" else shapeBaseNames[idx]
+            }
+
+            // Row 1: Cross | L-Shape | T-Shape
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                for (i in 0..2) {
                     CompactChoicePill(
-                        label = lbl,
-                        selected = !forbidCrossOn && curCrossCount == cnt,
-                        aiHighlighted = cnt > 0 && curCrossCount == cnt && WaveShieldCatalog.CROSS_EXCLUSIVE_IDS.any { isAiChip(it) },
-                        onClick = {
-                            val nextColors = if (cnt != curCrossCount && Integer.bitCount(curCrossColorsMask) > cnt) 0 else curCrossColorsMask
-                            saveCross(cnt, curCrossDistinct && cnt >= 2, nextColors)
-                        }
+                        label = fmtShapeTab(i),
+                        selected = selectedShapeIdx == i,
+                        aiHighlighted = shapeAis[i],
+                        onClick = { selectedShapeIdx = i },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            // Row 2: 2x2 Square | 3x3 Square | Forbid Cross (十之诅咒)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                for (i in 3..4) {
+                    CompactChoicePill(
+                        label = fmtShapeTab(i),
+                        selected = selectedShapeIdx == i,
+                        aiHighlighted = shapeAis[i],
+                        onClick = { selectedShapeIdx = i },
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 val forbidCrossLbl = stringResource(R.string.shield_forbid_cross)
                 CompactChoicePill(
-                    label = forbidCrossLbl,
+                    label = stringResource(R.string.shape_forbid_cross_short),
                     selected = forbidCrossOn,
                     aiHighlighted = isAiChip("forbid_cross"),
                     onClick = {
@@ -1821,88 +1899,129 @@ internal fun UnifiedStrategyTab(
                             WaveShieldCatalog.CROSS_EXCLUSIVE_IDS,
                             WaveShieldChip("forbid_cross", forbidCrossLbl, ShieldCategory.SHAPE_AND_PUZZLE)
                         )
-                    }
+                    },
+                    modifier = Modifier.weight(1f)
                 )
             }
-            AnimatedVisibility(visible = curCrossCount > 0) {
-                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (curCrossCount >= 2) {
-                            CompactSwitchLine(
-                                title = stringResource(R.string.cross_distinct_switch),
-                                checked = curCrossDistinct,
-                                onCheckedChange = {
-                                    val nextColors = if (!it && Integer.bitCount(curCrossColorsMask) >= 2) 0 else curCrossColorsMask
-                                    saveCross(curCrossCount, it, nextColors)
-                                }
+
+            // Focused Shape Count + Optional Element Color Sub-Panel
+            val curShapeCount = shapeCounts[selectedShapeIdx]
+            val curShapeMax = shapeMaxCounts[selectedShapeIdx]
+            val curShapeMask = if (selectedShapeIdx == 0) curCrossColorsMask else ((byId[shapeChipIds[selectedShapeIdx]]?.paramElementMask ?: 0) and 0x3F)
+            val curShapeAi = shapeAis[selectedShapeIdx]
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, DrawerAccentColors.Amber.copy(alpha = if (curShapeCount > 0) 0.65f else 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.shape_count_label_fmt, shapeBaseNames[selectedShapeIdx]),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        CompactChoicePill(
+                            label = stringResource(R.string.cross_off),
+                            selected = curShapeCount == 0,
+                            onClick = {
+                                if (selectedShapeIdx == 0) saveCross(0, false, 0)
+                                else saveGeoShape(selectedShapeIdx, 0, 0)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        for (cnt in 1..curShapeMax) {
+                            CompactChoicePill(
+                                label = stringResource(R.string.shape_count_fmt, cnt),
+                                selected = curShapeCount == cnt,
+                                aiHighlighted = curShapeCount == cnt && curShapeAi,
+                                onClick = {
+                                    if (selectedShapeIdx == 0) {
+                                        val nextColors = if (cnt != curCrossCount && Integer.bitCount(curCrossColorsMask) > cnt) 0 else curCrossColorsMask
+                                        saveCross(cnt, curCrossDistinct && cnt >= 2, nextColors)
+                                    } else {
+                                        saveGeoShape(selectedShapeIdx, cnt, curShapeMask)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Text(stringResource(R.string.cross_colors_label, curCrossCount), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for (e in 0 until 6) {
-                                val bit = 1 shl e
-                                val isOn = (curCrossColorsMask and bit) != 0
-                                ElementColorTogglePill(
-                                    elemIndex = e,
-                                    selected = isOn,
-                                    onClick = {
-                                        val nextColors = if (isOn) curCrossColorsMask and bit.inv()
-                                        else if (Integer.bitCount(curCrossColorsMask) < curCrossCount) curCrossColorsMask or bit
-                                        else { val lb = curCrossColorsMask and -curCrossColorsMask; (curCrossColorsMask and lb.inv()) or bit }
-                                        saveCross(curCrossCount, curCrossDistinct || Integer.bitCount(nextColors) >= 2, nextColors)
-                                    },
-                                    modifier = Modifier.weight(1f)
+                    }
+                    AnimatedVisibility(visible = curShapeCount > 0) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (selectedShapeIdx == 0 && curShapeCount >= 2) {
+                                CompactSwitchLine(
+                                    title = stringResource(R.string.cross_distinct_switch),
+                                    checked = curCrossDistinct,
+                                    onCheckedChange = {
+                                        val nextColors = if (!it && Integer.bitCount(curCrossColorsMask) >= 2) 0 else curCrossColorsMask
+                                        saveCross(curCrossCount, it, nextColors)
+                                    }
                                 )
+                            }
+                            Text(
+                                text = if (selectedShapeIdx == 0) {
+                                    stringResource(R.string.cross_colors_label, curShapeCount)
+                                } else {
+                                    stringResource(R.string.shape_elem_opt_fmt, shapeBaseNames[selectedShapeIdx])
+                                },
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                CompactChoicePill(
+                                    label = stringResource(R.string.puzzle_elem_any),
+                                    selected = curShapeMask == 0,
+                                    onClick = {
+                                        if (selectedShapeIdx == 0) saveCross(curCrossCount, curCrossDistinct, 0)
+                                        else saveGeoShape(selectedShapeIdx, curShapeCount, 0)
+                                    },
+                                    modifier = Modifier.weight(1.35f)
+                                )
+                                for (e in 0 until 6) {
+                                    val bit = 1 shl e
+                                    val isOn = (curShapeMask and bit) != 0
+                                    ElementColorTogglePill(
+                                        elemIndex = e,
+                                        selected = isOn,
+                                        onClick = {
+                                            if (selectedShapeIdx == 0) {
+                                                val nextColors = if (isOn) curCrossColorsMask and bit.inv()
+                                                else if (Integer.bitCount(curCrossColorsMask) < curCrossCount) curCrossColorsMask or bit
+                                                else { val lb = curCrossColorsMask and -curCrossColorsMask; (curCrossColorsMask and lb.inv()) or bit }
+                                                saveCross(curCrossCount, curCrossDistinct || Integer.bitCount(nextColors) >= 2, nextColors)
+                                            } else {
+                                                saveGeoShape(selectedShapeIdx, curShapeCount, curShapeMask xor bit)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // L / T / 2x2 / 3x3 / All-Columns + Optional Shape Element Mask
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf(
-                    WaveShieldChip("l_shape", stringResource(R.string.shield_l_shape), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1),
-                    WaveShieldChip("t_shape", stringResource(R.string.shield_t_shape), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1),
-                    WaveShieldChip("square_2x2", stringResource(R.string.shield_sq_2x2), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1),
-                    WaveShieldChip("square_3x3", stringResource(R.string.shield_sq_3x3), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1),
-                    WaveShieldChip("all_columns_ameliorate", stringResource(R.string.shield_all_cols), ShieldCategory.SHAPE_AND_PUZZLE)
-                ).forEach { chip ->
-                    CompactChoicePill(
-                        label = chip.label,
-                        selected = chip.id in activeIds,
-                        aiHighlighted = isAiChip(chip.id),
-                        onClick = { onToggleWaveChip(chip) }
-                    )
-                }
-            }
-            val activeGeoChip = listOf("l_shape", "t_shape", "square_2x2", "square_3x3").firstOrNull { it in activeIds }?.let { byId[it] }
-            if (activeGeoChip != null) {
-                val geoMask = activeGeoChip.paramElementMask and 0x3F
-                Text(stringResource(R.string.shape_elem_opt_label), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    CompactChoicePill(
-                        label = stringResource(R.string.puzzle_elem_any),
-                        selected = geoMask == 0,
-                        onClick = { ActiveStrategyStore.upsertChip(activeGeoChip.copy(paramElementMask = 0, autoDetected = false)) },
-                        modifier = Modifier.weight(1.4f)
-                    )
-                    for (e in 0 until 6) {
-                        val bit = 1 shl e
-                        ElementColorTogglePill(
-                            elemIndex = e,
-                            selected = (geoMask and bit) != 0,
-                            onClick = { ActiveStrategyStore.upsertChip(activeGeoChip.copy(paramElementMask = geoMask xor bit, autoDetected = false)) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Column Amelioration 1..6 (2x3 Grid)
-            Text(stringResource(R.string.section_columns), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Column Amelioration 1..6 (with 全直排 ≥ 4 消 quick toggle)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.section_columns), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val allColsLbl = stringResource(R.string.shield_all_cols)
+                CompactChoicePill(
+                    label = allColsLbl,
+                    selected = "all_columns_ameliorate" in activeIds,
+                    aiHighlighted = isAiChip("all_columns_ameliorate"),
+                    onClick = { onToggleWaveChip(WaveShieldChip("all_columns_ameliorate", allColsLbl, ShieldCategory.SHAPE_AND_PUZZLE)) }
+                )
+            }
             for (rowIdx in 0..1) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     for (offset in 0..2) {

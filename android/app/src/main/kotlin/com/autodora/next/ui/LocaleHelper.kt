@@ -299,10 +299,26 @@ object LocaleHelper {
                     else -> base
                 }
             }
-            "l_shape" -> if (elemNames.isNotEmpty()) "${ctx.getString(R.string.shield_l_shape)}·$elemNames" else ctx.getString(R.string.shield_l_shape)
-            "t_shape" -> if (elemNames.isNotEmpty()) "${ctx.getString(R.string.shield_t_shape)}·$elemNames" else ctx.getString(R.string.shield_t_shape)
-            "square_2x2" -> if (elemNames.isNotEmpty()) "${ctx.getString(R.string.shield_sq_2x2)}·$elemNames" else ctx.getString(R.string.shield_sq_2x2)
-            "square_3x3" -> if (elemNames.isNotEmpty()) "${ctx.getString(R.string.shield_sq_3x3)}·$elemNames" else ctx.getString(R.string.shield_sq_3x3)
+            "l_shape" -> {
+                val cnt = (if (chip.paramInt > 0) chip.paramInt else 1).coerceIn(1, 3)
+                val base = ctx.getString(R.string.shield_l_shape) + if (cnt >= 2) "×$cnt" else ""
+                if (elemNames.isNotEmpty()) "$base·$elemNames" else base
+            }
+            "t_shape" -> {
+                val cnt = (if (chip.paramInt > 0) chip.paramInt else 1).coerceIn(1, 3)
+                val base = ctx.getString(R.string.shield_t_shape) + if (cnt >= 2) "×$cnt" else ""
+                if (elemNames.isNotEmpty()) "$base·$elemNames" else base
+            }
+            "square_2x2" -> {
+                val cnt = (if (chip.paramInt > 0) chip.paramInt else 1).coerceIn(1, 3)
+                val base = ctx.getString(R.string.shield_sq_2x2) + if (cnt >= 2) "×$cnt" else ""
+                if (elemNames.isNotEmpty()) "$base·$elemNames" else base
+            }
+            "square_3x3" -> {
+                val cnt = (if (chip.paramInt > 0) chip.paramInt else 1).coerceIn(1, 2)
+                val base = ctx.getString(R.string.shield_sq_3x3) + if (cnt >= 2) "×$cnt" else ""
+                if (elemNames.isNotEmpty()) "$base·$elemNames" else base
+            }
             "forbid_cross" -> ctx.getString(R.string.shield_forbid_cross)
             "all_columns_ameliorate" -> ctx.getString(R.string.shield_all_cols)
             "zero_trail_burning" -> {

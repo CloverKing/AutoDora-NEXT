@@ -809,6 +809,15 @@
     <string name="shield_forbid_cross">Forbid Cross</string>
     <string name="shield_sq_3x3">3×3 Square</string>
     <string name="shape_elem_opt_label">Shape Color (Optional)</string>
+    <string name="shape_kind_cross">Cross</string>
+    <string name="shape_kind_l">L-Shape</string>
+    <string name="shape_kind_t">T-Shape</string>
+    <string name="shape_kind_sq2">2×2</string>
+    <string name="shape_kind_sq3">3×3</string>
+    <string name="shape_forbid_cross_short">No Cross</string>
+    <string name="shape_count_label_fmt">%1$s · Count</string>
+    <string name="shape_count_fmt">×%1$d</string>
+    <string name="shape_elem_opt_fmt">%1$s Color (Optional)</string>
     <string name="section_rows_amel">Row Matches (Rows 1–5)</string>
     <string name="row_off_fmt">Row %1$d · Off</string>
     <string name="row_on_fmt">Row %1$d · %2$d</string>
