@@ -273,4 +273,45 @@ class EnemyIconOnnxClassifierTest {
         assertEquals("COM", dp.unit)
         assertFalse(dp.isCdIgnore)
     }
+
+    @Test
+    fun `neutral ICON_ORB_PROTECTION with empty elemMask emits chip and 20-to-9 stacked lower icons stay unclipped`() {
+        val classes = EnemyIconMetaConfig.DEFAULT_CLASSES
+        val cfg = EnemyIconMetaConfig(classes, classes.associateWith { 0.65f }, stripH = 448, stripW = 768)
+        val probs = FloatArray(classes.size) { 0.02f }
+        probs[classes.indexOf("ICON_ORB_PROTECTION")] = 0.97f
+        probs[classes.indexOf("ICON_ANTI_FIRST_WAVE")] = 0.91f
+
+        val instances = listOf(
+            // Neutral cyan-white Orb Protection shield (elemMask = 0, real Xiaomi 15 175415 behavior)
+            EnemyIconDetectedInstance(
+                classId = "ICON_ORB_PROTECTION",
+                score = 0.97f,
+                stripBoxNorm = floatArrayOf(0.19f, 0.485f, 0.24f, 0.565f),
+                elemMask = 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false,
+                bgProb = 0.001f
+            ),
+            // Lower vertically stacked icon at stripY = 0.84 -> screenY = 0.08 + 0.84*0.34 = 0.3656 (<= 0.385)
+            EnemyIconDetectedInstance(
+                classId = "ICON_ANTI_FIRST_WAVE",
+                score = 0.91f,
+                stripBoxNorm = floatArrayOf(0.19f, 0.80f, 0.24f, 0.88f),
+                elemMask = 1 shl 4, // DARK
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false,
+                bgProb = 0.01f
+            )
+        )
+
+        val res = EnemyIconChipMapper.mapV3Instances(probs, cfg, instances, usedDedicatedDigitModel = true)
+        val byId = res.chips.associateBy { it.id }
+        assertTrue(res.hints.hasOrbProtection)
+        assertEquals("符石加护(图标)", byId.getValue("keep_element_at_least_one").label)
+        assertEquals(0, byId.getValue("keep_element_at_least_one").paramElementMask)
+        assertEquals(1 shl 4, byId.getValue("anti_first_wave").paramElementMask)
+    }
 }

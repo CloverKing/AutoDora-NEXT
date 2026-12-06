@@ -432,8 +432,9 @@ object EnemyIconChipMapper {
             val cyNorm = 0.5f * (inst.stripBoxNorm[1] + inst.stripBoxNorm[3])
             val screenRatio = stripRatioToScreenRatio(cxNorm, cyNorm)
 
-            // Suppress monster-foot / team-portrait zone (`yScreen > 0.34`) and floating UI `excludeRect`
-            if (screenRatio.second > 0.34f || (screenRatio.first > 0.86f && screenRatio.second > 0.27f)) {
+            // Suppress team-portrait zone (`yScreen > 0.385`, safe on both 16:9 and 20:9 stacked columns)
+            // and floating UI `excludeRect` (plus bottom-right pause/gauge button).
+            if (screenRatio.second > 0.385f || (screenRatio.first > 0.86f && screenRatio.second > 0.27f)) {
                 continue
             }
             if (frame != null && excludeRect != null && excludeRect.size >= 4) {
@@ -595,9 +596,16 @@ object EnemyIconChipMapper {
                 }
                 "ICON_ORB_PROTECTION" -> {
                     hasOrbProtection = true
-                    if (mask != 0) {
-                        rawChips.add(WaveShieldChip("keep_element_at_least_one", "留底${formatMaskCn(mask)}≥1(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
-                    }
+                    val lbl = if (mask != 0) "留底${formatMaskCn(mask)}≥1(图标)" else "符石加护(图标)"
+                    rawChips.add(
+                        WaveShieldChip(
+                            id = "keep_element_at_least_one",
+                            label = lbl,
+                            category = ShieldCategory.COUNT_AND_ELEMENT,
+                            autoDetected = true,
+                            paramElementMask = mask
+                        )
+                    )
                 }
                 "ICON_RACE_SHIELD" -> {
                     val raceType = if (inst.raceIdx in 1..7 && inst.raceProb >= 0.58f) {
@@ -698,7 +706,7 @@ object EnemyIconChipMapper {
                     "anti_first_wave" -> "反首消${formatMaskCn(unionMask)}(图标)"
                     "forbid_all" -> "禁消${formatMaskCn(unionMask)}(图标)"
                     "clear_all_element" -> "首消全${formatMaskCn(unionMask)}(图标)"
-                    "keep_element_at_least_one" -> "留底${formatMaskCn(unionMask)}≥1(图标)"
+                    "keep_element_at_least_one" -> if (unionMask != 0) "留底${formatMaskCn(unionMask)}≥1(图标)" else "符石加护(图标)"
                     "unmatchable_elements" -> "${formatMaskCn(unionMask)}禁咒(图标)"
                     "forbid_cross" -> "禁消${formatMaskCn(unionMask)}十字(图标)"
                     else -> c.label

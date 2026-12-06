@@ -294,6 +294,7 @@ class OverlayControllerService : Service() {
     private var lastPresetConfigHash: Int = 0
     private var currentGeometry: BoardGeometry? = null
     private var lastRecognition: RecognitionResult? = null
+    private var watchedAutoPolicyBoard: BoardState? = null
     private var lastPortraitElements: List<Element> = emptyList()
     private var editedBoard: BoardState? = null
     private val savedEditedBoardByGame = java.util.EnumMap<GameProfile, BoardState>(GameProfile::class.java)
@@ -438,6 +439,7 @@ class OverlayControllerService : Service() {
                 if (gameProfileSwitched) {
                     // Strictly isolate runtime caches across all 3 games (never leak TOS boards/masks/solutions into P&D!)
                     lastRecognition = null
+                    watchedAutoPolicyBoard = null
                     editedBoard = null
                     currentGeometry = null
                     lastRoulettePlan = null
@@ -535,6 +537,13 @@ class OverlayControllerService : Service() {
                 (boardRecognizer as? HybridBoardRecognizer)?.activeVisualHints = hints
                 refreshActiveShieldStrip()
                 syncDrawerData()
+            }
+        }
+        serviceScope.launch {
+            ActiveStrategyStore.dismissedAutoPolicyCodes.collectLatest {
+                refreshActiveShieldStrip()
+                updateSummaryStrip()
+                refreshPathCanvas()
             }
         }
         serviceScope.launch {
@@ -771,20 +780,36 @@ class OverlayControllerService : Service() {
         if ("weathered" in dismissed) hazStrip = hazStrip or HazardBits.WEATHERED
         if ("thorn" in dismissed) hazStrip = hazStrip or HazardBits.THORN
         if ("evil" in dismissed) hazStrip = hazStrip or HazardBits.EVIL_ENERGY
+        if ("ice" in dismissed) hazStrip = hazStrip or HazardBits.ICE_SEALED
+        if ("frozen" in dismissed) hazStrip = hazStrip or HazardBits.FROZEN
+        if ("petrified" in dismissed) hazStrip = hazStrip or HazardBits.PETRIFIED
+        if ("bomb" in dismissed) hazStrip = hazStrip or HazardBits.BOMB
+        if ("blood_drain" in dismissed) hazStrip = hazStrip or HazardBits.BLOOD_DRAIN or HazardBits.LOCKED_HURT
+        if ("luminous" in dismissed) hazStrip = hazStrip or HazardBits.LUMINOUS
 
         var flagStrip = 0
-        if ("sticky" in dismissed) flagStrip = flagStrip or TileFlagBits.STICKY_TILE
+        if ("sticky" in dismissed) flagStrip = flagStrip or TileFlagBits.STICKY_TILE or TileFlagBits.TRAIL_CORROSION
         if ("burn" in dismissed) flagStrip = flagStrip or TileFlagBits.BURNING_TILE
         if ("scorch" in dismissed) flagStrip = flagStrip or TileFlagBits.SCORCHING_TILE
         if ("black_hole" in dismissed) flagStrip = flagStrip or TileFlagBits.BLACK_HOLE
         if ("bloodbath" in dismissed) flagStrip = flagStrip or TileFlagBits.END_FORBIDDEN
         if ("miasma" in dismissed) flagStrip = flagStrip or TileFlagBits.MIASMA
+        if ("barrier" in dismissed) flagStrip = flagStrip or TileFlagBits.BARRIER_FIRST_WAVE_ONLY
+        if ("shattered" in dismissed) flagStrip = flagStrip or TileFlagBits.SHATTERED
 
         if (hazStrip == 0 && flagStrip == 0) return board
         return board.copy(
             cells = if (hazStrip != 0) board.cells.map { it.copy(hazards = it.hazards and hazStrip.inv()) } else board.cells,
             tileFlags = if (flagStrip != 0) board.tileFlags.map { it and flagStrip.inv() } else board.tileFlags
         )
+    }
+
+    private fun activeBoardAutoPolicies(): List<com.autodora.next.vision.BoardAutoPolicyItem> {
+        if (settings.activeGameProfile.isPadFamily) return emptyList()
+        val activeBoard = savedEditedBoard ?: editedBoard ?: lastRecognition?.board ?: watchedAutoPolicyBoard
+            ?: return emptyList()
+        val dismissed = ActiveStrategyStore.dismissedAutoPolicyCodes.value
+        return BoardAutoPolicySummary.analyze(activeBoard).filterNot { it.code in dismissed }
     }
 
     private fun composeEffectiveRuleConfig(
@@ -1880,8 +1905,10 @@ class OverlayControllerService : Service() {
 
                 currentGeometry = geom
                 lastRecognition = liveRec.copy(board = effectiveBoard)
+                watchedAutoPolicyBoard = effectiveBoard
                 editedBoard = effectiveBoard
                 usedMemorizedSnapshot = resolvedFromMemory
+                refreshActiveShieldStrip()
                 val calibLabel = if (settings.calibration.bottomRatio > 0f) "manual" else "auto"
                 cacheLastBoardSnapshot(
                     frameA = frames.first(),
@@ -2326,6 +2353,7 @@ class OverlayControllerService : Service() {
                     val effectiveBoard = applyPuzzleShapeTemplateIfNeeded(withLockedOps)
                     val solverBoard = applyDismissedAutoPoliciesToBoard(effectiveBoard)
                     lastRecognition = finalRec.copy(board = effectiveBoard)
+                    watchedAutoPolicyBoard = effectiveBoard
                     editedBoard = effectiveBoard
                     usedMemorizedSnapshot = false
 
@@ -3792,7 +3820,10 @@ class OverlayControllerService : Service() {
                                 if (hadOverlay) {
                                     if (savedEditedBoard == null) {
                                         lastRecognition = null
+                                        watchedAutoPolicyBoard = null
+                                        editedBoard = null
                                         invalidateLastSolution()
+                                        refreshActiveShieldStrip()
                                     } else {
                                         refreshPathCanvas()
                                     }
@@ -3939,6 +3970,11 @@ class OverlayControllerService : Service() {
                                         board = rec.board,
                                         allowPuzzleFallback = confirmedStaticPuzzleTicks >= 2
                                     )
+                                    val prevPolicies = activeBoardAutoPolicies()
+                                    watchedAutoPolicyBoard = rec.board
+                                    if (activeBoardAutoPolicies() != prevPolicies) {
+                                        refreshActiveShieldStrip()
+                                    }
                                 }
                                 if (!showPath &&
                                     !boardEditorMode &&
@@ -4035,6 +4071,7 @@ class OverlayControllerService : Service() {
         pendingIconClassKey = ""
         consecutiveIconMatchTicks = 0
         lastAppliedIconWaveKey = ""
+        watchedAutoPolicyBoard = null
         lockedCustomOpsTemplate = null
         waveTransitionDetector.reset()
         resetIdleBoardStabilityCache()
@@ -4442,7 +4479,8 @@ class OverlayControllerService : Service() {
         val hasBypassed = tosBypassed.isNotEmpty()
         val hasScript = activeScriptNow != null
         val hasVisualBadges = !isPadFamily && (activeVisualHints.hasMonochrome || activeVisualHints.hasDisguise || activeVisualHints.hasSticky)
-        if ((tosChips.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
+        val autoPolicies = activeBoardAutoPolicies()
+        if ((tosChips.isEmpty() && autoPolicies.isEmpty() && !hasSaved && !hasBypassed && !hasScript && !hasVisualBadges) || !toolbarExpanded || tuningDrawerOpen || boardEditorMode) {
             activeShieldScroll.visibility = View.GONE
             clampControlWindowToScreen(anchorRight)
             return
@@ -4610,6 +4648,27 @@ class OverlayControllerService : Service() {
             }
             activeShieldRow.addView(pill)
         }
+        for (policy in autoPolicies.take(5)) {
+            val policyBg = if (p.isDark) Color.rgb(20, 44, 72) else Color.rgb(227, 242, 253)
+            val policyFg = if (p.isDark) Color.rgb(165, 214, 255) else Color.rgb(13, 71, 161)
+            val policyPill = TextView(this).apply {
+                text = "🛡 ${LocaleHelper.formatBoardPolicyItem(lctx, policy)} ×"
+                textSize = 9f
+                typeface = Typeface.DEFAULT_BOLD
+                setSingleLine(true)
+                setTextColor(policyFg)
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                background = roundedBg(policyBg, dp(6).toFloat(), Color.rgb(33, 150, 243))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(3) }
+                setOnClickListener {
+                    ActiveStrategyStore.dismissAutoPolicyCode(policy.code)
+                }
+            }
+            activeShieldRow.addView(policyPill)
+        }
         if (hasBypassed) {
             val greyBg = if (p.isDark) Color.rgb(42, 44, 50) else Color.rgb(236, 239, 241)
             val greyFg = if (p.isDark) Color.rgb(176, 184, 196) else Color.rgb(84, 96, 110)
@@ -4640,7 +4699,7 @@ class OverlayControllerService : Service() {
             }
             activeShieldRow.addView(bypassedPill)
         }
-        if (tosChips.isNotEmpty()) {
+        if (tosChips.isNotEmpty() || autoPolicies.isNotEmpty()) {
             val clearAll = TextView(this).apply {
                 text = lctx.getString(R.string.btn_clear)
                 textSize = 9f
@@ -4649,7 +4708,12 @@ class OverlayControllerService : Service() {
                 setTextColor(p.onErrorContainer)
                 setPadding(dp(5), dp(2), dp(5), dp(2))
                 background = roundedBg(p.errorContainer, dp(6).toFloat(), null)
-                setOnClickListener { ActiveStrategyStore.clearAll() }
+                setOnClickListener {
+                    ActiveStrategyStore.clearAll()
+                    for (policy in autoPolicies) {
+                        ActiveStrategyStore.dismissAutoPolicyCode(policy.code)
+                    }
+                }
             }
             activeShieldRow.addView(clearAll)
         }
@@ -5007,11 +5071,16 @@ class OverlayControllerService : Service() {
             return
         }
         val memBoard = if (currentPhase == OverlayPhase.MOVING) null else flashMemoryTracker.currentLockedSnapshot()
-        val displayBoard = when {
+        val rawDisplayBoard = when {
             boardEditorMode -> editedBoard ?: savedEditedBoard ?: lastRecognition?.board
             savedEditedBoard != null -> savedEditedBoard
             usedMemorizedSnapshot && memBoard != null -> memBoard
             else -> lastRecognition?.board
+        }
+        val displayBoard = if (!boardEditorMode && rawDisplayBoard != null) {
+            applyDismissedAutoPoliciesToBoard(rawDisplayBoard)
+        } else {
+            rawDisplayBoard
         }
         pathOverlayView.updateState(
             geometry = currentGeometry,

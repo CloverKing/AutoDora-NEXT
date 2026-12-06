@@ -23,16 +23,16 @@
   "onnx_parity_max_abs_diff": 4.56e-06,
   "cpu_ms_6x5_desktop_4t": 147.92,
   "cpu_ms_6x8_desktop_4t": 211.57,
-  "active_hazards": 16,
+  "active_hazards": 15,
   "active_overlays": 8,
   "active_extra_states": 7,
-  "active_total_25": 24,
-  "active_total_39": 31,
+  "active_total_25": 23,
+  "active_total_39": 30,
   "hazard_thresholds": {
     "WEATHERED": 0.76,
     "ELECTRIFIED": 0.76,
     "FROZEN": 0.76,
-    "ICE_SEALED": 0.91,
+    "ICE_SEALED": 1.01,
     "BLOOD_DRAIN_LOCKED": 0.76,
     "PETRIFIED": 0.933,
     "BOMB": 0.896,
@@ -178,14 +178,15 @@
         "val_neg_fp": 0
       },
       "ICE_SEALED": {
-        "threshold": 0.91,
-        "fail_safe": false,
+        "threshold": 1.01,
+        "fail_safe": true,
+        "fail_safe_reason": "v4_real_dataset_ice_sealed_dark_orb_label_audit_pending",
         "pos_val": 30,
         "train_pos": 109,
-        "tp": 29,
-        "fp": 2,
-        "precision": 0.9355,
-        "recall": 0.9667
+        "tp": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.0
       },
       "BLOOD_DRAIN_LOCKED": {
         "threshold": 0.76,

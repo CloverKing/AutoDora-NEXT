@@ -58,16 +58,16 @@
   "accept_race_prob": 0.78,
   "accept_mono_prob": 0.62,
   "accept_portrait_buoy_prob": 0.75,
-  "active_hazards": 14,
+  "active_hazards": 13,
   "active_overlays": 8,
   "active_extra_states": 8,
-  "active_total_25": 22,
-  "active_total_39": 30,
+  "active_total_25": 21,
+  "active_total_39": 29,
   "hazard_thresholds": {
     "WEATHERED": 0.76,
     "ELECTRIFIED": 0.76,
     "FROZEN": 0.76,
-    "ICE_SEALED": 0.95,
+    "ICE_SEALED": 1.01,
     "BLOOD_DRAIN_LOCKED": 1.01,
     "PETRIFIED": 0.921,
     "BOMB": 0.94,
@@ -173,16 +173,15 @@
         "val_neg_fp": 2
       },
       "ICE_SEALED": {
-        "threshold": 0.95,
-        "fail_safe": false,
+        "threshold": 1.01,
+        "fail_safe": true,
+        "fail_safe_reason": "v4_real_dataset_ice_sealed_dark_orb_label_audit_pending",
         "pos_val": 30,
         "train_pos": 109,
-        "tp": 15,
-        "fp": 4,
+        "tp": 0,
+        "fp": 0,
         "precision": 1.0,
-        "recall": 0.5,
-        "calibration_mode": "neg_bound_verified_rare",
-        "val_neg_fp": 4
+        "recall": 0.0
       },
       "BLOOD_DRAIN_LOCKED": {
         "threshold": 1.01,

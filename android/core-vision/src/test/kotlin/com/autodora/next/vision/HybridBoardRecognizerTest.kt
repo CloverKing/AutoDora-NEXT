@@ -489,4 +489,58 @@ class HybridBoardRecognizerTest {
         assertEquals(Element.FIRE, fused.startingBuoyElement)
         assertEquals(Element.FIRE, fused.board.startingBuoyElement)
     }
+
+    @Test
+    fun `HybridFusionPolicy vetoes CV THORN on clean or Blessed cells and enforces ICE_SEALED fail-safe and Blessed mutual exclusion`() {
+        val total = 30
+        val cvCells = MutableList(total) { i ->
+            when (i) {
+                // Cell 0: CV falsely flagged THORN on a Light Blessed-Shield orb (175415 cell 1,4 regression)
+                0 -> CellState(Element.LIGHT, Variant.NORMAL, HazardBits.THORN, confidence = 0.91f)
+                // Cell 1: CV falsely flagged ICE_SEALED on a Dark Blessed-Shield orb (175415 cell 4,3 regression)
+                1 -> CellState(Element.DARK, Variant.NORMAL, HazardBits.ICE_SEALED, confidence = 0.90f)
+                // Cell 2: CV falsely flagged THORN on a normal Light orb where neural THORN prob is 0.00
+                2 -> CellState(Element.LIGHT, Variant.NORMAL, HazardBits.THORN, confidence = 0.92f)
+                // Cell 3: Genuine Thorn orb where neural THORN prob is 0.999
+                3 -> CellState(Element.HEART, Variant.NORMAL, HazardBits.THORN, confidence = 0.90f)
+                // Cell 4: Normal Dark orb where poisoned ICE_SEALED head outputs 0.94 -> fail-safe 1.01 must block!
+                4 -> CellState(Element.DARK, Variant.NORMAL, HazardBits.NONE, confidence = 0.95f)
+                else -> CellState(Element.MATCHABLE[i % 6], Variant.NORMAL, HazardBits.NONE, confidence = 0.94f)
+            }
+        }
+        val cvFlags = MutableList(total) { i ->
+            if (i == 0 || i == 1) TileFlagBits.BLESSED_SHIELD else TileFlagBits.NONE
+        }
+        val cvRes = RecognitionResult(
+            board = BoardState(cols = 6, rows = 5, cells = cvCells, tileFlags = cvFlags),
+            averageConfidence = 0.92f,
+            lowConfidenceIndices = emptyList(),
+            puzzleCellsDetected = 0,
+            engineName = "CV-Rule-v2.8",
+            elapsedMs = 2.0
+        )
+        val preds = List(total) { i ->
+            when (i) {
+                0 -> buildPredictionRow(element = Element.LIGHT, elProb = 0.97f, hazards = mapOf(OrbNetSchema.IDX_HAZ_THORN to 0.00f))
+                1 -> buildPredictionRow(element = Element.DARK, elProb = 0.97f, hazards = mapOf(OrbNetSchema.IDX_HAZ_ICE_SEALED to 0.12f))
+                2 -> buildPredictionRow(element = Element.LIGHT, elProb = 0.97f, hazards = mapOf(OrbNetSchema.IDX_HAZ_THORN to 0.01f))
+                3 -> buildPredictionRow(element = Element.HEART, elProb = 0.97f, hazards = mapOf(OrbNetSchema.IDX_HAZ_THORN to 0.999f))
+                4 -> buildPredictionRow(element = Element.DARK, elProb = 0.98f, hazards = mapOf(OrbNetSchema.IDX_HAZ_ICE_SEALED to 0.94f))
+                else -> buildPredictionRow(element = Element.MATCHABLE[i % 6])
+            }
+        }
+        val hazTh = FloatArray(OrbNetSchema.NUM_HAZARDS) { 0.76f }.apply {
+            this[OrbNetSchema.IDX_HAZ_ICE_SEALED] = 1.01f // fail-safe disabled
+        }
+        val cfg = HybridFusionConfig(hazardThresholds = hazTh)
+
+        val fused = HybridFusionPolicy.fuse(cvRes, preds, config = cfg)
+        assertEquals(0, fused.board.cells[0].hazards and HazardBits.THORN)
+        assertEquals(0, fused.board.cells[1].hazards and HazardBits.ICE_SEALED)
+        assertEquals(0, fused.board.cells[2].hazards and HazardBits.THORN)
+        assertTrue((fused.board.cells[3].hazards and HazardBits.THORN) != 0)
+        assertEquals(0, fused.board.cells[4].hazards and HazardBits.ICE_SEALED)
+        assertEquals(1, fused.thornOrbsDetected)
+        assertEquals(0, fused.frozenOrbsDetected)
+    }
 }

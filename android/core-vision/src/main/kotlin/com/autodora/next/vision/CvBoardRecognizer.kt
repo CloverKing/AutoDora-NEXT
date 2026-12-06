@@ -192,18 +192,30 @@ class CvBoardRecognizer : BoardRecognizer {
                 stormStrongFlags[idx] = isStormStrong
                 stormWeakFlags[idx] = isStormWeak
 
+                // Note: Allow Blessed Shield detection even if CV provisionally flagged ICE_SEALED or THORN
+                // (white shield frame over a purple Dark orb mimics ice crystal edges, and Light shield cross
+                // bars mimic horizontal brown vines); genuine Blessed Shield orbs cannot be Ice-Sealed or Thorn.
                 val isBlessed = !isStormStrong && !isLaser && !isTlStart &&
                     cellState.element.isBasicElement &&
                     (cellState.hazards and (
                         HazardBits.BLOOD_DRAIN or HazardBits.LOCKED_HURT or
-                            HazardBits.FROZEN or HazardBits.ICE_SEALED or
+                            HazardBits.FROZEN or
                             HazardBits.ELECTRIFIED or HazardBits.PURGATORY_FIRE or
                             HazardBits.PETRIFIED or HazardBits.BLACK_WHITE or
                             HazardBits.QUESTION or HazardBits.BOMB or HazardBits.EVIL_ENERGY
                         )) == 0 &&
                     detectBlessedShieldMultiFrame(evalFrames, cx, cy, radius)
-                val finalCellState = if (isBlessed && cellState.variant == Variant.RACE) {
-                    cellState.copy(variant = Variant.NORMAL, race = RaceType.NONE)
+                val finalCellState = if (isBlessed) {
+                    val cleanedHaz = cellState.hazards and (HazardBits.ICE_SEALED or HazardBits.THORN).inv()
+                    if (cellState.variant == Variant.RACE || cleanedHaz != cellState.hazards) {
+                        cellState.copy(
+                            variant = if (cellState.variant == Variant.RACE) Variant.NORMAL else cellState.variant,
+                            race = if (cellState.variant == Variant.RACE) RaceType.NONE else cellState.race,
+                            hazards = cleanedHaz
+                        )
+                    } else {
+                        cellState
+                    }
                 } else {
                     cellState
                 }
@@ -1872,9 +1884,10 @@ class CvBoardRecognizer : BoardRecognizer {
     /**
      * Real-screenshot calibrated Thorn Runestone (荊棘符石) detector:
      * Checks the horizontal mid-band strictly inside the orb (|dx| ∈ [0.15..0.78]*r, dy ∈ [-0.15..+0.15]*r)
-     * for woody-brown thorny vines (H ∈ [14°,44°], S ∈ [0.30,0.88], V ∈ [0.12,0.56]) appearing on BOTH
-     * left and right halves (>=10% each, combined >=24%), while confirming top & bottom orb interior
-     * remains bright non-brown (tbBrownRatio <= 0.18, separating Thorn from dark khaki orbs).
+     * for dark woody-brown thorny vines (H ∈ [14°,44°], S ∈ [0.30,0.88], V ∈ [0.12,0.48]) appearing on
+     * BOTH left and right halves (>=10% each, combined >=23%), while confirming top & bottom orb interior
+     * remains bright non-brown (tbBrownRatio <= 0.16) across a majority of frames.
+     * Tightened upper brightness (V <= 0.48) cleanly rejects golden-yellow Light & Blessed Shield cross arms.
      */
     private fun detectThornOverlay(
         frames: List<VisionFrame>,
@@ -1882,6 +1895,9 @@ class CvBoardRecognizer : BoardRecognizer {
         cy: Float,
         radius: Float
     ): Boolean {
+        if (frames.isEmpty()) return false
+        var matchedFrames = 0
+        val neededFrames = (frames.size + 1) / 2
         for (f in frames) {
             var leftHits = 0
             var leftTot = 0
@@ -1896,14 +1912,14 @@ class CvBoardRecognizer : BoardRecognizer {
                     val py = (cy + dy * radius).roundToInt()
                     val (h, s, v) = rgbToHsv(f.getArgb(px, py))
                     if (dx < 0f) leftTot++ else rightTot++
-                    if (h in 14f..44f && s in 0.30f..0.88f && v in 0.12f..0.56f) {
+                    if (h in 14f..44f && s in 0.30f..0.88f && v in 0.12f..0.48f) {
                         if (dx < 0f) leftHits++ else rightHits++
                     }
                 }
             }
             val leftRatio = leftHits.toFloat() / max(1, leftTot)
             val rightRatio = rightHits.toFloat() / max(1, rightTot)
-            if (leftRatio < 0.10f || rightRatio < 0.10f || (leftRatio + rightRatio) < 0.24f) continue
+            if (leftRatio < 0.10f || rightRatio < 0.10f || (leftRatio + rightRatio) < 0.23f) continue
 
             var tbBrown = 0
             var tbTot = 0
@@ -1918,8 +1934,9 @@ class CvBoardRecognizer : BoardRecognizer {
                     if (h in 14f..48f && s in 0.30f..0.88f && v in 0.12f..0.56f) tbBrown++
                 }
             }
-            if (tbBrown.toFloat() / max(1, tbTot) <= 0.18f) {
-                return true
+            if (tbBrown.toFloat() / max(1, tbTot) <= 0.16f) {
+                matchedFrames++
+                if (matchedFrames >= neededFrames) return true
             }
         }
         return false

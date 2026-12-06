@@ -104,6 +104,7 @@ object OrbNetSchema {
     const val IDX_HAZ_ICE_SEALED = 3
     const val IDX_HAZ_QUESTION = 7
     const val IDX_HAZ_BLACK_WHITE = 8
+    const val IDX_HAZ_THORN = 11
     const val IDX_OV_STORM = 1
     const val IDX_OV_SHATTERED = 2
     const val IDX_OV_BURNING = 3
@@ -508,6 +509,23 @@ object HybridFusionPolicy {
                         }
                     }
                 }
+            }
+
+            // 2c) Physical mutual exclusion & neural veto for known CV false positives:
+            //  - ToS Blessed Shield orbs (`加護符石`) cannot simultaneously be Ice-Sealed or Thorn
+            //    (white shield frame on Dark/Light orbs otherwise fools rule-based HSV edges).
+            //  - When the neural THORN head is active (`BoardMasterV4` scores 0.999+ on real Thorn
+            //    orbs and 0/27k FPs), veto CV-only THORN when neural THORN confidence is near zero.
+            if ((fusedFlags and TileFlagBits.BLESSED_SHIELD) != 0) {
+                fusedHazards = fusedHazards and (HazardBits.ICE_SEALED or HazardBits.THORN).inv()
+            }
+            val thornTh = config.hazardThresholds.getOrElse(OrbNetSchema.IDX_HAZ_THORN) { 1.01f }
+            if ((fusedHazards and HazardBits.THORN) != 0 &&
+                thornTh <= 1.0f &&
+                pred.isRune >= 0.50f &&
+                pred.hazardProbs.getOrElse(OrbNetSchema.IDX_HAZ_THORN) { 0f } < 0.25f
+            ) {
+                fusedHazards = fusedHazards and HazardBits.THORN.inv()
             }
 
             // 3) Fuse element
