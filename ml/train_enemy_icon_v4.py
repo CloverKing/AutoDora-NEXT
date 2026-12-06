@@ -252,6 +252,8 @@ def _load_real_neg_strips(data_dir: Path, split: str, max_count: int = 1200) -> 
         for rec in records:
             if rec.get("split") != split:
                 continue
+            if not rec.get("is_clean_negative", False):
+                continue
             boxes = [b for b in rec.get("boxes", []) if not b.get("is_hard_negative") and not b.get("is_ignore_region")]
             if boxes:
                 continue
@@ -265,7 +267,21 @@ def _load_real_neg_strips(data_dir: Path, split: str, max_count: int = 1200) -> 
     return strips
 
 
-def _load_neg_distractor_rgba(max_count: int = 220) -> list[np.ndarray]:
+def _load_priority_hard_neg_rgba(data_dir: Path) -> list[np.ndarray]:
+    """Loads curated real-game non-solver enemy icons (e.g. ICON143 blue defense shield 50%, ACT/STAT, scythes)."""
+    hard_negs: list[np.ndarray] = []
+    supps_root = data_dir / "supplements"
+    if supps_root.is_dir():
+        for png in sorted(supps_root.rglob("hard_neg_sprites/*.png")):
+            try:
+                im = Image.open(png).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+                hard_negs.append(np.asarray(im, dtype=np.uint8))
+            except Exception:
+                continue
+    return hard_negs
+
+
+def _load_neg_distractor_rgba(data_dir: Path | None = None, max_count: int = 220) -> list[np.ndarray]:
     neg_rgba_list: list[np.ndarray] = []
     v1_assets = REPO_ROOT / "ml" / "datasets" / "enemy_icon_v1" / "train_assets.npz"
     if v1_assets.is_file():
@@ -274,8 +290,16 @@ def _load_neg_distractor_rgba(max_count: int = 220) -> list[np.ndarray]:
             n_wh = z["neg_wh"]
             for i in range(min(max_count, len(n_rgba))):
                 sw, sh = int(n_wh[i][0]), int(n_wh[i][1])
-                pil_n = Image.fromarray(n_rgba[i][:sh, :sw], mode="RGBA").resize((36, 32), Image.Resampling.BILINEAR)
+                pil_n = Image.fromarray(n_rgba[i][:sh, :sw], mode="RGBA").resize((40, 36), Image.Resampling.BILINEAR)
                 neg_rgba_list.append(np.asarray(pil_n, dtype=np.uint8))
+    if data_dir is not None:
+        prio = _load_priority_hard_neg_rgba(data_dir)
+        for hn in prio:
+            pil_h = Image.fromarray(hn, mode="RGBA").resize((42, 38), Image.Resampling.BILINEAR)
+            arr_h = np.asarray(pil_h, dtype=np.uint8)
+            # 4x weight so authentic non-solver combat shields (e.g. ICON143 blue defense shield) appear often!
+            for _ in range(4):
+                neg_rgba_list.append(arr_h)
     return neg_rgba_list
 
 
@@ -403,19 +427,21 @@ class Stage2RoIPretrainDataset(Dataset):
     def __init__(
         self,
         icon_bank: dict[str, list[dict[str, Any]]],
-        real_records: list[tuple[np.ndarray, np.ndarray]],
+        real_records: list[tuple[np.ndarray, np.ndarray, bool]],
         neg_strips: list[np.ndarray],
         digit_npz: dict[str, np.ndarray] | None,
+        hard_neg_rgba: list[np.ndarray] | None = None,
         samples_per_epoch: int = 12000,
     ) -> None:
         self.icon_bank = icon_bank
         self.real_records = real_records
         self.real_box_refs: list[tuple[int, int]] = []
-        for rec_i, (_, tbl) in enumerate(real_records):
+        for rec_i, (_, tbl, _) in enumerate(real_records):
             for s_i in range(tbl.shape[0]):
                 if tbl[s_i, 0] > 0.5:
                     self.real_box_refs.append((rec_i, s_i))
         self.neg_strips = neg_strips
+        self.hard_neg_rgba = hard_neg_rgba or []
         self.dyn_digit_ds = (
             DynamicIconDigitTrainDataset(
                 digit_npz["images"],
@@ -446,7 +472,7 @@ class Stage2RoIPretrainDataset(Dataset):
         # 1) 25%: Authentic real battle icon crops from train split (with box & brightness jitter)
         if p < 0.25 and self.real_box_refs:
             rec_i, s_i = self.real_box_refs[rng.randrange(len(self.real_box_refs))]
-            img_u8, tbl = self.real_records[rec_i]
+            img_u8, tbl, _ = self.real_records[rec_i]
             row = tbl[s_i]
             crop = _crop_box_from_strip_u8(
                 img_u8,
@@ -478,8 +504,8 @@ class Stage2RoIPretrainDataset(Dataset):
             attr9[8] = 0.0 if dv >= 100 else 1.0
             return patch, cls_t, attr9, 0.0, -1, dv, do, du
 
-        # 3) 15%: Hard-negative BACKGROUND crop from real battle upper strip
-        if p < 0.65 and self.neg_strips:
+        # 3) 16%: Hard-negative BACKGROUND crop (clean battle background + explicit non-solver combat icons like ICON143 blue defense shield!)
+        if p < 0.66 and self.neg_strips:
             bg = self.neg_strips[rng.randrange(len(self.neg_strips))]
             ch = rng.randint(34, 96)
             cw = int(round(ch * (DIGIT_ROI_W / float(DIGIT_ROI_H))))
@@ -488,10 +514,18 @@ class Stage2RoIPretrainDataset(Dataset):
             crop = np.asarray(
                 Image.fromarray(bg[y0 : y0 + ch, x0 : x0 + cw]).resize((DIGIT_ROI_W, DIGIT_ROI_H), Image.Resampling.BILINEAR),
                 dtype=np.uint8,
-            )
+            ).copy()
+            if self.hard_neg_rgba and rng.random() < 0.45:
+                hn = self.hard_neg_rgba[rng.randrange(len(self.hard_neg_rgba))]
+                ih = rng.randint(28, 42)
+                iw = min(DIGIT_ROI_W - 4, int(round(ih * rng.uniform(0.95, 1.48))))
+                hn_rs = np.asarray(Image.fromarray(hn, mode="RGBA").resize((iw, ih), Image.Resampling.BILINEAR))
+                _alpha_paste_np(crop, hn_rs, (DIGIT_ROI_W - iw) // 2 + rng.randint(-5, 5), (DIGIT_ROI_H - ih) // 2 + rng.randint(-4, 4))
+                if rng.random() < 0.45:
+                    crop = np.clip(crop.astype(np.float32) * rng.uniform(0.84, 1.16), 0, 255).astype(np.uint8)
             return crop, BG_CLASS_IDX, np.zeros(9, dtype=np.float32), 0.0, 0, 100, 0, 0
 
-        # 4) 35%: Balanced 42-class official + 8x supplement sprites on real battle background
+        # 4) 34%: Balanced 42-class official + modern real sprites on clean battle background (with 20:9 aspect stretch!)
         if rng.random() < 0.12:
             cid = "ICON_RACE_SHIELD"
         else:
@@ -520,15 +554,17 @@ class Stage2RoIPretrainDataset(Dataset):
             rgba, dv, do, du = _draw_numeric_overlay_on_sprite(rgba, cid, rng)
             has_d = True
 
-        icon_s = rng.randint(30, 44)
+        icon_h = rng.randint(28, 42)
+        icon_w = min(DIGIT_ROI_W - 4, int(round(icon_h * rng.uniform(0.95, 1.48))))
         pil_sp = Image.fromarray(rgba, mode="RGBA")
         # 20:9 narrow-screen (e.g., Xiaomi 15) micro-scale down-up simulation so `+` / strict borders stay robust!
         if rng.random() < 0.30:
-            micro_s = rng.randint(18, 28)
-            pil_sp = pil_sp.resize((micro_s, micro_s), Image.Resampling.BILINEAR)
-        sp_resized = np.asarray(pil_sp.resize((icon_s, icon_s), Image.Resampling.BILINEAR))
-        px = (DIGIT_ROI_W - icon_s) // 2 + rng.randint(-6, 6)
-        py = (DIGIT_ROI_H - icon_s) // 2 + rng.randint(-5, 5)
+            micro_h = rng.randint(18, 28)
+            micro_w = int(round(micro_h * rng.uniform(1.0, 1.35)))
+            pil_sp = pil_sp.resize((micro_w, micro_h), Image.Resampling.BILINEAR)
+        sp_resized = np.asarray(pil_sp.resize((icon_w, icon_h), Image.Resampling.BILINEAR))
+        px = (DIGIT_ROI_W - icon_w) // 2 + rng.randint(-6, 6)
+        py = (DIGIT_ROI_H - icon_h) // 2 + rng.randint(-5, 5)
         _alpha_paste_np(canvas, sp_resized, px, py)
 
         if rng.random() < 0.55:
@@ -553,11 +589,16 @@ def _compose_multi_enemy_strip(
     anchor_cls_idx: int | None = None,
     min_enemies: int = 1,
     max_enemies: int = 3,
+    priority_hard_negs: list[np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, list[dict[str, Any]]]:
     """
     Composes a realistic multi-enemy `448x768` upper battle strip with `1..3` concurrent enemies
-    and `2..9` total icons (covering all 42 classes, 6-elem, strict/enchanted, 7-race & digits)
-    in authentic left/center/right ToS enemy header bands + CD/UI distractors.
+    and `2..9` total icons (covering all 42 classes, 6-elem, strict/enchanted, 7-race & digits):
+      - 60% Authentic ToS Vertical Column Layout directly underneath `CD X` (stacking 1..4 icons
+        vertically + optional interleaved non-solver hard-neg combat shield like `ICON143` 50% def!)
+      - 40% Horizontal / 2-Row Multi-Enemy Layout
+      - Authentic 16:9 -> 20:9 horizontal aspect stretch (`icon_w = icon_h * [0.95..1.48]`)
+      - Optional top-bar floating HUD occlusion strictly above placed boxes
     """
     tbl = np.zeros((MAX_SLOTS, BOX_TBL_DIM), dtype=np.float32)
     boxes_out: list[dict[str, Any]] = []
@@ -565,113 +606,218 @@ def _compose_multi_enemy_strip(
     slot = 0
 
     n_enemies = rng.randint(min_enemies, max_enemies)
+    use_vertical = rng.random() < 0.62
+
     if n_enemies == 1:
-        x_bands = [(int(STRIP_V4_W * 0.14), int(STRIP_V4_W * 0.86))]
-        icons_per_enemy = [rng.randint(2, 5)]
+        x_bands = [(int(STRIP_V4_W * 0.10), int(STRIP_V4_W * 0.86))]
+        icons_per_enemy = [rng.randint(1, 4) if use_vertical else rng.randint(2, 5)]
     elif n_enemies == 2:
         x_bands = [
             (int(STRIP_V4_W * 0.05), int(STRIP_V4_W * 0.47)),
-            (int(STRIP_V4_W * 0.53), int(STRIP_V4_W * 0.95)),
+            (int(STRIP_V4_W * 0.47), int(STRIP_V4_W * 0.94)),
         ]
-        icons_per_enemy = [rng.randint(2, 4), rng.randint(2, 4)]
+        icons_per_enemy = [rng.randint(1, 3), rng.randint(1, 3)] if use_vertical else [rng.randint(2, 4), rng.randint(2, 4)]
     else:
         x_bands = [
             (int(STRIP_V4_W * 0.03), int(STRIP_V4_W * 0.33)),
-            (int(STRIP_V4_W * 0.35), int(STRIP_V4_W * 0.65)),
-            (int(STRIP_V4_W * 0.67), int(STRIP_V4_W * 0.97)),
+            (int(STRIP_V4_W * 0.34), int(STRIP_V4_W * 0.65)),
+            (int(STRIP_V4_W * 0.66), int(STRIP_V4_W * 0.97)),
         ]
-        icons_per_enemy = [rng.randint(2, 3), rng.randint(2, 3), rng.randint(1, 3)]
+        icons_per_enemy = [rng.randint(1, 3), rng.randint(1, 3), rng.randint(1, 2)]
 
-    # Optional CD & non-skill UI distractors pasted before icons
-    if rng.random() < 0.45 and cd_stamps:
-        cd_sp = cd_stamps[rng.randrange(len(cd_stamps))]
-        cd_x = rng.randint(24, max(25, STRIP_V4_W - cd_sp.shape[1] - 24))
-        cd_y = rng.randint(18, max(19, int(STRIP_V4_H * 0.48)))
-        _alpha_paste_np(canvas, cd_sp, cd_x, cd_y)
-    if rng.random() < 0.25 and neg_rgba_list:
-        ns = neg_rgba_list[rng.randrange(len(neg_rgba_list))]
-        nx = rng.randint(16, max(17, STRIP_V4_W - ns.shape[1] - 16))
-        ny = rng.randint(16, max(17, STRIP_V4_H - ns.shape[0] - 16))
-        _alpha_paste_np(canvas, ns, nx, ny)
+    # Consistent per-strip icon scale (`24..54px` height, `0.95..1.48x` aspect covers 16:9 AND 20:9 Xiaomi 15!)
+    icon_h = rng.randint(26, 48 if (use_vertical or n_enemies >= 2) else 54)
+    icon_w = min(int(STRIP_V4_W * 0.14), int(round(icon_h * rng.uniform(0.95, 1.48))))
 
-    # Consistent per-strip icon scale (`24..56px` covers 20:9 Xiaomi 15 micro icons to 16:9 bosses!)
-    icon_h = rng.randint(24, 52 if n_enemies >= 2 else 56)
-    icon_w = int(round(icon_h * rng.uniform(0.92, 1.22)))
-    base_y = rng.randint(int(STRIP_V4_H * 0.12), int(STRIP_V4_H * 0.64))
+    if not use_vertical:
+        if rng.random() < 0.45 and cd_stamps:
+            cd_sp = cd_stamps[rng.randrange(len(cd_stamps))]
+            cd_x = rng.randint(24, max(25, STRIP_V4_W - cd_sp.shape[1] - 24))
+            cd_y = rng.randint(18, max(19, int(STRIP_V4_H * 0.48)))
+            _alpha_paste_np(canvas, cd_sp, cd_x, cd_y)
+        if rng.random() < 0.35 and neg_rgba_list:
+            ns = neg_rgba_list[rng.randrange(len(neg_rgba_list))]
+            nx = rng.randint(16, max(17, STRIP_V4_W - ns.shape[1] - 16))
+            ny = rng.randint(16, max(17, STRIP_V4_H - ns.shape[0] - 16))
+            _alpha_paste_np(canvas, ns, nx, ny)
+
+    base_y = rng.randint(int(STRIP_V4_H * 0.24), int(STRIP_V4_H * 0.46)) if use_vertical else rng.randint(int(STRIP_V4_H * 0.12), int(STRIP_V4_H * 0.64))
+    hard_pool = priority_hard_negs if priority_hard_negs else neg_rgba_list
 
     for e_idx, ((bx0, bx1), n_ic) in enumerate(zip(x_bands, icons_per_enemy)):
-        row_y = max(10, min(STRIP_V4_H - icon_h - 14, base_y + rng.randint(-18, 18)))
-        cursor_x = bx0 + rng.randint(0, max(1, min(20, (bx1 - bx0) // 6)))
-        for k in range(n_ic):
-            if slot >= MAX_SLOTS:
-                break
-            if slot == 0 and anchor_cls_idx is not None:
-                cid = ENEMY_ICON_V3_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
-            elif rng.random() < 0.08:
-                cid = "ICON_RACE_SHIELD"
-            else:
-                cid = ENEMY_ICON_V3_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
-            sp = icon_bank[cid][rng.randrange(len(icon_bank[cid]))]
+        if use_vertical:
+            # Authentic ToS vertical column on the left side of each enemy directly under `CD X`!
+            col_max_x = max(bx0 + 2, min(bx1 - icon_w - 4, bx0 + int((bx1 - bx0) * 0.45)))
+            col_x = rng.randint(bx0, col_max_x)
+            cursor_y = max(14, min(int(STRIP_V4_H * 0.50), base_y + rng.randint(-14, 14)))
+            if cd_stamps and rng.random() < 0.85:
+                cd_sp = cd_stamps[rng.randrange(len(cd_stamps))]
+                cd_y0 = max(6, cursor_y - cd_sp.shape[0] - rng.randint(1, 5))
+                _alpha_paste_np(canvas, cd_sp, max(4, col_x - rng.randint(0, 6)), cd_y0)
 
-            if cursor_x + icon_w > bx1:
-                row_y = min(STRIP_V4_H - icon_h - 10, row_y + icon_h + rng.randint(5, 14))
-                cursor_x = bx0 + rng.randint(0, 10)
-            if cursor_x + icon_w > STRIP_V4_W - 6:
-                continue
-            x0 = cursor_x
-            y0 = max(6, min(STRIP_V4_H - icon_h - 6, row_y + rng.randint(-3, 3)))
-            x1, y1 = x0 + icon_w, y0 + icon_h
-            cursor_x = x1 + rng.randint(3, 14)
-            if any(not (x1 <= px0 or x0 >= px1 or y1 <= py0 or y0 >= py1) for px0, py0, px1, py1 in placed):
-                continue
+            # Build vertical stack entries: `n_ic` real skill icons + optional 1 authentic hard-neg distractor (e.g. ICON143 blue defense shield!)
+            stack_flags = [True] * n_ic
+            if hard_pool and rng.random() < 0.40 and len(stack_flags) < 4:
+                ins_pos = rng.randint(0, len(stack_flags))
+                stack_flags.insert(ins_pos, False)
 
-            rgba = sp["rgba"].copy()
-            dv, do, du = sp["digit_val"], sp["digit_op"], sp["digit_unit"]
-            has_d = sp["has_digit"]
-            if cid in NUMERIC_BADGE_CLASS_IDS and rng.random() < 0.75:
-                rgba, dv, do, du = _draw_numeric_overlay_on_sprite(rgba, cid, rng)
-                has_d = True
+            for is_real_ic in stack_flags:
+                if cursor_y + icon_h > STRIP_V4_H - 8:
+                    break
+                x0 = max(4, min(STRIP_V4_W - icon_w - 4, col_x + rng.randint(-2, 2)))
+                y0 = cursor_y
+                x1, y1 = x0 + icon_w, y0 + icon_h
+                cursor_y = y1 + rng.randint(2, 7)
 
-            sp_rs = np.asarray(Image.fromarray(rgba, mode="RGBA").resize((icon_w, icon_h), Image.Resampling.BILINEAR))
-            _alpha_paste_np(canvas, sp_rs, x0, y0)
-            placed.append((x0, y0, x1, y1))
+                if not is_real_ic:
+                    hn = hard_pool[rng.randrange(len(hard_pool))]
+                    hn_rs = np.asarray(Image.fromarray(hn, mode="RGBA").resize((icon_w, icon_h), Image.Resampling.BILINEAR))
+                    _alpha_paste_np(canvas, hn_rs, x0, y0)
+                    placed.append((x0, y0, x1, y1))
+                    continue
 
-            cx = 0.5 * (x0 + x1) / float(STRIP_V4_W)
-            cy = 0.5 * (y0 + y1) / float(STRIP_V4_H)
-            bw = (x1 - x0) / float(STRIP_V4_W)
-            bh = (y1 - y0) / float(STRIP_V4_H)
-            tbl[slot, 0] = 1.0
-            tbl[slot, 1] = float(sp["cls_idx"])
-            tbl[slot, 2] = cx
-            tbl[slot, 3] = cy
-            tbl[slot, 4] = bw
-            tbl[slot, 5] = bh
-            em = sp["elem_mask"]
-            for bit in range(6):
-                tbl[slot, 6 + bit] = float((em >> bit) & 1)
-            tbl[slot, 12] = 1.0 if sp["is_strict"] else 0.0
-            tbl[slot, 13] = 1.0 if sp["is_enchanted"] else 0.0
-            tbl[slot, 14] = 1.0 if has_d else 0.0
-            tbl[slot, 15] = 1.0
-            tbl[slot, 16] = float(sp["race_idx"])
-            tbl[slot, 17] = float(dv)
-            tbl[slot, 18] = float(do)
-            tbl[slot, 19] = float(du)
-            boxes_out.append(
-                {
-                    "class_id": cid,
-                    "bbox_norm": [x0 / float(STRIP_V4_W), y0 / float(STRIP_V4_H), x1 / float(STRIP_V4_W), y1 / float(STRIP_V4_H)],
-                    "elem_mask": em,
-                    "is_strict": bool(sp["is_strict"]),
-                    "is_enchanted": bool(sp["is_enchanted"]),
-                    "has_digit": bool(has_d),
-                    "race_idx": int(sp["race_idx"]),
-                    "digit_value": dv if dv < 100 else None,
-                    "digit_op": DIGIT_OPS[do],
-                    "digit_unit": DIGIT_UNITS[du],
-                }
-            )
-            slot += 1
+                if slot >= MAX_SLOTS:
+                    break
+                if any(not (x1 <= px0 or x0 >= px1 or y1 <= py0 or y0 >= py1) for px0, py0, px1, py1 in placed):
+                    continue
+
+                if slot == 0 and anchor_cls_idx is not None:
+                    cid = ENEMY_ICON_V3_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
+                elif rng.random() < 0.08:
+                    cid = "ICON_RACE_SHIELD"
+                else:
+                    cid = ENEMY_ICON_V3_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
+                sp = icon_bank[cid][rng.randrange(len(icon_bank[cid]))]
+
+                rgba = sp["rgba"].copy()
+                dv, do, du = sp["digit_val"], sp["digit_op"], sp["digit_unit"]
+                has_d = sp["has_digit"]
+                if cid in NUMERIC_BADGE_CLASS_IDS and rng.random() < 0.75:
+                    rgba, dv, do, du = _draw_numeric_overlay_on_sprite(rgba, cid, rng)
+                    has_d = True
+
+                sp_rs = np.asarray(Image.fromarray(rgba, mode="RGBA").resize((icon_w, icon_h), Image.Resampling.BILINEAR))
+                _alpha_paste_np(canvas, sp_rs, x0, y0)
+                placed.append((x0, y0, x1, y1))
+
+                cx = 0.5 * (x0 + x1) / float(STRIP_V4_W)
+                cy = 0.5 * (y0 + y1) / float(STRIP_V4_H)
+                bw = (x1 - x0) / float(STRIP_V4_W)
+                bh = (y1 - y0) / float(STRIP_V4_H)
+                tbl[slot, 0] = 1.0
+                tbl[slot, 1] = float(sp["cls_idx"])
+                tbl[slot, 2] = cx
+                tbl[slot, 3] = cy
+                tbl[slot, 4] = bw
+                tbl[slot, 5] = bh
+                em = sp["elem_mask"]
+                for bit in range(6):
+                    tbl[slot, 6 + bit] = float((em >> bit) & 1)
+                tbl[slot, 12] = 1.0 if sp["is_strict"] else 0.0
+                tbl[slot, 13] = 1.0 if sp["is_enchanted"] else 0.0
+                tbl[slot, 14] = 1.0 if has_d else 0.0
+                tbl[slot, 15] = 1.0
+                tbl[slot, 16] = float(sp["race_idx"])
+                tbl[slot, 17] = float(dv)
+                tbl[slot, 18] = float(do)
+                tbl[slot, 19] = float(du)
+                boxes_out.append(
+                    {
+                        "class_id": cid,
+                        "bbox_norm": [x0 / float(STRIP_V4_W), y0 / float(STRIP_V4_H), x1 / float(STRIP_V4_W), y1 / float(STRIP_V4_H)],
+                        "elem_mask": em,
+                        "is_strict": bool(sp["is_strict"]),
+                        "is_enchanted": bool(sp["is_enchanted"]),
+                        "has_digit": bool(has_d),
+                        "race_idx": int(sp["race_idx"]),
+                        "digit_value": dv if dv < 100 else None,
+                        "digit_op": DIGIT_OPS[do],
+                        "digit_unit": DIGIT_UNITS[du],
+                    }
+                )
+                slot += 1
+        else:
+            row_y = max(10, min(STRIP_V4_H - icon_h - 14, base_y + rng.randint(-18, 18)))
+            cursor_x = bx0 + rng.randint(0, max(1, min(20, (bx1 - bx0) // 6)))
+            for k in range(n_ic):
+                if slot >= MAX_SLOTS:
+                    break
+                if slot == 0 and anchor_cls_idx is not None:
+                    cid = ENEMY_ICON_V3_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
+                elif rng.random() < 0.08:
+                    cid = "ICON_RACE_SHIELD"
+                else:
+                    cid = ENEMY_ICON_V3_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
+                sp = icon_bank[cid][rng.randrange(len(icon_bank[cid]))]
+
+                if cursor_x + icon_w > bx1:
+                    row_y = min(STRIP_V4_H - icon_h - 10, row_y + icon_h + rng.randint(5, 14))
+                    cursor_x = bx0 + rng.randint(0, 10)
+                if cursor_x + icon_w > STRIP_V4_W - 6:
+                    continue
+                x0 = cursor_x
+                y0 = max(6, min(STRIP_V4_H - icon_h - 6, row_y + rng.randint(-3, 3)))
+                x1, y1 = x0 + icon_w, y0 + icon_h
+                cursor_x = x1 + rng.randint(3, 14)
+                if any(not (x1 <= px0 or x0 >= px1 or y1 <= py0 or y0 >= py1) for px0, py0, px1, py1 in placed):
+                    continue
+
+                rgba = sp["rgba"].copy()
+                dv, do, du = sp["digit_val"], sp["digit_op"], sp["digit_unit"]
+                has_d = sp["has_digit"]
+                if cid in NUMERIC_BADGE_CLASS_IDS and rng.random() < 0.75:
+                    rgba, dv, do, du = _draw_numeric_overlay_on_sprite(rgba, cid, rng)
+                    has_d = True
+
+                sp_rs = np.asarray(Image.fromarray(rgba, mode="RGBA").resize((icon_w, icon_h), Image.Resampling.BILINEAR))
+                _alpha_paste_np(canvas, sp_rs, x0, y0)
+                placed.append((x0, y0, x1, y1))
+
+                cx = 0.5 * (x0 + x1) / float(STRIP_V4_W)
+                cy = 0.5 * (y0 + y1) / float(STRIP_V4_H)
+                bw = (x1 - x0) / float(STRIP_V4_W)
+                bh = (y1 - y0) / float(STRIP_V4_H)
+                tbl[slot, 0] = 1.0
+                tbl[slot, 1] = float(sp["cls_idx"])
+                tbl[slot, 2] = cx
+                tbl[slot, 3] = cy
+                tbl[slot, 4] = bw
+                tbl[slot, 5] = bh
+                em = sp["elem_mask"]
+                for bit in range(6):
+                    tbl[slot, 6 + bit] = float((em >> bit) & 1)
+                tbl[slot, 12] = 1.0 if sp["is_strict"] else 0.0
+                tbl[slot, 13] = 1.0 if sp["is_enchanted"] else 0.0
+                tbl[slot, 14] = 1.0 if has_d else 0.0
+                tbl[slot, 15] = 1.0
+                tbl[slot, 16] = float(sp["race_idx"])
+                tbl[slot, 17] = float(dv)
+                tbl[slot, 18] = float(do)
+                tbl[slot, 19] = float(du)
+                boxes_out.append(
+                    {
+                        "class_id": cid,
+                        "bbox_norm": [x0 / float(STRIP_V4_W), y0 / float(STRIP_V4_H), x1 / float(STRIP_V4_W), y1 / float(STRIP_V4_H)],
+                        "elem_mask": em,
+                        "is_strict": bool(sp["is_strict"]),
+                        "is_enchanted": bool(sp["is_enchanted"]),
+                        "has_digit": bool(has_d),
+                        "race_idx": int(sp["race_idx"]),
+                        "digit_value": dv if dv < 100 else None,
+                        "digit_op": DIGIT_OPS[do],
+                        "digit_unit": DIGIT_UNITS[du],
+                    }
+                )
+                slot += 1
+
+    # Realistic AutoDora floating top-bar / summary-card occlusion strictly above placed boxes!
+    if placed and rng.random() < 0.25:
+        min_py = min(p[1] for p in placed)
+        if min_py > 48:
+            bar_h = rng.randint(36, min(128, min_py - 6))
+            bar_x0 = rng.randint(8, 80)
+            bar_x1 = rng.randint(int(STRIP_V4_W * 0.65), STRIP_V4_W - 8)
+            canvas[4:bar_h, bar_x0:bar_x1] = (18, 20, 26)
 
     return canvas, tbl, boxes_out
 
@@ -681,18 +827,19 @@ class UnifiedStripV4Dataset(Dataset):
     Phase B HD `448x768` multi-enemy dataset combining:
       - Real & reviewed upper battle strips (`enemy_strips_manifest.json` + mined 1080p YouTube HUDs)
       - Cumulative supplements (`<= 15%` weight cap)
-      - Dynamic `1..3` enemy (`2..9` concurrent icons) `448x768` strips with uniform 42-class anchor
-        coverage, 20:9->16:9 icon scales, 7-Race shields, live numeric badges, CD distractors &
-        hard-negative clean battle strips.
+      - Dynamic `1..3` enemy (`1..9` concurrent icons) `448x768` strips with 60% vertical `CD`-column
+        stacking, 20:9 aspect stretch (`0.95..1.48x`), uniform 42-class anchor coverage, 7-Race shields,
+        live numeric badges, authentic non-solver hard-neg shields (`ICON143`) & verified clean neg strips.
     """
 
     def __init__(
         self,
-        real_records: list[tuple[np.ndarray, np.ndarray]],
+        real_records: list[tuple[np.ndarray, np.ndarray, bool]],
         neg_strips: list[np.ndarray],
         icon_bank: dict[str, list[dict[str, Any]]],
         cd_stamps: list[np.ndarray],
         neg_rgba_list: list[np.ndarray],
+        priority_hard_negs: list[np.ndarray] | None = None,
         dynamic_per_epoch: int = 2000,
     ) -> None:
         self.real_records = real_records
@@ -700,6 +847,7 @@ class UnifiedStripV4Dataset(Dataset):
         self.icon_bank = icon_bank
         self.cd_stamps = cd_stamps
         self.neg_rgba_list = neg_rgba_list
+        self.priority_hard_negs = priority_hard_negs or []
         self.dynamic_per_epoch = dynamic_per_epoch
         self.epoch = 1
 
@@ -709,14 +857,14 @@ class UnifiedStripV4Dataset(Dataset):
     def __len__(self) -> int:
         return len(self.real_records) + self.dynamic_per_epoch
 
-    def __getitem__(self, idx: int) -> tuple[np.ndarray, np.ndarray]:
+    def __getitem__(self, idx: int) -> tuple[np.ndarray, np.ndarray, np.float32]:
         if idx < len(self.real_records):
-            img, tbl = self.real_records[idx]
+            img, tbl, is_exh = self.real_records[idx]
             arr = img.copy()
             rng_r = random.Random(self.epoch * 7919 + idx * 31 + 11)
             if rng_r.random() < 0.40:
                 arr = np.clip(arr.astype(np.float32) * rng_r.uniform(0.84, 1.15), 0, 255).astype(np.uint8)
-            return arr, tbl.copy()
+            return arr, tbl.copy(), np.float32(1.0 if is_exh else 0.0)
 
         dyn_i = idx - len(self.real_records)
         rng = random.Random(self.epoch * 9187 + dyn_i * 53 + 29)
@@ -725,10 +873,10 @@ class UnifiedStripV4Dataset(Dataset):
         else:
             canvas = np.full((STRIP_V4_H, STRIP_V4_W, 3), 24, dtype=np.uint8)
 
-        # 20% pure hard-negative real battle strips (zero icons, with CD/UI/capsule distractors!)
+        # 20% pure hard-negative verified clean battle strips (zero solver icons, with CD + ICON143 defense shield distractors!)
         if rng.random() < 0.20:
             _paste_distractors_on_strip(canvas, self.cd_stamps, self.neg_rgba_list, rng)
-            return canvas, np.zeros((MAX_SLOTS, BOX_TBL_DIM), dtype=np.float32)
+            return canvas, np.zeros((MAX_SLOTS, BOX_TBL_DIM), dtype=np.float32), np.float32(1.0)
 
         anchor_cls = (dyn_i + self.epoch * 13) % NUM_ENEMY_ICON_V4_CLASSES
         canvas, tbl, _ = _compose_multi_enemy_strip(
@@ -740,10 +888,11 @@ class UnifiedStripV4Dataset(Dataset):
             anchor_cls_idx=anchor_cls,
             min_enemies=1,
             max_enemies=3,
+            priority_hard_negs=self.priority_hard_negs,
         )
         if rng.random() < 0.40:
             canvas = np.clip(canvas.astype(np.float32) * rng.uniform(0.86, 1.14), 0, 255).astype(np.uint8)
-        return canvas, tbl
+        return canvas, tbl, np.float32(1.0)
 
 
 def _build_stage1_targets_v4(
@@ -797,21 +946,32 @@ def _compute_stage1_loss(
     s_cls: torch.Tensor,
     box4: torch.Tensor,
     pmask: torch.Tensor,
+    is_exhaustive: torch.Tensor | None = None,
 ) -> torch.Tensor:
     probs = torch.sigmoid(cls_logits.float()).clamp(1e-5, 1.0 - 1e-5)
     pos = (hmap >= 0.999).float()
-    neg_w = torch.pow(1.0 - hmap, 4.0) * (1.0 - pos)
+    if is_exhaustive is not None:
+        exh_4d = is_exhaustive.view(-1, 1, 1, 1).float()
+        # Exhaustive strips supervise full global negatives; partial mined real HUDs ONLY sharpen local GT rings
+        # so unlabeled sibling icons on the same real boss NEVER receive false negative suppression!
+        local_ring = ((hmap > 0.05) & (hmap < 0.999)).float()
+        neg_region = exh_4d * (1.0 - pos) + (1.0 - exh_4d) * local_ring
+    else:
+        neg_region = 1.0 - pos
+    neg_w = torch.pow(1.0 - hmap, 4.0) * neg_region
     pos_loss = -torch.log(probs) * torch.pow(1.0 - probs, 2.0) * pos
     neg_loss = -torch.log(1.0 - probs) * torch.pow(probs, 2.0) * neg_w
     num_pos = pos.sum().clamp(min=1.0)
     focal = (pos_loss.sum() + neg_loss.sum()) / num_pos
 
     peak_logits = cls_logits.float().amax(dim=(-2, -1))
-    peak_bce = F.binary_cross_entropy_with_logits(
-        peak_logits,
-        s_cls,
-        pos_weight=torch.full((NUM_ENEMY_ICON_V4_CLASSES,), 3.5, device=cls_logits.device),
-    )
+    pos_w = torch.full((NUM_ENEMY_ICON_V4_CLASSES,), 3.5, device=cls_logits.device)
+    if is_exhaustive is not None:
+        peak_raw = F.binary_cross_entropy_with_logits(peak_logits, s_cls, pos_weight=pos_w, reduction="none")
+        peak_mask = torch.maximum(is_exhaustive.view(-1, 1).float(), s_cls)
+        peak_bce = (peak_raw * peak_mask).sum() / peak_mask.sum().clamp(min=1.0)
+    else:
+        peak_bce = F.binary_cross_entropy_with_logits(peak_logits, s_cls, pos_weight=pos_w)
 
     m_sum = pmask.sum().clamp(min=1.0)
     dx_p = torch.tanh(box_raw[:, 0].float())
@@ -843,6 +1003,7 @@ def _assemble_joint_stage2_rois(
     bx: torch.Tensor,
     box_tbl: torch.Tensor,
     prop_boxes: torch.Tensor,
+    is_exhaustive: torch.Tensor | None = None,
 ) -> tuple[
     torch.Tensor,
     torch.Tensor,
@@ -858,13 +1019,15 @@ def _assemble_joint_stage2_rois(
       - LIVE Stage-1 positive proposals (`IoU >= 0.45` with a GT box) fed directly as positives so
         Stage-2 learns exact real Stage-1 box distributions (including slightly loose 20:9 boxes!)
       - Multi-scale jittered GT boxes (`0.85..1.42x` scale, `±14%` center shift) covering all GT slots
-      - Online Hard-Negative Stage-1 proposals (`IoU < 0.25` with all GT -> `BACKGROUND = class 42`);
-        `[0.25, 0.45)` neutral band is ignored so partial overlaps never teach Stage-2 to over-kill!
+      - Online Hard-Negative Stage-1 proposals (`IoU < 0.25` with all GT -> `BACKGROUND = class 42`)
+        STRICTLY on `is_exhaustive == 1.0` strips! On partially labeled mined HUDs (`is_exhaustive == 0.0`),
+        unmatched slots are marked `-1` (`ignore_index`) so unlabeled sibling icons are NEVER trained as BG!
     """
     bsz = bx.shape[0]
     device = bx.device
     tbl_cpu = box_tbl.detach().cpu()
     pb_cpu = prop_boxes.detach().cpu()
+    exh_cpu = is_exhaustive.detach().cpu().float() if is_exhaustive is not None else torch.ones((bsz,), dtype=torch.float32)
 
     roi_boxes = torch.zeros((bsz, TOPK_V4_INSTANCES, 4), dtype=torch.float32)
     t_cls = torch.full((bsz, TOPK_V4_INSTANCES), BG_CLASS_IDX, dtype=torch.long)
@@ -886,6 +1049,7 @@ def _assemble_joint_stage2_rois(
         t_dunit[b_i, out_i] = int(gt_row[19])
 
     for b in range(bsz):
+        is_exh = float(exh_cpu[b].item()) > 0.5
         gt_boxes_list: list[torch.Tensor] = []
         gt_slots_list: list[int] = []
         for s in range(MAX_SLOTS):
@@ -913,7 +1077,7 @@ def _assemble_joint_stage2_rois(
             slot_out += 1
 
         # 2) Mix LIVE Stage-1 proposals: `IoU >= 0.45` -> positive (exact Stage-1 box distribution!),
-        #    `IoU < 0.25` -> hard-negative BACKGROUND (`class 42`), `[0.25, 0.45)` -> skip neutral band!
+        #    `IoU < 0.25` -> hard-negative BACKGROUND (`class 42`) ONLY if `is_exh == True`!
         pos_live_added = 0
         for k in range(TOPK_V4_INSTANCES):
             if slot_out >= TOPK_V4_INSTANCES:
@@ -929,11 +1093,22 @@ def _assemble_joint_stage2_rois(
                     continue
                 if max_iou_val >= 0.25:
                     continue
+            if not is_exh:
+                continue
             roi_boxes[b, slot_out] = cand
             t_cls[b, slot_out] = BG_CLASS_IDX
             slot_out += 1
 
         while slot_out < TOPK_V4_INSTANCES:
+            if not is_exh:
+                roi_boxes[b, slot_out] = torch.tensor([0.1, 0.1, 0.2, 0.2], dtype=torch.float32)
+                t_cls[b, slot_out] = -1
+                t_race[b, slot_out] = -1
+                t_dval[b, slot_out] = -1
+                t_dop[b, slot_out] = -1
+                t_dunit[b, slot_out] = -1
+                slot_out += 1
+                continue
             rcx = random.uniform(0.08, 0.92)
             rcy = random.uniform(0.10, 0.90)
             rbw, rbh = random.uniform(0.05, 0.09), random.uniform(0.08, 0.14)
@@ -1077,7 +1252,8 @@ def train_and_export_enemy_icon_v4(
     va_neg = _load_real_neg_strips(data_dir, "val", max_count=450)
     stamps_raw = _prebuild_text_stamps()
     cd_stamps = [stamps_raw[f"CD {k}"] for k in range(1, 6) if f"CD {k}" in stamps_raw]
-    neg_rgba_list = _load_neg_distractor_rgba()
+    priority_hard_negs = _load_priority_hard_neg_rgba(data_dir)
+    neg_rgba_list = _load_neg_distractor_rgba(data_dir=data_dir)
 
     dig_tr_p = data_dir / "icon_digits_train.npz"
     dig_va_p = data_dir / "icon_digits_val.npz"
@@ -1085,10 +1261,11 @@ def train_and_export_enemy_icon_v4(
     dig_va = dict(np.load(dig_va_p)) if dig_va_p.is_file() else None
 
     manifest_p = data_dir / "enemy_strips_manifest.json"
-    tr_real: list[tuple[np.ndarray, np.ndarray]] = []
+    tr_real: list[tuple[np.ndarray, np.ndarray, bool]] = []
     va_imgs: list[np.ndarray] = []
     va_targets: list[np.ndarray] = []
     va_boxes_all: list[list[dict[str, Any]]] = []
+    va_exhaustive: list[bool] = []
     seen_media_paths: set[str] = set()
 
     if manifest_p.is_file():
@@ -1103,7 +1280,11 @@ def train_and_export_enemy_icon_v4(
                 dtype=np.uint8,
             )
             boxes = rec.get("boxes", [])
+            is_exh = bool(rec.get("is_exhaustive", True))
             if rec.get("split") == "val":
+                # Keep exhaustive val strips (synth + verified xm15 pos/neg) and positive real strips
+                if not boxes and not rec.get("is_clean_negative", False):
+                    continue
                 y = np.zeros(NUM_ENEMY_ICON_V4_CLASSES, dtype=np.float32)
                 for b in boxes:
                     if b.get("is_hard_negative") or b.get("is_ignore_region"):
@@ -1114,10 +1295,14 @@ def train_and_export_enemy_icon_v4(
                 va_imgs.append(im)
                 va_targets.append(y)
                 va_boxes_all.append(boxes)
+                va_exhaustive.append(is_exh)
             else:
-                tr_real.append((im, _boxes_to_v4_table(boxes)))
+                if not boxes and not rec.get("is_clean_negative", False):
+                    continue
+                tr_real.append((im, _boxes_to_v4_table(boxes), is_exh))
 
-    # Merge cleaned 1080p mined real battle HUDs (respecting split lock & deduplicating media_path!)
+    # Merge cleaned 1080p mined real battle HUDs (strictly marked `is_exhaustive=False` so unlabeled sibling
+    # icons NEVER receive false negative gradients in Stage-1 or Stage-2!)
     mined_train_cnt, mined_val_cnt = 0, 0
     if mined_huds_json and mined_huds_json.is_file():
         mined_recs = json.loads(mined_huds_json.read_text(encoding="utf-8"))
@@ -1143,20 +1328,21 @@ def train_and_export_enemy_icon_v4(
                 va_imgs.append(im)
                 va_targets.append(y)
                 va_boxes_all.append(boxes)
+                va_exhaustive.append(False)
                 mined_val_cnt += 1
             else:
-                # 2x oversample high-value authentic 1080p real battle HUDs
+                # Partial-label safe supervision (`is_exhaustive=False`) on mined real 1080p YouTube HUDs
                 tbl = _boxes_to_v4_table(boxes)
-                tr_real.append((im, tbl))
-                tr_real.append((im, tbl))
+                tr_real.append((im, tbl, False))
                 mined_train_cnt += 1
 
-    # Cumulative real-device supplements (`<= 15%` cap!) + 8x supplement sprite boost (fixes Xiaomi 15 cyan shield!)
+    # Cumulative real-device supplements (`<= 15%` cap!) + balanced modern real sprite injection into BOTH tr_bank & va_bank!
     supp_tr_recs, supp_val_negs, supp_sprites, supp_audit = load_cumulative_enemy_icon_supplements(
         data_dir=data_dir,
         base_train_count=len(tr_real) + dynamic_per_epoch,
         max_share=max_supplement_share,
     )
+    supp_by_cls: dict[str, list[dict[str, Any]]] = {}
     for sp_i, sp_cfg in enumerate(supp_sprites):
         sp_path = Path(sp_cfg["path"])
         cid = str(sp_cfg.get("class_id", ""))
@@ -1177,8 +1363,16 @@ def train_and_export_enemy_icon_v4(
             "digit_unit": 0,
             "race_idx": int(sp_cfg.get("race_idx", 0) or 0),
         }
-        for _ in range(8):
-            tr_bank[cid].append(sp_item)
+        supp_by_cls.setdefault(cid, []).append(sp_item)
+
+    for cid, sp_items in supp_by_cls.items():
+        base_n = max(1, len(tr_bank[cid]))
+        # Target ~45-55% modern real sprite share inside each supplemented class (capped at 8x per sprite)
+        reps = max(2, min(8, int(round((base_n * 0.95) / max(1, len(sp_items))))))
+        for sp_item in sp_items:
+            for _ in range(reps):
+                tr_bank[cid].append(sp_item)
+            va_bank[cid].append(sp_item)
 
     for rec in supp_tr_recs:
         mp = Path(rec["media_path"])
@@ -1189,10 +1383,11 @@ def train_and_export_enemy_icon_v4(
             dtype=np.uint8,
         )
         tbl = _boxes_to_v4_table(rec.get("boxes", []))
+        is_exh = bool(rec.get("is_exhaustive", True))
         reps = max(1, int(round(float(rec.get("_sample_weight", 1.0)))))
         for _ in range(min(reps, 8)):
-            tr_real.append((im, tbl))
-        if not rec.get("boxes"):
+            tr_real.append((im, tbl, is_exh))
+        if not rec.get("boxes") and rec.get("is_clean_negative", False):
             tr_neg.append(im)
 
     for vn in supp_val_negs:
@@ -1206,20 +1401,25 @@ def train_and_export_enemy_icon_v4(
         va_imgs.append(im)
         va_targets.append(np.zeros(NUM_ENEMY_ICON_V4_CLASSES, dtype=np.float32))
         va_boxes_all.append([])
+        va_exhaustive.append(True)
         va_neg.append(im)
 
-    # Add 200 deterministic distractor hard-negative val strips (matching V3's strict ~527 neg zero-FP bar!)
+    # Add 240 deterministic distractor hard-negative val strips (with CD stamps + ICON143 blue defense shields!)
     if va_neg:
         val_neg_rng = random.Random(20261129)
-        for i in range(200):
+        for i in range(240):
             canvas = va_neg[i % len(va_neg)].copy()
             _paste_distractors_on_strip(canvas, cd_stamps, neg_rgba_list, val_neg_rng)
             va_imgs.append(canvas)
             va_targets.append(np.zeros(NUM_ENEMY_ICON_V4_CLASSES, dtype=np.float32))
             va_boxes_all.append([])
+            va_exhaustive.append(True)
 
-    val_u8 = np.stack(va_imgs, axis=0)
-    val_y = np.stack(va_targets, axis=0)
+    # Calibration & global strip F1 use ONLY exhaustive val strips (`va_exhaustive==True`) so partial-labeled
+    # mined YouTube val strips never create phantom FPs when the model correctly finds unlabeled sibling icons!
+    exh_idx = [i for i, e in enumerate(va_exhaustive) if e]
+    val_u8 = np.stack([va_imgs[i] for i in exh_idx], axis=0)
+    val_y = np.stack([va_targets[i] for i in exh_idx], axis=0)
     n_val_neg = int((val_y.sum(axis=1) == 0).sum())
 
     # Deterministic held-out Multi-Enemy Concurrent Val Benchmark (84 strips, 2..3 enemies, 4..9 icons)
@@ -1292,7 +1492,14 @@ def train_and_export_enemy_icon_v4(
     # Phase A: Pretrain Stage-2 Dual-Path `IconRoIVerifierXL` on `48x64` RoIs
     # -----------------------------------------------------------------------
     if pretrain_epochs > 0 and not lora_session:
-        roi_ds = Stage2RoIPretrainDataset(tr_bank, tr_real, tr_neg, dig_tr, samples_per_epoch=12000)
+        roi_ds = Stage2RoIPretrainDataset(
+            tr_bank,
+            tr_real,
+            tr_neg,
+            dig_tr,
+            hard_neg_rgba=priority_hard_negs,
+            samples_per_epoch=12000,
+        )
         roi_loader = DataLoader(roi_ds, batch_size=64, shuffle=True, num_workers=0, pin_memory=use_amp)
         path_a_params, shared_params, path_b_params = _split_verifier_param_groups(model.roi_verifier)
         opt_a = torch.optim.AdamW(
@@ -1389,6 +1596,7 @@ def train_and_export_enemy_icon_v4(
         tr_bank,
         cd_stamps,
         neg_rgba_list,
+        priority_hard_negs=priority_hard_negs,
         dynamic_per_epoch=dynamic_per_epoch,
     )
     strip_loader = DataLoader(strip_ds, batch_size=batch_size, shuffle=True, num_workers=0, pin_memory=use_amp)
@@ -1441,19 +1649,20 @@ def train_and_export_enemy_icon_v4(
         l1_sum, l2_sum, steps = 0.0, 0.0, 0
         optimizer.zero_grad(set_to_none=True)
         num_batches = len(strip_loader)
-        for b_idx_iter, (b_u8, b_tbl) in enumerate(strip_loader, start=1):
+        for b_idx_iter, (b_u8, b_tbl, b_exh) in enumerate(strip_loader, start=1):
             bx = b_u8.to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
+            b_exh_d = b_exh.to(device, non_blocking=True)
             hmap, s_cls, box4, pmask = _build_stage1_targets_v4(b_tbl, device, gy_grid, gx_grid)
 
             with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
                 cls_logits, box_raw = model.forward_stage1_maps(bx)
-                loss_s1 = _compute_stage1_loss(cls_logits, box_raw, hmap, s_cls, box4, pmask)
+                loss_s1 = _compute_stage1_loss(cls_logits, box_raw, hmap, s_cls, box4, pmask, is_exhaustive=b_exh_d)
 
                 with torch.no_grad():
                     prop_boxes, _, _ = model.decode_stage1_proposals(cls_logits, box_raw)
 
                 crops, t_cls, t_attr9, t_elk, t_race, t_dv, t_do, t_du = _assemble_joint_stage2_rois(
-                    bx, b_tbl, prop_boxes
+                    bx, b_tbl, prop_boxes, is_exhaustive=b_exh_d
                 )
                 roi_out = model.roi_verifier.forward_logits(crops)
                 loss_s2 = _compute_stage2_loss(roi_out, t_cls, t_attr9, t_elk, t_race, t_dv, t_do, t_du)

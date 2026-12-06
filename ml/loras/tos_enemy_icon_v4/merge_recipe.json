@@ -2,10 +2,10 @@
   "schema_version": 1,
   "model_key": "tos_enemy_icon_v4",
   "game": "tos",
-  "base_checkpoint": "ml/base_checkpoints/tos_enemy_icon_v4_base_v1.pt",
-  "base_sha256": "71f75bc167f53b693994a719bdd287bc114592a14cad54150778cea01a3c08a5",
+  "base_checkpoint": "ml/base_checkpoints/tos_enemy_icon_v4_base_v2.pt",
+  "base_sha256": "cf6df8a7147830319ac7d113f1e182c4cf1d9a4816e3495478d4ae7d7d35631f",
   "merge_method": "ties",
   "ties_density": 0.25,
   "adapters": [],
-  "updated_at": "2026-12-05T04:31:53.627844+00:00"
+  "updated_at": "2026-12-06T15:13:14.588250+00:00"
 }

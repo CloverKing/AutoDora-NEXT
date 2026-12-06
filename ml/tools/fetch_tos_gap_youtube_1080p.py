@@ -56,6 +56,25 @@ TARGET_QUERIES: list[tuple[str, str]] = [
     ("light_burst_multienemy", "神魔之塔 夢魘級 光屬性 連擊相等"),
 ]
 
+# Round 2 targeted queries specifically addressing the 9 zero-real classes + scarce real classes
+ROUND2_ENEMY_GAP_QUERIES: list[tuple[str, str]] = [
+    ("r2_forbid_cross", "神魔之塔 不可首消十字 通關"),
+    ("r2_square_2x2", "神魔之塔 首消田字 夢魘級"),
+    ("r2_square_3x3", "神魔之塔 3x3 符石盾 通關"),
+    ("r2_max_elem_orbs", "神魔之塔 限消 粒數上限 通關"),
+    ("r2_full_board_clear", "神魔之塔 首消全版 夢魘級"),
+    ("r2_starting_buoy", "神魔之塔 起動浮標 夢魘級"),
+    ("r2_luminous_shield", "神魔之塔 流光符石盾 通關"),
+    ("r2_odd_even_combo", "神魔之塔 奇數連擊 偶數連擊 通關"),
+    ("r2_frozen_petrified", "神魔之塔 凍結 石化 災厄級"),
+    ("r2_l_t_shape", "神魔之塔 L字盾 T字盾 通關"),
+    ("r2_step_group_size", "神魔之塔 步數限制 只限4消 通關"),
+    ("r2_wave1_column", "神魔之塔 首消異種 縱橫輪轉 通關"),
+    ("r2_race_shields", "神魔之塔 種族符石盾 災厄級 通關"),
+    ("r2_clear_all_unmatch", "神魔之塔 首消全光 禁咒 災厄級"),
+    ("r2_digital_3elem", "神魔之塔 首消粒數盾 三屬強化盾 通關"),
+]
+
 
 def _resolve_ytdlp() -> list[str]:
     if YTDLP_EXE.is_file():
@@ -162,6 +181,7 @@ def fetch_and_clean_gap_videos(
     per_query: int = 2,
     max_total_videos: int = 16,
     max_pairs_per_video: int = 38,
+    queries_override: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     t0 = time.time()
     summary: dict[str, Any] = {
@@ -195,7 +215,8 @@ def fetch_and_clean_gap_videos(
 
         selected: list[dict[str, Any]] = []
         seen_now = set(existing_vids)
-        for tag, q in TARGET_QUERIES:
+        active_queries = queries_override if queries_override is not None else TARGET_QUERIES
+        for tag, q in active_queries:
             if len(selected) >= max_total_videos:
                 break
             cands = _search_youtube(q, limit=8)
@@ -286,10 +307,12 @@ if __name__ == "__main__":
     ap.add_argument("--per-query", type=int, default=2)
     ap.add_argument("--max-videos", type=int, default=16)
     ap.add_argument("--max-pairs", type=int, default=38)
+    ap.add_argument("--round2", action="store_true", help="Use Round 2 zero-real + scarce enemy-icon gap queries.")
     args = ap.parse_args()
     fetch_and_clean_gap_videos(
         batch_id=args.batch_id,
         per_query=args.per_query,
         max_total_videos=args.max_videos,
         max_pairs_per_video=args.max_pairs,
+        queries_override=ROUND2_ENEMY_GAP_QUERIES if args.round2 else None,
     )

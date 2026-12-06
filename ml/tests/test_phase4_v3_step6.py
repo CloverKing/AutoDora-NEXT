@@ -71,14 +71,19 @@ class TestPhase4V3Step6(unittest.TestCase):
         ei_meta = json.loads((assets / "models/enemy_icon_meta.json").read_text(encoding="utf-8"))
         self.assertEqual(bm_meta["schema_version"], 4)
         self.assertEqual(bm_meta["training_domain"], "100_percent_pure_real")
-        self.assertGreaterEqual(bm_meta["active_total_25"], 24)
-        self.assertGreaterEqual(bm_meta["active_total_39"], 31)
+        # ICE_SEALED temporarily fail-safed at 1.01 pending pure-real label cleanup (23/25 & 30/39)
+        self.assertGreaterEqual(bm_meta["active_total_25"], 23)
+        self.assertGreaterEqual(bm_meta["active_total_39"], 30)
         self.assertEqual(bg_meta["schema_version"], 4)
         self.assertEqual(bg_meta["training_domain"], "100_percent_pure_real")
-        self.assertGreaterEqual(bg_meta["active_total_39"], 30)
+        self.assertGreaterEqual(bg_meta["active_total_39"], 29)
         self.assertEqual(bg_meta["active_overlays"], 8)
         self.assertGreaterEqual(bg_meta["metrics"]["val_mono_elem_acc"], 0.80)
         self.assertEqual(ei_meta["active_zero_fp_classes"], 42)
+        self.assertEqual(ei_meta["val_calibrated_neg_fp"], 0)
+        self.assertGreaterEqual(ei_meta["val_multi3_rec"], 0.96)
+        self.assertGreaterEqual(ei_meta["val_race7_acc"], 0.98)
+        self.assertGreaterEqual(ei_meta["val_digit_metrics"]["val_acc"], 0.97)
 
 
 if __name__ == "__main__":

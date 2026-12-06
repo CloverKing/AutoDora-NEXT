@@ -82,13 +82,13 @@
   "class_thresholds": {
     "ICON_PUZZLE": 0.85,
     "ICON_EXACT_COMBO": 0.65,
-    "ICON_MIN_COMBO": 0.65,
+    "ICON_MIN_COMBO": 0.91,
     "ICON_MAX_COMBO": 0.65,
     "ICON_EQUAL_COMBO": 0.65,
     "ICON_NO_CASCADE": 0.65,
     "ICON_ANTI_FIRST_WAVE": 0.65,
     "ICON_FORBID_ALL": 0.65,
-    "ICON_FIVE_ELEMENTS": 0.88,
+    "ICON_FIVE_ELEMENTS": 0.65,
     "ICON_THREE_ELEMENTS": 0.65,
     "ICON_ENCHANTED_BREAKTHROUGH": 0.65,
     "ICON_CROSS_SHIELD": 0.65,
@@ -118,44 +118,45 @@
     "ICON_WAVE1_KIND": 0.65,
     "ICON_ELEM_BURST": 0.65,
     "ICON_ODD_EVEN_COMBO": 0.65,
-    "ICON_ELECTRIFIED_HINT": 0.65,
+    "ICON_ELECTRIFIED_HINT": 0.98,
     "ICON_FROZEN_PETRIFIED_HINT": 0.65,
     "ICON_WEATHERED_BOMB_HINT": 0.65,
     "ICON_TERRAIN_HAZARD_HINT": 0.65
   },
   "active_zero_fp_classes": 42,
   "total_classes": 42,
-  "val_negative_strips": 523,
+  "val_negative_strips": 365,
   "val_calibrated_neg_fp": 0,
   "val_stage2_roi_metrics": {
-    "cls43_acc": 0.9685,
-    "bg_veto": 0.9933,
-    "elem6_exact": 0.9887,
+    "cls43_acc": 0.9702,
+    "bg_veto": 0.992,
+    "elem6_exact": 0.9807,
     "strict_acc": 1.0,
-    "ench_acc": 0.9996
+    "ench_acc": 0.9957
   },
   "val_digit_metrics": {
     "val_acc": 0.9804,
-    "op_acc": 0.9804,
-    "unit_acc": 0.9849
+    "op_acc": 0.9858,
+    "unit_acc": 0.9831
   },
   "val_race7_acc": 1.0,
-  "val_multi3_rec": 0.9411,
+  "val_multi3_rec": 0.979,
   "supplement_audit": {
     "packs_loaded": [
-      "20261203/enemy_icon_20261203 (10 strips)"
+      "20261203/enemy_icon_20261203 (10 strips)",
+      "20261206/enemy_icon_20261206 (14 strips)"
     ],
-    "unique_train_strips": 10,
-    "repeated_train_strips": 120,
+    "unique_train_strips": 24,
+    "repeated_train_strips": 288,
     "repeat_factor": 12,
-    "effective_share": 0.0232,
+    "effective_share": 0.058,
     "was_capped": false,
-    "val_neg_strips_added": 6,
-    "extra_sprites_loaded": 1
+    "val_neg_strips_added": 21,
+    "extra_sprites_loaded": 34
   },
-  "onnx_max_abs_diff": 4.7e-05,
+  "onnx_max_abs_diff": 9.42e-06,
   "onnx_size_mb": 37.61,
-  "cpu_ms_desktop_4t": 271.9,
+  "cpu_ms_desktop_4t": 213.0,
   "param_count": 9788261,
-  "best_epoch": 5
+  "best_epoch": 13
 }
