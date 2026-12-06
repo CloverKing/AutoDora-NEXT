@@ -25,7 +25,6 @@ class TestPhase4V3Step6(unittest.TestCase):
             assets / "models/board_master_v4.onnx",
             assets / "models/badge_micro_v4.onnx",
             assets / "models/enemy_icon_v4.onnx",
-            assets / "ocr/ch_PP-OCRv5_rec_server.onnx",
         ]
         expected_complements = [
             assets / "models/pad0_board_v1.onnx",
@@ -43,6 +42,7 @@ class TestPhase4V3Step6(unittest.TestCase):
             assets / "models/icon_digit_v3.onnx",
             assets / "models/icon_digit_meta.json",
             assets / "ocr/ch_PP-OCRv5_det_server.onnx",
+            assets / "ocr/ch_PP-OCRv5_rec_server.onnx",
         ]
         for r in retired:
             self.assertFalse(r.exists(), f"Retired legacy model must not exist: {r.name}")

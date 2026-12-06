@@ -476,6 +476,118 @@ object PaddleOcrPostprocess {
      * ([nonDomainPenalty] multiplier on probabilities / log-penalty on logits) before argmax while
      * preserving original unpenalized confidence values for downstream fallback thresholds.
      */
+    /**
+     * Expands tight small-font long horizontal DBNet boxes (`height in 21..30`, `width >= 5 * height`)
+     * by `4px` on all sides inside `[0..roiW, 0..roiH]` so Chinese strokes never touch top/bottom edges
+     * when resized to `48px` (recovers `4/4` Xiaomi 15 `576x1280` `•首批消除場上所有火/光符石` lines
+     * without disturbing `1080p` boxes or ultra-low-res `< 21px` lines).
+     */
+    fun computeAdaptiveRecCropBox(box: OcrBox, roiW: Int, roiH: Int): OcrBox {
+        val bh = box.height
+        val bw = box.width
+        if (bh !in 21..30 || bw < bh * 5) return box
+        val m = 4
+        val l = (box.left - m).coerceIn(0, (roiW - 1).coerceAtLeast(0))
+        val t = (box.top - m).coerceIn(0, (roiH - 1).coerceAtLeast(0))
+        val r = (box.right + m).coerceIn((l + 1).coerceAtMost(roiW), roiW)
+        val b = (box.bottom + m).coerceIn((t + 1).coerceAtMost(roiH), roiH)
+        return OcrBox(left = l, top = t, right = r, bottom = b, score = box.score)
+    }
+
+    /**
+     * Groups text line indices into width-sorted mini-batches of up to [maxBatch] items where every
+     * item in a bucket sits within `minW * maxWidthRatio + maxPadSlack`, cutting ORT CPU invocation
+     * overhead on multi-line Stage Info modals while keeping right-zero-padding minimal.
+     */
+    fun groupBoxesIntoWidthBuckets(
+        widths: IntArray,
+        maxBatch: Int = 6,
+        maxWidthRatio: Float = 1.30f,
+        maxPadSlack: Int = 32
+    ): List<IntArray> {
+        if (widths.isEmpty()) return emptyList()
+        val order = widths.indices.sortedBy { widths[it] }
+        val buckets = ArrayList<MutableList<Int>>()
+        for (idx in order) {
+            val w = widths[idx]
+            val last = buckets.lastOrNull()
+            if (last != null && last.size < maxBatch) {
+                val minW = widths[last[0]]
+                val limit = (minW * maxWidthRatio).toInt() + maxPadSlack
+                if (w <= limit) {
+                    last.add(idx)
+                    continue
+                }
+            }
+            buckets.add(mutableListOf(idx))
+        }
+        return buckets.map { it.toIntArray() }
+    }
+
+    private val PURE_JP_SHINJITAI_MAP: Map<Char, Char> = mapOf(
+        '撃' to '擊',
+        '転' to '轉',
+        '変' to '變',
+        '気' to '氣',
+        '戦' to '戰',
+        '単' to '單',
+        '絵' to '繪',
+        '鉄' to '鐵',
+        '続' to '續',
+        '団' to '團',
+        '図' to '圖',
+        '応' to '應',
+        '広' to '廣',
+        '帰' to '歸',
+        '読' to '讀',
+        '売' to '賣',
+        '処' to '處',
+        '発' to '發',
+        '権' to '權',
+        '検' to '檢',
+        '経' to '經',
+        '軽' to '輕',
+        '県' to '縣',
+        '剣' to '劍',
+        '険' to '險',
+        '厳' to '嚴',
+        '顕' to '顯',
+        '摂' to '攝',
+        '焼' to '燒',
+        '獣' to '獸',
+        '譲' to '讓',
+        '専' to '專',
+        '繊' to '纖',
+        '臓' to '臟',
+        '駄' to '馱',
+        '払' to '拂',
+        '拝' to '拜',
+        '仏' to '佛',
+        '択' to '擇'
+    )
+
+    /**
+     * Canonicalizes strictly Japanese-only Shinjitai glyphs (never valid in zh-TW or zh-CN, e.g. `撃→擊`)
+     * into authentic Traditional Chinese so archived Room enemy-skill text stays clean.
+     */
+    fun normalizeAlienShinjitai(text: String): String {
+        if (text.isEmpty()) return text
+        var changed = false
+        for (i in text.indices) {
+            if (text[i] in PURE_JP_SHINJITAI_MAP) {
+                changed = true
+                break
+            }
+        }
+        if (!changed) return text
+        val sb = StringBuilder(text.length)
+        for (i in text.indices) {
+            val ch = text[i]
+            sb.append(PURE_JP_SHINJITAI_MAP[ch] ?: ch)
+        }
+        return sb.toString()
+    }
+
     fun ctcGreedyDecode(
         output: FloatArray,
         seqLen: Int,
@@ -483,15 +595,17 @@ object PaddleOcrPostprocess {
         vocab: List<String>,
         blankIndex: Int = 0,
         domainPriorMask: BooleanArray? = null,
-        nonDomainPenalty: Float = 0.80f
+        nonDomainPenalty: Float = 0.70f,
+        offset: Int = 0
     ): Pair<String, Float> {
-        if (seqLen <= 0 || vocabSize <= 0 || output.size < seqLen * vocabSize || vocab.isEmpty()) {
+        val needed = offset + seqLen * vocabSize
+        if (seqLen <= 0 || vocabSize <= 0 || offset < 0 || output.size < needed || vocab.isEmpty()) {
             return "" to 0f
         }
         // Detect once on timestep 0 whether the ONNX model already outputs probabilities (sum ~ 1.0).
         var row0Sum = 0f
         for (v in 0 until vocabSize) {
-            val valAt = output[v]
+            val valAt = output[offset + v]
             if (valAt < -0.001f || valAt > 1.001f) {
                 row0Sum = -1f
                 break
@@ -508,7 +622,7 @@ object PaddleOcrPostprocess {
         var emitted = 0
 
         for (t in 0 until seqLen) {
-            val base = t * vocabSize
+            val base = offset + t * vocabSize
             var bestIdx = 0
             var bestScore = output[base]
             var bestRawVal = output[base]

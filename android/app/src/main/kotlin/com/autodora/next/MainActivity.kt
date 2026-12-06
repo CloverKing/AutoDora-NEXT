@@ -247,13 +247,13 @@ class MainActivity : ComponentActivity() {
                             GameProfile.PAD0 -> pad0BoardRecognizer.hasAiModel()
                             GameProfile.PAD_CLASSIC -> padClassicBoardRecognizer.hasAiModel()
                             GameProfile.TOS -> (boardRecognizer as? HybridBoardRecognizer)?.hasAiModel() ?: runCatching {
-                                assets.list("models")?.contains("board_master_v3.onnx") == true
+                                assets.list("models")?.contains("board_master_v4.onnx") == true
                             }.getOrDefault(false)
                         }
                         val hasIcon = enemyIconOnnxClassifier.hasModel()
                         val hasOcr = runCatching {
                             val ocrList = assets.list("ocr")?.toSet() ?: emptySet()
-                            "ch_PP-OCRv5_rec_server.onnx" in ocrList || "ch_PP-OCRv5_rec_mobile.onnx" in ocrList
+                            "ch_PP-OCRv5_rec_mobile.onnx" in ocrList && "ch_PP-OCRv5_det_mobile.onnx" in ocrList
                         }.getOrDefault(false)
                         val engineLbl = when (settings.activeGameProfile) {
                             GameProfile.PAD0 -> pad0BoardRecognizer.modelDisplayStatus()
@@ -653,7 +653,7 @@ class MainActivity : ComponentActivity() {
                 val digPreds = enemyIconOnnxClassifier.iconDigitRecognizer.recognizeStripBoxes(vf, boxes, listOf("ICON_MIN_COMBO", "ICON_DIGITAL_COUNT"))
                 val digMs = (System.nanoTime() - tDig) / 1_000_000.0
 
-                // #5 ch_PP-OCRv5_det_server + #6 ch_PP-OCRv5_rec_server
+                // #5 ch_PP-OCRv5_det_mobile + #6 ch_PP-OCRv5_rec_mobile (Phase 6B pure-mobile fast path)
                 val ocrEngine = PaddleOcrOnnxEngine(applicationContext)
                 val tOcr = System.nanoTime()
                 val ocrOut = ocrEngine.recognize(bmp, DarkModalKind.ENEMY_LONG_PRESS_POPUP)

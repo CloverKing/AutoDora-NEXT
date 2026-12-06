@@ -333,8 +333,10 @@ class FourTeacherPrelabeler:
         det_srv_legacy = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_server.onnx"
         det_mob = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_det_mobile.onnx"
         det_path = det_srv_offline if det_srv_offline.is_file() else (det_srv_legacy if det_srv_legacy.is_file() else det_mob)
-        rec_srv = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_server.onnx"
-        rec_path = rec_srv if rec_srv.is_file() else (self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_mobile.onnx")
+        rec_srv_offline = self.repo_root / "backups/offline_ocr_tools/ch_PP-OCRv5_rec_server.onnx"
+        rec_srv_legacy = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_server.onnx"
+        rec_mob = self.repo_root / "android/app/src/main/assets/ocr/ch_PP-OCRv5_rec_mobile.onnx"
+        rec_path = rec_srv_offline if rec_srv_offline.is_file() else (rec_srv_legacy if rec_srv_legacy.is_file() else rec_mob)
         dict_path = self.repo_root / "android/app/src/main/assets/ocr/ppocrv5_dict.txt"
 
         self.bm_sess = ort.InferenceSession(str(bm_path), sess_options=opts, providers=["CPUExecutionProvider"]) if bm_path.is_file() else None
