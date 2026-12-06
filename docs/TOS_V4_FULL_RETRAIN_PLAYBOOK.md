@@ -1,6 +1,6 @@
 # 《神魔之塔》100% 纯真实双基座（`#1 BoardMasterV4` + `#2 BadgeMicroV4`）完整重训与缺口解锁作战手册
 
-> **适用范围**：神魔之塔（`tos`）100% 纯真实双异构盘面基座 **`#1 BoardMasterV4`**（全局 2D Transformer，`67.41 MiB FP32`）与 **`#2 BadgeMicroV4`**（`96×96` 双帧 `1.20×` 含格缝纯局部高频显微专家 + `#87` 盘外头像栏成员起动浮标，`29.17 MiB FP32`）。  
+> **适用范围**：神魔之塔（`tos`）100% 纯真实双异构盘面基座 **`#1 BoardMasterV4`**（全局 2D Transformer，`67.41 MiB FP32`）与 **`#2 BadgeMicroV4`**（`96×96` 双帧 `1.20×` 含格缝纯局部高频显微专家 + `#87` 盘外头像栏成员起动浮标，`29.21 MiB FP32`）。  
 > **核心原则**：**严格 100% 纯真实（`0` 合成盘面、`0` 百科拼贴、`0` 视频泄漏）**；每当未来收集到缺失机制的真机录屏/截图后，**对 `#1` 与 `#2` 两颗基座模型同步执行完整重训（Full Base Retrain）**，同时保留全部接口、槽位、参数与可选多 LoRA 扩展能力。
 
 ---
@@ -14,11 +14,11 @@
 | **架构范式** | 双帧全盘面 CNN + **动态 2D Grid Transformer** + 队伍头像栏双输入 | **零 Transformer 偏置**：三流纯局部 SE-MBConv（严格色盲高通浮雕流 + 右上 `52×52` 零步幅圆章角标流 + `96×96` `2×2` 四象限双帧主干） |
 | **输入张量** | `dual_board [1, 6, R×64, C×64]`（动态 `6×5`/`6×8`）+ `team_bar [1, 6, 72, 384]` | `micro_dual_patches [B, 6, 96, 96]`（`1.20×` 含格缝单格 或 单格头像槽，统一输入！） |
 | **输出张量** | `cell_probs [1, R×C, 68]` · `member_buoy_probs [1, 7]` · `member_attr_probs [1, 6, 6]` | `cell_probs [B, 68]` · `traffic_probs [B, 4]` · `mono_elem_probs [B, 6]`（严格色盲）· `portrait_buoy_probs [B, 7]`（`#87` 盘外头像槽） |
-| **参数 / FP32 体积** | `17.64M` / **`67.41 MiB`** | `7.64M` / **`29.17 MiB`** |
-| **端侧融合分工** | 跨格拓扑主导（`PUZZLE`、`STORM`、`BARRIER_TERRAIN`、`LIGHT_PRISON` 权重 `80%`）+ 整盘基线 | 格内精细与单槽主导（8 种族、7 角标、色盲黑白复色、暗化化血、加护、音乐、红绿灯子态、弱化、单槽 `#87` 头像浮标复核） |
+| **参数 / FP32 体积** | `17.64M` / **`67.41 MiB`** | `7.64M` / **`29.21 MiB`** |
+| **端侧融合分工** | 跨格拓扑主导（`PUZZLE`、`STORM`、`BARRIER_TERRAIN`、`LIGHT_PRISON` 权重 `80%`）+ 整盘基线 | 格内精细与单槽主导（8 种族、7 角标、色盲黑白复色 `82.89%`、暗化化血、加护、音乐、红绿灯子态、弱化、单槽 `#87` 头像浮标复核） |
 | **正式资产路径** | `android/app/src/main/assets/models/board_master_v4.onnx` + `board_master_meta.json` | `android/app/src/main/assets/models/badge_micro_v4.onnx` + `badge_micro_meta.json` |
 | **冻结底座路径** | `ml/base_checkpoints/tos_board_master_v4_base_v{N}.pt` | `ml/base_checkpoints/tos_badge_micro_v4_base_v{N}.pt` |
-| **当前状态** | **已晋级上线**（`36/36` 黄金全通，`31/39` 激活，`sha256=fa481167a8e3`） | **架构/数据/端侧/门禁/单测全部就绪，待首次 GPU 完整训练与 `36/36` 晋级** |
+| **当前状态** | **已晋级上线**（`36/36` 黄金全通，`31/39` 激活，`sha256=fa481167a8e3`） | **已晋级上线**（`36/36` 黄金全通，`30/39` 激活含 `8/8` 地形全亮，纯真实黑白浮雕复色 `82.89%`，头像浮标 `0/27,917` 误报，`sha256=fe933571c42f`） |
 
 ---
 

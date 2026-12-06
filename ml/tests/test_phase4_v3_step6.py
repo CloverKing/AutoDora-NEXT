@@ -23,7 +23,7 @@ class TestPhase4V3Step6(unittest.TestCase):
         assets = REPO_ROOT / "android/app/src/main/assets"
         expected_large = [
             assets / "models/board_master_v4.onnx",
-            assets / "models/badge_micro_v3.onnx",
+            assets / "models/badge_micro_v4.onnx",
             assets / "models/enemy_icon_v4.onnx",
             assets / "ocr/ch_PP-OCRv5_rec_server.onnx",
         ]
@@ -37,6 +37,7 @@ class TestPhase4V3Step6(unittest.TestCase):
             assets / "models/orb_multihead_v1.tflite",
             assets / "models/board_master_v2.onnx",
             assets / "models/board_master_v3.onnx",
+            assets / "models/badge_micro_v3.onnx",
             assets / "models/enemy_icon_v1.onnx",
             assets / "models/enemy_icon_v3.onnx",
             assets / "models/icon_digit_v3.onnx",
@@ -66,11 +67,17 @@ class TestPhase4V3Step6(unittest.TestCase):
             self.assertTrue(ops.isdisjoint(quant_ops), f"{p.name} contains quantized ops: {ops & quant_ops}")
 
         bm_meta = json.loads((assets / "models/board_master_meta.json").read_text(encoding="utf-8"))
+        bg_meta = json.loads((assets / "models/badge_micro_meta.json").read_text(encoding="utf-8"))
         ei_meta = json.loads((assets / "models/enemy_icon_meta.json").read_text(encoding="utf-8"))
         self.assertEqual(bm_meta["schema_version"], 4)
         self.assertEqual(bm_meta["training_domain"], "100_percent_pure_real")
         self.assertGreaterEqual(bm_meta["active_total_25"], 24)
         self.assertGreaterEqual(bm_meta["active_total_39"], 31)
+        self.assertEqual(bg_meta["schema_version"], 4)
+        self.assertEqual(bg_meta["training_domain"], "100_percent_pure_real")
+        self.assertGreaterEqual(bg_meta["active_total_39"], 30)
+        self.assertEqual(bg_meta["active_overlays"], 8)
+        self.assertGreaterEqual(bg_meta["metrics"]["val_mono_elem_acc"], 0.80)
         self.assertEqual(ei_meta["active_zero_fp_classes"], 42)
 
 

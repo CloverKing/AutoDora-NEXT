@@ -391,10 +391,10 @@ class BadgeMicroV4PureRealDataset(Dataset):
                 pb = lut[pb]
 
         return (
-            torch.from_numpy(pa),
-            torch.from_numpy(pb),
-            torch.from_numpy(tgt),
-            torch.from_numpy(msk),
+            torch.from_numpy(np.ascontiguousarray(pa.copy())),
+            torch.from_numpy(np.ascontiguousarray(pb.copy())),
+            torch.from_numpy(np.ascontiguousarray(tgt.copy())),
+            torch.from_numpy(np.ascontiguousarray(msk.copy())),
             torch.tensor(int(self.traf_lbls[idx]), dtype=torch.long),
             torch.tensor(float(self.traf_msks[idx]), dtype=torch.float32),
             torch.tensor(mono_lbl, dtype=torch.long),
@@ -633,8 +633,9 @@ def train_and_export_badge_micro_v4(
     ds_tr = BadgeMicroV4PureRealDataset(tr_pools, augment=True, seed=301)
     # Fast stratified epoch val (~11k cells: 100% of rare/positive cells + portrait slots + 6k clean negatives)
     ds_va_fast = BadgeMicroV4PureRealDataset(va_pools, augment=False, seed=302, val_max_clean_neg=6000)
-    # Complete full pure-real val (ALL 28,860 board cells + ALL 1,440 portrait slots!) for final calibration
-    ds_va_full = BadgeMicroV4PureRealDataset(va_pools, augment=False, seed=303, val_max_clean_neg=None)
+    # Complete full pure-real 6x5 val (ALL 6x5 board cells + ALL portrait slots, excluding legacy unannotated 6x8
+    # traffic-light frames — matching train_board_master_v4.py!) for final zero-FP 39-state calibration.
+    ds_va_full = BadgeMicroV4PureRealDataset([va_pools[0]], augment=False, seed=303, val_max_clean_neg=None)
 
     all_tr_y = np.concatenate([p.tgt.reshape(-1, OUTPUT_DIM_V4) for p in tr_pools], axis=0)
     all_tr_m = np.concatenate([p.msk.reshape(-1, OUTPUT_DIM_V4) for p in tr_pools], axis=0)
@@ -649,7 +650,9 @@ def train_and_export_badge_micro_v4(
     mark_w[0] = max(float(mark_w[0]), 0.80)
     mark_w_t = torch.tensor(mark_w, dtype=torch.float32, device=device)
 
-    traf_w_t = torch.tensor([0.75, 2.2, 2.2, 2.5], dtype=torch.float32, device=device)
+    # Balanced conservative prior on traffic sub-mode (TRAFFIC_LIGHT_MARKER is already ~3x oversampled by sampler_w;
+    # keeping NONE weight >= positive prevents false START_GO/END_STOP spikes on shiny Wood/Fire orbs).
+    traf_w_t = torch.tensor([1.50, 1.10, 1.10, 1.40], dtype=torch.float32, device=device)
     buoy_w_t = torch.tensor([0.65, 2.6, 2.6, 2.6, 2.6, 2.6, 2.6], dtype=torch.float32, device=device)
 
     haz_pw_t = torch.tensor(_compute_pos_weights(all_tr_y, all_tr_m, SLICE_HAZARDS), dtype=torch.float32, device=device)
