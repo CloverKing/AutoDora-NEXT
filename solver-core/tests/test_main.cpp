@@ -2747,6 +2747,47 @@ static void testPadClassicClearAllVsFirstWaveForbidAndFixedStart() {
             "clearAllFirstWave must clear all Water orbs strictly in Wave 1");
 }
 
+// 68. Hold-and-Replan Nudged from Traffic Light StartAllowed -> Strictly Ends on EndRequired!
+void testHoldAndReplanNudgedFromTrafficLightStartToEnd() {
+    // Realistic full-screen '?' + Traffic Light stage right AFTER pressing StartAllowed (1,5)
+    // and nudging 1 cell inward to (1,4) to flip all '?' orbs open:
+    //  - Board STILL carries StartAllowed at (1,5) AND EndRequired at (3,2)
+    //  - Solver receives fixedStartCell = (1,4) (where the finger is now holding)
+    //  - Solver MUST start at (1,4) (NOT rejected by StartAllowed=(1,5)!) AND MUST end strictly on (3,2)!
+    BoardState b = BoardState::fromString(
+        "WFGLDH"
+        "GLDHWF"
+        "DHWFGL"
+        "HWFGLD"
+        "FGLDHW",
+        6, 5
+    );
+    b.setTileFlag(1, 5, TileFlagBits::StartAllowed);
+    b.setTileFlag(3, 2, TileFlagBits::EndRequired);
+
+    RuleConfig r;
+    r.allowDiagonalMove = false;
+    r.fixedStartCell = static_cast<int8_t>(b.index(1, 4));
+    r.maxSteps = 40;
+    r.beamWidth = 220;
+    r.maxTimeMs = 350;
+    r.minTotalCombo = 5;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, r);
+    require(!out.solutions.empty(), "Hold-Replan Traffic Light continuation must find a solution");
+    const auto& best = out.solutions[0];
+    verifyPathReplay(b, r, best);
+    require(best.start == (CellCoord{1, 4}),
+            "Hold-Replan continuation must strictly begin at nudged fixedStartCell (1,4)");
+    require(best.waypoints.back() == (CellCoord{3, 2}),
+            "Hold-Replan continuation must strictly terminate on Traffic Light EndRequired (3,2)");
+    require(best.simulation.totalCombo >= 5,
+            "Hold-Replan Traffic Light continuation should still achieve >=5C");
+    require((best.evaluation.satisfiedFlags & ShieldStatusBits::TrafficLight) != 0,
+            "TrafficLight shield status must be satisfied on EndRequired (3,2)");
+}
+
 int main() {
     std::cout << "=== AutoDora-NEXT C++20 Solver Core Test Suite ===\n";
 
@@ -2817,6 +2858,7 @@ int main() {
     runTest("65. Classic P&D Heart-L Shield (5% DR) & T-Shape 5-Orb Attack (8x)", testPadClassicHeartLAndTShape5);
     runTest("66. Classic P&D Nail Orb, Edamame (+1C) & Cross Clears Super Blind", testPadClassicNailEdamameAndSuperBlindCross);
     runTest("67. Classic P&D Total ClearAll vs Wave-1 ClearAll, ForbidAll & Fixed Start", testPadClassicClearAllVsFirstWaveForbidAndFixedStart);
+    runTest("68. Hold-and-Replan Nudged from Traffic Light StartAllowed -> EndRequired", testHoldAndReplanNudgedFromTrafficLightStartToEnd);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

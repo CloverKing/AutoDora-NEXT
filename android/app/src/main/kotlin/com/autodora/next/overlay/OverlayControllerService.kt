@@ -1728,7 +1728,12 @@ class OverlayControllerService : Service() {
                     }
                     is FlashRevealMemoryTracker.MemoryResolution.NeedHoldAndNudgeReveal -> {
                         setPhase(OverlayPhase.IDLE)
-                        startHoldAndReplanExecution(forceNudge = true)
+                        startHoldAndReplanExecution(
+                            forceNudge = true,
+                            preScannedBoard = liveRec.board,
+                            preScannedGeometry = geom,
+                            preScannedQuestionCount = liveRec.questionOrbsDetected
+                        )
                         return@launch
                     }
                     is FlashRevealMemoryTracker.MemoryResolution.UseLiveBoard -> liveRec.board
@@ -1946,7 +1951,12 @@ class OverlayControllerService : Service() {
     }
 
     // ==================== Ultra-Fast No-Root Hold-and-Replan Execution (按住重算 / 全屏问号珠) ====================
-    private fun startHoldAndReplanExecution(forceNudge: Boolean = false) {
+    private fun startHoldAndReplanExecution(
+        forceNudge: Boolean = false,
+        preScannedBoard: BoardState? = null,
+        preScannedGeometry: BoardGeometry? = null,
+        preScannedQuestionCount: Int = -1
+    ) {
         if (currentPhase != OverlayPhase.IDLE) return
         val capturer = activeCapturer()
         if (capturer == null || !capturer.isReady.value) {
@@ -1999,29 +2009,62 @@ class OverlayControllerService : Service() {
                 delay(50)
             }
 
-            // Pre-touch geometry & baseline board scan (costs 0ms on the game's turn timer!)
-            val preBmp = capturer.captureSingleFrame()
-            var preQuestionCount = 0
-            var preElements: List<Element> = emptyList()
+            // Pre-touch geometry & baseline multi-frame board scan (costs 0ms on the game's turn timer!)
+            // Captures 2 frames (+2 bonus frames when Traffic Light is active or partial) so pulsing
+            // Green GO (`START_ALLOWED`) & Red Stop (`END_REQUIRED`) swirls on full-board '?' stages
+            // are reliably anchored BEFORE pressing down!
+            val initialSavedEdited = savedEditedBoard
+            val initialLockedOps = lockedCustomOpsTemplate
+            var preQuestionCount = if (preScannedQuestionCount >= 0) preScannedQuestionCount else 0
+            var preElements: List<Element> = preScannedBoard?.cells?.map { it.element } ?: emptyList()
+            var livePreBoard: BoardState? = preScannedBoard
             var preInBattle = true
-            val geom = if (preBmp != null) {
+            val geom = if (preScannedBoard != null && preScannedGeometry != null) {
+                preScannedGeometry
+            } else {
+                val preFrames = ArrayList<android.graphics.Bitmap>(4)
                 try {
-                    withContext(Dispatchers.Default) {
-                        val g = AutoGridDetector.detect(preBmp, settings.calibration)
-                        preInBattle = !FlashRevealMemoryTracker.isDarkModalCoveringBoard(DirectBitmapVisionFrame(preBmp)) &&
-                            AutoGridDetector.isBattleBoardPresent(preBmp, g)
+                    capturer.captureSingleFrame()?.let { preFrames.add(it) }
+                    if (preFrames.isNotEmpty()) {
+                        delay(70L)
+                        capturer.captureSingleFrame()?.let { preFrames.add(it) }
+                    }
+                    if (preFrames.isNotEmpty()) {
+                        val firstBmp = preFrames.first()
+                        val g = withContext(Dispatchers.Default) {
+                            val detected = AutoGridDetector.detect(firstBmp, settings.calibration)
+                            preInBattle = !FlashRevealMemoryTracker.isDarkModalCoveringBoard(DirectBitmapVisionFrame(firstBmp)) &&
+                                AutoGridDetector.isBattleBoardPresent(firstBmp, detected)
+                            detected
+                        }
                         if (preInBattle) {
-                            val preRec = boardRecognizer.recognize(listOf(preBmp), g)
+                            var preRec = withContext(Dispatchers.Default) {
+                                boardRecognizer.recognize(preFrames, g)
+                            }
+                            val trafficLightChipActive = activeWaveChips.any { it.id == "traffic_light" }
+                            val needTlBonusFrames = (preRec.trafficLightStartCount > 0 && preRec.trafficLightEndCount == 0) ||
+                                (preRec.trafficLightStartCount == 0 && preRec.trafficLightEndCount > 0) ||
+                                (trafficLightChipActive && (preRec.trafficLightStartCount == 0 || preRec.trafficLightEndCount == 0))
+                            if (needTlBonusFrames) {
+                                for (bonus in 0 until 2) {
+                                    delay(105L)
+                                    capturer.captureSingleFrame()?.let { preFrames.add(it) }
+                                }
+                                preRec = withContext(Dispatchers.Default) {
+                                    boardRecognizer.recognize(preFrames, g)
+                                }
+                            }
                             preQuestionCount = preRec.questionOrbsDetected
                             preElements = preRec.board.cells.map { it.element }
+                            livePreBoard = preRec.board
                         }
                         g
+                    } else {
+                        settings.calibration.toBase6x5Geometry(screenW, screenH)
                     }
                 } finally {
-                    if (!preBmp.isRecycled) preBmp.recycle()
+                    preFrames.forEach { if (!it.isRecycled) it.recycle() }
                 }
-            } else {
-                settings.calibration.toBase6x5Geometry(screenW, screenH)
             }
             if (!preInBattle) {
                 pathOverlayView.visibility = View.VISIBLE
@@ -2032,34 +2075,35 @@ class OverlayControllerService : Service() {
             }
             currentGeometry = geom
 
+            val resolvedPreBoard = HoldReplanPlanner.resolvePreTouchBoard(
+                livePreBoard = livePreBoard,
+                savedEditedBoard = initialSavedEdited,
+                lockedCustomOps = initialLockedOps,
+                lockCustomOps = settings.lockCustomBoardOpsAcrossTurns
+            )
+
             // Empirically verified on real ToS full-board '?' stages: holding in place without crossing a cell
             // boundary does NOT flip '?' orbs open, so auto-enable 1-cell nudge whenever >= 6 '?' orbs are detected!
             val shouldNudge = forceNudge || settings.holdReplanNudge || preQuestionCount >= 6
             val startPreset = activeTeamPreset().baseConfig.startPreset
-            val (startRow, startCol, nudgeCell) = when (startPreset) {
-                StartPointPreset.BOTTOM_LEFT -> {
-                    val r = (geom.rows - 1).coerceAtLeast(0)
-                    val target = if (shouldNudge && r > 0) CellCoord(r - 1, 0) else null
-                    Triple(r, 0, target)
-                }
-                StartPointPreset.BOTTOM_RIGHT -> {
-                    val r = (geom.rows - 1).coerceAtLeast(0)
-                    val c = (geom.cols - 1).coerceAtLeast(0)
-                    val target = if (shouldNudge && r > 0) CellCoord(r - 1, c) else null
-                    Triple(r, c, target)
-                }
-                StartPointPreset.ANY -> {
-                    val r = (geom.rows / 2).coerceIn(0, geom.rows - 1)
-                    val c = (geom.cols / 2).coerceIn(0, geom.cols - 1)
-                    val target = if (shouldNudge && c > 0) CellCoord(r, c - 1) else null
-                    Triple(r, c, target)
-                }
-            }
-            val startCell = CellCoord(startRow, startCol)
+            val holdPlan = HoldReplanPlanner.planHoldStartAndNudge(
+                preBoard = resolvedPreBoard,
+                rows = geom.rows,
+                cols = geom.cols,
+                startPreset = startPreset,
+                shouldNudge = shouldNudge
+            )
+            val startCell = holdPlan.startCell
+            val nudgeCell = holdPlan.nudgeTarget
             val trigger = if (nudgeCell != null) {
                 HoldReplanTrigger.NUDGE_ONE_CELL_HOLD
             } else {
                 HoldReplanTrigger.HOLD_IN_PLACE
+            }
+            if (activeWaveChips.any { it.id == "traffic_light" } && !holdPlan.anchoredByStartAllowed) {
+                Log.w(TAG, "Hold-Replan: traffic_light active but START_ALLOWED not detected on pre-touch board; falling back to start=(${startCell.row},${startCell.col})")
+            } else if (holdPlan.anchoredByStartAllowed) {
+                Log.i(TAG, "Hold-Replan: anchored strictly on Traffic Light START_ALLOWED=(${startCell.row},${startCell.col}), nudge=$nudgeCell, ends=${holdPlan.preservedEndIndices}")
             }
 
             // Turn-time-safe continuation speed & step cap:
@@ -2177,24 +2221,39 @@ class OverlayControllerService : Service() {
 
                     val finalRec = bestRec ?: return@executeHoldAndReplan null
                     val revealMs = System.currentTimeMillis() - tReplanStart
-                    val effectiveBoard = applyPuzzleShapeTemplateIfNeeded(finalRec.board)
+                    val preservedRevealed = HoldReplanPlanner.prepareRevealedBoardForSolve(
+                        revealedBoard = finalRec.board,
+                        preBoard = resolvedPreBoard,
+                        savedEditedBoard = initialSavedEdited
+                    )
+                    val withLockedOps = if (settings.lockCustomBoardOpsAcrossTurns && initialLockedOps != null) {
+                        OverlayBoardEditorController.mergeLockedCustomOpsOntoBoard(initialLockedOps, preservedRevealed)
+                    } else {
+                        preservedRevealed
+                    }
+                    val effectiveBoard = applyPuzzleShapeTemplateIfNeeded(withLockedOps)
+                    val solverBoard = applyDismissedAutoPoliciesToBoard(effectiveBoard)
                     lastRecognition = finalRec.copy(board = effectiveBoard)
                     editedBoard = effectiveBoard
                     usedMemorizedSnapshot = false
 
                     // Phase 2: Real-time C++20 single-start solve using user's holdReplanSolveTimeMs (150..3500ms)
                     val tSolveStart = System.currentTimeMillis()
-                    val composed = composeEffectiveRuleConfig(
-                        board = effectiveBoard,
+                    val rawComposed = composeEffectiveRuleConfig(
+                        board = solverBoard,
                         fixedStartCell = heldIdx,
                         fastMode = true,
                         fastMaxStepsCap = maxSwipeStepsForBudget,
                         fastMaxTimeMs = holdSolveTimeMs.toInt()
                     )
+                    val composed = HoldReplanPlanner.adjustRuleConfigAfterNudge(
+                        composed = rawComposed,
+                        didNudge = (heldIdx != startIdx)
+                    )
                     val token = NativeSolver.createCancelToken()
                     activeCancelToken = token
                     val solveOut = try {
-                        NativeSolver.solve(effectiveBoard, composed, token)
+                        NativeSolver.solve(solverBoard, composed, token)
                     } finally {
                         activeCancelToken = null
                         token.close()
@@ -2204,9 +2263,11 @@ class OverlayControllerService : Service() {
                     selectedSolutionIdx = 0
 
                     val bestSol = solveOut.solutions.firstOrNull()
+                    val endCells = solverBoard.tileFlags.indices.filter { (solverBoard.tileFlags[it] and TileFlagBits.END_REQUIRED) != 0 }
                     Log.i(
                         TAG,
                         "Hold-Replan ready: reveal=${revealMs}ms (q:${preQuestionCount}->${finalRec.questionOrbsDetected}), " +
+                            "tlAnchored=${holdPlan.anchoredByStartAllowed} start=(${startCell.row},${startCell.col}) held=(${heldCell.row},${heldCell.col}) ends=$endCells, " +
                             "solve=${solveMs}ms (native=${solveOut.elapsedMs.toInt()}ms, steps=${bestSol?.stepCount ?: 0}, " +
                             "combo=${bestSol?.totalCombo ?: 0}, stepDur=${holdSwipeConfig.stepDurationMs}ms)"
                     )
