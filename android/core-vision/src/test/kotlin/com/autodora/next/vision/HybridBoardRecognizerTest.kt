@@ -427,4 +427,66 @@ class HybridBoardRecognizerTest {
         assertEquals(0, fused.board.cells[2].hazards and HazardBits.PURGATORY_FIRE)
         assertTrue((fused.board.tileFlags[2] and TileFlagBits.STICKY_TILE) != 0)
     }
+
+    @Test
+    fun `OrbNetSchema V4 68-dim row decodes extra states corner marks and TeamBar member starting buoy`() {
+        assertEquals(68, OrbNetSchema.OUTPUT_DIM_V4)
+        assertEquals(14, OrbNetSchema.EXTRA_STATE_NAMES.size)
+        assertEquals(14, OrbNetSchema.EXTRA_STATE_TILE_FLAG_MAP.size)
+        assertEquals(14, OrbNetSchema.EXTRA_STATE_HAZARD_BIT_MAP.size)
+        assertEquals(7, OrbNetSchema.CORNER_MARK_NAMES.size)
+
+        val row68 = FloatArray(OrbNetSchema.OUTPUT_DIM_V4)
+        row68[OrbNetSchema.OFFSET_IS_RUNE] = 0.99f
+        row68[OrbNetSchema.OFFSET_ELEMENT + Element.LIGHT.code] = 0.97f
+        row68[OrbNetSchema.OFFSET_VARIANT + Variant.NORMAL.code] = 0.95f
+        row68[OrbNetSchema.OFFSET_RACE + RaceType.NONE.code] = 0.96f
+        row68[OrbNetSchema.OFFSET_EXTRA_STATES + OrbNetSchema.IDX_EXTRA_BLESSED_SHIELD] = 0.91f
+        row68[OrbNetSchema.OFFSET_EXTRA_STATES + OrbNetSchema.IDX_EXTRA_MIASMA] = 0.88f
+        row68[OrbNetSchema.OFFSET_EXTRA_STATES + OrbNetSchema.IDX_EXTRA_LIGHT_PRISON] = 0.87f
+        row68[OrbNetSchema.OFFSET_CORNER_MARKS + 6] = 0.93f // POWER_MARK
+
+        val pred0 = CellModelPrediction.fromOutputRow(row68)
+        assertEquals(0.91f, pred0.extraStateProbs[OrbNetSchema.IDX_EXTRA_BLESSED_SHIELD], 1e-5f)
+        assertEquals(6 to 0.93f, pred0.bestCornerMark())
+
+        val total = 30
+        val cvCells = List(total) { i ->
+            CellState(Element.MATCHABLE[i % 6], Variant.NORMAL, HazardBits.NONE, confidence = 0.93f)
+        }
+        val cvRes = RecognitionResult(
+            board = BoardState(cols = 6, rows = 5, cells = cvCells),
+            averageConfidence = 0.93f,
+            lowConfidenceIndices = emptyList(),
+            puzzleCellsDetected = 0,
+            engineName = "CV-Rule-v2.8",
+            elapsedMs = 2.0,
+            isDimmedBoard = true
+        )
+        val preds = List(total) { i -> if (i == 0) pred0 else buildPredictionRow(element = Element.MATCHABLE[i % 6]) }
+        val cfg = HybridFusionConfig(
+            extraStateThresholds = FloatArray(OrbNetSchema.NUM_EXTRA_STATES) { 0.80f },
+            acceptMemberBuoyProb = 0.75f
+        )
+        val buoyProbs = floatArrayOf(0.05f, 0.02f, 0.03f, 0.04f, 0.81f, 0.03f, 0.02f) // col 3 (index 4)
+        val attrProbs = Array(6) { c ->
+            if (c == 3) floatArrayOf(0.02f, 0.90f, 0.02f, 0.02f, 0.02f, 0.02f) else floatArrayOf(0f, 0f, 0f, 0f, 0f, 1f)
+        }
+
+        val fused = HybridFusionPolicy.fuse(
+            cvResult = cvRes,
+            predictions = preds,
+            config = cfg,
+            memberBuoyProbs = buoyProbs,
+            memberAttrProbs = attrProbs
+        )
+        assertTrue((fused.board.tileFlags[0] and TileFlagBits.BLESSED_SHIELD) != 0)
+        assertTrue((fused.board.tileFlags[0] and TileFlagBits.MIASMA) != 0)
+        assertTrue((fused.board.cells[0].hazards and HazardBits.LIGHT_PRISON) != 0)
+        assertEquals(1, fused.blessedShieldOrbsDetected)
+        assertEquals(3, fused.startingBuoyCol)
+        assertEquals(3, fused.board.startingBuoyCol)
+        assertEquals(Element.FIRE, fused.startingBuoyElement)
+        assertEquals(Element.FIRE, fused.board.startingBuoyElement)
+    }
 }

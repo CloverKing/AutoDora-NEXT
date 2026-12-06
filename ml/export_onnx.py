@@ -22,6 +22,7 @@ from ml.enemy_icon_arch import STRIP_H, STRIP_W, EnemyIconNet
 from ml.enemy_icon_v3_arch import STRIP_V3_H, STRIP_V3_W, EnemyIconNetV3XL
 from ml.enemy_icon_v4_arch import STRIP_V4_H, STRIP_V4_W, EnemyIconUnifiedV4
 from ml.icon_digit_arch import DIGIT_ROI_H, DIGIT_ROI_W, IconDigitRoIHeadXL
+from ml.schema import TEAM_BAR_H, TEAM_BAR_W
 from ml.pad0_board_arch import Pad0BoardNetV1
 from ml.pad_classic_board_arch import PadClassicBoardNetV1
 
@@ -483,27 +484,31 @@ def export_board_master_v4_to_onnx(
     cell_px: int = 64,
     opset: int = 17,
 ) -> float:
-    """Exports `#1 BoardMasterV4` (single-backbone dual-head dynamic 6x5 & 6x8) to pure FP32 ONNX."""
+    """Exports `#1 BoardMasterV4` (Pure-Real 68-dim + TeamBar Buoy, dynamic 6x5 & 6x8) to pure FP32 ONNX."""
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    model_cpu = copy.deepcopy(model).to("cpu").eval()
+    model_cpu = copy.deepcopy(model).to("cpu").eval().float()
 
     sample_5 = torch.rand(1, 6, rows * cell_px, cols * cell_px, dtype=torch.float32)
     sample_8 = torch.rand(1, 6, 8 * cell_px, cols * cell_px, dtype=torch.float32)
+    sample_tb = torch.rand(1, 6, TEAM_BAR_H, TEAM_BAR_W, dtype=torch.float32)
 
     with torch.no_grad():
-        t5_full, t5_real = [t.numpy() for t in model_cpu(sample_5)]
-        t8_full, t8_real = [t.numpy() for t in model_cpu(sample_8)]
+        t5_cells, t5_buoy, t5_attr = [t.numpy() for t in model_cpu(sample_5, sample_tb)]
+        t8_cells, t8_buoy, t8_attr = [t.numpy() for t in model_cpu(sample_8, sample_tb)]
 
+    out_names = ["cell_probs", "member_buoy_probs", "member_attr_probs"]
     torch.onnx.export(
         model_cpu,
-        (sample_5,),
+        (sample_5, sample_tb),
         str(dest_path),
-        input_names=["dual_board"],
-        output_names=["cell_probs", "cell_probs_real"],
+        input_names=["dual_board", "team_bar"],
+        output_names=out_names,
         dynamic_axes={
             "dual_board": {0: "batch", 2: "height", 3: "width"},
+            "team_bar": {0: "batch"},
             "cell_probs": {0: "batch", 1: "cells"},
-            "cell_probs_real": {0: "batch", 1: "cells"},
+            "member_buoy_probs": {0: "batch"},
+            "member_attr_probs": {0: "batch"},
         },
         opset_version=opset,
         dynamo=False,
@@ -512,14 +517,22 @@ def export_board_master_v4_to_onnx(
     so = ort.SessionOptions()
     so.enable_mem_pattern = False
     sess = ort.InferenceSession(str(dest_path), sess_options=so, providers=["CPUExecutionProvider"])
-    o5_full, o5_real = sess.run(["cell_probs", "cell_probs_real"], {"dual_board": sample_5.numpy()})
-    o8_full, o8_real = sess.run(["cell_probs", "cell_probs_real"], {"dual_board": sample_8.numpy()})
+    o5_cells, o5_buoy, o5_attr = sess.run(
+        out_names, {"dual_board": sample_5.numpy(), "team_bar": sample_tb.numpy()}
+    )
+    o8_cells, o8_buoy, o8_attr = sess.run(
+        out_names, {"dual_board": sample_8.numpy(), "team_bar": sample_tb.numpy()}
+    )
+    if o8_cells.shape != t8_cells.shape:
+        raise RuntimeError(f"Dynamic 6x8 shape mismatch: expected {t8_cells.shape}, got {o8_cells.shape}")
 
     diff = max(
-        float(np.max(np.abs(t5_full - o5_full))),
-        float(np.max(np.abs(t5_real - o5_real))),
-        float(np.max(np.abs(t8_full - o8_full))),
-        float(np.max(np.abs(t8_real - o8_real))),
+        float(np.max(np.abs(t5_cells - o5_cells))),
+        float(np.max(np.abs(t5_buoy - o5_buoy))),
+        float(np.max(np.abs(t5_attr - o5_attr))),
+        float(np.max(np.abs(t8_cells - o8_cells))),
+        float(np.max(np.abs(t8_buoy - o8_buoy))),
+        float(np.max(np.abs(t8_attr - o8_attr))),
     )
     if diff > 1e-4:
         raise RuntimeError(f"BoardMasterV4 ONNX parity error too large: {diff}")
@@ -533,9 +546,11 @@ def main() -> None:
         choices=[
             "board_master",
             "board_master_v3",
+            "board_master_v4",
             "badge_micro_v3",
             "enemy_icon",
             "enemy_icon_v3",
+            "enemy_icon_v4",
             "icon_digit_v3",
             "pad0_board_v1",
             "pad_classic_board_v1",
@@ -560,6 +575,18 @@ def main() -> None:
             state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
             model.load_state_dict(state.get("model_state", state))
         diff = export_board_master_v3_to_onnx(model, Path(args.out), rows=args.rows, cols=args.cols)
+    elif args.arch == "board_master_v4":
+        model = BoardMasterV4()
+        if args.ckpt:
+            state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+            model.load_state_dict(state.get("model_state", state))
+        diff = export_board_master_v4_to_onnx(model, Path(args.out), rows=args.rows, cols=args.cols)
+    elif args.arch == "enemy_icon_v4":
+        model = EnemyIconUnifiedV4()
+        if args.ckpt:
+            state = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+            model.load_state_dict(state.get("model_state", state))
+        diff = export_enemy_icon_v4_to_onnx(model, Path(args.out))
     elif args.arch == "badge_micro_v3":
         model = BadgeMicroNetXL()
         if args.ckpt:

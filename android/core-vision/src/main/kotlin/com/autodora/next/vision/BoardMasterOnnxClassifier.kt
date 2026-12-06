@@ -41,18 +41,58 @@ object DualBoardPreprocessor {
         val gain = brightnessGain.coerceIn(1.0f, 2.10f)
         val inv255 = 1f / 255f
 
-        writeRgbPlanes(frameA, geometry, outH, outW, cw, ch, gain, inv255, buf, planeOffset = 0, planeSize = planeSize)
-        writeRgbPlanes(frameB, geometry, outH, outW, cw, ch, gain, inv255, buf, planeOffset = 3 * planeSize, planeSize = planeSize)
+        writeRectRgbPlanes(
+            frameA, geometry.leftPx, geometry.topPx, cw * cols, ch * rows,
+            outH, outW, gain, inv255, buf, planeOffset = 0, planeSize = planeSize
+        )
+        writeRectRgbPlanes(
+            frameB, geometry.leftPx, geometry.topPx, cw * cols, ch * rows,
+            outH, outW, gain, inv255, buf, planeOffset = 3 * planeSize, planeSize = planeSize
+        )
         return buf
     }
 
-    private fun writeRgbPlanes(
-        frame: VisionFrame,
+    /**
+     * Crops and resamples the 6-member Team Portrait Bar `[leftPx..rightPx] x [topPx - 1.50*ch .. topPx - 0.38*ch]`
+     * into `[1, 6, 72, 384]` NCHW Float32 `[0, 1]` for `#87` Member Starting Buoy detection.
+     * Returns `null` when `cols != 6` or the portrait strip lies outside the accessible frame band.
+     */
+    fun fillTeamBarNchw(
+        frameA: VisionFrame,
+        frameB: VisionFrame,
         geometry: BoardGeometry,
+        brightnessGain: Float = 1.0f
+    ): FloatArray? {
+        if (geometry.cols != 6) return null
+        val ch = geometry.cellHeight
+        val cw = geometry.cellWidth
+        val topY = geometry.topPx - OrbNetSchema.TEAM_BAR_TOP_CELL_RATIO * ch
+        val botY = geometry.topPx - OrbNetSchema.TEAM_BAR_BOTTOM_CELL_RATIO * ch
+        if (botY <= frameA.minAccessibleY.toFloat() + 8f || topY >= frameA.height - 8f) return null
+        if (botY - topY < 8f) return null
+
+        val outH = OrbNetSchema.TEAM_BAR_HEIGHT
+        val outW = OrbNetSchema.TEAM_BAR_WIDTH
+        val planeSize = outH * outW
+        val buf = FloatArray(6 * planeSize)
+        val gain = brightnessGain.coerceIn(1.0f, 1.50f)
+        val inv255 = 1f / 255f
+        val rectW = cw * 6f
+        val rectH = botY - topY
+
+        writeRectRgbPlanes(frameA, geometry.leftPx, topY, rectW, rectH, outH, outW, gain, inv255, buf, 0, planeSize)
+        writeRectRgbPlanes(frameB, geometry.leftPx, topY, rectW, rectH, outH, outW, gain, inv255, buf, 3 * planeSize, planeSize)
+        return buf
+    }
+
+    private fun writeRectRgbPlanes(
+        frame: VisionFrame,
+        rectLeft: Float,
+        rectTop: Float,
+        rectW: Float,
+        rectH: Float,
         outH: Int,
         outW: Int,
-        cw: Float,
-        ch: Float,
         gain: Float,
         inv255: Float,
         dst: FloatArray,
@@ -61,16 +101,12 @@ object DualBoardPreprocessor {
     ) {
         val maxX = frame.width - 1
         val maxY = frame.height - 1
-        val rows = geometry.rows.coerceIn(3, 8)
-        val cols = geometry.cols.coerceIn(3, 8)
-        val totalBoardH = ch * rows
-        val totalBoardW = cw * cols
 
         val rOff = planeOffset
         val gOff = planeOffset + planeSize
         val bOff = planeOffset + 2 * planeSize
-        val stepX = totalBoardW / outW
-        val stepY = totalBoardH / outH
+        val stepX = rectW / outW
+        val stepY = rectH / outH
 
         if (stepX > 1.35f && stepY > 1.35f) {
             // 2x2 sub-cell box-area anti-aliased downsampling for 1080p/1200p/1440p screens (~3x decimation),
@@ -79,12 +115,12 @@ object DualBoardPreprocessor {
             val qy = stepY * 0.25f
             val inv4 = 0.25f * inv255 * gain
             for (py in 0 until outH) {
-                val cy = geometry.topPx + (py + 0.5f) * stepY - 0.5f
+                val cy = rectTop + (py + 0.5f) * stepY - 0.5f
                 val ya = (cy - qy).toInt().coerceIn(0, maxY)
                 val yb = (cy + qy).toInt().coerceIn(0, maxY)
                 val rowBase = py * outW
                 for (px in 0 until outW) {
-                    val cx = geometry.leftPx + (px + 0.5f) * stepX - 0.5f
+                    val cx = rectLeft + (px + 0.5f) * stepX - 0.5f
                     val xa = (cx - qx).toInt().coerceIn(0, maxX)
                     val xb = (cx + qx).toInt().coerceIn(0, maxX)
                     val p00 = frame.getArgb(xa, ya)
@@ -104,7 +140,7 @@ object DualBoardPreprocessor {
         }
 
         for (py in 0 until outH) {
-            val sy = (geometry.topPx + ((py + 0.5f) / outH) * totalBoardH - 0.5f).coerceIn(0f, maxY.toFloat())
+            val sy = (rectTop + ((py + 0.5f) / outH) * rectH - 0.5f).coerceIn(0f, maxY.toFloat())
             val y0 = floor(sy.toDouble()).toInt().coerceIn(0, maxY)
             val y1 = (y0 + 1).coerceAtMost(maxY)
             val wy1 = sy - y0
@@ -112,7 +148,7 @@ object DualBoardPreprocessor {
             val rowBase = py * outW
 
             for (px in 0 until outW) {
-                val sx = (geometry.leftPx + ((px + 0.5f) / outW) * totalBoardW - 0.5f).coerceIn(0f, maxX.toFloat())
+                val sx = (rectLeft + ((px + 0.5f) / outW) * rectW - 0.5f).coerceIn(0f, maxX.toFloat())
                 val x0 = floor(sx.toDouble()).toInt().coerceIn(0, maxX)
                 val x1 = (x0 + 1).coerceAtMost(maxX)
                 val wx1 = sx - x0
@@ -155,8 +191,12 @@ object DualBoardPreprocessor {
             val obj = Json.parseToJsonElement(rawJson).jsonObject
             val hObj = obj["hazard_thresholds"]?.jsonObject
             val oObj = obj["tile_overlay_thresholds"]?.jsonObject
+            val eObj = obj["extra_state_thresholds"]?.jsonObject
+            val buoyTh = obj["member_buoy_threshold"]?.jsonPrimitive?.doubleOrNull?.toFloat()
+                ?: base.acceptMemberBuoyProb
             val hArr = base.hazardThresholds.copyOf()
             val oArr = base.overlayThresholds.copyOf()
+            val eArr = base.extraStateThresholds.copyOf()
             if (hObj != null) {
                 OrbNetSchema.HAZARD_NAMES.forEachIndexed { idx, name ->
                     hObj[name]?.jsonPrimitive?.doubleOrNull?.let { hArr[idx] = it.toFloat() }
@@ -167,14 +207,26 @@ object DualBoardPreprocessor {
                     oObj[name]?.jsonPrimitive?.doubleOrNull?.let { oArr[idx] = it.toFloat() }
                 }
             }
-            base.copy(hazardThresholds = hArr, overlayThresholds = oArr)
+            if (eObj != null) {
+                OrbNetSchema.EXTRA_STATE_NAMES.forEachIndexed { idx, name ->
+                    eObj[name]?.jsonPrimitive?.doubleOrNull?.let { eArr[idx] = it.toFloat() }
+                }
+            }
+            base.copy(
+                acceptMemberBuoyProb = buoyTh,
+                hazardThresholds = hArr,
+                overlayThresholds = oArr,
+                extraStateThresholds = eArr
+            )
         }.getOrElse { base }
     }
 }
 
 data class BoardMasterEnsembleOutput(
     val primaryPreds: List<CellModelPrediction>,
-    val v2RealPreds: List<CellModelPrediction>? = null
+    val v2RealPreds: List<CellModelPrediction>? = null,
+    val memberBuoyProbs: FloatArray? = null,
+    val memberAttrProbs: Array<FloatArray>? = null
 )
 
 /**
@@ -207,6 +259,15 @@ class BoardMasterOnnxClassifier(
 
     @Volatile
     private var inputName: String = "dual_board"
+
+    @Volatile
+    private var hasTeamBarInput: Boolean = false
+
+    @Volatile
+    private var hasMemberBuoyOutput: Boolean = false
+
+    @Volatile
+    private var hasEmbeddedRealHead: Boolean = false
 
     @Volatile
     private var v2InputName: String = "dual_board"
@@ -276,6 +337,9 @@ class BoardMasterOnnxClassifier(
                 OrtSessionHelper.openAssetSessionZeroCopy(context, ortEnv, finalAsset, numThreads = 4, dynamicShapes = true)
             }
             inputName = opened.session.inputNames.firstOrNull() ?: "dual_board"
+            hasTeamBarInput = "team_bar" in opened.session.inputNames
+            hasMemberBuoyOutput = "member_buoy_probs" in opened.session.outputNames
+            hasEmbeddedRealHead = "cell_probs_real" in opened.session.outputNames
             mappedSession = opened
             if (validCustom == null && v2ComplementAvailable) {
                 runCatching {
@@ -322,42 +386,81 @@ class BoardMasterOnnxClassifier(
         return runCatching {
             val nchw = DualBoardPreprocessor.fillDualBoardNchw(frameA, frameB, geometry, brightnessGain)
             val shape = longArrayOf(1L, 6L, outH.toLong(), outW.toLong())
+            val teamBarNchw = if (hasTeamBarInput) {
+                DualBoardPreprocessor.fillTeamBarNchw(frameA, frameB, geometry, brightnessGain)
+            } else null
+            val hasValidTeamBar = teamBarNchw != null
+            val teamBarBuf = teamBarNchw ?: if (hasTeamBarInput) {
+                FloatArray(6 * OrbNetSchema.TEAM_BAR_HEIGHT * OrbNetSchema.TEAM_BAR_WIDTH)
+            } else null
+            val teamBarShape = longArrayOf(
+                1L, 6L, OrbNetSchema.TEAM_BAR_HEIGHT.toLong(), OrbNetSchema.TEAM_BAR_WIDTH.toLong()
+            )
             synchronized(sessionLock) {
                 val sess = mappedSession?.session ?: return null
                 val ortEnv = env ?: return null
-                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
-                    val (primaryPreds, embeddedRealPreds) = sess.run(Collections.singletonMap(inputName, tensor)).use { result ->
-                        @Suppress("UNCHECKED_CAST")
-                        val rawOut = result[0].value as Array<Array<FloatArray>>
-                        val gridRows = rawOut.firstOrNull() ?: return null
-                        if (gridRows.size != totalCells) return null
-                        val mainList = List(totalCells) { idx -> CellModelPrediction.fromOutputRow(gridRows[idx]) }
-                        val realList = if (result.size() >= 2) {
+                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { boardTensor ->
+                    val tbTensor = if (teamBarBuf != null) {
+                        OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(teamBarBuf), teamBarShape)
+                    } else null
+                    try {
+                        val feed = if (tbTensor != null) {
+                            mapOf(inputName to boardTensor, "team_bar" to tbTensor)
+                        } else {
+                            Collections.singletonMap(inputName, boardTensor)
+                        }
+                        var embeddedRealPreds: List<CellModelPrediction>? = null
+                        var buoyProbs: FloatArray? = null
+                        var attrProbs: Array<FloatArray>? = null
+                        val primaryPreds = sess.run(feed).use { result ->
+                            @Suppress("UNCHECKED_CAST")
+                            val rawOut = result[0].value as Array<Array<FloatArray>>
+                            val gridRows = rawOut.firstOrNull() ?: return null
+                            if (gridRows.size != totalCells) return null
+                            val mainList = List(totalCells) { idx -> CellModelPrediction.fromOutputRow(gridRows[idx]) }
+                            if (hasMemberBuoyOutput && result.size() >= 3 && hasValidTeamBar) {
+                                runCatching {
+                                    @Suppress("UNCHECKED_CAST")
+                                    val rawBuoy = result[1].value as Array<FloatArray>
+                                    @Suppress("UNCHECKED_CAST")
+                                    val rawAttr = result[2].value as Array<Array<FloatArray>>
+                                    buoyProbs = rawBuoy.firstOrNull()?.copyOf()
+                                    attrProbs = rawAttr.firstOrNull()?.map { it.copyOf() }?.toTypedArray()
+                                }
+                            } else if (hasEmbeddedRealHead && result.size() >= 2) {
+                                embeddedRealPreds = runCatching {
+                                    @Suppress("UNCHECKED_CAST")
+                                    val rawReal = result[1].value as Array<Array<FloatArray>>
+                                    val rowsReal = rawReal.firstOrNull()
+                                    if (rowsReal != null && rowsReal.size == totalCells) {
+                                        List(totalCells) { idx -> CellModelPrediction.fromOutputRow(rowsReal[idx]) }
+                                    } else null
+                                }.getOrNull()
+                            }
+                            mainList
+                        }
+                        val v2Sess = mappedV2Session?.session
+                        val v2Preds = embeddedRealPreds ?: if (v2Sess != null && customModelFile == null) {
                             runCatching {
-                                @Suppress("UNCHECKED_CAST")
-                                val rawReal = result[1].value as Array<Array<FloatArray>>
-                                val rowsReal = rawReal.firstOrNull()
-                                if (rowsReal != null && rowsReal.size == totalCells) {
-                                    List(totalCells) { idx -> CellModelPrediction.fromOutputRow(rowsReal[idx]) }
-                                } else null
+                                v2Sess.run(Collections.singletonMap(v2InputName, boardTensor)).use { v2Res ->
+                                    @Suppress("UNCHECKED_CAST")
+                                    val rawV2 = v2Res[0].value as Array<Array<FloatArray>>
+                                    val rowsV2 = rawV2.firstOrNull()
+                                    if (rowsV2 != null && rowsV2.size == totalCells) {
+                                        List(totalCells) { idx -> CellModelPrediction.fromOutputRow(rowsV2[idx]) }
+                                    } else null
+                                }
                             }.getOrNull()
                         } else null
-                        mainList to realList
+                        BoardMasterEnsembleOutput(
+                            primaryPreds = primaryPreds,
+                            v2RealPreds = v2Preds,
+                            memberBuoyProbs = buoyProbs,
+                            memberAttrProbs = attrProbs
+                        )
+                    } finally {
+                        tbTensor?.close()
                     }
-                    val v2Sess = mappedV2Session?.session
-                    val v2Preds = embeddedRealPreds ?: if (v2Sess != null && customModelFile == null) {
-                        runCatching {
-                            v2Sess.run(Collections.singletonMap(v2InputName, tensor)).use { v2Res ->
-                                @Suppress("UNCHECKED_CAST")
-                                val rawV2 = v2Res[0].value as Array<Array<FloatArray>>
-                                val rowsV2 = rawV2.firstOrNull()
-                                if (rowsV2 != null && rowsV2.size == totalCells) {
-                                    List(totalCells) { idx -> CellModelPrediction.fromOutputRow(rowsV2[idx]) }
-                                } else null
-                            }
-                        }.getOrNull()
-                    } else null
-                    BoardMasterEnsembleOutput(primaryPreds = primaryPreds, v2RealPreds = v2Preds)
                 }
             }
         }.getOrNull()

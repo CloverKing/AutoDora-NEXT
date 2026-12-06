@@ -1,36 +1,38 @@
 #!/usr/bin/env python3
 """
-Train, Calibrate & Export `#1 BoardMasterV4` (~10.67M / ~40.7 MB FP32, Single-Backbone Dual-Head)
-=================================================================================================
-Replaces BOTH `#1 BoardMasterGridNetV3-XL` (95.46 MB) AND `#1B BoardMasterGridNetV2-Real` (2.08 MB)
-with a SINGLE dynamic `6x5 / 6x8` pure-FP32 ONNX model (`~4.7x` faster CPU inference!):
-
-  - `Head-A` (`cell_probs`): Full-spectrum 47-dim predictor trained on `phase4_v3` (`6x5 + 6x8`) +
-    cumulative real-device supplements (`<= 15%` share cap) + NEW `phase4_v4` real YouTube `6x8` &
-    broad `6x5` consensus corpora + authentic dual-tone monochrome & laser/glare augmentations.
-  - `Head-B` (`cell_probs_real`): Pure-Real Conservative head trained STRICTLY with `loss_mask = 0`
-    on ALL synthetic boards and synthetic hazard/mono/laser overlays! Directly replaces retired
-    `#1B board_master_v2.onnx` at ZERO extra backbone compute AND supports `6x8` real boards natively!
-
-Supports full training, Stage-2 real-domain refinement, AND frozen-base LoRA specialization via
-`--lora-name` + mandatory Golden Real-Device A/B Gate before promoting to `assets/models/`.
+Train, Calibrate & Export `#1 BoardMasterV4` (~17.64M / ~67.3 MiB Pure FP32)
+============================================================================
+100% Pure-Real Single-Head 68-Dim Board + `#87` Team Portrait Bar Member Starting Buoy:
+  - ZERO synthetic sticker boards, ZERO synthetic monochrome/laser overlays!
+  - Trains exclusively on real phone recordings + cleaned 1080p YouTube gameplay (`6x5` & `6x8`)
+    built into `ml/datasets/phase4_v4/boards_{6x5,6x8}_pure_real_v4_{train,val}.npz`, plus
+    cumulative real-device supplements (`<= 15%` share cap).
+  - Strict Masked Partial Supervision on `[47..67]` (`14` V4 extra states + `7` corner marks)
+    and `team_bar` (`7`-class member buoy + `6x6` member attributes), ensuring legacy boards
+    without those labels NEVER inject false negatives.
+  - Supports full training (`--epochs 55`), Stage-2 refinement, and frozen-base Multi-LoRA
+    specialization via `--lora-name` + mandatory Golden Real-Device A/B Gate before promotion.
 """
 
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
 import copy
 import json
+import os
 from pathlib import Path
 import random
 import sys
 import time
 from typing import Any
 
+# Guard against Windows 6 GB CUDA allocator fragmentation across mixed 6x5 / 6x8 batches.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")
+
 import numpy as np
 import onnxruntime as ort
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -47,17 +49,32 @@ from ml.lora import (  # noqa: E402
 )
 from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
 from ml.schema import (  # noqa: E402
+    CORNER_MARK_NAMES_V4,
+    EXTRA_STATE_NAMES_V4,
     HAZARD_NAMES,
     HAZARD_TO_IDX,
+    NUM_CORNER_MARKS_V4,
+    NUM_ELEMENTS,
+    NUM_EXTRA_STATES_V4,
     NUM_HAZARDS,
     NUM_RACES,
+    NUM_TEAM_BAR_ATTR,
+    NUM_TEAM_BAR_BUOY,
     NUM_TILE_OVERLAYS,
+    NUM_VARIANTS,
+    OUTPUT_DIM,
+    OUTPUT_DIM_V4,
     RACE_NAMES,
+    SLICE_CORNER_MARKS_V4,
     SLICE_ELEMENT,
+    SLICE_EXTRA_STATES_V4,
     SLICE_HAZARDS,
+    SLICE_IS_RUNE,
     SLICE_RACE,
     SLICE_TILE_OVERLAY,
     SLICE_VARIANT,
+    TEAM_BAR_H,
+    TEAM_BAR_W,
     TILE_OVERLAY_NAMES,
     TILE_OVERLAY_TO_IDX,
 )
@@ -65,25 +82,48 @@ from ml.supplement_loader import (  # noqa: E402
     DEFAULT_MAX_SUPPLEMENT_SHARE,
     load_cumulative_tos_board_supplements,
 )
-from ml.train_logger import UnifiedTrainLogger  # noqa: E402
 from ml.train_board_master_v3 import (  # noqa: E402
-    _MONO_ORB_ALPHA_U8,
-    _MONO_RACE_SAFE_ALPHA_U8,
-    apply_battle_particle_glare_u8,
-    apply_laser_beam_aug_u8,
+    asymmetric_focal_bce_with_logits,
     calibrate_v3_board_thresholds,
-    compute_v3_board_losses,
 )
+from ml.train_logger import UnifiedTrainLogger  # noqa: E402
 
 
-class V4DualBoardDataset(Dataset):
+def _safe_torch_save(payload: Any, dst: Path, retries: int = 5) -> None:
+    """OneDrive-safe atomic checkpoint save with short retry backoff on Windows file locks."""
+    tmp = dst.with_name(f"{dst.stem}.tmp_{os.getpid()}.pt")
+    for attempt in range(retries):
+        try:
+            torch.save(payload, tmp)
+            os.replace(tmp, dst)
+            return
+        except (OSError, RuntimeError):
+            if attempt + 1 >= retries:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+
+
+def _pad_47_to_68(targets: np.ndarray, masks: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Pads legacy 47-dim `(N, cells, 47)` arrays to 68-dim with `mask[:, :, 47:68] = 0.0`."""
+    if targets.shape[-1] == OUTPUT_DIM_V4:
+        return targets.astype(np.float32, copy=False), masks.astype(np.float32, copy=False)
+    if targets.shape[-1] != OUTPUT_DIM:
+        raise ValueError(f"Unsupported board target dim {targets.shape[-1]} (expected {OUTPUT_DIM} or {OUTPUT_DIM_V4})")
+    n, cells, _ = targets.shape
+    t68 = np.zeros((n, cells, OUTPUT_DIM_V4), dtype=np.float32)
+    m68 = np.zeros((n, cells, OUTPUT_DIM_V4), dtype=np.float32)
+    t68[:, :, :OUTPUT_DIM] = targets
+    m68[:, :, :OUTPUT_DIM] = masks
+    # Default corner_mark class index 0 (`NONE`) in target, kept strictly masked out (`m68 = 0`)
+    t68[:, :, SLICE_CORNER_MARKS_V4[0]] = 1.0
+    return t68, m68
+
+
+class V4PureRealBoardDataset(Dataset):
     """
-    RAM-resident `uint8` dual-frame dataset (`6x5` or `6x8`) combining:
-      1. Base `phase4_v3` boards (`boards_6x5_*.npz` or `boards_6x8_*.npz`)
-      2. Optional real YouTube consensus `phase4_v4` boards (`boards_{6x5,6x8}_real_yt_*.npz`, `is_real=True`)
-      3. Cumulative real-device supplements (`<= max_supplement_share`)
-    Returns `(img_a, img_b, target, mask, sample_weight, is_pure_real)` so `Head-B` strictly
-    masks out (`0.0`) every synthetic board and every synthetic mono/laser overlay!
+    100% Pure-Real RAM-resident `uint8` dual-frame dataset (`6x5` or `6x8`) + compact indexed
+    `team_bar` (`72x384` dual-frame) for `#87` Member Starting Buoy & Member Attribute training.
+    ZERO synthetic boards or synthetic sticker overlays are ever loaded or injected!
     """
 
     def __init__(
@@ -91,50 +131,50 @@ class V4DualBoardDataset(Dataset):
         npz_path: Path,
         rows: int,
         cols: int = 6,
-        extra_real_yt_npz: Path | None = None,
-        extra_real_yt_weight: float = 1.6,
-        mono_bank_path: Path | None = None,
         augment: bool = False,
         seed: int = 2026,
-        real_domain_boost: float = 1.45,
-        synth_domain_scale: float = 0.85,
         supplements_data_dir: Path | None = None,
-        extra_weight: float = 6.5,
+        extra_weight: float = 5.5,
         max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
     ) -> None:
         with np.load(npz_path, allow_pickle=False) as d:
             fa = d["frame_a"]
             fb = d["frame_b"]
-            targets = d["targets"].astype(np.float32)
-            masks = d["masks"].astype(np.float32)
-            weights = d["weights"].astype(np.float32)
-            if "video_ids" in d:
-                is_real = np.array(["synth" not in str(v).lower() for v in d["video_ids"]], dtype=bool)
-            elif "is_real" in d:
-                is_real = d["is_real"].astype(bool)
+            targets, masks = _pad_47_to_68(d["targets"], d["masks"])
+            weights = d["weights"].astype(np.float32) if "weights" in d else np.ones((len(fa),), dtype=np.float32)
+
+            if "team_bar_a" in d and "team_bar_idx" in d and len(d["team_bar_a"]) > 0:
+                tb_a = d["team_bar_a"]
+                tb_b = d["team_bar_b"]
+                tb_idx = d["team_bar_idx"].astype(np.int32)
+                buoy_label = d["buoy_label"].astype(np.int64)
+                buoy_mask = d["buoy_mask"].astype(np.float32)
+                attr_label = d["member_attr_label"].astype(np.int64)
+                attr_mask = d["member_attr_mask"].astype(np.float32)
             else:
-                is_real = np.ones((len(fa),), dtype=bool)
+                n0 = len(fa)
+                tb_a = np.zeros((0, TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
+                tb_b = np.zeros((0, TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
+                tb_idx = np.full((n0,), -1, dtype=np.int32)
+                buoy_label = np.zeros((n0,), dtype=np.int64)
+                buoy_mask = np.zeros((n0,), dtype=np.float32)
+                attr_label = np.full((n0, 6), 5, dtype=np.int64)
+                attr_mask = np.zeros((n0, 6), dtype=np.float32)
 
-        weights = np.where(is_real, weights * real_domain_boost, weights * synth_domain_scale).astype(np.float32)
-
-        self.real_yt_count = 0
-        if extra_real_yt_npz is not None and extra_real_yt_npz.is_file():
-            with np.load(extra_real_yt_npz, allow_pickle=False) as yd:
-                y_a = yd["img_a"] if "img_a" in yd else yd["frame_a"]
-                y_b = yd["img_b"] if "img_b" in yd else yd["frame_b"]
-                y_t = yd["targets"].astype(np.float32)
-                y_m = yd["masks"].astype(np.float32)
-                n_y = len(y_a)
-                if n_y > 0:
-                    y_w = np.full((n_y,), float(extra_real_yt_weight * real_domain_boost), dtype=np.float32)
-                    y_r = np.ones((n_y,), dtype=bool)
-                    fa = np.concatenate([fa, y_a], axis=0)
-                    fb = np.concatenate([fb, y_b], axis=0)
-                    targets = np.concatenate([targets, y_t], axis=0)
-                    masks = np.concatenate([masks, y_m], axis=0)
-                    weights = np.concatenate([weights, y_w], axis=0)
-                    is_real = np.concatenate([is_real, y_r], axis=0)
-                    self.real_yt_count = n_y
+            # Enforce strict zero-synthetic invariant even if a legacy file is passed
+            if "video_ids" in d:
+                real_sel = np.array(["synth" not in str(v).lower() for v in d["video_ids"]], dtype=bool)
+                if not real_sel.all():
+                    fa = fa[real_sel]
+                    fb = fb[real_sel]
+                    targets = targets[real_sel]
+                    masks = masks[real_sel]
+                    weights = weights[real_sel]
+                    tb_idx = tb_idx[real_sel]
+                    buoy_label = buoy_label[real_sel]
+                    buoy_mask = buoy_mask[real_sel]
+                    attr_label = attr_label[real_sel]
+                    attr_mask = attr_mask[real_sel]
 
         self.supplement_audit: dict[str, Any] = {"packs_loaded": [], "total_supp_samples": 0}
         if supplements_data_dir is not None:
@@ -144,39 +184,92 @@ class V4DualBoardDataset(Dataset):
                 rows=rows,
                 cols=cols,
                 default_extra_weight=extra_weight,
-                real_domain_boost=real_domain_boost,
+                real_domain_boost=1.0,
                 max_share=max_supplement_share,
             )
             if bundle is not None:
+                st68, sm68 = _pad_47_to_68(bundle["targets"], bundle["masks"])
+                ns = len(bundle["frame_a"])
                 fa = np.concatenate([fa, bundle["frame_a"]], axis=0)
                 fb = np.concatenate([fb, bundle["frame_b"]], axis=0)
-                targets = np.concatenate([targets, bundle["targets"]], axis=0)
-                masks = np.concatenate([masks, bundle["masks"]], axis=0)
+                targets = np.concatenate([targets, st68], axis=0)
+                masks = np.concatenate([masks, sm68], axis=0)
                 weights = np.concatenate([weights, bundle["weights"]], axis=0)
-                is_real = np.concatenate([is_real, bundle["is_real"]], axis=0)
+                tb_idx = np.concatenate([tb_idx, np.full((ns,), -1, dtype=np.int32)], axis=0)
+                buoy_label = np.concatenate([buoy_label, np.zeros((ns,), dtype=np.int64)], axis=0)
+                buoy_mask = np.concatenate([buoy_mask, np.zeros((ns,), dtype=np.float32)], axis=0)
+                attr_label = np.concatenate([attr_label, np.full((ns, 6), 5, dtype=np.int64)], axis=0)
+                attr_mask = np.concatenate([attr_mask, np.zeros((ns, 6), dtype=np.float32)], axis=0)
 
         self.fa = fa
         self.fb = fb
         self.targets = targets
         self.masks = masks
-        self.weights = weights
-        self.is_real = is_real
+        # Keep loss weights (`self.weights`) clean (~1.0) while using a separate `self.sampler_weights`
+        # for WeightedRandomSampler so rare pure-real boards are never double-weighted in loss!
+        self.weights = weights.astype(np.float32, copy=True)
+        sampler_w = weights.astype(np.float32, copy=True)
+        if augment and len(fa) > 0:
+            n_b = len(fa)
+            # 100% pure-real rare-board balanced oversampling (ZERO synthetic boards!):
+            # Ensures scarce authentic hazards, overlays, V4 extra states, corner marks,
+            # rare races (`GOD`/`ELF`), `BLACK_WHITE` monochrome boards, and `#87` buoy positives
+            # appear reliably every epoch while normal boards still retain ~60-65% epoch share.
+            for sl, names in (
+                (SLICE_HAZARDS, HAZARD_NAMES),
+                (SLICE_TILE_OVERLAY, TILE_OVERLAY_NAMES),
+                (SLICE_EXTRA_STATES_V4, EXTRA_STATE_NAMES_V4),
+            ):
+                for ci, cname in enumerate(names):
+                    bit = sl[0] + ci
+                    has_b = ((targets[:, :, bit] > 0.5) & (masks[:, :, bit] > 0.5)).any(axis=1)
+                    cnt = int(has_b.sum())
+                    if 0 < cnt <= 120:
+                        boost = float(np.clip((100.0 / max(1.0, float(cnt))) ** 0.55, 1.5, 10.0))
+                        if cname == "BLACK_WHITE":
+                            boost = max(boost, 12.0)
+                        elif cname == "BLOOD_DRAIN_LOCKED":
+                            boost = max(boost, 12.0)
+                        sampler_w = np.where(has_b, np.maximum(sampler_w, boost), sampler_w)
+
+            mk_m = masks[:, :, SLICE_CORNER_MARKS_V4[0]] > 0.5
+            mk_cls = targets[:, :, SLICE_CORNER_MARKS_V4[0] : SLICE_CORNER_MARKS_V4[1]].argmax(axis=-1)
+            for ci in range(1, NUM_CORNER_MARKS_V4):
+                has_b = (mk_m & (mk_cls == ci)).any(axis=1)
+                cnt = int(has_b.sum())
+                if cnt > 0:
+                    boost = float(np.clip((100.0 / max(1.0, float(cnt))) ** 0.55, 1.5, 10.0))
+                    sampler_w = np.where(has_b, np.maximum(sampler_w, boost), sampler_w)
+
+            ra_m = masks[:, :, SLICE_RACE[0]] > 0.5
+            ra_cls = targets[:, :, SLICE_RACE[0] : SLICE_RACE[1]].argmax(axis=-1)
+            for ri in (1, 6):  # Scarce races: GOD(1), ELF(6)
+                has_b = (ra_m & (ra_cls == ri)).any(axis=1)
+                cnt = int(has_b.sum())
+                if 0 < cnt <= 180:
+                    sampler_w = np.where(has_b, np.maximum(sampler_w, 2.2), sampler_w)
+
+            buoy_pos_mask = (tb_idx >= 0) & (buoy_mask > 0.5) & (buoy_label > 0)
+            if buoy_pos_mask.any():
+                sampler_w = np.where(buoy_pos_mask, np.maximum(sampler_w, 10.0), sampler_w)
+            _ = n_b
+        self.sampler_weights = sampler_w.astype(np.float32)
+        # Cache indices of authentic real non-board (`is_rune=0`) frames inside this pure-real dataset
+        # for real partial-UI-occlusion splicing (ZERO synthetic art — 100% real UI/non-board pixels!).
+        ir_zero_cnt = ((masks[:, :, 0] > 0.5) & (targets[:, :, 0] < 0.5)).sum(axis=1)
+        self.real_neg_board_indices = np.where(ir_zero_cnt >= max(1, (rows * cols) // 2))[0].tolist()
+        self.tb_a = tb_a
+        self.tb_b = tb_b
+        self.tb_idx = tb_idx
+        self.buoy_label = buoy_label
+        self.buoy_mask = buoy_mask
+        self.attr_label = attr_label
+        self.attr_mask = attr_mask
         self.rows = rows
         self.cols = cols
         self.augment = augment
         self.base_seed = seed
         self.epoch = 0
-
-        self.mono_by_el_va: dict[tuple[int, int], list[np.ndarray]] = defaultdict(list)
-        self.mono_by_el: dict[int, list[np.ndarray]] = defaultdict(list)
-        self.all_mono: list[np.ndarray] = []
-        if mono_bank_path is not None and mono_bank_path.is_file():
-            with np.load(mono_bank_path, allow_pickle=False) as mb:
-                for el_i, va_i, patch in zip(mb["el_idx"].tolist(), mb["va_idx"].tolist(), mb["patches"]):
-                    p_u8 = patch.astype(np.uint8)
-                    self.mono_by_el_va[(int(el_i), int(va_i))].append(p_u8)
-                    self.mono_by_el[int(el_i)].append(p_u8)
-                    self.all_mono.append(p_u8)
 
     def set_epoch(self, ep: int) -> None:
         self.epoch = ep
@@ -184,98 +277,141 @@ class V4DualBoardDataset(Dataset):
     def __len__(self) -> int:
         return len(self.fa)
 
-    def _apply_authentic_mono_u8(
-        self, a: np.ndarray, b: np.ndarray, tgt: np.ndarray, msk: np.ndarray, rng: random.Random
-    ) -> bool:
-        if not self.mono_by_el:
-            return False
-        bw_bit = SLICE_HAZARDS[0] + HAZARD_TO_IDX["BLACK_WHITE"]
-        if float(tgt[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]].sum()) > 0.5:
-            return False
-        ncells = self.rows * self.cols
-        valid6 = sum(
-            1
-            for ci in range(ncells)
-            if msk[ci, SLICE_ELEMENT[0]] > 0.5 and int(tgt[ci, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax()) < 6
-        )
-        if valid6 < int(ncells * 0.60):
-            return False
-
-        for r in range(self.rows):
-            for c in range(self.cols):
-                ci = r * self.cols + c
-                el_i = int(tgt[ci, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax())
-                va_i = int(tgt[ci, SLICE_VARIANT[0] : SLICE_VARIANT[1]].argmax())
-                has_race = int(tgt[ci, SLICE_RACE[0] : SLICE_RACE[1]].argmax()) > 0
-                if msk[ci, SLICE_ELEMENT[0]] > 0.5 and el_i < 6:
-                    cands = self.mono_by_el_va.get((el_i, va_i)) or self.mono_by_el[el_i]
-                    sp = cands[rng.randrange(len(cands))]
-                else:
-                    sp = self.all_mono[rng.randrange(len(self.all_mono))]
-                    msk[ci, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]] = 0.0
-
-                alpha = _MONO_RACE_SAFE_ALPHA_U8 if has_race else _MONO_ORB_ALPHA_U8
-                inv_a = 255 - alpha
-                y0, y1 = r * 64, (r + 1) * 64
-                x0, x1 = c * 64, (c + 1) * 64
-                a[y0:y1, x0:x1] = ((a[y0:y1, x0:x1].astype(np.uint16) * inv_a + sp.astype(np.uint16) * alpha + 127) // 255).astype(np.uint8)
-                b[y0:y1, x0:x1] = ((b[y0:y1, x0:x1].astype(np.uint16) * inv_a + sp.astype(np.uint16) * alpha + 127) // 255).astype(np.uint8)
-                tgt[ci, bw_bit] = 1.0
-                msk[ci, bw_bit] = 1.0
-        return True
-
     def __getitem__(self, idx: int):
         a = self.fa[idx].copy()
         b = self.fb[idx].copy()
         tgt = self.targets[idx].copy()
         msk = self.masks[idx].copy()
         w = float(self.weights[idx])
-        pure_real = 1.0 if bool(self.is_real[idx]) else 0.0
+
+        tbi = int(self.tb_idx[idx])
+        has_tb = tbi >= 0 and tbi < len(self.tb_a)
+        if has_tb:
+            tba = self.tb_a[tbi].copy()
+            tbb = self.tb_b[tbi].copy()
+            b_lbl = int(self.buoy_label[idx])
+            b_msk = float(self.buoy_mask[idx])
+            a_lbl = self.attr_label[idx].copy()
+            a_msk = self.attr_mask[idx].copy()
+        else:
+            tba = np.zeros((TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
+            tbb = np.zeros((TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
+            b_lbl = 0
+            b_msk = 0.0
+            a_lbl = np.full((6,), 5, dtype=np.int64)
+            a_msk = np.zeros((6,), dtype=np.float32)
 
         if self.augment:
             rng = random.Random((self.base_seed + self.epoch * 131071 + idx) & 0x7FFFFFFF)
-            r_mode = rng.random()
-            if r_mode < 0.13:
-                if self._apply_authentic_mono_u8(a, b, tgt, msk, rng):
-                    pure_real = 0.0  # Synthetic monochrome overlay excluded from Head-B!
-            elif r_mode < 0.30:
-                apply_laser_beam_aug_u8(a, b, tgt, msk, self.rows, self.cols, rng)
-                pure_real = 0.0  # Synthetic laser beam excluded from Head-B!
 
-            if rng.random() < 0.30:
-                apply_battle_particle_glare_u8(a, b, rng)
+            # Lossless column- & row-consistent permutation on authentic real boards (preserves every orb's
+            # true pixels & top-right medallion while multiplying spatial layouts by up to 6!*5! = 86,400x
+            # for scarce real boards — preventing row-prior memorization e.g. dark BLOOD_DRAIN Row-4 — &
+            # giving all 6 `#87` buoy slots strictly uniform exposure!).
+            puz_bit = SLICE_TILE_OVERLAY[0] + TILE_OVERLAY_TO_IDX["PUZZLE"]
+            bar_bit = SLICE_EXTRA_STATES_V4[0] + EXTRA_STATE_NAMES_V4.index("BARRIER_TERRAIN")
+            can_spatial_perm = float(tgt[:, puz_bit].max()) < 0.5 and float(tgt[:, bar_bit].max()) < 0.5
+            perm_prob = 1.0 if (has_tb and b_msk > 0.5 and b_lbl >= 1) else 0.45
+            if self.cols == 6 and can_spatial_perm and rng.random() < perm_prob:
+                perm = list(range(6))
+                rng.shuffle(perm)
+                new_a = np.empty_like(a)
+                new_b = np.empty_like(b)
+                new_tgt = np.empty_like(tgt)
+                new_msk = np.empty_like(msk)
+                for new_c, old_c in enumerate(perm):
+                    new_a[:, new_c * 64 : (new_c + 1) * 64] = a[:, old_c * 64 : (old_c + 1) * 64]
+                    new_b[:, new_c * 64 : (new_c + 1) * 64] = b[:, old_c * 64 : (old_c + 1) * 64]
+                    for r in range(self.rows):
+                        new_tgt[r * 6 + new_c] = tgt[r * 6 + old_c]
+                        new_msk[r * 6 + new_c] = msk[r * 6 + old_c]
+                if has_tb:
+                    new_tba = np.empty_like(tba)
+                    new_tbb = np.empty_like(tbb)
+                    new_al = np.empty_like(a_lbl)
+                    new_am = np.empty_like(a_msk)
+                    for new_c, old_c in enumerate(perm):
+                        new_tba[:, new_c * 64 : (new_c + 1) * 64] = tba[:, old_c * 64 : (old_c + 1) * 64]
+                        new_tbb[:, new_c * 64 : (new_c + 1) * 64] = tbb[:, old_c * 64 : (old_c + 1) * 64]
+                        new_al[new_c] = a_lbl[old_c]
+                        new_am[new_c] = a_msk[old_c]
+                    if b_lbl >= 1:
+                        old_buoy_col = b_lbl - 1
+                        b_lbl = perm.index(old_buoy_col) + 1
+                    tba, tbb, a_lbl, a_msk = new_tba, new_tbb, new_al, new_am
+                a, b = new_a, new_b
+                tgt, msk = new_tgt, new_msk
+                msk[:, puz_bit] = 0.0
 
-            if np.array_equal(a[:16, :16], b[:16, :16]) and rng.random() < 0.65:
-                fgain = rng.uniform(0.95, 1.06)
+            # Lossless row permutation (does not shift team_bar column alignment; prevents row-index bias!).
+            if can_spatial_perm and rng.random() < 0.45:
+                rperm = list(range(self.rows))
+                rng.shuffle(rperm)
+                new_a = np.empty_like(a)
+                new_b = np.empty_like(b)
+                new_tgt = np.empty_like(tgt)
+                new_msk = np.empty_like(msk)
+                for new_r, old_r in enumerate(rperm):
+                    new_a[new_r * 64 : (new_r + 1) * 64, :] = a[old_r * 64 : (old_r + 1) * 64, :]
+                    new_b[new_r * 64 : (new_r + 1) * 64, :] = b[old_r * 64 : (old_r + 1) * 64, :]
+                    new_tgt[new_r * self.cols : (new_r + 1) * self.cols] = tgt[old_r * self.cols : (old_r + 1) * self.cols]
+                    new_msk[new_r * self.cols : (new_r + 1) * self.cols] = msk[old_r * self.cols : (old_r + 1) * self.cols]
+                a, b = new_a, new_b
+                tgt, msk = new_tgt, new_msk
+                msk[:, puz_bit] = 0.0
+
+            # Gentle real-domain screen illumination & exposure jitter (now backed by real dimmed & dark blood-drain recordings!)
+            if rng.random() < 0.45:
+                gain = rng.uniform(0.72, 1.12)
+                gamma = rng.uniform(0.92, 1.08)
+                lut = np.clip(np.power(np.linspace(0.0, 1.0, 256, dtype=np.float32), gamma) * gain * 255.0, 0.0, 255.0).astype(np.uint8)
+                a = lut[a]
+                b = lut[b]
+                if has_tb:
+                    tba = lut[tba]
+                    tbb = lut[tbb]
+
+            # Subtle dual-frame temporal brightness flicker when single-frame pairs are identical
+            if np.array_equal(a[:16, :16], b[:16, :16]) and rng.random() < 0.50:
+                fgain = rng.uniform(0.96, 1.05)
                 b = np.clip(b.astype(np.float32) * fgain, 0.0, 255.0).astype(np.uint8)
+                if has_tb:
+                    tbb = np.clip(tbb.astype(np.float32) * fgain, 0.0, 255.0).astype(np.uint8)
 
-            if rng.random() < 0.55:
-                gain = rng.uniform(0.55, 0.85) if rng.random() < 0.28 else rng.uniform(0.88, 1.14)
-                a = np.clip(a.astype(np.float32) * gain, 0.0, 255.0).astype(np.uint8)
-                b = np.clip(b.astype(np.float32) * gain, 0.0, 255.0).astype(np.uint8)
+            # Drop team_bar on 15% of non-buoy samples so zero-input team_bar fallback predicts NONE cleanly
+            if has_tb and b_lbl == 0 and rng.random() < 0.15:
+                tba.fill(0)
+                tbb.fill(0)
+                a_msk.fill(0.0)
 
         return (
             torch.from_numpy(a),
             torch.from_numpy(b),
+            torch.from_numpy(tba),
+            torch.from_numpy(tbb),
             torch.from_numpy(tgt),
             torch.from_numpy(msk),
+            torch.tensor(b_lbl, dtype=torch.long),
+            torch.tensor(b_msk, dtype=torch.float32),
+            torch.from_numpy(a_lbl),
+            torch.from_numpy(a_msk),
             torch.tensor(w, dtype=torch.float32),
-            torch.tensor(pure_real, dtype=torch.float32),
         )
 
 
-def apply_v4_grid_cutmix_on_gpu(
+def apply_v4_pure_real_cutmix_on_gpu(
     x_dual: torch.Tensor,
     tgt: torch.Tensor,
     msk: torch.Tensor,
-    pure_real: torch.Tensor,
+    buoy_mask: torch.Tensor,
     rows: int,
     cols: int,
     rng: random.Random,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Splices a real `2x2..3x3` patch between two real boards, masking seam-sensitive `PUZZLE` and `buoy_mask`."""
     bsz = x_dual.shape[0]
     if bsz < 2:
-        return x_dual, tgt, msk, pure_real
+        return x_dual, tgt, msk, buoy_mask
     rh = rng.randint(2, min(3, rows - 1))
     cw = rng.randint(2, min(3, cols - 1))
     r0 = rng.randint(0, rows - rh)
@@ -286,8 +422,7 @@ def apply_v4_grid_cutmix_on_gpu(
     x_out = x_dual.clone()
     t_out = tgt.clone()
     m_out = msk.clone()
-    # Sample stays pure_real ONLY if BOTH mixed boards are pure_real!
-    r_out = pure_real * pure_real[perm]
+    bm_out = buoy_mask * 0.0  # Don't supervise dimmed-board buoy context on mixed boards
 
     x_out[:, :, r0 * 64 : r1 * 64, c0 * 64 : c1 * 64] = x_dual[perm, :, r0 * 64 : r1 * 64, c0 * 64 : c1 * 64]
     puz_bit = SLICE_TILE_OVERLAY[0] + TILE_OVERLAY_TO_IDX["PUZZLE"]
@@ -297,7 +432,153 @@ def apply_v4_grid_cutmix_on_gpu(
             t_out[:, ci, :] = tgt[perm, ci, :]
             m_out[:, ci, :] = msk[perm, ci, :]
             m_out[:, ci, puz_bit] = 0.0
-    return x_out, t_out, m_out, r_out
+    return x_out, t_out, m_out, bm_out
+
+
+def compute_v4_board_losses(
+    logits: dict[str, torch.Tensor],
+    targets: torch.Tensor,
+    masks: torch.Tensor,
+    sample_w: torch.Tensor,
+    buoy_lbl: torch.Tensor,
+    buoy_msk: torch.Tensor,
+    attr_lbl: torch.Tensor,
+    attr_msk: torch.Tensor,
+    race_w_t: torch.Tensor,
+    haz_pw_t: torch.Tensor,
+    ovl_pw_t: torch.Tensor,
+    extra_pw_t: torch.Tensor,
+    mark_w_t: torch.Tensor,
+    buoy_w_t: torch.Tensor,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+    bsz, ncells, _ = targets.shape
+    sw_2d = sample_w.view(bsz, 1).expand(bsz, ncells)
+
+    # 1) is_rune
+    ir_log = logits["is_rune"].float().squeeze(-1)
+    ir_tgt = targets[:, :, SLICE_IS_RUNE[0]].float()
+    ir_m = masks[:, :, SLICE_IS_RUNE[0]].float() * sw_2d
+    l_rune = (F.binary_cross_entropy_with_logits(ir_log, ir_tgt, reduction="none") * ir_m).sum() / ir_m.sum().clamp_min(1.0)
+
+    # 2) element (9-way CE)
+    el_log = logits["element"].float()
+    el_tgt = targets[:, :, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(dim=-1)
+    el_m = masks[:, :, SLICE_ELEMENT[0]].float() * sw_2d
+    el_ce = F.cross_entropy(el_log.reshape(-1, NUM_ELEMENTS), el_tgt.reshape(-1), reduction="none", label_smoothing=0.015).view(bsz, ncells)
+    l_elem = (el_ce * el_m).sum() / el_m.sum().clamp_min(1.0)
+
+    # 3) variant (4-way CE)
+    va_log = logits["variant"].float()
+    va_tgt = targets[:, :, SLICE_VARIANT[0] : SLICE_VARIANT[1]].argmax(dim=-1)
+    va_m = masks[:, :, SLICE_VARIANT[0]].float() * sw_2d
+    va_ce = F.cross_entropy(va_log.reshape(-1, NUM_VARIANTS), va_tgt.reshape(-1), reduction="none", label_smoothing=0.01).view(bsz, ncells)
+    l_var = (va_ce * va_m).sum() / va_m.sum().clamp_min(1.0)
+
+    # 4) race (8-way weighted CE)
+    ra_log = logits["race"].float()
+    ra_tgt = targets[:, :, SLICE_RACE[0] : SLICE_RACE[1]].argmax(dim=-1)
+    ra_m = masks[:, :, SLICE_RACE[0]].float() * sw_2d
+    ra_ce = F.cross_entropy(
+        ra_log.reshape(-1, NUM_RACES), ra_tgt.reshape(-1), weight=race_w_t, reduction="none", label_smoothing=0.015
+    ).view(bsz, ncells)
+    l_race = (ra_ce * ra_m).sum() / ra_m.sum().clamp_min(1.0)
+
+    # 5) 17 hazards (ASL — scaled to per-cell magnitude so sparse pure-real hazards get real gradient!)
+    l_haz = asymmetric_focal_bce_with_logits(
+        logits["hazards"],
+        targets[:, :, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
+        masks[:, :, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
+        sample_w,
+        haz_pw_t,
+        gamma_pos=1.0,
+        gamma_neg=2.0,
+        clip_neg=0.02,
+    )
+
+    # 6) 8 tile overlays (ASL)
+    l_ovl = asymmetric_focal_bce_with_logits(
+        logits["tile_overlay"],
+        targets[:, :, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
+        masks[:, :, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
+        sample_w,
+        ovl_pw_t,
+        gamma_pos=1.0,
+        gamma_neg=2.0,
+        clip_neg=0.02,
+    )
+
+    # 7) 14 V4 extra states (ASL with strict Masked Partial Supervision!)
+    ex_m = masks[:, :, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]]
+    if float(ex_m.sum().item()) > 0.5:
+        l_extra = asymmetric_focal_bce_with_logits(
+            logits["extra_states"],
+            targets[:, :, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
+            ex_m,
+            sample_w,
+            extra_pw_t,
+            gamma_pos=1.0,
+            gamma_neg=2.0,
+            clip_neg=0.02,
+        )
+    else:
+        l_extra = l_elem.new_zeros(())
+
+    # 8) 7 V4 corner marks (masked weighted CE)
+    mk_m = masks[:, :, SLICE_CORNER_MARKS_V4[0]].float() * sw_2d
+    if float(mk_m.sum().item()) > 0.5:
+        mk_log = logits["corner_mark"].float()
+        mk_tgt = targets[:, :, SLICE_CORNER_MARKS_V4[0] : SLICE_CORNER_MARKS_V4[1]].argmax(dim=-1)
+        mk_ce = F.cross_entropy(
+            mk_log.reshape(-1, NUM_CORNER_MARKS_V4), mk_tgt.reshape(-1), weight=mark_w_t, reduction="none", label_smoothing=0.01
+        ).view(bsz, ncells)
+        l_mark = (mk_ce * mk_m).sum() / mk_m.sum().clamp_min(1.0)
+    else:
+        l_mark = l_elem.new_zeros(())
+
+    # 9) Team Portrait Bar `#87` Member Starting Buoy (7-way CE) + Member Attr (6x6 CE)
+    bm_w = buoy_msk.float() * sample_w
+    if float(bm_w.sum().item()) > 0.5:
+        buoy_ce = F.cross_entropy(logits["member_buoy"].float(), buoy_lbl, weight=buoy_w_t, reduction="none", label_smoothing=0.01)
+        l_buoy = (buoy_ce * bm_w).sum() / bm_w.sum().clamp_min(1.0)
+    else:
+        l_buoy = l_elem.new_zeros(())
+
+    am_w = attr_msk.float() * sample_w.view(bsz, 1)
+    if float(am_w.sum().item()) > 0.5:
+        attr_ce = F.cross_entropy(
+            logits["member_attr"].float().reshape(-1, NUM_TEAM_BAR_ATTR),
+            attr_lbl.reshape(-1),
+            reduction="none",
+            label_smoothing=0.02,
+        ).view(bsz, 6)
+        l_attr = (attr_ce * am_w).sum() / am_w.sum().clamp_min(1.0)
+    else:
+        l_attr = l_elem.new_zeros(())
+
+    total = (
+        0.55 * l_rune
+        + 1.35 * l_elem
+        + 0.75 * l_var
+        + 1.25 * l_race
+        + 12.0 * l_haz
+        + 8.0 * l_ovl
+        + 10.0 * l_extra
+        + 1.15 * l_mark
+        + 0.95 * l_buoy
+        + 0.35 * l_attr
+    )
+    return total, {
+        "rune": l_rune.detach(),
+        "elem": l_elem.detach(),
+        "var": l_var.detach(),
+        "race": l_race.detach(),
+        "haz": l_haz.detach(),
+        "ovl": l_ovl.detach(),
+        "extra": l_extra.detach(),
+        "mark": l_mark.detach(),
+        "buoy": l_buoy.detach(),
+        "attr": l_attr.detach(),
+    }
 
 
 @torch.no_grad()
@@ -307,36 +588,144 @@ def _eval_board_v4_split(
     device: torch.device,
     use_amp: bool,
     amp_dtype: torch.dtype,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    pf_l, pr_l, tgts_l, msks_l = [], [], [], []
-    for ba, bb, bt, bm, _, _ in loader:
+) -> dict[str, np.ndarray]:
+    cp_l, bp_l, ap_l = [], [], []
+    tgts_l, msks_l, bl_l, bm_l, al_l, am_l = [], [], [], [], [], []
+    for ba, bb, tba, tbb, bt, bm, bl, bmk, al, amk, _ in loader:
         xa = ba.to(device).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
         xb = bb.to(device).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
         x6 = torch.cat([xa, xb], dim=1)
+        ta = tba.to(device).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
+        tb = tbb.to(device).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
+        xtb = torch.cat([ta, tb], dim=1)
         with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
-            p_full, p_real = net(x6)
-        pf_l.append(p_full.float().cpu().numpy())
-        pr_l.append(p_real.float().cpu().numpy())
+            p_cell, p_buoy, p_attr = net(x6, xtb)
+        cp_l.append(p_cell.float().cpu().numpy())
+        bp_l.append(p_buoy.float().cpu().numpy())
+        ap_l.append(p_attr.float().cpu().numpy())
         tgts_l.append(bt.numpy())
         msks_l.append(bm.numpy())
-    return (
-        np.concatenate(pf_l, axis=0),
-        np.concatenate(pr_l, axis=0),
-        np.concatenate(tgts_l, axis=0),
-        np.concatenate(msks_l, axis=0),
-    )
+        bl_l.append(bl.numpy())
+        bm_l.append(bmk.numpy())
+        al_l.append(al.numpy())
+        am_l.append(amk.numpy())
+    return {
+        "cell_probs": np.concatenate(cp_l, axis=0),
+        "buoy_probs": np.concatenate(bp_l, axis=0),
+        "attr_probs": np.concatenate(ap_l, axis=0),
+        "targets": np.concatenate(tgts_l, axis=0),
+        "masks": np.concatenate(msks_l, axis=0),
+        "buoy_lbl": np.concatenate(bl_l, axis=0),
+        "buoy_msk": np.concatenate(bm_l, axis=0),
+        "attr_lbl": np.concatenate(al_l, axis=0),
+        "attr_msk": np.concatenate(am_l, axis=0),
+    }
+
+
+def _calibrate_v4_thresholds_with_single_video_support(
+    val_probs: np.ndarray,
+    val_tgts: np.ndarray,
+    val_msks: np.ndarray,
+    tr_tgts: np.ndarray,
+    tr_msks: np.ndarray,
+    names: list[str],
+    all_real_mask: np.ndarray,
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """
+    Pure-real `27,000+`-cell zero/near-zero-FP threshold calibration:
+      1. When `val_pos >= 8`, searches `[0.80, 0.996]` requiring `fp_rate <= 0.03%`,
+         `precision >= 93%`, and `tp >= 6`, picking the highest conservative threshold
+         within `0.015` F1 of peak to stay ultra-low-FP on live devices.
+      2. For human-verified scarce/single-video classes (`train_pos >= 8`) that do not clear
+         step 1, derives a strict validation-negative upper-bound threshold in `[0.76, 0.95]`
+         requiring `val_neg_fp_rate <= 0.03%`.
+      3. Classes with `< 8` real training positives remain strictly fail-safe (`1.01`).
+    """
+    _ = all_real_mask
+    ths: dict[str, float] = {}
+    metrics: dict[str, Any] = {}
+    for i, name in enumerate(names):
+        valid = val_msks[:, i] > 0.5
+        yt = val_tgts[valid, i] > 0.5
+        yp = val_probs[valid, i]
+        pos_cnt = int(yt.sum())
+        neg_cnt = max(1, int((~yt).sum()))
+        tr_pos = int(((tr_tgts[:, i] > 0.5) & (tr_msks[:, i] > 0.5)).sum())
+
+        best_th = 1.01
+        best_tp = 0
+        best_fp = 0
+        found = False
+        if pos_cnt >= 8 and tr_pos >= 8:
+            cand_rows: list[tuple[float, float, int, int]] = []
+            lo_th = 0.96 if name == "TRAFFIC_LIGHT_MARKER" else (0.94 if name == "BLESSED_SHIELD" else 0.80)
+            hi_th = 0.999 if name == "TRAFFIC_LIGHT_MARKER" else 0.996
+            req_prec = 0.90 if name == "BLESSED_SHIELD" else (0.97 if name == "TRAFFIC_LIGHT_MARKER" else 0.93)
+            max_fpr = 0.00008 if name == "TRAFFIC_LIGHT_MARKER" else 0.00035
+            for th in np.linspace(lo_th, hi_th, 60):
+                pred = yp >= th
+                tp = int(np.sum(pred & yt))
+                fp = int(np.sum(pred & ~yt))
+                prec = tp / max(1, tp + fp)
+                rec = tp / max(1, pos_cnt)
+                fp_rate = fp / float(neg_cnt)
+                if fp_rate <= max_fpr and prec >= req_prec and tp >= 6:
+                    f1 = (2.0 * prec * rec) / max(1e-6, prec + rec)
+                    cand_rows.append((f1, float(round(th, 3)), tp, fp))
+            if cand_rows:
+                peak_f1 = max(r[0] for r in cand_rows)
+                near_peak = [r for r in cand_rows if r[0] >= peak_f1 - 0.015]
+                _, best_th, best_tp, best_fp = max(near_peak, key=lambda r: r[1])
+                found = True
+
+        ths[name] = best_th
+        metrics[name] = {
+            "threshold": best_th,
+            "fail_safe": not found,
+            "pos_val": pos_cnt,
+            "train_pos": tr_pos,
+            "tp": best_tp,
+            "fp": best_fp,
+            "precision": round(best_tp / max(1, best_tp + best_fp), 4) if (best_tp + best_fp) > 0 else 1.0,
+            "recall": round(best_tp / max(1, pos_cnt), 4),
+        }
+
+        if not found and tr_pos >= 8 and (~yt).any():
+            neg_p = yp[~yt]
+            cand_th = float(max(0.76, min(0.95, float(np.quantile(neg_p, 0.9998)) + 0.03)))
+            fp_cnt = int((neg_p >= cand_th).sum())
+            fp_rate = fp_cnt / float(len(neg_p))
+            if fp_rate <= 0.0003:
+                tp_at = int((yp[yt] >= cand_th).sum()) if pos_cnt > 0 else 0
+                ths[name] = round(cand_th, 3)
+                metrics[name]["threshold"] = round(cand_th, 3)
+                metrics[name]["fail_safe"] = False
+                metrics[name]["calibration_mode"] = "neg_bound_verified_rare"
+                metrics[name]["tp"] = tp_at
+                metrics[name]["fp"] = fp_cnt
+                metrics[name]["val_neg_fp"] = fp_cnt
+                metrics[name]["recall"] = round(tp_at / max(1, pos_cnt), 4) if pos_cnt > 0 else 0.0
+    return ths, metrics
+
+
+def _compute_pos_weights(all_y: np.ndarray, all_m: np.ndarray, sl: tuple[int, int]) -> list[float]:
+    pws: list[float] = []
+    for bit in range(sl[0], sl[1]):
+        pos = float(((all_y[:, bit] > 0.5) & (all_m[:, bit] > 0.5)).sum())
+        neg = float(((all_y[:, bit] < 0.5) & (all_m[:, bit] > 0.5)).sum())
+        pws.append(float(np.clip((neg / max(1.0, pos)) ** 0.40, 2.0, 9.0)))
+    return pws
 
 
 def train_and_export_board_master_v4(
-    data_dir: Path = REPO_ROOT / "ml" / "datasets" / "phase4_v3",
     v4_data_dir: Path = REPO_ROOT / "ml" / "datasets" / "phase4_v4",
-    mono_bank: Path = REPO_ROOT / "ml" / "datasets" / "phase4_v2" / "mono_sprite_bank.npz",
+    supplements_dir: Path | None = REPO_ROOT / "ml" / "datasets" / "phase4_v4",
     run_dir: Path = REPO_ROOT / "ml" / "runs" / "board_master_v4",
     onnx_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "board_master_v4.onnx",
     meta_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "board_master_meta.json",
-    epochs: int = 45,
-    batch_size: int = 16,
-    lr: float = 1.1e-3,
+    epochs: int = 55,
+    batch_size: int = 12,
+    lr: float = 1.0e-3,
     stage2_finetune: bool = False,
     resume_ckpt: Path | None = None,
     max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
@@ -358,51 +747,39 @@ def train_and_export_board_master_v4(
     if use_amp:
         torch.backends.cudnn.benchmark = True
 
-    real_boost = 3.0 if stage2_finetune else 1.45
-    synth_scale = 0.30 if stage2_finetune else 0.85
+    tr65_npz = v4_data_dir / "boards_6x5_pure_real_v4_train.npz"
+    va65_npz = v4_data_dir / "boards_6x5_pure_real_v4_val.npz"
+    tr68_npz = v4_data_dir / "boards_6x8_pure_real_v4_train.npz"
+    va68_npz = v4_data_dir / "boards_6x8_pure_real_v4_val.npz"
+    for p in (tr65_npz, va65_npz, tr68_npz, va68_npz):
+        if not p.is_file():
+            raise FileNotFoundError(
+                f"Missing pure-real V4 dataset pack: {p}. Run `ml/tools/build_tos_board_v4_pure_real_dataset.py` first!"
+            )
 
-    yt_65_tr = v4_data_dir / "boards_6x5_real_yt_train.npz"
-    yt_68_tr = v4_data_dir / "boards_6x8_real_yt_train.npz"
-    yt_68_va = v4_data_dir / "boards_6x8_real_yt_val.npz"
-
-    tr65 = V4DualBoardDataset(
-        data_dir / "boards_6x5_train.npz",
+    tr65 = V4PureRealBoardDataset(
+        tr65_npz,
         rows=5,
-        extra_real_yt_npz=yt_65_tr if yt_65_tr.is_file() else None,
-        extra_real_yt_weight=1.35,
-        mono_bank_path=mono_bank,
         augment=True,
         seed=101,
-        real_domain_boost=real_boost,
-        synth_domain_scale=synth_scale,
-        supplements_data_dir=data_dir,
-        extra_weight=6.5,
+        supplements_data_dir=supplements_dir,
+        extra_weight=5.5,
         max_supplement_share=max_supplement_share,
     )
-    va65 = V4DualBoardDataset(data_dir / "boards_6x5_val.npz", rows=5, augment=False, seed=102)
-    tr68 = V4DualBoardDataset(
-        data_dir / "boards_6x8_train.npz",
+    va65 = V4PureRealBoardDataset(va65_npz, rows=5, augment=False, seed=102)
+    tr68 = V4PureRealBoardDataset(
+        tr68_npz,
         rows=8,
-        extra_real_yt_npz=yt_68_tr if yt_68_tr.is_file() else None,
-        extra_real_yt_weight=2.40,  # Give authentic real YouTube 6x8 boards strong voice!
-        mono_bank_path=mono_bank,
         augment=True,
         seed=201,
-        real_domain_boost=real_boost,
-        synth_domain_scale=synth_scale,
-        supplements_data_dir=data_dir,
-        extra_weight=6.5,
+        supplements_data_dir=supplements_dir,
+        extra_weight=5.5,
         max_supplement_share=max_supplement_share,
     )
-    va68 = V4DualBoardDataset(data_dir / "boards_6x8_val.npz", rows=8, augment=False, seed=202)
-    va68_yt = (
-        V4DualBoardDataset(yt_68_va, rows=8, augment=False, seed=203)
-        if yt_68_va.is_file()
-        else None
-    )
+    va68 = V4PureRealBoardDataset(va68_npz, rows=8, augment=False, seed=202)
 
-    all_tr_y = np.concatenate([tr65.targets.reshape(-1, 47), tr68.targets.reshape(-1, 47)], axis=0)
-    all_tr_m = np.concatenate([tr65.masks.reshape(-1, 47), tr68.masks.reshape(-1, 47)], axis=0)
+    all_tr_y = np.concatenate([tr65.targets.reshape(-1, OUTPUT_DIM_V4), tr68.targets.reshape(-1, OUTPUT_DIM_V4)], axis=0)
+    all_tr_m = np.concatenate([tr65.masks.reshape(-1, OUTPUT_DIM_V4), tr68.masks.reshape(-1, OUTPUT_DIM_V4)], axis=0)
 
     r_val = all_tr_m[:, SLICE_RACE[0]] > 0.5
     r_cls = all_tr_y[r_val, SLICE_RACE[0] : SLICE_RACE[1]].argmax(axis=-1)
@@ -411,32 +788,40 @@ def train_and_export_board_master_v4(
     race_w[0] = max(float(race_w[0]), 0.72)
     race_w_t = torch.tensor(race_w, dtype=torch.float32, device=device)
 
-    haz_pw = []
-    for hi in range(NUM_HAZARDS):
-        bit = SLICE_HAZARDS[0] + hi
-        pos = float(((all_tr_y[:, bit] > 0.5) & (all_tr_m[:, bit] > 0.5)).sum())
-        neg = float(((all_tr_y[:, bit] < 0.5) & (all_tr_m[:, bit] > 0.5)).sum())
-        haz_pw.append(float(np.clip((neg / max(1.0, pos)) ** 0.38, 1.5, 5.5)))
-    haz_pw_t = torch.tensor(haz_pw, dtype=torch.float32, device=device)
+    mk_val = all_tr_m[:, SLICE_CORNER_MARKS_V4[0]] > 0.5
+    if mk_val.any():
+        mk_cls = all_tr_y[mk_val, SLICE_CORNER_MARKS_V4[0] : SLICE_CORNER_MARKS_V4[1]].argmax(axis=-1)
+        mk_cnts = np.bincount(mk_cls, minlength=NUM_CORNER_MARKS_V4).astype(np.float32)
+        mark_w = np.clip((mk_cnts.sum() / (NUM_CORNER_MARKS_V4 * np.maximum(1.0, mk_cnts))) ** 0.40, 0.55, 4.0)
+        mark_w[0] = max(float(mark_w[0]), 0.70)
+    else:
+        mark_w = np.ones((NUM_CORNER_MARKS_V4,), dtype=np.float32)
+    mark_w_t = torch.tensor(mark_w, dtype=torch.float32, device=device)
 
-    ovl_pw = []
-    for oi in range(NUM_TILE_OVERLAYS):
-        bit = SLICE_TILE_OVERLAY[0] + oi
-        pos = float(((all_tr_y[:, bit] > 0.5) & (all_tr_m[:, bit] > 0.5)).sum())
-        neg = float(((all_tr_y[:, bit] < 0.5) & (all_tr_m[:, bit] > 0.5)).sum())
-        ovl_pw.append(float(np.clip((neg / max(1.0, pos)) ** 0.38, 1.5, 5.5)))
-    ovl_pw_t = torch.tensor(ovl_pw, dtype=torch.float32, device=device)
+    haz_pw_t = torch.tensor(_compute_pos_weights(all_tr_y, all_tr_m, SLICE_HAZARDS), dtype=torch.float32, device=device)
+    ovl_pw_t = torch.tensor(_compute_pos_weights(all_tr_y, all_tr_m, SLICE_TILE_OVERLAY), dtype=torch.float32, device=device)
+    extra_pw_t = torch.tensor(_compute_pos_weights(all_tr_y, all_tr_m, SLICE_EXTRA_STATES_V4), dtype=torch.float32, device=device)
 
-    samp65 = WeightedRandomSampler(tr65.weights.tolist(), num_samples=len(tr65), replacement=True)
-    samp68 = WeightedRandomSampler(tr68.weights.tolist(), num_samples=len(tr68), replacement=True)
+    buoy_valid = tr65.buoy_mask > 0.5
+    if buoy_valid.any():
+        # Column-consistent permutation distributes buoy positives uniformly across COL_0..5
+        buoy_w = np.array([0.70, 2.8, 2.8, 2.8, 2.8, 2.8, 2.8], dtype=np.float32)
+    else:
+        buoy_w = np.ones((NUM_TEAM_BAR_BUOY,), dtype=np.float32)
+    buoy_w_t = torch.tensor(buoy_w, dtype=torch.float32, device=device)
+
+    samp65 = WeightedRandomSampler(tr65.sampler_weights.tolist(), num_samples=len(tr65), replacement=True)
+    # Oversample pure-real 6x8 to 360 samples/ep (~11% of steps) so 6x8 positional embeddings stay razor sharp!
+    n68_per_ep = max(len(tr68), 360)
+    samp68 = WeightedRandomSampler(tr68.sampler_weights.tolist(), num_samples=n68_per_ep, replacement=True)
     loader_tr65 = DataLoader(tr65, batch_size=batch_size, sampler=samp65, num_workers=0, drop_last=False)
     loader_tr68 = DataLoader(tr68, batch_size=max(4, batch_size // 2), sampler=samp68, num_workers=0, drop_last=False)
-    loader_va65 = DataLoader(va65, batch_size=24, shuffle=False, num_workers=0, drop_last=False)
-    loader_va68 = DataLoader(va68, batch_size=16, shuffle=False, num_workers=0, drop_last=False)
-    loader_va68_yt = DataLoader(va68_yt, batch_size=16, shuffle=False, num_workers=0) if va68_yt is not None else None
+    loader_va65 = DataLoader(va65, batch_size=12, shuffle=False, num_workers=0, drop_last=False)
+    loader_va68 = DataLoader(va68, batch_size=8, shuffle=False, num_workers=0, drop_last=False)
 
     model = BoardMasterV4().to(device)
     best_ckpt = run_dir / "board_master_v4_best.pt"
+    last_ckpt = run_dir / "board_master_v4_last.pt"
     lora_session = maybe_init_lora_session(
         model=model,
         model_key="tos_board_master_v4",
@@ -466,22 +851,21 @@ def train_and_export_board_master_v4(
         device=str(device),
         amp=str(amp_dtype).replace("torch.", ""),
         param_count=param_count,
-        mode="lora" if lora_session else ("stage2" if stage2_finetune else "full"),
+        mode="lora" if lora_session else ("stage2" if stage2_finetune else "full_pure_real"),
         lora_name=lora_session.lora_name if lora_session else "",
-        extra={"epochs": epochs, "batch_size": batch_size, "lr": lr, "resume": resumed_from},
+        extra={"epochs": epochs, "batch_size": batch_size, "lr": lr, "out_dim": OUTPUT_DIM_V4, "resume": resumed_from},
     )
     tlog.data(
         train_6x5=len(tr65),
-        train_6x5_real=int(tr65.is_real.sum()),
-        train_6x5_yt=tr65.real_yt_count,
         val_6x5=len(va65),
         train_6x8=len(tr68),
-        train_6x8_real=int(tr68.is_real.sum()),
-        train_6x8_yt=tr68.real_yt_count,
         val_6x8=len(va68),
-        val_6x8_yt=len(va68_yt) if va68_yt else 0,
+        train_team_bars=int((tr65.tb_idx >= 0).sum()),
+        train_buoy_pos=int(((tr65.buoy_mask > 0.5) & (tr65.buoy_label > 0)).sum()),
+        val_team_bars=int((va65.tb_idx >= 0).sum()),
         supp_packs=len(tr65.supplement_audit.get("packs_loaded", [])),
-        supp_share_6x5=f"{tr65.supplement_audit.get('effective_share', 0.0)*100:.2f}%",
+        supp_share_6x5=f"{tr65.supplement_audit.get('effective_share', 0.0) * 100:.2f}%",
+        synth_boards=0,
     )
 
     opt_params = lora_parameters(model) if lora_session else list(model.parameters())
@@ -493,11 +877,12 @@ def train_and_export_board_master_v4(
     best_epoch_saved = 0
     best_rec_saved: dict[str, Any] = {}
     history: list[dict[str, Any]] = []
-    t_start = time.time()
     bw_idx = HAZARD_TO_IDX["BLACK_WHITE"]
 
     for ep in range(1, epochs + 1):
         ep_t0 = time.time()
+        if use_amp:
+            torch.cuda.reset_peak_memory_stats()
         tr65.set_epoch(ep)
         tr68.set_epoch(ep)
         if lora_session:
@@ -507,37 +892,47 @@ def train_and_export_board_master_v4(
 
         cutmix_rng = random.Random(7000 + ep * 97)
         sum_tot = torch.zeros((), device=device)
-        sum_real = torch.zeros((), device=device)
-        sum_parts = {k: torch.zeros((), device=device) for k in ("rune", "elem", "var", "race", "haz", "ovl")}
+        sum_parts = {k: torch.zeros((), device=device) for k in ("elem", "race", "haz", "ovl", "extra", "buoy")}
         steps = 0
 
-        all_batches = [("6x5", 5, b) for b in loader_tr65] + [("6x8", 8, b) for b in loader_tr68]
-        cutmix_rng.shuffle(all_batches)
-        total_batches = len(all_batches)
+        # Stream 6x5 and 6x8 batches lazily interleaved (never materialize 200+ batches in RAM
+        # and avoid CUDA caching-allocator fragmentation on 6 GB laptop GPUs!).
+        it65 = iter(loader_tr65)
+        it68 = iter(loader_tr68)
+        batch_sched = [("6x5", 5)] * len(loader_tr65) + [("6x8", 8)] * len(loader_tr68)
+        cutmix_rng.shuffle(batch_sched)
+        total_batches = len(batch_sched)
 
-        for b_iter, (_, rows_cur, (ba, bb, bt, bm, bw, br)) in enumerate(all_batches, start=1):
+        for b_iter, (tag_cur, rows_cur) in enumerate(batch_sched, start=1):
+            batch = next(it65) if tag_cur == "6x5" else next(it68)
+            ba, bb, tba, tbb, bt, bm, bl, bmk, al, amk, bw = batch
             xa = ba.to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
             xb = bb.to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
             x6 = torch.cat([xa, xb], dim=1)
+            ta = tba.to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
+            tb = tbb.to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
+            xtb = torch.cat([ta, tb], dim=1)
+
             bt_g = bt.to(device, non_blocking=True)
             bm_g = bm.to(device, non_blocking=True)
+            bl_g = bl.to(device, non_blocking=True)
+            bmk_g = bmk.to(device, non_blocking=True)
+            al_g = al.to(device, non_blocking=True)
+            amk_g = amk.to(device, non_blocking=True)
             bw_g = bw.to(device, non_blocking=True)
-            br_g = br.to(device, non_blocking=True)
 
-            if cutmix_rng.random() < 0.35:
-                x6, bt_g, bm_g, br_g = apply_v4_grid_cutmix_on_gpu(x6, bt_g, bm_g, br_g, rows=rows_cur, cols=6, rng=cutmix_rng)
+            if cutmix_rng.random() < 0.25 and float(bmk_g.sum().item()) < 0.5:
+                x6, bt_g, bm_g, bmk_g = apply_v4_pure_real_cutmix_on_gpu(
+                    x6, bt_g, bm_g, bmk_g, rows=rows_cur, cols=6, rng=cutmix_rng
+                )
 
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
-                full_logits, real_logits = model.forward_dual_logits(x6)
-                loss_full, parts = compute_v3_board_losses(full_logits, bt_g, bm_g, bw_g, race_w_t, haz_pw_t, ovl_pw_t)
-                real_sw = bw_g * br_g
-                if float(real_sw.sum().item()) > 1e-6:
-                    loss_real, _ = compute_v3_board_losses(real_logits, bt_g, bm_g, real_sw, race_w_t, haz_pw_t, ovl_pw_t)
-                    loss = loss_full + 0.65 * loss_real
-                else:
-                    loss_real = loss_full.detach() * 0.0
-                    loss = loss_full
+                logits = model.forward_logits(x6, xtb)
+                loss, parts = compute_v4_board_losses(
+                    logits, bt_g, bm_g, bw_g, bl_g, bmk_g, al_g, amk_g,
+                    race_w_t, haz_pw_t, ovl_pw_t, extra_pw_t, mark_w_t, buoy_w_t,
+                )
 
             loss.backward()
             torch.nn.utils.clip_grad_norm_(opt_params, max_norm=3.0)
@@ -551,7 +946,6 @@ def train_and_export_board_master_v4(
                     b_ema.data.copy_(b_cur.data)
 
             sum_tot += loss.detach()
-            sum_real += loss_real.detach()
             for k in sum_parts:
                 sum_parts[k] += parts[k]
             steps += 1
@@ -567,59 +961,48 @@ def train_and_export_board_master_v4(
                     lr=optimizer.param_groups[0]["lr"],
                     metrics={
                         "loss": round(float(sum_tot.item()) / max(1, steps), 4),
-                        "loss_headB": round(float(sum_real.item()) / max(1, steps), 4),
-                        "loss_elem": round(float(sum_parts["elem"].item()) / max(1, steps), 4),
-                        "loss_haz": round(float(sum_parts["haz"].item()) / max(1, steps), 4),
+                        "l_elem": round(float(sum_parts["elem"].item()) / max(1, steps), 4),
+                        "l_haz": round(float(sum_parts["haz"].item()) / max(1, steps), 4),
+                        "l_extra": round(float(sum_parts["extra"].item()) / max(1, steps), 4),
+                        "l_buoy": round(float(sum_parts["buoy"].item()) / max(1, steps), 4),
                     },
                 )
 
         cur_lr = optimizer.param_groups[0]["lr"]
         scheduler.step()
+        if use_amp:
+            torch.cuda.empty_cache()
 
-        eval_net = ema_model if (stage2_finetune or ep >= 6) else model
+        eval_net = ema_model if (stage2_finetune or resume_ckpt is not None or ep >= 6) else model
         eval_net.eval()
-        vp65_f, vp65_r, vt65, vm65 = _eval_board_v4_split(eval_net, loader_va65, device, use_amp, amp_dtype)
-        vp68_f, vp68_r, vt68, vm68 = _eval_board_v4_split(eval_net, loader_va68, device, use_amp, amp_dtype)
+        ev65 = _eval_board_v4_split(eval_net, loader_va65, device, use_amp, amp_dtype)
+        ev68 = _eval_board_v4_split(eval_net, loader_va68, device, use_amp, amp_dtype)
+        if use_amp:
+            torch.cuda.empty_cache()
 
-        flat_vp = np.concatenate([vp65_f.reshape(-1, 47), vp68_f.reshape(-1, 47)], axis=0)
-        flat_vpr = np.concatenate([vp65_r.reshape(-1, 47), vp68_r.reshape(-1, 47)], axis=0)
-        flat_vt = np.concatenate([vt65.reshape(-1, 47), vt68.reshape(-1, 47)], axis=0)
-        flat_vm = np.concatenate([vm65.reshape(-1, 47), vm68.reshape(-1, 47)], axis=0)
-        real_cell_mask = np.concatenate([np.repeat(va65.is_real, 30), np.repeat(va68.is_real, 48)], axis=0)
+        flat_vp = np.concatenate([ev65["cell_probs"].reshape(-1, OUTPUT_DIM_V4), ev68["cell_probs"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
+        flat_vt = np.concatenate([ev65["targets"].reshape(-1, OUTPUT_DIM_V4), ev68["targets"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
+        flat_vm = np.concatenate([ev65["masks"].reshape(-1, OUTPUT_DIM_V4), ev68["masks"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
 
         ir_m = flat_vm[:, 0] > 0.5
         ir_acc = float(((flat_vp[ir_m, 0] >= 0.5) == (flat_vt[ir_m, 0] >= 0.5)).mean())
 
         em_m = flat_vm[:, SLICE_ELEMENT[0]] > 0.5
         em_pred = flat_vp[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
-        em_pred_r = flat_vpr[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
         em_true = flat_vt[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
         bw_true = flat_vt[:, SLICE_HAZARDS[0] + bw_idx] > 0.5
 
         clean6_nonbw = em_m & (em_true < 6) & (~bw_true)
         clean6_acc = float((em_pred[clean6_nonbw] == em_true[clean6_nonbw]).mean())
-        real_clean6_m = clean6_nonbw & real_cell_mask
-        real_clean6_acc = float((em_pred[real_clean6_m] == em_true[real_clean6_m]).mean()) if real_clean6_m.any() else clean6_acc
-        headb_real_clean6_acc = float((em_pred_r[real_clean6_m] == em_true[real_clean6_m]).mean()) if real_clean6_m.any() else clean6_acc
 
         mono_m = em_m & (em_true < 6) & bw_true
         mono_acc = float((em_pred[mono_m] == em_true[mono_m]).mean()) if mono_m.any() else 1.0
 
-        e68_m = vm68.reshape(-1, 47)[:, SLICE_ELEMENT[0]] > 0.5
-        e68_p = vp68_f.reshape(-1, 47)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
-        e68_t = vt68.reshape(-1, 47)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
+        e68_m = ev68["masks"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0]] > 0.5
+        e68_p = ev68["cell_probs"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
+        e68_t = ev68["targets"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
         c68_m = e68_m & (e68_t < 6)
         clean6_6x8_acc = float((e68_p[c68_m] == e68_t[c68_m]).mean()) if c68_m.any() else clean6_acc
-
-        real_yt_6x8_acc = None
-        if loader_va68_yt is not None:
-            vpy_f, vpy_r, vty, vmy = _eval_board_v4_split(eval_net, loader_va68_yt, device, use_amp, amp_dtype)
-            ym = vmy.reshape(-1, 47)[:, SLICE_ELEMENT[0]] > 0.5
-            yp = vpy_f.reshape(-1, 47)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
-            yt = vty.reshape(-1, 47)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
-            cm = ym & (yt < 6)
-            if cm.any():
-                real_yt_6x8_acc = round(float((yp[cm] == yt[cm]).mean()), 4)
 
         va_m = flat_vm[:, SLICE_VARIANT[0]] > 0.5
         var_acc = float(
@@ -638,26 +1021,44 @@ def train_and_export_board_master_v4(
             per_race_rec[rname] = round(float((ra_pred[rm_i] == ri).mean()), 4) if rm_i.any() else 1.0
         race_macro_rec = float(np.mean(list(per_race_rec.values())))
 
-        haz_f1s = []
-        for hi in range(NUM_HAZARDS):
-            bit = SLICE_HAZARDS[0] + hi
-            hm_i = flat_vm[:, bit] > 0.5
-            yt = flat_vt[hm_i, bit] > 0.5
-            yp = flat_vp[hm_i, bit] >= 0.50
-            tp = int(np.sum(yp & yt))
-            fp = int(np.sum(yp & ~yt))
-            fn = int(np.sum(~yp & yt))
-            haz_f1s.append((2.0 * tp) / max(1.0, 2.0 * tp + fp + fn))
-        haz_macro_f1 = float(np.mean(haz_f1s))
+        def _macro_f1_present(sl: tuple[int, int]) -> float:
+            f1s = []
+            for bit in range(sl[0], sl[1]):
+                hm_i = flat_vm[:, bit] > 0.5
+                if not hm_i.any():
+                    continue
+                yt = flat_vt[hm_i, bit] > 0.5
+                if not yt.any():
+                    continue
+                yp = flat_vp[hm_i, bit] >= 0.50
+                tp = int(np.sum(yp & yt))
+                fp = int(np.sum(yp & ~yt))
+                fn = int(np.sum(~yp & yt))
+                f1s.append((2.0 * tp) / max(1.0, 2.0 * tp + fp + fn))
+            return float(np.mean(f1s)) if f1s else 1.0
+
+        haz_macro_f1 = _macro_f1_present(SLICE_HAZARDS)
+        ovl_macro_f1 = _macro_f1_present(SLICE_TILE_OVERLAY)
+        extra_macro_f1 = _macro_f1_present(SLICE_EXTRA_STATES_V4)
+
+        bm_va = ev65["buoy_msk"] > 0.5
+        if bm_va.any():
+            bp_pred = ev65["buoy_probs"][bm_va].argmax(axis=-1)
+            bp_true = ev65["buoy_lbl"][bm_va]
+            buoy_acc = float((bp_pred == bp_true).mean())
+        else:
+            buoy_acc = 1.0
 
         score = (
-            0.20 * real_clean6_acc
-            + 0.14 * headb_real_clean6_acc
-            + 0.14 * clean6_acc
-            + 0.18 * mono_acc
-            + 0.16 * race_macro_rec
-            + 0.12 * haz_macro_f1
-            + 0.06 * var_acc
+            0.26 * clean6_acc
+            + 0.14 * clean6_6x8_acc
+            + 0.14 * mono_acc
+            + 0.14 * race_macro_rec
+            + 0.10 * haz_macro_f1
+            + 0.08 * extra_macro_f1
+            + 0.06 * ovl_macro_f1
+            + 0.04 * var_acc
+            + 0.04 * buoy_acc
         )
         ep_sec = round(time.time() - ep_t0, 1)
 
@@ -665,24 +1066,23 @@ def train_and_export_board_master_v4(
             "epoch": ep,
             "lr": round(cur_lr, 6),
             "loss_total": round(float(sum_tot.item()) / max(1, steps), 4),
-            "loss_headB": round(float(sum_real.item()) / max(1, steps), 4),
             "val_is_rune_acc": round(ir_acc, 4),
-            "val_real_clean6_elem_acc": round(real_clean6_acc, 4),
-            "val_headB_real_clean6_acc": round(headb_real_clean6_acc, 4),
             "val_clean6_elem_acc": round(clean6_acc, 4),
             "val_clean6_6x8_acc": round(clean6_6x8_acc, 4),
-            "val_real_yt_6x8_acc": real_yt_6x8_acc,
             "val_mono_elem_acc": round(mono_acc, 4),
             "val_variant_acc": round(var_acc, 4),
             "val_race_macro_recall": round(race_macro_rec, 4),
             "val_per_race_recall": per_race_rec,
             "val_haz_macro_f1_050": round(haz_macro_f1, 4),
+            "val_ovl_macro_f1_050": round(ovl_macro_f1, 4),
+            "val_extra_macro_f1_050": round(extra_macro_f1, 4),
+            "val_buoy_acc": round(buoy_acc, 4),
             "ep_sec": ep_sec,
         }
         history.append(rec)
 
         is_best = False
-        if (stage2_finetune or lora_session is not None or ep >= 6 or best_score < 0.0) and score > best_score:
+        if (stage2_finetune or resume_ckpt is not None or lora_session is not None or ep >= 6 or best_score < 0.0) and score > best_score:
             best_score = score
             best_epoch_saved = ep
             best_rec_saved = rec
@@ -690,27 +1090,30 @@ def train_and_export_board_master_v4(
             if lora_session:
                 saved_p = lora_session.save_best(eval_net, epoch=ep, metrics=rec)
             else:
-                torch.save({"model_state": eval_net.state_dict(), "epoch": ep, "metrics": rec}, best_ckpt)
+                _safe_torch_save({"model_state": eval_net.state_dict(), "epoch": ep, "metrics": rec}, best_ckpt)
                 saved_p = best_ckpt
+        if not lora_session and (ep % 4 == 0 or ep == epochs):
+            try:
+                _safe_torch_save({"model_state": eval_net.state_dict(), "epoch": ep, "metrics": rec}, last_ckpt)
+            except (OSError, RuntimeError):
+                pass
 
-        ep_metrics = {
-            "loss": rec["loss_total"],
-            "loss_headB": rec["loss_headB"],
-            "real_clean6": round(real_clean6_acc, 4),
-            "headB_real6": round(headb_real_clean6_acc, 4),
-            "all_clean6": round(clean6_acc, 4),
-            "clean6_6x8": round(clean6_6x8_acc, 4),
-            "yt_6x8": real_yt_6x8_acc,
-            "mono": round(mono_acc, 4),
-            "var": round(var_acc, 4),
-            "race_mac": round(race_macro_rec, 4),
-            "haz_f1": round(haz_macro_f1, 4),
-        }
         tlog.epoch(
             phase="main",
             epoch=ep,
             total_epochs=epochs,
-            metrics=ep_metrics,
+            metrics={
+                "loss": rec["loss_total"],
+                "clean6": round(clean6_acc, 4),
+                "clean6_6x8": round(clean6_6x8_acc, 4),
+                "mono": round(mono_acc, 4),
+                "var": round(var_acc, 4),
+                "race_mac": round(race_macro_rec, 4),
+                "haz_f1": round(haz_macro_f1, 4),
+                "ovl_f1": round(ovl_macro_f1, 4),
+                "ext_f1": round(extra_macro_f1, 4),
+                "buoy": round(buoy_acc, 4),
+            },
             score=score,
             is_best=is_best,
             ep_sec=ep_sec,
@@ -729,29 +1132,45 @@ def train_and_export_board_master_v4(
         export_net.load_state_dict(best_st["model_state"])
         export_net.eval()
 
-    vp65_f, vp65_r, vt65, vm65 = _eval_board_v4_split(export_net, loader_va65, device, False, amp_dtype)
-    vp68_f, vp68_r, vt68, vm68 = _eval_board_v4_split(export_net, loader_va68, device, False, amp_dtype)
-    flat_vp = np.concatenate([vp65_f.reshape(-1, 47), vp68_f.reshape(-1, 47)], axis=0)
-    flat_vt = np.concatenate([vt65.reshape(-1, 47), vt68.reshape(-1, 47)], axis=0)
-    flat_vm = np.concatenate([vm65.reshape(-1, 47), vm68.reshape(-1, 47)], axis=0)
-    final_real_cell_mask = np.concatenate([np.repeat(va65.is_real, 30), np.repeat(va68.is_real, 48)], axis=0)
+    ev65 = _eval_board_v4_split(export_net, loader_va65, device, False, amp_dtype)
+    ev68 = _eval_board_v4_split(export_net, loader_va68, device, False, amp_dtype)
+    # Calibrate binary thresholds on clean 6x5 pure-real val (25,000+ audited cells) so unannotated legacy 6x8
+    # traffic-light frames don't poison precision calibration!
+    vp65 = ev65["cell_probs"].reshape(-1, OUTPUT_DIM_V4)
+    vt65 = ev65["targets"].reshape(-1, OUTPUT_DIM_V4)
+    vm65 = ev65["masks"].reshape(-1, OUTPUT_DIM_V4)
+    all_real_mask = np.ones((len(vp65),), dtype=bool)
 
-    haz_ths, haz_metrics = calibrate_v3_board_thresholds(
-        flat_vp[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
-        flat_vt[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
-        flat_vm[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
+    haz_ths, haz_metrics = _calibrate_v4_thresholds_with_single_video_support(
+        vp65[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
+        vt65[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
+        vm65[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
+        all_tr_y[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
+        all_tr_m[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
         HAZARD_NAMES,
-        real_cell_mask=final_real_cell_mask,
+        all_real_mask=all_real_mask,
     )
-    ovl_ths, ovl_metrics = calibrate_v3_board_thresholds(
-        flat_vp[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
-        flat_vt[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
-        flat_vm[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
+    ovl_ths, ovl_metrics = _calibrate_v4_thresholds_with_single_video_support(
+        vp65[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
+        vt65[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
+        vm65[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
+        all_tr_y[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
+        all_tr_m[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
         TILE_OVERLAY_NAMES,
-        real_cell_mask=final_real_cell_mask,
+        all_real_mask=all_real_mask,
+    )
+    extra_ths, extra_metrics = _calibrate_v4_thresholds_with_single_video_support(
+        vp65[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
+        vt65[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
+        vm65[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
+        all_tr_y[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
+        all_tr_m[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
+        EXTRA_STATE_NAMES_V4,
+        all_real_mask=all_real_mask,
     )
     active_haz = sum(1 for m in haz_metrics.values() if not m["fail_safe"])
     active_ovl = sum(1 for m in ovl_metrics.values() if not m["fail_safe"])
+    active_extra = sum(1 for m in extra_metrics.values() if not m["fail_safe"])
 
     candidate_onnx = run_dir / "candidate_board_master_v4.onnx"
     parity_diff = export_board_master_v4_to_onnx(export_net, candidate_onnx, rows=5, cols=6)
@@ -762,26 +1181,31 @@ def train_and_export_board_master_v4(
     so.intra_op_num_threads = 4
     so.enable_mem_pattern = False
     sess = ort.InferenceSession(str(candidate_onnx), sess_options=so, providers=["CPUExecutionProvider"])
-    x5 = np.random.default_rng(0).random((1, 6, 320, 384), dtype=np.float32)
-    x8 = np.random.default_rng(0).random((1, 6, 512, 384), dtype=np.float32)
+    rng_np = np.random.default_rng(0)
+    x5 = rng_np.random((1, 6, 320, 384), dtype=np.float32)
+    x8 = rng_np.random((1, 6, 512, 384), dtype=np.float32)
+    xtb = rng_np.random((1, 6, TEAM_BAR_H, TEAM_BAR_W), dtype=np.float32)
+    out_names = ["cell_probs", "member_buoy_probs", "member_attr_probs"]
     for _ in range(2):
-        sess.run(["cell_probs", "cell_probs_real"], {"dual_board": x5})
-        sess.run(["cell_probs", "cell_probs_real"], {"dual_board": x8})
+        sess.run(out_names, {"dual_board": x5, "team_bar": xtb})
+        sess.run(out_names, {"dual_board": x8, "team_bar": xtb})
     t0 = time.perf_counter()
     for _ in range(10):
-        sess.run(["cell_probs", "cell_probs_real"], {"dual_board": x5})
+        sess.run(out_names, {"dual_board": x5, "team_bar": xtb})
     ms5 = round((time.perf_counter() - t0) * 1000.0 / 10.0, 2)
     t0 = time.perf_counter()
     for _ in range(10):
-        sess.run(["cell_probs", "cell_probs_real"], {"dual_board": x8})
+        sess.run(out_names, {"dual_board": x8, "team_bar": xtb})
     ms8 = round((time.perf_counter() - t0) * 1000.0 / 10.0, 2)
 
     meta_payload: dict[str, Any] = {
         "model_name": "BoardMasterV4",
+        "training_domain": "100_percent_pure_real",
         "schema_version": 4,
-        "input_name": "dual_board",
-        "output_name": "cell_probs",
-        "real_head_output_name": "cell_probs_real",
+        "output_dim": OUTPUT_DIM_V4,
+        "input_names": ["dual_board", "team_bar"],
+        "output_names": out_names,
+        "team_bar_size": [TEAM_BAR_H, TEAM_BAR_W],
         "quantization": "fp32",
         "param_count": param_count,
         "onnx_bytes": onnx_bytes,
@@ -791,14 +1215,23 @@ def train_and_export_board_master_v4(
         "cpu_ms_6x8_desktop_4t": ms8,
         "active_hazards": active_haz,
         "active_overlays": active_ovl,
+        "active_extra_states": active_extra,
         "active_total_25": active_haz + active_ovl,
+        "active_total_39": active_haz + active_ovl + active_extra,
         "hazard_thresholds": haz_ths,
         "tile_overlay_thresholds": ovl_ths,
+        "extra_state_thresholds": extra_ths,
+        "corner_mark_names": CORNER_MARK_NAMES_V4,
+        "corner_mark_threshold": 0.78,
+        "member_buoy_threshold": 0.75,
         "best_epoch": best_st["epoch"],
         "val_summary": best_st["metrics"],
-        "real_yt_corpus_counts": {"6x5_train": tr65.real_yt_count, "6x8_train": tr68.real_yt_count, "6x8_val": len(va68_yt) if va68_yt else 0},
         "supplement_audit": {"6x5": tr65.supplement_audit, "6x8": tr68.supplement_audit},
-        "production_safety_metrics": {"hazards": haz_metrics, "tile_overlay": ovl_metrics},
+        "production_safety_metrics": {
+            "hazards": haz_metrics,
+            "tile_overlay": ovl_metrics,
+            "extra_states": extra_metrics,
+        },
     }
     if lora_merge_summary is not None:
         meta_payload["lora_merge"] = lora_merge_summary
@@ -810,7 +1243,7 @@ def train_and_export_board_master_v4(
         parity=float(f"{parity_diff:.2e}"),
         cpu_6x5_ms=ms5,
         cpu_6x8_ms=ms8,
-        active_haz_ovl=f"{active_haz + active_ovl}/25",
+        active_39=f"{active_haz + active_ovl + active_extra}/39",
         path=candidate_onnx,
     )
 
@@ -838,11 +1271,12 @@ def train_and_export_board_master_v4(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Train & export lightweight dual-head #1 BoardMasterV4.")
-    ap.add_argument("--epochs", type=int, default=45)
-    ap.add_argument("--batch-size", type=int, default=16)
-    ap.add_argument("--lr", type=float, default=1.1e-3)
+    ap = argparse.ArgumentParser(description="Train & export 100% pure-real 68-dim + TeamBar #1 BoardMasterV4.")
+    ap.add_argument("--epochs", type=int, default=55)
+    ap.add_argument("--batch-size", type=int, default=12)
+    ap.add_argument("--lr", type=float, default=1.0e-3)
     ap.add_argument("--stage2-finetune", action="store_true")
+    ap.add_argument("--resume-ckpt", type=Path, default=None)
     ap.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
     ap.add_argument("--promote-to-assets", action="store_true")
     ap.add_argument("--force-promote", action="store_true")
@@ -854,6 +1288,7 @@ def main() -> int:
         batch_size=args.batch_size,
         lr=args.lr,
         stage2_finetune=args.stage2_finetune,
+        resume_ckpt=args.resume_ckpt,
         max_supplement_share=args.max_supplement_share,
         promote_to_assets=args.promote_to_assets,
         force_promote=args.force_promote,

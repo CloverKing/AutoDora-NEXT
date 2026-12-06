@@ -58,14 +58,20 @@ from ml.pad_classic_schema import (
     PAD_CLASSIC_SLICE_IS_BOARD,
 )
 from ml.schema import (
+    CORNER_MARK_NAMES_V4,
     ELEMENT_NAMES,
+    EXTRA_STATE_NAMES_V4,
     HAZARD_NAMES,
     RACE_NAMES,
+    SLICE_CORNER_MARKS_V4,
     SLICE_ELEMENT,
+    SLICE_EXTRA_STATES_V4,
     SLICE_HAZARDS,
     SLICE_IS_RUNE,
     SLICE_RACE,
     SLICE_TILE_OVERLAY,
+    TEAM_BAR_H,
+    TEAM_BAR_W,
     TILE_OVERLAY_NAMES,
 )
 
@@ -390,11 +396,16 @@ def _load_board_pair(case: dict[str, Any], suite_dir: Path, rows: int, cols: int
 
 def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[dict[str, Any]], suite_dir: Path) -> dict[str, Any]:
     sess = _make_ort_session(onnx_path)
-    in_name = sess.get_inputs()[0].name
+    in_names = [i.name for i in sess.get_inputs()]
+    in_name = in_names[0]
+    has_team_bar = "team_bar" in in_names
     haz_ths = [float(meta["hazard_thresholds"][h]) for h in HAZARD_NAMES]
     ovl_ths = [float(meta["tile_overlay_thresholds"][o]) for o in TILE_OVERLAY_NAMES]
+    extra_th_map = meta.get("extra_state_thresholds") or {}
+    extra_ths = [float(extra_th_map.get(e, 1.01)) for e in EXTRA_STATE_NAMES_V4]
     haz_idx = {h: i for i, h in enumerate(HAZARD_NAMES)}
     ovl_idx = {o: i for i, o in enumerate(TILE_OVERLAY_NAMES)}
+    extra_idx = {e: i for i, e in enumerate(EXTRA_STATE_NAMES_V4)}
 
     results: list[dict[str, Any]] = []
     for case in cases:
@@ -403,7 +414,32 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
         cols = int(case.get("cols", 6))
         a, b = _load_board_pair(case, suite_dir, rows, cols)
         dual = np.concatenate([np.transpose(a, (2, 0, 1)), np.transpose(b, (2, 0, 1))], axis=0)[None, ...]
-        probs = sess.run(None, {in_name: dual})[0][0]  # [R*C, 47]
+        feed: dict[str, np.ndarray] = {in_name: dual}
+        if has_team_bar:
+            tb = np.zeros((1, 6, TEAM_BAR_H, TEAM_BAR_W), dtype=np.float32)
+            if "frame_a" in case and case.get("board_crop_px") is not None:
+                pa = Path(case["frame_a"])
+                pb = Path(case.get("frame_b", case["frame_a"]))
+                if not pa.is_absolute():
+                    pa = suite_dir / pa
+                if not pb.is_absolute():
+                    pb = suite_dir / pb
+                if pa.is_file() and pb.is_file():
+                    bx0, by0, bx1, by1 = [float(v) for v in case["board_crop_px"]]
+                    ch = (by1 - by0) / float(max(1, rows))
+                    ty0 = int(round(by0 - 1.50 * ch))
+                    ty1 = int(round(by0 - 0.38 * ch))
+                    im_a = Image.open(pa).convert("RGB")
+                    im_b = Image.open(pb).convert("RGB")
+                    if ty0 >= 0 and ty1 > ty0 + 8 and bx1 <= im_a.width:
+                        ca = im_a.crop((int(round(bx0)), ty0, int(round(bx1)), ty1)).resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX)
+                        cb = im_b.crop((int(round(bx0)), ty0, int(round(bx1)), ty1)).resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX)
+                        ta = np.transpose(np.asarray(ca, dtype=np.float32) / 255.0, (2, 0, 1))
+                        tb_arr = np.transpose(np.asarray(cb, dtype=np.float32) / 255.0, (2, 0, 1))
+                        tb = np.concatenate([ta, tb_arr], axis=0)[None, ...]
+            feed["team_bar"] = tb
+        raw_outs = sess.run(None, feed)
+        probs = raw_outs[0][0]  # [R*C, 47 or 68]
         ncells = rows * cols
 
         is_rune_rate = float((probs[:, SLICE_IS_RUNE[0]] >= 0.50).mean())
@@ -419,6 +455,15 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
             o: int((probs[:, SLICE_TILE_OVERLAY[0] + oi] >= ovl_ths[oi]).sum())
             for o, oi in ovl_idx.items()
         }
+        extra_counts = (
+            {
+                e: int((probs[:, SLICE_EXTRA_STATES_V4[0] + ei] >= extra_ths[ei]).sum())
+                for e, ei in extra_idx.items()
+            }
+            if probs.shape[-1] >= SLICE_EXTRA_STATES_V4[1]
+            else {}
+        )
+        all_state_counts = {**haz_counts, **ovl_counts, **extra_counts}
 
         failures: list[str] = []
         gt_elems = _parse_gt_elements(case.get("expected_elements"), TOS_SHORT_TO_ELEM)
@@ -447,15 +492,23 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
             fp_total += race_non_none
 
         for hname, min_cnt in (case.get("required_hazards") or {}).items():
-            cnt = haz_counts.get(hname, ovl_counts.get(hname, 0))
+            cnt = all_state_counts.get(hname, 0)
             if cnt < int(min_cnt):
                 failures.append(f"required {hname}={cnt} < {min_cnt}")
 
         for hname, max_cnt in (case.get("forbidden_hazards_max") or {}).items():
-            cnt = haz_counts.get(hname, ovl_counts.get(hname, 0))
+            cnt = all_state_counts.get(hname, 0)
             fp_total += cnt
             if cnt > int(max_cnt):
                 failures.append(f"forbidden {hname}={cnt} > {max_cnt}")
+
+        if "expected_starting_buoy_col" in case and len(raw_outs) >= 2:
+            buoy_p = raw_outs[1][0]  # [7]
+            pred_cls = int(buoy_p.argmax())
+            pred_col = pred_cls - 1  # -1 for NONE, 0..5 for col
+            exp_col = int(case["expected_starting_buoy_col"])
+            if pred_col != exp_col:
+                failures.append(f"starting_buoy_col={pred_col} (p={float(buoy_p[pred_cls]):.3f}) != expected {exp_col}")
 
         results.append(
             {
@@ -467,7 +520,7 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
                 "element_mismatches": elem_mismatches,
                 "fp_total": fp_total,
                 "race_non_none": race_non_none,
-                "active_hazards": {k: v for k, v in {**haz_counts, **ovl_counts}.items() if v > 0},
+                "active_hazards": {k: v for k, v in all_state_counts.items() if v > 0},
             }
         )
     return _summarize_case_results("tos_board_master_v3", results)

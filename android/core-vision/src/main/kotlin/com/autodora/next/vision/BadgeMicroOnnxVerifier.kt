@@ -252,17 +252,27 @@ class BadgeMicroOnnxVerifier(
                     }
                 }
 
-                // 3) Refine Question `?` probability
+                // 3) Refine Question `?` probability + V4 Blessed Shield / Music Orb extra states
                 val newHaz = base.hazardProbs.copyOf()
                 if (micro.auxProbs.isNotEmpty()) {
                     newHaz[OrbNetSchema.IDX_HAZ_QUESTION] =
                         0.55f * micro.auxProbs[0] + 0.45f * base.hazardProbs[OrbNetSchema.IDX_HAZ_QUESTION]
                 }
+                val newExtra = base.extraStateProbs.copyOf()
+                if (micro.auxProbs.size >= 2 && newExtra.size > OrbNetSchema.IDX_EXTRA_BLESSED_SHIELD) {
+                    newExtra[OrbNetSchema.IDX_EXTRA_BLESSED_SHIELD] =
+                        0.55f * micro.auxProbs[1] + 0.45f * newExtra[OrbNetSchema.IDX_EXTRA_BLESSED_SHIELD]
+                }
+                if (micro.auxProbs.size >= 3 && newExtra.size > OrbNetSchema.IDX_EXTRA_MUSIC_ORB) {
+                    newExtra[OrbNetSchema.IDX_EXTRA_MUSIC_ORB] =
+                        0.55f * micro.auxProbs[2] + 0.45f * newExtra[OrbNetSchema.IDX_EXTRA_MUSIC_ORB]
+                }
 
                 mutable[cellIdx] = base.copy(
                     elementProbs = newElem,
                     raceProbs = newRace,
-                    hazardProbs = newHaz
+                    hazardProbs = newHaz,
+                    extraStateProbs = newExtra
                 )
             }
             return mutable

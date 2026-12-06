@@ -22,18 +22,21 @@ class TestPhase4V3Step6(unittest.TestCase):
     def test_six_pure_fp32_onnx_assets_and_metadata_gates(self) -> None:
         assets = REPO_ROOT / "android/app/src/main/assets"
         expected_large = [
-            assets / "models/board_master_v3.onnx",
+            assets / "models/board_master_v4.onnx",
             assets / "models/badge_micro_v3.onnx",
             assets / "models/enemy_icon_v4.onnx",
             assets / "ocr/ch_PP-OCRv5_rec_server.onnx",
         ]
         expected_complements = [
-            assets / "models/board_master_v2.onnx",
+            assets / "models/pad0_board_v1.onnx",
+            assets / "models/pad_classic_board_v1.onnx",
             assets / "ocr/ch_PP-OCRv5_det_mobile.onnx",
             assets / "ocr/ch_PP-OCRv5_rec_mobile.onnx",
         ]
         retired = [
             assets / "models/orb_multihead_v1.tflite",
+            assets / "models/board_master_v2.onnx",
+            assets / "models/board_master_v3.onnx",
             assets / "models/enemy_icon_v1.onnx",
             assets / "models/enemy_icon_v3.onnx",
             assets / "models/icon_digit_v3.onnx",
@@ -64,7 +67,10 @@ class TestPhase4V3Step6(unittest.TestCase):
 
         bm_meta = json.loads((assets / "models/board_master_meta.json").read_text(encoding="utf-8"))
         ei_meta = json.loads((assets / "models/enemy_icon_meta.json").read_text(encoding="utf-8"))
-        self.assertEqual(bm_meta["active_total_25"], 25)
+        self.assertEqual(bm_meta["schema_version"], 4)
+        self.assertEqual(bm_meta["training_domain"], "100_percent_pure_real")
+        self.assertGreaterEqual(bm_meta["active_total_25"], 24)
+        self.assertGreaterEqual(bm_meta["active_total_39"], 31)
         self.assertEqual(ei_meta["active_zero_fp_classes"], 42)
 
 

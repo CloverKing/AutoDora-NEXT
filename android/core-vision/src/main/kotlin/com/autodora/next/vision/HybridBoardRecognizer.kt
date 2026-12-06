@@ -49,7 +49,7 @@ class HybridBoardRecognizer(
         customModelFile != null -> "Hybrid Custom ONNX (ORT 4T FP32) + CV Active"
         boardMasterClassifier.hasV2Complement() && badgeMicroVerifier.hasModel() ->
             "Hybrid BoardMaster (V3-XL + V2-Real) + BadgeMicro + CV Active"
-        badgeMicroVerifier.hasModel() -> "Hybrid BoardMasterV3 + BadgeMicro (ORT 4T FP32) + CV Active"
+        badgeMicroVerifier.hasModel() -> "Hybrid BoardMasterV4 (68d+TeamBar) + BadgeMicro + CV Active"
         else -> "Hybrid BoardMaster ONNX (ORT 4T FP32) + CV Active"
     }
 
@@ -99,7 +99,9 @@ class HybridBoardRecognizer(
                 totalElapsedMs = totalMs,
                 config = boardMasterClassifier.fusionConfig.copy(requireCvRaceGateOnCleanBrightOrbs = true),
                 visualHints = hints,
-                v2RealPredictions = ensemble.v2RealPreds
+                v2RealPredictions = ensemble.v2RealPreds,
+                memberBuoyProbs = ensemble.memberBuoyProbs,
+                memberAttrProbs = ensemble.memberAttrProbs
             ).copy(engineName = name)
         }
 
@@ -148,7 +150,9 @@ class HybridBoardRecognizer(
             totalElapsedMs = totalMs,
             config = boardMasterClassifier.fusionConfig.copy(requireCvRaceGateOnCleanBrightOrbs = true),
             visualHints = hints,
-            v2RealPredictions = ensemble.v2RealPreds
+            v2RealPredictions = ensemble.v2RealPreds,
+            memberBuoyProbs = ensemble.memberBuoyProbs,
+            memberAttrProbs = ensemble.memberAttrProbs
         ).copy(engineName = name)
     }
 }
