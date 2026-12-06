@@ -1,26 +1,29 @@
 #!/usr/bin/env python3
 """
-Standardized Three-Game User Media Ingestion, Region Separation & Visual Audit Pipeline
-=======================================================================================
-Unified mandatory pipeline for ALL user-supplied videos and screenshots (both chat attachments
-and ADB phone pulls) across all 3 isolated games:
+Standardized Three-Game Media Ingestion, Region Separation & Visual Audit Pipeline
+==================================================================================
+Unified mandatory pipeline for ALL videos and screenshots from ALL 3 origins —
+chat attachments (`chat_attachment`), ADB phone pulls (`phone_pull`), AND YouTube /
+internet downloads (`youtube_download` / `web_download`) — across all 3 isolated games:
   - `tos`         : Tower of Saviors (`6x5` / `6x8` board + team portrait bar + `768x448` enemy HUD + popups)
   - `pad0`        : Puzzle & Dragons 0 (`5x4` / `6x5` / `7x6` portrait/landscape board + enemy header)
   - `pad_classic` : Classic Puzzle & Dragons (`5x4` / `6x5` / `7x6` board + enemy header)
 
 Outputs (all strictly under gitignored `backups/`):
-  1. Deduplicated raw archive: `backups/<game>_user_recordings/ingested_inbox/<YYYYMMDD_HHMMSS>_<stem>/`
+  1. Deduplicated raw archive (`phone_pull`/`chat_attachment`, or optional for web downloads):
+     `backups/<game>_user_recordings/ingested_inbox/<stem>_<sha8>/`
   2. Training-ready separated staging folder:
      `backups/corpus_lake/<game>/user_media_staging/<batch_id>/`
        - `boards/`        : cropped pure dual-frame boards (`*_board_a.png`, `*_board_b.png`)
        - `team_bars/`     : (ToS) cropped team portrait bar pairs (`*_team_a.png`, `*_team_b.png`)
        - `enemy_huds/`    : cropped enemy & skill-icon strips (`768x448` HD for ToS, native for P&D)
        - `popups/`        : detected long-press enemy skill popup / modal frames
+       - `ui_audit_frames/`: occluded AutoDora UI / modal / attack-flash frames (kept out of training dirs)
        - `qa/`            : visual audit contact sheets (`qa_full_timeline.jpg`, `qa_boards_grid.jpg`,
                             `qa_enemy_huds_grid.jpg`, `qa_popups.jpg`)
-       - `manifest.json`  : structured per-scene geometry, paths, and ONNX baseline model predictions
+       - `manifest.json`  : structured per-scene geometry, provenance, and ONNX baseline model predictions
   3. Registers clean board+HUD assets into `backups/corpus_lake/<game>/corpus_registry.sqlite`
-     (respecting `split_locks`, NEVER touching `golden_holdout`).
+     (respecting `split_locks` & `video_id` zero-leakage grouping, NEVER touching `golden_holdout`).
 """
 
 from __future__ import annotations
@@ -77,6 +80,7 @@ from ml.pad_classic_schema import (  # noqa: E402
 from ml.tools.clean_game_viewport import (  # noqa: E402
     compute_laplacian_sharpness,
     dhash64_hex,
+    is_authentic_title,
     locate_clean_viewport,
     resolve_ffmpeg,
 )
@@ -85,6 +89,7 @@ from ml.tools.corpus_registry import CorpusRegistry, VALID_GAMES  # noqa: E402
 ASSETS_MODELS = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models"
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+VALID_ORIGINS = ("phone_pull", "chat_attachment", "youtube_download", "web_download")
 
 GAME_RAW_DIRS: dict[str, Path] = {
     "tos": REPO_ROOT / "backups" / "tos_user_recordings" / "ingested_inbox",
@@ -469,11 +474,23 @@ def ingest_user_game_media(
     note: str = "",
     target_pairs: int = 18,
     register_corpus: bool = True,
+    source_url: str = "",
+    video_id: str = "",
+    title: str = "",
+    delete_raw_after_ingest: bool = False,
 ) -> dict[str, Any]:
     assert game in VALID_GAMES, f"Unsupported game: {game}"
+    assert origin in VALID_ORIGINS, f"Unsupported origin: {origin} (expected one of {VALID_ORIGINS})"
     input_path = Path(input_path).resolve()
     if not input_path.is_file():
         raise FileNotFoundError(f"Input media not found: {input_path}")
+
+    # Cross-game title authenticity firewall for YouTube / web downloads
+    if origin in ("youtube_download", "web_download") and title.strip():
+        if not is_authentic_title(game, title.strip(), strict_youtube=(origin == "youtube_download")):
+            raise ValueError(
+                f"Cross-game title firewall rejected {origin} asset for game={game!r}: title={title!r}"
+            )
 
     ext = input_path.suffix.lower()
     is_video = ext in VIDEO_EXTS
@@ -484,22 +501,29 @@ def ingest_user_game_media(
     file_sha = _sha256_file(input_path)
     ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
     stem_clean = re.sub(r"[^A-Za-z0-9_\-]+", "_", input_path.stem)[:48]
-    batch_id = f"user_{origin}_{ts_tag}_{stem_clean}_{file_sha[:8]}"
+    id_tok = re.sub(r"[^A-Za-z0-9_\-]+", "_", video_id.strip())[:20] if video_id.strip() else file_sha[:8]
+    batch_id = f"{origin}_{ts_tag}_{stem_clean}_{id_tok}"
 
     # 1) Archive raw media into gitignored backups/<game>_user_recordings/ingested_inbox/
-    raw_root = GAME_RAW_DIRS[game]
-    raw_dir = raw_root / f"{stem_clean}_{file_sha[:8]}"
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    archived_raw = raw_dir / input_path.name
-    if not archived_raw.is_file() or _sha256_file(archived_raw) != file_sha:
-        shutil.copy2(input_path, archived_raw)
+    #    (Skipped when delete_raw_after_ingest=True, e.g. temporary YouTube/internet video downloads.)
+    archived_raw_str = ""
+    working_media_path = input_path
+    if not delete_raw_after_ingest:
+        raw_root = GAME_RAW_DIRS[game]
+        raw_dir = raw_root / f"{stem_clean}_{file_sha[:8]}"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        archived_raw = raw_dir / input_path.name
+        if not archived_raw.is_file() or _sha256_file(archived_raw) != file_sha:
+            shutil.copy2(input_path, archived_raw)
+        archived_raw_str = str(archived_raw)
+        working_media_path = archived_raw
 
     # 2) Extract frame pairs
     if is_video:
         ffmpeg = resolve_ffmpeg()
-        pairs = _extract_video_pairs(archived_raw, ffmpeg, target_pairs=target_pairs)
+        pairs = _extract_video_pairs(working_media_path, ffmpeg, target_pairs=target_pairs)
     else:
-        im_arr = np.asarray(Image.open(archived_raw).convert("RGB"), dtype=np.uint8)
+        im_arr = np.asarray(Image.open(working_media_path).convert("RGB"), dtype=np.uint8)
         pairs = [(0.0, im_arr, im_arr.copy())]
 
     # 3) Separate Board vs Enemy HUD vs Popups into training-ready staging directory
@@ -631,25 +655,32 @@ def ingest_user_game_media(
     # 5) Register staged clean pairs into CorpusRegistry (respecting split_locks, NEVER touching golden_holdout)
     registered_cnt = 0
     if register_corpus and scenes:
-        reg_batch = f"user_ingested_{game}_{datetime.now().strftime('%Y%m%d')}"
+        reg_batch = f"media_ingested_{origin}_{game}_{datetime.now().strftime('%Y%m%d')}"
         with CorpusRegistry(game) as reg:
             reg.register_batch(
                 batch_id=reg_batch,
                 source_type=origin,
-                description=f"User-supplied {game} media ({origin}): {input_path.name} {note}".strip(),
+                description=f"Standard ingested {game} media ({origin}): {title or input_path.name} {note}".strip(),
             )
-            src_id = f"user_{origin}_{file_sha[:12]}"
-            grp_id = f"user:{origin}:{file_sha[:12]}"
+            eff_vid = video_id.strip() or file_sha[:12]
+            src_id = f"{origin}_{eff_vid}"
+            if origin == "youtube_download" and video_id.strip():
+                grp_id = f"yt:{video_id.strip()}"
+            elif origin == "web_download" and video_id.strip():
+                grp_id = f"web:{video_id.strip()}"
+            else:
+                grp_id = f"media:{origin}:{eff_vid}"
             reg.register_source(
                 source_id=src_id,
                 batch_id=reg_batch,
                 source_type=origin,
-                video_id=file_sha[:12],
-                title=f"[{origin}] {input_path.name} {note}".strip(),
-                origin_path=str(archived_raw),
+                video_id=eff_vid,
+                title=f"[{origin}] {title or input_path.name} {note}".strip(),
+                origin_path=source_url.strip() or archived_raw_str or str(input_path),
                 layout=str(scenes[0].get("layout", "portrait")),
+                metadata={"source_url": source_url.strip(), "raw_deleted": delete_raw_after_ingest},
             )
-            reg.assign_or_get_split(group_id=grp_id, preferred_split="train", reason=f"user_ingest:{origin}")
+            reg.assign_or_get_split(group_id=grp_id, preferred_split="train", reason=f"media_ingest:{origin}")
             for sc in scenes:
                 if not sc.get("board_clean"):
                     continue
@@ -664,8 +695,8 @@ def ingest_user_game_media(
                     cols=int(sc["cols"]),
                     rows=int(sc["rows"]),
                     is_real=True,
-                    viewport_a_path=str(archived_raw) if is_image else sc["board_a_path"],
-                    viewport_b_path=str(archived_raw) if is_image else sc["board_b_path"],
+                    viewport_a_path=(archived_raw_str or sc["board_a_path"]) if is_image else sc["board_a_path"],
+                    viewport_b_path=(archived_raw_str or sc["board_b_path"]) if is_image else sc["board_b_path"],
                     board_a_path=sc["board_a_path"],
                     board_b_path=sc["board_b_path"],
                     hud_path=sc["hud_path"] if sc.get("hud_clean") else "",
@@ -674,6 +705,9 @@ def ingest_user_game_media(
                     cell_px=float(sc["cell_px"]),
                     meta={
                         "origin": origin,
+                        "source_url": source_url.strip(),
+                        "video_id": video_id.strip(),
+                        "title": title.strip(),
                         "ts": sc["ts"],
                         "note": note,
                         "team_a_path": sc.get("team_a_path", ""),
@@ -689,17 +723,26 @@ def ingest_user_game_media(
     # 6) Build Visual Audit Contact Sheets
     qa_paths = _build_qa_sheets(staging_dir, scenes, popups, full_thumbs)
 
+    raw_deleted = False
+    if delete_raw_after_ingest and input_path.is_file():
+        input_path.unlink(missing_ok=True)
+        raw_deleted = True
+
     clean_boards = sum(1 for s in scenes if s.get("board_clean"))
     clean_huds = sum(1 for s in scenes if s.get("hud_clean"))
     ui_audit_cnt = sum(1 for s in scenes if s.get("ui_audit_path"))
     manifest = {
-        "schema_version": 2,
+        "schema_version": 3,
         "batch_id": batch_id,
         "game": game,
         "origin": origin,
+        "source_url": source_url.strip(),
+        "video_id": video_id.strip(),
+        "title": title.strip(),
         "note": note,
         "input_name": input_path.name,
-        "archived_raw_path": str(archived_raw),
+        "archived_raw_path": archived_raw_str,
+        "raw_deleted_after_ingest": raw_deleted,
         "sha256": file_sha,
         "media_type": "video" if is_video else "image",
         "staging_dir": str(staging_dir),
@@ -718,8 +761,8 @@ def ingest_user_game_media(
     man_p.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print("=" * 76)
-    print(f"[USER MEDIA INGESTED | {game.upper()} | {origin}] {input_path.name}")
-    print(f"  Raw Archive : {archived_raw}")
+    print(f"[MEDIA INGESTED | {game.upper()} | {origin}] {input_path.name}")
+    print(f"  Raw Archive : {archived_raw_str or ('DELETED_AFTER_INGEST' if raw_deleted else 'SKIPPED')}")
     print(f"  Staging Dir : {staging_dir}")
     print(f"  Separated   : {clean_boards} clean boards | {clean_huds} clean enemy HUDs | {len(popups)} popups | {ui_audit_cnt} UI-audit | corpus_reg={registered_cnt}")
     for k, v in qa_paths.items():
@@ -742,12 +785,18 @@ def ingest_user_game_media(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Standard 3-game user video/screenshot ingestion, region separation & visual audit.")
-    ap.add_argument("--input", type=Path, required=True, help="Path to user video or screenshot.")
+    ap = argparse.ArgumentParser(
+        description="Standard 3-game video/screenshot ingestion (phone pull, chat attachment, YouTube/web download), region separation & visual audit."
+    )
+    ap.add_argument("--input", type=Path, required=True, help="Path to video or screenshot.")
     ap.add_argument("--game", choices=sorted(VALID_GAMES), required=True, help="Target game (tos | pad0 | pad_classic).")
-    ap.add_argument("--origin", choices=("phone_pull", "chat_attachment"), default="phone_pull")
+    ap.add_argument("--origin", choices=VALID_ORIGINS, default="phone_pull")
+    ap.add_argument("--source-url", default="", help="Optional source URL (e.g. YouTube or wiki link).")
+    ap.add_argument("--video-id", default="", help="Optional stable video ID for zero-leakage split_locks.")
+    ap.add_argument("--title", default="", help="Optional source title checked by cross-game firewall.")
     ap.add_argument("--note", default="", help="Brief context note.")
     ap.add_argument("--target-pairs", type=int, default=18, help="Max evenly spaced pairs to sample from a video.")
+    ap.add_argument("--delete-raw-after-ingest", action="store_true", help="Delete input raw media after separated clean assets are saved (ideal for YouTube/web downloads).")
     ap.add_argument("--no-register", action="store_true", help="Skip CorpusRegistry SQLite registration.")
     args = ap.parse_args()
     ingest_user_game_media(
@@ -757,6 +806,10 @@ def main() -> int:
         note=args.note,
         target_pairs=args.target_pairs,
         register_corpus=not args.no_register,
+        source_url=args.source_url,
+        video_id=args.video_id,
+        title=args.title,
+        delete_raw_after_ingest=args.delete_raw_after_ingest,
     )
     return 0
 

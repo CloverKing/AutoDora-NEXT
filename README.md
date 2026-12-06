@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v0.11.0-3F51B5.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-69%20C%2B%2B%20%2B%20203%20JVM%20%2B%2048%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-69%20C%2B%2B%20%2B%20203%20JVM%20%2B%2049%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -239,13 +239,13 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取与 ML 管线单测（48/48）
+### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取与 ML 管线单测（49/49）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
 
-# 三游戏统一用户录屏/截图标准摄取管线（自动分流纯净版面、头像栏、敌人区域、弹窗与 UI 审计帧并输出 QA 联图 + ONNX 基线推理）
-ml\.venv\Scripts\python.exe -u ml/tools/ingest_user_game_media.py --input "<video-or-screenshot>" --game tos|pad0|pad_classic --origin phone_pull|chat_attachment
+# 三游戏统一素材标准摄取管线（覆盖附件上传 / 手机拉取 / YouTube 等互联网下载三源；自动跨游标题校验、分流纯净版面/头像栏/敌人区域/弹窗/UI 审计帧并输出 QA 联图 + ONNX 基线推理）
+ml\.venv\Scripts\python.exe -u ml/tools/ingest_user_game_media.py --input "<video-or-screenshot>" --game tos|pad0|pad_classic --origin phone_pull|chat_attachment|youtube_download|web_download
 
 # 构建三游戏独立黄金真机回归库（神魔 144 + P&D 0 42 + 经典 P&D 60 = 246 条）并执行 A/B 门禁体检
 ml\.venv\Scripts\python.exe ml/tools/build_golden_regression_suites.py --game all

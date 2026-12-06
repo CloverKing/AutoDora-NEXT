@@ -90,6 +90,55 @@ class TestIngestUserGameMedia(unittest.TestCase):
             for d in created_dirs:
                 shutil.rmtree(d, ignore_errors=True)
 
+    def test_youtube_and_web_download_origin_firewall_and_raw_cleanup(self) -> None:
+        rng = np.random.default_rng(19)
+        tmp_dir = Path(tempfile.mkdtemp(prefix="test_ingest_web_"))
+        created_dirs: list[Path] = []
+        try:
+            img_path = tmp_dir / "yt_tos_clip.png"
+            arr = rng.integers(55, 225, size=(1080, 540, 3), dtype=np.uint8)
+            Image.fromarray(arr).save(img_path)
+
+            # Cross-game title firewall must reject a P&D title under game='tos'
+            with self.assertRaises(ValueError):
+                ing.ingest_user_game_media(
+                    input_path=img_path,
+                    game="tos",
+                    origin="youtube_download",
+                    title="パズドラゼロ 新降臨攻略",
+                    video_id="BAD_PAD0_ID",
+                    register_corpus=False,
+                )
+
+            # Authentic ToS YouTube download with delete_raw_after_ingest=True deletes raw temp file
+            # while keeping clean separated boards/, enemy_huds/, manifest.json, and QA sheets!
+            res = ing.ingest_user_game_media(
+                input_path=img_path,
+                game="tos",
+                origin="youtube_download",
+                source_url="https://www.youtube.com/watch?v=DemoTosVid11",
+                video_id="DemoTosVid11",
+                title="神魔之塔 斯庫爾德 水L字限盾 攻略",
+                delete_raw_after_ingest=True,
+                register_corpus=False,
+            )
+            staging = Path(res["staging_dir"])
+            created_dirs.append(staging)
+            self.assertFalse(img_path.exists(), "Temporary downloaded raw media must be removed when delete_raw_after_ingest=True")
+            manifest = json.loads((staging / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["origin"], "youtube_download")
+            self.assertEqual(manifest["video_id"], "DemoTosVid11")
+            self.assertEqual(manifest["source_url"], "https://www.youtube.com/watch?v=DemoTosVid11")
+            self.assertTrue(manifest["raw_deleted_after_ingest"])
+            self.assertEqual(manifest["clean_boards"], 1)
+            self.assertEqual(manifest["clean_enemy_huds"], 1)
+            self.assertTrue(Path(manifest["scenes"][0]["board_a_path"]).is_file())
+            self.assertTrue(Path(manifest["scenes"][0]["hud_path"]).is_file())
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            for d in created_dirs:
+                shutil.rmtree(d, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

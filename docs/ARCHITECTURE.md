@@ -235,7 +235,7 @@ flowchart TD
     PathSmooth -.-> ShizukuExec
 ```
 
-### 仓库模块与测试矩阵（当前 `320` 项自动化单元测试 + `246` 项三游戏黄金真机用例全通过）
+### 仓库模块与测试矩阵（当前 `321` 项自动化单元测试 + `246` 项三游戏黄金真机用例全通过）
 
 | 模块 | 职责说明 | 自动化测试覆盖 |
 | :--- | :--- | :--- |
@@ -247,7 +247,7 @@ flowchart TD
 | `android/core-data/` | DataStore 三游戏全量独立设置（速度/算力/步数/斜转/预览/倒计时/急停/录屏/识盘/角标/采集/触控/颠倒/浮栏布局与位置/P&D 当前波次全面分游戏隔离）与 `TeamPresetRepository.defaultBaseConfigFor` 工厂策略还原、`AutoDoraDatabase v5`、`ActiveStrategyStore`（含盘面加护珠自动挂载 `keep_element_at_least_one` 与编排清盘剥离）、`StageWaveScriptRepository`、`TrainingDataRepository` | `ActiveStrategyStoreTest` (10) + `TrainingDataRepositoryTest` (3) + `ActiveStageScriptStoreTest` (1) + `Pad0SettingsTouchConfigTest` (3) + `PadClassicSettingsTest` (4)：**21 / 21** 通过 |
 | `android/solver-jni/` | C++20 NDK/JNI 桥接（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`ruleInts[124]` 三游戏协议，slot `117..121` 映射经典 P&D 规则位） | 随 Release/Debug APK 与真机/模拟器测速验证 |
 | `android/app/` | 4-Tab 紧凑三游戏彻底隔离启动台（统一 Tab 3 宽度与 Tab 2 `27dp` 紧凑芯片、神魔抽屉 ③ 统一 **「形状 + 次数 + 颜色」** 配置、分游戏设置/测速/概览/V4 视觉开关与零无效跨游开关）、4 态悬浮服务 + 独立零抖动提示胶囊（分游戏手绘版面与运行时缓存彻底隔离）、可拖拽调高 3-Tab 调参抽屉、三游戏专属 1:1 盘面编排、`UpdateChecker` | `UpdateCheckerTest` (7) + `BoardEditorBrushTest` (6)：**13 / 13** 通过；四语言词条一致性 **1119 / 1119** |
-| `ml/` | 神魔全员 V4 3 模型管线（`BoardMasterV4` + `BadgeMicroV4` + `EnemyIconUnifiedV4`）+ P&D 0 21 维 + 经典 P&D 25 维 + **三游戏标准化用户录屏/截图摄取与遮挡分流管线（`ingest_user_game_media.py`）** + **三游戏独立防回退体系（`supplement_loader.py` `≤15%` 封顶 + `regression_gate.py` 强制 A/B 门禁 + `246` 条黄金真机回归库 + 两级多 LoRA + 双基座完整重训手册）** | Python 完整 ML 单测 **48 / 48** 通过；三游戏黄金真机 **5/5 模型 / 246/246 用例**全通 |
+| `ml/` | 神魔全员 V4 3 模型管线（`BoardMasterV4` + `BadgeMicroV4` + `EnemyIconUnifiedV4`）+ P&D 0 21 维 + 经典 P&D 25 维 + **三游戏三源标准化素材摄取与遮挡分流管线（`ingest_user_game_media.py`，统一覆盖附件上传 / 手机拉取 / YouTube 等互联网下载，内置跨游标题防火墙与 `video_id` 零泄漏分组锁）** + **三游戏独立防回退体系（`supplement_loader.py` `≤15%` 封顶 + `regression_gate.py` 强制 A/B 门禁 + `246` 条黄金真机回归库 + 两级多 LoRA + 双基座完整重训手册）** | Python 完整 ML 单测 **49 / 49** 通过；三游戏黄金真机 **5/5 模型 / 246/246 用例**全通 |
 
 ---
 
