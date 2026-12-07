@@ -165,7 +165,7 @@ PAD_FLAG_LABELS_ZH = {
 }
 
 OVERLAY_LABELS_ZH = {
-    "PUZZLE": "普通拼图",
+    "PUZZLE": "拼图框",
     "STORM": "暴风(禁入)",
     "SHATTERED": "碎裂(禁消)",
     "BURNING_TILE": "燃烧(碰伤)",
@@ -176,11 +176,8 @@ OVERLAY_LABELS_ZH = {
 }
 
 TOS_UNIFIED_TERRAIN_CARDS: list[dict[str, Any]] = [
-    # 4 Direct Puzzle Submode Cards (zero `<select>` dropdowns!)
-    {"id": "PUZZLE_NORMAL", "zh": "普通拼图", "key": "P", "kind": "PUZZLE_SUB", "submode": "NORMAL"},
-    {"id": "PUZZLE_STRICT", "zh": "严格拼图(限)", "key": "", "kind": "PUZZLE_SUB", "submode": "STRICT"},
-    {"id": "PUZZLE_DUAL_1", "zh": "双拼图①", "key": "", "kind": "PUZZLE_SUB", "submode": "DUAL_1"},
-    {"id": "PUZZLE_DUAL_2", "zh": "双拼图②", "key": "", "kind": "PUZZLE_SUB", "submode": "DUAL_2"},
+    # 1 Unified Jigsaw Puzzle Card (single puzzle = paint 1 region; dual puzzle = paint both regions directly on board!)
+    {"id": "PUZZLE", "zh": "拼图框", "key": "P", "kind": "OVERLAY"},
     # 5 Direct Start / Stop / Buoy Cards (zero `<select>` dropdowns!)
     {"id": "TRAFFIC_START_GO", "zh": "绿起漩涡(GO)", "key": "", "kind": "TRAFFIC_SUB", "submode": "START_GO"},
     {"id": "TRAFFIC_END_STOP", "zh": "红终漩涡(终)", "key": "", "kind": "TRAFFIC_SUB", "submode": "END_STOP"},
@@ -256,7 +253,7 @@ ENEMY_ICON_V3_CATALOG: list[dict[str, Any]] = [
     {"id": "ICON_WEAKENED_FORBID", "zh": "弱化/化血锁定追击", "py": "rh hx weakened", "elem": False, "digit": False},
     {"id": "ICON_ORB_GROUP_SIZE", "zh": "连珠粒数盾 (仅限N消)", "py": "lzls groupsize", "elem": True, "digit": True},
     {"id": "ICON_WAVE1_KIND", "zh": "首消种类相等/不同盾", "py": "sxzl wave1kind", "elem": False, "digit": True},
-    {"id": "ICON_ELEM_BURST", "zh": "元素暴劫计", "py": "ysbj burst", "elem": True, "digit": True},
+    {"id": "ICON_ELEM_BURST", "zh": "累积符石盾 (星芒N粒)", "py": "ljfs xingmang ysbj burst duoxiao", "elem": True, "digit": True},
     {"id": "ICON_ODD_EVEN_COMBO", "zh": "奇数/偶数连击盾", "py": "js os oddeven", "elem": False, "digit": False},
     {"id": "ICON_ELECTRIFIED_HINT", "zh": "电击先兆图标", "py": "dj elec", "elem": False, "digit": False},
     {"id": "ICON_FROZEN_PETRIFIED_HINT", "zh": "冻结/冰封/石化先兆", "py": "dj bf sh frozen", "elem": False, "digit": False},
@@ -364,7 +361,7 @@ ENEMY_ICON_UI_CATALOG: list[dict[str, Any]] = [
     _ic("ICON_DIGITAL_COUNT", "ICON_DIGITAL_COUNT", "COMBO_ELEM", "首消粒数盾(NUM)", "sxls num digital 13", enc="#13", hot=True, elem=True, digit=True, preset_op="=", preset_unit="NUM"),
     _ic("ICON_MAX_ELEM_ORBS", "ICON_MAX_ELEM_ORBS", "COMBO_ELEM", "单属消珠上限(≤N粒)", "dsxz maxorbs", elem=True, digit=True, preset_op="<=", preset_unit="NUM"),
     _ic("ICON_ORB_GROUP_SIZE", "ICON_ORB_GROUP_SIZE", "COMBO_ELEM", "连珠粒数盾(仅限N消)", "lzls groupsize", elem=True, digit=True, preset_op="=", preset_unit="NUM"),
-    _ic("ICON_ELEM_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "累积符石盾/暴劫计", "ljfs ysbj burst 67", enc="#67", elem=True, digit=True, preset_unit="NUM"),
+    _ic("ICON_ELEM_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "累积符石盾(星芒N粒)", "ljfs xingmang duoxiao ysbj burst 67", enc="#67", hot=True, elem=True, digit=True, preset_unit="NUM"),
     _ic("ENC_064_COND_DRAIN", "ICON_ELEM_BURST", "COMBO_ELEM", "凝护(指定消珠扣血)", "nh ninghu 64", enc="#64", elem=True),
     _ic("ENC_079_TEMP_CRITICAL", "ICON_DIGITAL_COUNT", "COMBO_ELEM", "温律临界(温差盾)", "wllj wenlv 79", enc="#79", elem=True, digit=True),
     _ic("ENC_089_ICE_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "冰魄暴劫(消木避水)", "bpbj bingpo 89", enc="#89", elem=True, preset_elem=[0, 0, 1, 0, 0, 0]),

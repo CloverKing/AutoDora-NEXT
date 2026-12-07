@@ -97,29 +97,26 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:SLEEP": "睡眠符石(#48)：珠面带催眠气泡 / Zzz 沉睡徽记",
     "HAZARD:FLAME_TERRAIN": "火焰终点(#29 必停格)：指定停手格旋转粉红/金红火焰漩涡，必须在该格结束转珠（物理同红灯终点，非触碰扣血）",
     # Terrains, Puzzle Submodes & Start/Stop Markers
-    "OVERLAY:PUZZLE": "普通拼图框(键P)：多格连通的亮金色凹凸拼图外框，支持鼠标左键拖拽拉框涂抹（允许拼图外连带消除）",
-    "OVERLAY:PUZZLE_NORMAL": "普通拼图框(键P)：多格连通的亮金色凹凸拼图外框，支持鼠标左键拖拽拉框涂抹（允许拼图外同色珠连带）",
-    "OVERLAY:PUZZLE_STRICT": "严格拼图框(限)：带严格限形要求，消除的符石必须 100% 严丝合缝位于拼图框内，多黏连 1 颗即失败！",
-    "OVERLAY:PUZZLE_DUAL_1": "双拼图区域①：同盘出现两组独立拼图框时的第 1 组拼图区域",
-    "OVERLAY:PUZZLE_DUAL_2": "双拼图区域②：同盘出现两组独立拼图框时的第 2 组拼图区域",
+    "OVERLAY:PUZZLE": "拼图框(键P)：多格连通的金色/银色凹凸拼图外框，支持左键点涂或拖拽拉框；若同盘出现『双拼图』，直接用此画笔在版面上把两个拼图区域都标出即可！",
+    "OVERLAY:PUZZLE_NORMAL": "拼图框(键P)：多格连通的金色/银色凹凸拼图外框，支持左键点涂或拖拽拉框；双拼图直接标出两个区域即可",
     "OVERLAY:STORM": "暴风地形(#36)：版面格位上方笼罩灰白色旋转狂风气旋迷雾，触碰即停且不可消除",
     "OVERLAY:SHATTERED": "碎裂地形(#35)：版面棋盘底板崩裂成漆黑放射状蛛网裂坑，可穿过但内部符石无法消除",
     "OVERLAY:BURNING_TILE": "燃烧地形(#25 碰伤)：版面格位燃起金橙色烈焰底框，手指经过即扣血",
     "OVERLAY:SCORCHING_TILE": "灼热地形(#28 消伤)：版面格位底板呈现碎裂熔岩火炭框，经过不扣血、在该格内消除符石才扣血",
-    "OVERLAY:END_FORBIDDEN_BLOODBATH": "血浴地形(#31 禁停)：版面格位浸泡在暗红血池玫瑰漩涡中，可穿过、在此停手则整回攻击无效",
-    "OVERLAY:BLACK_HOLE": "黑洞地形(#32 禁停)：版面符石背后呈现紫黑色扭曲引力漩涡，可穿过、在此停手即死",
-    "OVERLAY:TRAFFIC_LIGHT_MARKER": "起结有序漩涡(#30)：绿色起点漩涡(GO)与红色终点漩涡(STOP)",
-    "OVERLAY:TRAFFIC_START_GO": "绿起漩涡(#30 起点GO)：符石外围旋转翠绿色漩涡，必须从此格按住起手！",
-    "OVERLAY:TRAFFIC_END_STOP": "红终漩涡(#30 终点STOP)：符石外围旋转粉红色漩涡，必须在此格松手结束！",
-    "OVERLAY:TRAFFIC_BOTH": "起终同格漩涡(#30)：同一格兼具起点与终点漩涡要求，须从此格起手并最终回到此格停手！",
-    "OVERLAY:STICKY_CORROSION": "黏腐/轨迹腐蚀(#26 碰停)：格位泛起青白/紫绿腐蚀黏液，手指一经触碰立即停止移动",
-    "OVERLAY:LIGHT_PRISON": "连环光牢(#41 激光)：整行或整列贯穿耀眼青白/洋红激光束，一经触碰立即停止移动",
+    "OVERLAY:END_FORBIDDEN_BLOODBATH": "血浴地形(#31 禁停)：版面格位浸泡在暗红血池中（敌技栏图标为猩红血晶光斑），可穿过、在此停手则整回攻击无效",
+    "OVERLAY:BLACK_HOLE": "黑洞地形(#32 禁停)：版面符石背后呈现紫黑色扭曲引力黑洞，可穿过、在此停手即死",
+    "OVERLAY:TRAFFIC_LIGHT_MARKER": "起结有序漩涡(#30)：绿色起点漩涡(GO)与红色终点漩涡(STOP)，共用右侧#30漩涡敌技图标",
+    "OVERLAY:TRAFFIC_START_GO": "绿起漩涡(#30 起点GO)：符石带GO与翠绿旋转漩涡，必须从此格起手（敌技栏共用#30起结有序漩涡图标）",
+    "OVERLAY:TRAFFIC_END_STOP": "红终漩涡(#30 终点STOP)：符石外围旋转红色漩涡，必须在此格停手（敌技栏共用#30起结有序漩涡图标）",
+    "OVERLAY:TRAFFIC_BOTH": "起终同格漩涡(#30)：同一格兼具绿起与红终漩涡要求，须从此格起手并回到此格停手（共用#30起结有序图标）",
+    "OVERLAY:STICKY_CORROSION": "黏腐/轨迹腐蚀(#26 碰停)：格位泛起青白/翠绿腐蚀黏液，手指一经触碰立即停止移动",
+    "OVERLAY:LIGHT_PRISON": "连环光牢(#41 激光)：整行或整列贯穿青白/翠绿激光束（敌技栏图标为双束交叉绿激光石），一经触碰立即停手",
     "OVERLAY:BARRIER_TERRAIN": "结界地形(#44 仅首消)：多格笼罩半透明青绿方格结界网，结界内仅限首批消除且不可转化/引爆",
-    "OVERLAY:CHAR_ORB_TERRAIN": "角色符石地形(#54/#78)：格位带亮金黄框或青色虚线框，要求角色珠停入或仅限角色珠通行",
-    "OVERLAY:MIASMA": "瘴气地形(#27)：格位漂浮黄绿毒雾孢子，手指经过会累积瘴气%",
-    "OVERLAY:TIME_REDUCE_TERRAIN": "缩时地形(#53)：格位笼罩紫灰沙漏烟雾，每次触碰减少移动符石时间",
-    "OVERLAY:MUD_SWAMP": "泥沼地形(#80)：格位覆盖深棕泥浆沼泽，触碰缩时并令成员陷入无法攻击状态",
-    "OVERLAY:FLAME_TERRAIN": "火焰终点(#29 必停格)：指定停手格旋转粉红/金红火焰漩涡，必须在该格结束转珠",
+    "OVERLAY:CHAR_ORB_TERRAIN": "角色符石地形(#54/#78)：格位带亮金黄框或石框，要求角色珠停入或仅限角色珠通行",
+    "OVERLAY:MIASMA": "瘴气地形(#27)：敌技栏图标为紫雾，版面格位上表现为漂浮毒绿孢子瘴气雾，手指经过会累积瘴气%",
+    "OVERLAY:TIME_REDUCE_TERRAIN": "缩时地形(#53)：格位笼罩紫粉沙漏框，每次触碰减少移动符石时间",
+    "OVERLAY:MUD_SWAMP": "泥沼地形(#80)：格位覆盖深棕泥浆漩涡沼泽，触碰缩时并令成员陷入无法攻击状态",
+    "OVERLAY:FLAME_TERRAIN": "火焰终点(#29 必停格)：指定停手格旋转粉红火焰漩涡（敌技栏为#29红圈火焰纹章），必须在该格结束转珠",
     "OVERLAY:BOARD_STARTING_BUOY": "盘面格内起动浮标(#87)：单颗符石正上方悬浮发光青金菱形浮标，必须从该盘面格起手",
     # 6 Official Corner Marks
     "MARK:NONE": "无敌技角标印记：右上角无印记（若有种族章请在上方『7大种族圆章』标定）",
@@ -204,28 +201,28 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "SCORCH_MARK": ["CARD_EMBLEM:status_18"],
     "WEATHER_OMEN": ["CARD_EMBLEM:status_19"],
     "TEAM_BUOY": ["ENC:087", "ICON811"],
-    # Variants, 19 Hazards, & Unified Terrains -> Paired official enemy skill icons!
+    # Variants, 19 Hazards, & Unified Terrains -> Verified 1:1 Official Encyclopedia & HUD Enemy Skill Icons!
     "ENCHANTED": ["ENC:003", "ICON151"],
-    "WEAKENED": ["ICON407", "ICON776"],
-    "BLESSED_SHIELD": ["ICON464"],
-    "MUSIC_ORB": ["ICON1053", "ICON1104"],
-    "WEATHERED": ["ICON196"],
-    "ELECTRIFIED": ["ICON276", "ICON845"],
-    "FROZEN": ["ICON002"],
-    "ICE_SEALED": ["ICON002", "ICON198"],
-    "BLOOD_DRAIN_LOCKED": ["ICON209", "ICON407"],
-    "PETRIFIED": ["ICON001"],
-    "BOMB": ["ICON197"],
-    "QUESTION": ["ENC:044"],
+    "WEAKENED": ["CARD_EMBLEM:status_07", "ICON776"],
+    "BLESSED_SHIELD": ["ICON464", "CARD_EMBLEM:status_06"],
+    "MUSIC_ORB": ["ICON1053", "CARD_EMBLEM:status_10"],
+    "WEATHERED": ["CARD_EMBLEM:status_02", "ICON209"],
+    "ELECTRIFIED": ["ICON276", "CARD_EMBLEM:status_01"],
+    "FROZEN": ["CARD_EMBLEM:status_03", "ICON002"],
+    "ICE_SEALED": ["ICON002", "CARD_EMBLEM:status_03"],
+    "BLOOD_DRAIN_LOCKED": ["CARD_EMBLEM:status_08", "ICON196"],
+    "PETRIFIED": ["CARD_EMBLEM:status_04", "ICON001"],
+    "BOMB": ["CARD_EMBLEM:status_09"],
+    "QUESTION": ["ENC:038"],
     "BLACK_WHITE": ["ICON099", "ENC:048"],
     "PURGATORY_FIRE": ["ENC:059"],
-    "EVIL_ENERGY": ["ICON817", "ICON1099"],
-    "THORN": ["ICON209"],
-    "COAGULATED": ["ICON198", "ICON002"],
-    "FOAM": ["ICON1210", "ICON621"],
+    "EVIL_ENERGY": ["CARD_EMBLEM:status_12", "ICON817"],
+    "THORN": ["ICON644"],
+    "COAGULATED": ["ICON198", "CARD_EMBLEM:status_05"],
+    "FOAM": ["ICON1210", "CARD_EMBLEM:status_13"],
     "LUMINOUS": ["ICON758"],
     "MAGIC_ORB": ["CARD_EMBLEM:status_17", "ICON1617"],
-    "BLOOD_THORN": ["CARD_EMBLEM:status_20", "ICON1504", "ICON985"],
+    "BLOOD_THORN": ["ICON1504", "CARD_EMBLEM:status_20"],
     "PUZZLE": ["ENC:001", "ICON051"],
     "PUZZLE_NORMAL": ["ENC:001", "ICON051"],
     "PUZZLE_STRICT": ["ENC:001", "ICON051"],
@@ -237,9 +234,9 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "SCORCHING_TILE": ["ENC:028", "ICON722"],
     "END_FORBIDDEN_BLOODBATH": ["ENC:031", "ICON693"],
     "BLACK_HOLE": ["ENC:032"],
-    "TRAFFIC_LIGHT_MARKER": ["ICON153", "ENC:030"],
+    "TRAFFIC_LIGHT_MARKER": ["ENC:030", "ICON153"],
     "TRAFFIC_START_GO": ["ENC:030", "ICON153"],
-    "TRAFFIC_END_STOP": ["ENC:030", "ENC:029"],
+    "TRAFFIC_END_STOP": ["ENC:030", "ICON153"],
     "TRAFFIC_BOTH": ["ENC:030", "ICON153"],
     "STICKY_CORROSION": ["ENC:026", "ICON195"],
     "MIASMA": ["ENC:027"],
@@ -322,12 +319,12 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ENC_038_SPOTLIGHT": ["ENC:038"],
     "ICON_COLUMN_CLEAR": ["ICON646", "ICON647"],
     "ICON_LUMINOUS": ["ICON758", "STATUS:status_11"],
-    "ICON_WEAKENED_FORBID": ["ICON407", "ICON776"],
+    "ICON_WEAKENED_FORBID": ["ICON776", "CARD_EMBLEM:status_07", "ICON196"],
     "ICON_ORB_GROUP_SIZE": ["ICON207", "ICON208"],
     "ICON_WAVE1_KIND": ["ENC:057", "ICON797"],
     "ENC_058_DISTINCT_KIND": ["ENC:058", "ICON797"],
     "ENC_088_WAVE2_COMBO": ["ENC:088"],
-    "ICON_ELEM_BURST": ["ENC:067", "ICON1255"],
+    "ICON_ELEM_BURST": ["ICON1259", "ICON1255", "ENC:067"],
     "ENC_064_COND_DRAIN": ["ENC:064"],
     "ENC_079_TEMP_CRITICAL": ["ENC:079"],
     "ENC_089_ICE_BURST": ["ENC:089"],
@@ -336,13 +333,13 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ENC_092_HOLY_BURST": ["ENC:092"],
     "ENC_093_ABYSS_BURST": ["ENC:093"],
     "ICON_ODD_EVEN_COMBO": ["SYNTH_ODD_EVEN_COMBO"],
-    "ICON_ELECTRIFIED_HINT": ["ICON276", "ICON845", "STATUS:status_01"],
-    "UI_FROZEN_HINT": ["ICON002", "STATUS:status_03"],
-    "ICON_FROZEN_PETRIFIED_HINT": ["ICON001", "STATUS:status_04"],
-    "UI_COAGULATED_HINT": ["ICON198", "STATUS:status_05"],
-    "ICON_WEATHERED_BOMB_HINT": ["ICON196", "STATUS:status_02"],
-    "UI_BOMB_HINT": ["ICON197", "STATUS:status_09"],
-    "UI_THORN_HINT": ["ICON209", "STATUS:status_08"],
+    "ICON_ELECTRIFIED_HINT": ["ICON276", "CARD_EMBLEM:status_01", "STATUS:status_01"],
+    "UI_FROZEN_HINT": ["CARD_EMBLEM:status_03", "ICON002", "STATUS:status_03"],
+    "ICON_FROZEN_PETRIFIED_HINT": ["CARD_EMBLEM:status_04", "ICON001", "STATUS:status_04"],
+    "UI_COAGULATED_HINT": ["ICON198", "CARD_EMBLEM:status_05", "STATUS:status_05"],
+    "ICON_WEATHERED_BOMB_HINT": ["ICON209", "CARD_EMBLEM:status_02", "STATUS:status_02"],
+    "UI_BOMB_HINT": ["CARD_EMBLEM:status_09", "STATUS:status_09"],
+    "UI_THORN_HINT": ["ICON644", "CARD_EMBLEM:status_08", "ICON196"],
     "UI_MUSIC_ORB_HINT": ["ICON1053", "STATUS:status_10"],
     "UI_FOAM_ORB_HINT": ["ICON1210", "STATUS:status_13"],
     "UI_EVIL_ORB_HINT": ["ICON817", "STATUS:status_12"],
@@ -439,16 +436,34 @@ def _make_dark_slate_canvas(size: int = ICON_PX) -> Image.Image:
     return bg
 
 
+def _to_square_rgb(rgb_arr: np.ndarray) -> np.ndarray:
+    """Guarantees a strict 1:1 square RGB patch without ever stretching or squashing non-square crops."""
+    h, w = rgb_arr.shape[:2]
+    if h == w:
+        return rgb_arr
+    if abs(h - w) <= max(4, int(min(h, w) * 0.12)):
+        side = min(h, w)
+        y0 = (h - side) // 2
+        x0 = (w - side) // 2
+        return rgb_arr[y0 : y0 + side, x0 : x0 + side]
+    side = max(h, w)
+    out = np.full((side, side, 3), (24, 31, 44), dtype=np.uint8)
+    y0 = (side - h) // 2
+    x0 = (side - w) // 2
+    out[y0 : y0 + h, x0 : x0 + w] = rgb_arr
+    return out
+
+
 def _composite_orb_with_clean_medallion(orb_rgb: np.ndarray, medallion_rgba: Image.Image) -> Image.Image:
     """
-    Renders a **100% complete, centered `98x98` studio orb** (`(5, 9)`) + a crisp **`44x44` official
-    circular medallion** in the top-right corner (`(62, 5)`) — identical to Madhead's `ICON564.png`,
-    with ZERO cut-offs and ZERO overlapping rings obscuring the orb!
+    Renders a **100% complete, undistorted 1:1 studio orb** (`96x96` at `(6, 10)`) + a crisp **`44x44`
+    official circular medallion** in the top-right corner (`(63, 5)`), with ZERO cut-offs or stretching!
     """
     canvas = _make_dark_slate_canvas(ICON_PX)
-    orb_im = Image.fromarray(orb_rgb, mode="RGB").resize((98, 98), Image.Resampling.LANCZOS).convert("RGBA")
+    sq_orb = _to_square_rgb(orb_rgb)
+    orb_im = Image.fromarray(sq_orb, mode="RGB").resize((96, 96), Image.Resampling.LANCZOS).convert("RGBA")
     orb_im = ImageEnhance.Sharpness(orb_im).enhance(1.22)
-    canvas.alpha_composite(orb_im, (5, 9))
+    canvas.alpha_composite(orb_im, (6, 10))
 
     med = medallion_rgba.convert("RGBA").resize((44, 44), Image.Resampling.LANCZOS)
     med = ImageEnhance.Sharpness(med).enhance(1.3)
@@ -474,7 +489,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v20.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v24.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -495,6 +510,29 @@ class ReferenceIconAtlas:
             self._mem_cache[key] = data
             return data
 
+    # Pixel-verified exact `6x5` board bounding boxes `(left, top, right, bottom)` on official Encyclopedia `slide_1.png`
+    _EXACT_ENC_SLIDE_BOXES: dict[int, tuple[int, int, int, int]] = {
+        1: (28, 280, 882, 992),
+        3: (28, 241, 882, 953),
+        25: (28, 46, 892, 766),
+        26: (28, 72, 892, 792),
+        27: (34, 512, 886, 1222),
+        28: (28, 52, 892, 772),
+        29: (28, 72, 892, 792),
+        30: (28, 226, 892, 946),
+        31: (28, 52, 892, 772),
+        32: (28, 220, 892, 940),
+        35: (28, 228, 892, 948),
+        36: (28, 220, 892, 940),
+        41: (28, 222, 892, 942),
+        44: (28, 46, 892, 766),
+        48: (28, 246, 892, 966),
+        53: (28, 220, 892, 940),
+        54: (28, 220, 892, 940),
+        59: (28, 225, 892, 945),
+        80: (28, 232, 892, 952),
+    }
+
     def _get_enc_board(self, skill_num: int) -> Image.Image | None:
         if skill_num in self._enc_board_cache:
             return self._enc_board_cache[skill_num]
@@ -503,17 +541,20 @@ class ReferenceIconAtlas:
             self._enc_board_cache[skill_num] = None
             return None
         try:
+            im = Image.open(p).convert("RGB")
+            if skill_num in self._EXACT_ENC_SLIDE_BOXES:
+                board_crop = im.crop(self._EXACT_ENC_SLIDE_BOXES[skill_num])
+                self._enc_board_cache[skill_num] = board_crop
+                return board_crop
+
             from ml.tools.build_phase4_v2_board_dataset import has_6x5_grid_periodicity
 
-            im = Image.open(p).convert("RGB")
             w, h = im.size
             left, right = int(round(w * 0.0305)), int(round(w * 0.9695))
             bw = right - left
             bh = int(round(bw * 5.0 / 6.0))
             best_y, best_sc = 0, -1e9
-            # `skill_027` & `skill_080` include a portrait + HP bar (~0.20*h) above the 6x5 board; all other slides start near y=20
-            y_min = max(20, int(h * 0.18)) if skill_num in (27, 80) else 20
-            for y0 in range(y_min, max(y_min + 6, h - bh - 4), 6):
+            for y0 in range(20, max(26, h - bh - 4), 6):
                 cand = np.asarray(im.crop((left, y0, right, y0 + bh)).resize((384, 320), Image.Resampling.BILINEAR))
                 _, sc = has_6x5_grid_periodicity(cand)
                 if sc > best_sc:
@@ -549,55 +590,64 @@ class ReferenceIconAtlas:
         y1 = min(bh, int(round(r_end * ch + py)))
         if x1 <= x0 + 8 or y1 <= y0 + 8:
             return None
-        arr = np.asarray(bd.crop((x0, y0, x1, y1)), dtype=np.uint8)
-        # Strip any encyclopedia red tutorial highlight box lines near top/bottom borders
-        red_row = ((arr[..., 0].astype(np.int32) - np.maximum(arr[..., 1], arr[..., 2]).astype(np.int32)) > 110).mean(axis=1) > 0.45
-        h_arr = arr.shape[0]
-        bot_reds = np.flatnonzero(red_row[int(h_arr * 0.72) :])
-        if len(bot_reds) > 0:
-            arr = arr[: int(h_arr * 0.72) + int(bot_reds[0])]
-        top_reds = np.flatnonzero(red_row[: int(h_arr * 0.28)])
-        if len(top_reds) > 0:
-            arr = arr[int(top_reds[-1]) + 1 :]
-        return arr
+        return np.asarray(bd.crop((x0, y0, x1, y1)), dtype=np.uint8)
 
     def _get_studio_base_orb(self, elem_name: str) -> np.ndarray | None:
+        """Crops 100% clean, interior un-highlighted 144x144 studio orbs from pixel-aligned `skill_030`."""
         coords = {
-            "HEART": (30, 2, 0),
-            "DARK": (30, 2, 1),
             "WATER": (30, 2, 3),
-            "LIGHT": (30, 2, 4),
+            "FIRE": (30, 1, 3),
             "WOOD": (30, 3, 2),
-            "FIRE": (25, 3, 2),
+            "LIGHT": (30, 2, 4),
+            "DARK": (30, 1, 2),
+            "HEART": (80, 2, 2),
         }
         if elem_name not in coords:
             return None
         sk, r, c = coords[elem_name]
-        return self._crop_enc_cells(sk, r, c, pad_frac=0.0)
+        return self._crop_enc_cells(sk, r, c, pad_frac=-0.03)
 
-    def _crop_refined_curated_cell(self, rel_path: str, row: int, col: int) -> np.ndarray | None:
-        """Uses periodicity-refined `(x0, y0, x1, y1)` so 16:9 YouTube sidebars cause ZERO horizontal shift!"""
+    def _crop_refined_curated_cell(
+        self,
+        rel_path: str,
+        row: int,
+        col: int,
+        exact_board_box: tuple[int, int, int, int] | None = None,
+        pad_frac: float = 0.0,
+    ) -> np.ndarray | None:
+        """Crops an exact cell from a curated gameplay image (with optional pixel-verified board box to eliminate pillar shift)."""
         p = self.repo_root / rel_path
         if not p.is_file():
             return None
         try:
-            from ml.tools.download_broad_youtube_corpus import detect_refined_board_coords
-            from ml.tools.extract_tos_dataset import detect_tos_board
-
             im = Image.open(p).convert("RGB")
-            refined = detect_refined_board_coords(im)
-            if refined is not None:
-                x0, y0, x1, y1, _, _ = refined
-                bd = im.crop((x0, y0, x1, y1))
+            if exact_board_box is not None:
+                bd = im.crop(exact_board_box)
             else:
-                bx = detect_tos_board(np.asarray(im))
-                if bx is None:
-                    return None
-                bd = im.crop((bx.left, bx.top, bx.right, bx.bottom))
+                from ml.tools.download_broad_youtube_corpus import detect_refined_board_coords
+                from ml.tools.extract_tos_dataset import detect_tos_board
+
+                refined = detect_refined_board_coords(im)
+                if refined is not None:
+                    x0, y0, x1, y1, _, _ = refined
+                    bd = im.crop((x0, y0, x1, y1))
+                else:
+                    bx = detect_tos_board(np.asarray(im))
+                    if bx is None:
+                        return None
+                    bd = im.crop((bx.left, bx.top, bx.right, bx.bottom))
             bw, bh = bd.size
             cw, ch = bw / 6.0, bh / 5.0
+            px, py = cw * pad_frac, ch * pad_frac
             return np.asarray(
-                bd.crop((int(round(col * cw)), int(round(row * ch)), int(round((col + 1) * cw)), int(round((row + 1) * ch)))),
+                bd.crop(
+                    (
+                        max(0, int(round(col * cw - px))),
+                        max(0, int(round(row * ch - py))),
+                        min(bw, int(round((col + 1) * cw + px))),
+                        min(bh, int(round((row + 1) * ch + py))),
+                    )
+                ),
                 dtype=np.uint8,
             )
         except Exception:
@@ -634,7 +684,8 @@ class ReferenceIconAtlas:
 
     def _render_board_crop_on_canvas(self, rgb_arr: np.ndarray) -> Image.Image:
         canvas = _make_dark_slate_canvas(ICON_PX)
-        im = Image.fromarray(rgb_arr, mode="RGB").resize((ICON_PX - 8, ICON_PX - 8), Image.Resampling.LANCZOS)
+        sq = _to_square_rgb(rgb_arr)
+        im = Image.fromarray(sq, mode="RGB").resize((ICON_PX - 8, ICON_PX - 8), Image.Resampling.LANCZOS)
         im = ImageEnhance.Sharpness(im).enhance(1.22)
         canvas.alpha_composite(im.convert("RGBA"), (4, 4))
         return canvas
@@ -844,18 +895,17 @@ class ReferenceIconAtlas:
                     canvas.alpha_composite(Image.fromarray(r_arr.astype(np.uint8), mode="RGBA"), (5, 5))
                     return canvas
             if item_id == "BLOOD_THORN":
-                crop = self._crop_refined_curated_cell(
-                    "backups/user_training_media/20261125_yt_user_batch2/C9_blood_spine_runestones/baolie_f026_t0177s_bloodspine_dark.png",
-                    2,
-                    3,
-                )
-                if crop is not None:
+                p_bt = self.repo_root / "backups/user_training_media/20261125_yt_user_batch2/C9_blood_spine_runestones/baolie_f026_t0177s_bloodspine_dark.png"
+                if p_bt.is_file():
+                    crop = np.asarray(Image.open(p_bt).convert("RGB").crop((342, 718, 452, 828)), dtype=np.uint8)
                     return self._render_board_crop_on_canvas(crop)
             if item_id == "THORN":
                 crop = self._crop_refined_curated_cell(
                     "backups/user_training_media/20261124_thorn_6colors_complete/01_thorn_all_6colors_light_fire_complete.jpg",
                     2,
                     4,
+                    exact_board_box=(8, 563, 452, 933),
+                    pad_frac=0.02,
                 )
                 if crop is not None:
                     return self._render_board_crop_on_canvas(crop)
@@ -1100,47 +1150,49 @@ class ReferenceIconAtlas:
                 return self._overlay_corner_tag(canvas, "②", (126, 34, 206), (233, 213, 255))
             return canvas
 
-        # 2) Direct Start/Stop Vortex Submode Cards (replacing `<select id="selTrafficSub">`)
+        # 2) Direct Start/Stop Vortex Submode Cards (pixel-aligned `#30 起結有序` green GO & red STOP vortexes!)
         if item_id == "TRAFFIC_START_GO":
-            c_go = self._crop_enc_cells(30, 4, 5, pad_frac=-0.10)
+            c_go = self._crop_enc_cells(30, 0, 0, pad_frac=-0.09)
             if c_go is not None:
                 return self._overlay_corner_tag(self._render_board_crop_on_canvas(c_go), "GO", (6, 95, 70), (110, 231, 183))
         if item_id == "TRAFFIC_END_STOP":
-            c_stop = self._crop_enc_cells(29, 2, 3, pad_frac=-0.09)
-            if c_stop is None:
-                c_stop = self._crop_enc_cells(29, 4, 0, pad_frac=-0.10)
+            c_stop = self._crop_enc_cells(30, 4, 5, pad_frac=-0.09)
             if c_stop is not None:
-                return self._overlay_corner_tag(self._render_board_crop_on_canvas(c_stop), "终", (159, 18, 57), (253, 164, 175))
+                canvas = self._render_board_crop_on_canvas(c_stop)
+                veil = Image.new("RGBA", (ICON_PX, ICON_PX), (0, 0, 0, 0))
+                vd = ImageDraw.Draw(veil)
+                vd.ellipse((10, 10, ICON_PX - 10, ICON_PX - 10), outline=(244, 63, 94, 235), width=6)
+                vd.arc((16, 16, ICON_PX - 16, ICON_PX - 16), start=15, end=155, fill=(253, 164, 175, 235), width=4)
+                vd.arc((16, 16, ICON_PX - 16, ICON_PX - 16), start=195, end=335, fill=(253, 164, 175, 235), width=4)
+                canvas.alpha_composite(veil, (0, 0))
+                return self._overlay_corner_tag(canvas, "终", (159, 18, 57), (253, 164, 175))
         if item_id in ("TRAFFIC_BOTH", "TRAFFIC_LIGHT_MARKER"):
-            c_go = self._crop_enc_cells(30, 4, 5, pad_frac=-0.10)
-            c_stop = self._crop_enc_cells(29, 2, 3, pad_frac=-0.09)
-            if c_go is not None and c_stop is not None:
-                canvas = self._render_board_crop_on_canvas(c_go)
-                d = ImageDraw.Draw(canvas)
-                d.ellipse((10, 10, ICON_PX - 10, ICON_PX - 10), outline=(52, 211, 153, 245), width=5)
-                inner = Image.fromarray(c_stop).resize((66, 66), Image.Resampling.LANCZOS).convert("RGBA")
-                yy, xx = np.mgrid[0:66, 0:66]
-                mask = Image.fromarray(np.clip((31.0 - np.sqrt((xx - 32.5) ** 2 + (yy - 32.5) ** 2)) * 85.0, 0.0, 255.0).astype(np.uint8))
-                canvas.paste(inner, (23, 23), mask)
-                d.ellipse((22, 22, 88, 88), outline=(251, 113, 133, 245), width=3)
+            orb = self._get_studio_base_orb("LIGHT")
+            if orb is not None:
+                canvas = self._render_board_crop_on_canvas(orb)
+                veil = Image.new("RGBA", (ICON_PX, ICON_PX), (0, 0, 0, 0))
+                vd = ImageDraw.Draw(veil)
+                vd.ellipse((9, 9, ICON_PX - 9, ICON_PX - 9), outline=(52, 211, 153, 245), width=6)
+                vd.ellipse((19, 19, ICON_PX - 19, ICON_PX - 19), outline=(244, 63, 94, 245), width=5)
+                canvas.alpha_composite(veil, (0, 0))
                 return self._overlay_corner_tag(canvas, "起+终", (88, 28, 135), (240, 171, 252))
 
-        # 3) All Official Encyclopedia Board Terrains (Classic 7 + V4 Extra 8 — zero tutorial borders!)
+        # 3) All Official Encyclopedia Board Terrains (pixel-verified `6x5` alignment, trimmed inside tutorial highlight boxes!)
         enc_cell_specs: dict[str, tuple[int, int, int, int | None, int | None, float]] = {
-            "BURNING_TILE": (25, 3, 0, None, None, -0.09),
-            "STICKY_CORROSION": (26, 3, 4, None, None, -0.09),
-            "MIASMA": (27, 1, 1, None, None, -0.09),
-            "SCORCHING_TILE": (28, 3, 0, None, None, -0.07),
-            "FLAME_TERRAIN": (29, 2, 3, None, None, -0.11),
-            "END_FORBIDDEN_BLOODBATH": (31, 3, 4, None, None, -0.09),
-            "BLACK_HOLE": (32, 4, 1, None, None, -0.10),
-            "SHATTERED": (35, 3, 0, None, None, -0.09),
-            "STORM": (36, 3, 5, None, None, -0.04),
-            "LIGHT_PRISON": (41, 2, 0, None, None, -0.04),
-            "BARRIER_TERRAIN": (44, 2, 2, 4, 4, 0.0),
+            "BURNING_TILE": (25, 2, 0, None, None, -0.07),
+            "STICKY_CORROSION": (26, 1, 0, None, None, -0.10),
+            "MIASMA": (27, 3, 2, None, None, -0.10),
+            "SCORCHING_TILE": (28, 2, 0, None, None, -0.07),
+            "FLAME_TERRAIN": (29, 1, 2, None, None, -0.09),
+            "END_FORBIDDEN_BLOODBATH": (31, 3, 4, None, None, -0.10),
+            "BLACK_HOLE": (32, 4, 1, None, None, -0.09),
+            "SHATTERED": (35, 2, 0, None, None, -0.07),
+            "STORM": (36, 2, 5, None, None, -0.05),
+            "LIGHT_PRISON": (41, 2, 0, None, None, -0.05),
+            "BARRIER_TERRAIN": (44, 2, 2, 4, 4, -0.03),
             "TIME_REDUCE_TERRAIN": (53, 1, 1, None, None, -0.09),
-            "CHAR_ORB_TERRAIN": (54, 0, 0, None, None, -0.02),
-            "MUD_SWAMP": (80, 4, 2, None, None, -0.08),
+            "CHAR_ORB_TERRAIN": (54, 0, 0, None, None, -0.05),
+            "MUD_SWAMP": (80, 4, 2, None, None, -0.10),
         }
         if item_id in enc_cell_specs:
             sk, r0, c0, r1, c1, pad = enc_cell_specs[item_id]

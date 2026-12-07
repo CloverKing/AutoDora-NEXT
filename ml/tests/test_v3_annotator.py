@@ -547,7 +547,10 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         self.assertEqual([g["id"] for g in sc["games"]], ["tos", "pad0", "pad_classic"])
                         self.assertEqual(len(sc["variants"]), 4)
                         self.assertEqual(len(sc["tos_orb_hazards"]), 19)
-                        self.assertEqual(len(sc["tos_terrains"]), 22)
+                        self.assertEqual(len(sc["tos_terrains"]), 19)
+                        self.assertEqual([t["id"] for t in sc["tos_terrains"] if "PUZZLE" in t["id"]], ["PUZZLE"])
+                        burst_spec = next(x for x in sc["enemy_icons_ui"] if x["ui_id"] == "ICON_ELEM_BURST")
+                        self.assertTrue(burst_spec["hot"])
                         for g_id in ("tos", "pad0", "pad_classic"):
                             wf = sc["game_workflows"][g_id]
                             self.assertEqual(wf["main_steps"][0]["mode"], "RAW")

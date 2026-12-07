@@ -203,7 +203,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "20";
+  const REF_VER = "24";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -438,7 +438,7 @@
       b.dataset.eidx = String(i);
       b.dataset.refGroup = "ELEMENT";
       b.dataset.refId = eid;
-      b.dataset.refZh = `${lbl}属性掩码 (键 ${i + 1})`;
+      b.dataset.refZh = `该敌技指定【${lbl}属性】(快捷键 ${i + 1} · 无属性盾不选，多属盾可多选)`;
       b.innerHTML = `
         <div class="vc-thumb-wrap">
           <img class="vc-main-img" src="/api/ref_icon?group=ELEMENT&id=${eid}&v=${REF_VER}" alt="" loading="lazy" />
@@ -512,6 +512,9 @@
 
     if (Array.isArray(spec.preset_elem) && spec.preset_elem.some((v) => v > 0)) {
       bx.elem_mask = [...spec.preset_elem];
+    } else if (!spec.elem) {
+      // Switching to a colorless shield (e.g. 固定连击盾 / 全版消除盾 / 起结有序) clears stale element selections!
+      bx.elem_mask = [0, 0, 0, 0, 0, 0];
     } else if (!Array.isArray(bx.elem_mask) || bx.elem_mask.length !== 6) {
       bx.elem_mask = [0, 0, 0, 0, 0, 0];
     }
@@ -728,6 +731,13 @@
     if (closePopover) hideStripQuickPopover();
   }
 
+  function formatBoxElemSuffix(bx) {
+    if (!bx || !Array.isArray(bx.elem_mask)) return "";
+    const names = ["水", "火", "木", "光", "暗", "心"];
+    const picked = names.filter((_, idx) => !!bx.elem_mask[idx]);
+    return picked.length ? `[${picked.join("")}]` : "";
+  }
+
   function renderIconClassList(filterStr) {
     const wrap = document.getElementById("iconClassList");
     if (!wrap) return;
@@ -738,7 +748,16 @@
       : null;
     const activeBoxSpec = activeBox ? findEnemyIconSpec(activeBox.ui_id || activeBox.class_id, activeBox) : null;
 
-    filtered.forEach((ic) => {
+    // If user selected a box on canvas whose card isn't in the current category tab, pin it right at the top!
+    const displayList = [...filtered];
+    if (activeBoxSpec && !(filterStr || "").trim()) {
+      const aUid = activeBoxSpec.ui_id || activeBoxSpec.id;
+      if (!displayList.some((x) => (x.ui_id || x.id) === aUid)) {
+        displayList.unshift(activeBoxSpec);
+      }
+    }
+
+    displayList.forEach((ic) => {
       const uid = ic.ui_id || ic.id;
       const b = document.createElement("button");
       b.className = "brush-btn enemy-icon-card" + (ic.is_non_board_neg ? " non-board-card" : "");
@@ -1529,18 +1548,9 @@
           ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
         } else {
           if (ovs.includes("PUZZLE")) {
-            const pCol = cell.puzzle_submode === "STRICT" ? "#38bdf8" : (cell.puzzle_submode === "DUAL_2" ? "#c084fc" : "#facc15");
-            ctx.strokeStyle = pCol;
+            ctx.strokeStyle = "#facc15";
             ctx.lineWidth = 2.8;
             ctx.strokeRect(x + 2.5, y + 2.5, cw - 5, ch - 5);
-            if (effectiveMode === "COMPACT" && cell.puzzle_submode && cell.puzzle_submode !== "NORMAL") {
-              const pTag = cell.puzzle_submode === "STRICT" ? "限" : (cell.puzzle_submode === "DUAL_1" ? "①" : "②");
-              ctx.fillStyle = "rgba(15,23,42,0.82)";
-              ctx.fillRect(x + cw - 16, y + ch - 13, 14, 11);
-              ctx.fillStyle = pCol;
-              ctx.font = "bold 9px Microsoft YaHei UI, sans-serif";
-              ctx.fillText(pTag, x + cw - 14, y + ch - 4.2);
-            }
           }
           if (ovs.includes("BURNING_TILE") || ovs.includes("SCORCHING_TILE")) {
             ctx.strokeStyle = "#fb7185";
@@ -1656,11 +1666,12 @@
         boxes.forEach((b, i) => {
           const br = boxRects[i];
           const isSel = i === selectedBoxIdx;
+          const elTxt = formatBoxElemSuffix(b);
           const dTxt = b.has_digit ? (b.digit_uncertain ? " [数?]" : ` [${b.digit_op !== "NONE" ? b.digit_op : ""}${b.digit_value ?? "?"}${b.digit_unit !== "NONE" ? b.digit_unit : ""}]`) : "";
           const mTxt = `${b.is_strict ? "·严" : ""}${b.is_enchanted ? "·强" : ""}`;
           const tag = b.is_ignore_region
             ? `#${i + 1} 模糊免算`
-            : (b.is_hard_negative && !b.ui_id ? `#${i + 1} 硬负样本` : `#${i + 1} ${iconZhShort(b.class_id, b)}${mTxt}${dTxt}`);
+            : (b.is_hard_negative && !b.ui_id ? `#${i + 1} 硬负样本` : `#${i + 1} ${iconZhShort(b.class_id, b)}${elTxt}${mTxt}${dTxt}`);
           const pw = Math.min(240, ctx.measureText(tag).width + 12);
           const ph = 18;
 
@@ -2124,8 +2135,10 @@
     if (!currentSample || currentMode !== "STRIP") return;
     const boxes = currentSample.annotation.boxes || [];
     const bx = selectedBoxIdx >= 0 && selectedBoxIdx < boxes.length ? boxes[selectedBoxIdx] : null;
+    const bxSpec = bx ? findEnemyIconSpec(bx.ui_id || bx.class_id, bx) : null;
+    const bxEnc = (bxSpec && bxSpec.enc) ? `${bxSpec.enc} ` : "";
     document.getElementById("selBoxLabel").textContent = bx
-      ? `框 #${selectedBoxIdx + 1}: ${iconZhShort(bx.class_id, bx)}`
+      ? `框 #${selectedBoxIdx + 1}: ${bxEnc}${iconZhShort(bx.class_id, bx)}${formatBoxElemSuffix(bx)}`
       : "未选中框 (点图标预设画笔)";
 
     // Render 1-click box switcher & delete pills
@@ -2137,7 +2150,7 @@
         p.className = "brush-btn" + (idx === selectedBoxIdx ? " active" : "");
         p.style.fontSize = "11px";
         p.style.padding = "2px 6px";
-        p.innerHTML = `#${idx + 1} ${iconZhShort(item.class_id, item)} <span data-del="${idx}" style="color:#fda4af;margin-left:3px;">×</span>`;
+        p.innerHTML = `#${idx + 1} ${iconZhShort(item.class_id, item)}${formatBoxElemSuffix(item)} <span data-del="${idx}" style="color:#fda4af;margin-left:3px;">×</span>`;
         p.onclick = (ev) => {
           if (ev.target && ev.target.dataset && ev.target.dataset.del !== undefined) {
             boxes.splice(idx, 1);
@@ -2753,6 +2766,15 @@
       syncStripInspector();
       renderMainCanvas();
     };
+    const btnClearElem = document.getElementById("btnClearBoxElem");
+    if (btnClearElem) {
+      btnClearElem.onclick = () => {
+        if (!currentSample || currentMode !== "STRIP" || selectedBoxIdx < 0) return;
+        currentSample.annotation.boxes[selectedBoxIdx].elem_mask = [0, 0, 0, 0, 0, 0];
+        syncStripInspector();
+        renderMainCanvas();
+      };
+    }
     document.getElementById("btnClearDigit").onclick = () => {
       if (!currentSample || selectedBoxIdx < 0) return;
       const bx = currentSample.annotation.boxes[selectedBoxIdx];
@@ -2820,7 +2842,7 @@
         const raceMap = { g: "GOD", m: "DEMON", h: "HUMAN", b: "BEAST", l: "DRAGON", f: "ELF", j: "MACHINA" };
         if (raceMap[k]) return selectBrush("RACE", raceMap[k], RACE_SHORT[raceMap[k]]);
         if (k === "k" && activeGame === "tos") return selectBrush("HAZARD", "BLESSED_SHIELD", "加护白盾", "BLESSED_SHIELD");
-        if (k === "p" && activeGame === "tos") return selectBrush("PUZZLE_SUB", "NORMAL", "普通拼图", "PUZZLE_NORMAL");
+        if (k === "p" && activeGame === "tos") return selectBrush("OVERLAY", "PUZZLE", "拼图框", "PUZZLE");
       } else if (currentMode === "STRIP" && selectedBoxIdx >= 0) {
         if (ev.key === "Delete" || ev.key === "Backspace") {
           currentSample.annotation.boxes.splice(selectedBoxIdx, 1);
@@ -2885,7 +2907,7 @@
       <ul style="padding-left:18px;margin-bottom:8px;">
         <li><b>队伍头像栏与成员起动浮标 (#87)</b>：神魔专属首卡直接点击 1~6 号头像槽标定起动浮标，下方一键点选 6 槽角色属性或『浮标免算』。</li>
         <li><span class="kbd">V</span> <b>按住瞬时透视纯净原图</b>；<span class="kbd">T</span> 切换标记密度；<span class="kbd">Space</span> 原位闪烁对比 <b>帧A ↔ 帧B</b>；<span class="kbd">D</span> 闪烁热力图。</li>
-        <li><b>纯图卡统一操作（零下拉框）</b>：普通拼图(<span class="kbd">P</span>)/严格拼图/双拼图①②、绿起漩涡(GO)/红终漩涡(终)/起终同格/火焰终点(#29)/盘面浮标(#87) 全部展开为标准实图卡片，支持左键点涂或<b>按住拖拽拉框</b>，右键单击速清该格异常。</li>
+        <li><b>纯图卡统一操作（零下拉框）</b>：拼图框(<span class="kbd">P</span>，双拼图直接标出两处即可)、绿起漩涡(GO)/红终漩涡(终)/起终同格/火焰终点(#29)/盘面浮标(#87) 全部展开为标准实图卡片，支持左键点涂或<b>按住拖拽拉框</b>，右键单击速清该格异常。</li>
         <li><span class="kbd">1~6</span> 水火木光暗心 · <span class="kbd">Q</span> 全遮问号 · <span class="kbd">E / W / U</span> 强化/弱化/变体免算 · <span class="kbd">G/M/H/B/L/F/J</span> 7大种族 · <span class="kbd">K</span> 加护白盾 · <span class="kbd">I</span> 整格跳过。</li>
       </ul>
       <p><b>三、敌技顶栏框标 (神魔步骤 ②) & 🧩 专项标定区</b></p>
