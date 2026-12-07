@@ -339,8 +339,8 @@ class AnnotatorDB:
             params.append(game)
         if crop_verified_only and kind != "RAW_SCENE":
             clauses.append("crop_verified = 1")
-            if not status or status == "ALL":
-                clauses.append("status != 'REJECTED'")
+        if not status or status == "ALL":
+            clauses.append("status != 'REJECTED'")
         if triage_tier and triage_tier != "ALL":
             clauses.append("triage_tier = ?")
             params.append(triage_tier)
@@ -359,8 +359,8 @@ class AnnotatorDB:
 
         where_sql = " AND ".join(clauses)
         order_sql = (
-            "CASE triage_tier WHEN 'RED' THEN 0 WHEN 'AMBER' THEN 1 ELSE 2 END ASC, "
             "CASE status WHEN 'PENDING' THEN 0 WHEN 'AUTO_GREEN' THEN 1 WHEN 'REVIEWED' THEN 2 ELSE 3 END ASC, "
+            "CASE triage_tier WHEN 'RED' THEN 0 WHEN 'AMBER' THEN 1 ELSE 2 END ASC, "
             "uncertainty_score DESC, sample_id ASC"
         )
         with self._lock:

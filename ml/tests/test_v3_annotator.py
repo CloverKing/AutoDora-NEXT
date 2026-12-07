@@ -598,10 +598,37 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         self.assertEqual(r_tb.status, 200)
                         self.assertGreater(len(r_tb.read()), 100)
 
-                    # Cascade rejection when Stage-0 raw scene is later rejected
+                    # Cascade rejection when Stage-0 raw scene is later rejected (and hidden from default status=ALL queue)
                     db.save_sample_annotation("raw_seq_01", raw_ann, status="REJECTED")
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=BOARD_PAIR&game=tos") as r_bs3:
                         self.assertEqual(json.loads(r_bs3.read().decode("utf-8"))["total"], 0)
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=RAW_SCENE&game=tos&status=ALL") as r_rs_hide:
+                        rs_ids = [it["sample_id"] for it in json.loads(r_rs_hide.read().decode("utf-8"))["items"]]
+                        self.assertNotIn("raw_seq_01", rs_ids)
+
+                    # Default status=ALL queue must prioritize PENDING (even AMBER/GREEN) ahead of REVIEWED (even RED)
+                    for sid_q, tier_q, st_q in (("raw_rev_red", "RED", "REVIEWED"), ("raw_pend_amber", "AMBER", "PENDING")):
+                        db.upsert_prelabeled_sample(
+                            sample_id=sid_q,
+                            kind="RAW_SCENE",
+                            video_id="vid_queue_order",
+                            source_dataset="unit_test",
+                            dimension="raw_scene",
+                            title=sid_q,
+                            cols=6,
+                            rows=5,
+                            media_a_path=str(raw_img),
+                            media_b_path=str(raw_img),
+                            triage_tier=tier_q,
+                            uncertainty_score=0.9 if tier_q == "RED" else 0.5,
+                            annotation=make_default_raw_scene_annotation("tos", 6, 5),
+                            game="tos",
+                        )
+                        if st_q == "REVIEWED":
+                            db.save_sample_annotation(sid_q, make_default_raw_scene_annotation("tos", 6, 5), status="REVIEWED")
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=RAW_SCENE&game=tos&status=ALL") as r_rs_ord:
+                        ord_ids = [it["sample_id"] for it in json.loads(r_rs_ord.read().decode("utf-8"))["items"]]
+                        self.assertLess(ord_ids.index("raw_pend_amber"), ord_ids.index("raw_rev_red"))
 
                     # 6) Verify fixed ToS marks, unified submodes, and P&D 0 / Classic P&D icons
                     for grp, iid in (
