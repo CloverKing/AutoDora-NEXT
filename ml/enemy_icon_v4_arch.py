@@ -44,7 +44,7 @@ from ml.icon_digit_arch import (
     _SeqAttnBlock,
 )
 from ml.schema import NUM_RACES
-from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_V3_CLASSES
+from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_V3_CLASSES, ENEMY_ICON_V4_CLASSES
 
 STRIP_V4_H = 448
 STRIP_V4_W = 768
@@ -53,9 +53,9 @@ GRID_V4_H = STRIP_V4_H // GRID_V4_STRIDE  # 112
 GRID_V4_W = STRIP_V4_W // GRID_V4_STRIDE  # 192
 TOPK_V4_INSTANCES = 12  # Supports 2-3 concurrent enemies with 3-4 skill icons each!
 
-NUM_ENEMY_ICON_V4_CLASSES = len(ENEMY_ICON_V3_CLASSES)  # 42
-BG_CLASS_IDX = NUM_ENEMY_ICON_V4_CLASSES                # 42 = explicit BACKGROUND class
-NUM_ROI_VERIFY_CLASSES = NUM_ENEMY_ICON_V4_CLASSES + 1  # 43
+NUM_ENEMY_ICON_V4_CLASSES = len(ENEMY_ICON_V4_CLASSES)  # 43 (42 + ICON_VOID_MARK)
+BG_CLASS_IDX = NUM_ENEMY_ICON_V4_CLASSES                # 43 = explicit BACKGROUND class
+NUM_ROI_VERIFY_CLASSES = NUM_ENEMY_ICON_V4_CLASSES + 1  # 44
 ROI_EXPAND_RATIO = 1.18
 
 
@@ -127,8 +127,9 @@ class IconRoIVerifierXL(nn.Module):
       - `unit_logits`:    `[N, 6]`   (`NONE, COM, NUM, STEP, PCT, CD_IGNORE`)
     """
 
-    def __init__(self, d_model: int = 192) -> None:
+    def __init__(self, d_model: int = 192, num_classes: int = NUM_ENEMY_ICON_V4_CLASSES) -> None:
         super().__init__()
+        self.num_classes = num_classes
         c1, c2, c3 = 48, 112, d_model
 
         self.stage1 = nn.Sequential(
@@ -211,7 +212,7 @@ class IconRoIVerifierXL(nn.Module):
         self.cls43_head = nn.Sequential(
             nn.Linear(512, 384),
             nn.GELU(),
-            nn.Linear(384, NUM_ROI_VERIFY_CLASSES),
+            nn.Linear(384, num_classes + 1),
         )
         self.attr9_head = nn.Sequential(
             nn.Linear(512, 256),
@@ -363,7 +364,7 @@ class EnemyIconUnifiedV4(nn.Module):
         self.register_buffer("grid_cy_flat", yy.reshape(1, -1), persistent=False)
 
         # Stage-2 Unified High-Res All-Icon Verifier
-        self.roi_verifier = IconRoIVerifierXL(d_model=roi_dim)
+        self.roi_verifier = IconRoIVerifierXL(d_model=roi_dim, num_classes=num_classes)
 
     def forward_stage1_maps(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         s1 = self.stem(x)
@@ -448,16 +449,16 @@ class EnemyIconUnifiedV4(nn.Module):
         rois = in_graph_roi_crop(x, prop_boxes)
         roi_out = self.roi_verifier.forward_logits(rois)
 
-        cls43_probs = torch.softmax(roi_out["cls43"], dim=-1).reshape(bsz, TOPK_V4_INSTANCES, NUM_ROI_VERIFY_CLASSES)
-        fg42_probs = cls43_probs[:, :, :NUM_ENEMY_ICON_V4_CLASSES]  # [B, 8, 42]
-        det_bg_prob = cls43_probs[:, :, BG_CLASS_IDX]               # [B, 8]
+        cls_all_probs = torch.softmax(roi_out["cls43"], dim=-1).reshape(bsz, TOPK_V4_INSTANCES, self.num_classes + 1)
+        fg_probs = cls_all_probs[:, :, : self.num_classes]  # [B, 12, C]
+        det_bg_prob = cls_all_probs[:, :, self.num_classes] # [B, 12]
 
         # Fuse Stage-1 proposal confidence with Stage-2 verified foreground class probability!
         # Geometric mean keeps scores well-calibrated while strongly vetoing either Stage-1 or Stage-2 false positives.
-        gate = torch.sqrt(prop_scores.clamp(min=1e-6)).unsqueeze(-1)  # [B, 8, 1]
-        fused_42 = fg42_probs * gate  # [B, 8, 42]
-        icon_probs = fused_42.amax(dim=1)  # [B, 42]
-        det_scores, det_classes = fused_42.max(dim=-1)  # [B, 8], [B, 8]
+        gate = torch.sqrt(prop_scores.clamp(min=1e-6)).unsqueeze(-1)  # [B, 12, 1]
+        fused_fg = fg_probs * gate  # [B, 12, C]
+        icon_probs = fused_fg.amax(dim=1)  # [B, C]
+        det_scores, det_classes = fused_fg.max(dim=-1)  # [B, 12], [B, 12]
 
         det_attrs = torch.sigmoid(roi_out["attr9"]).reshape(bsz, TOPK_V4_INSTANCES, 9)
         det_race_probs = torch.softmax(roi_out["race8"], dim=-1).reshape(bsz, TOPK_V4_INSTANCES, NUM_RACES)

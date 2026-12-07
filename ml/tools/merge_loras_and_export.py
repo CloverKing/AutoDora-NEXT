@@ -105,7 +105,11 @@ def merge_and_export_one(
         strict_base_hash=not allow_base_hash_mismatch,
     )
 
-    net = spec.builder()
+    if model_key == "tos_enemy_icon_v4" and "prop_cls_head.1.weight" in merged_state:
+        from ml.enemy_icon_v4_arch import EnemyIconUnifiedV4
+        net = EnemyIconUnifiedV4(num_classes=int(merged_state["prop_cls_head.1.weight"].shape[0]))
+    else:
+        net = spec.builder()
     net.load_state_dict(merged_state, strict=True)
     net.eval()
 

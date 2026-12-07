@@ -29,7 +29,7 @@ class EnemyIconOnnxClassifierTest {
 
     @Test
     fun `EnemyIconChipMapper maps non-parameterized safe shields and skips ambiguous numeric icons`() {
-        assertEquals(42, EnemyIconMetaConfig.DEFAULT_CLASSES.size)
+        assertEquals(43, EnemyIconMetaConfig.DEFAULT_CLASSES.size)
         val thMap = EnemyIconMetaConfig.DEFAULT_CLASSES.associateWith { 0.80f }.toMutableMap()
         thMap["ICON_FIVE_ELEMENTS"] = 1.01f
         val cfg = EnemyIconMetaConfig(
@@ -313,5 +313,34 @@ class EnemyIconOnnxClassifierTest {
         assertEquals("符石加护(图标)", byId.getValue("keep_element_at_least_one").label)
         assertEquals(0, byId.getValue("keep_element_at_least_one").paramElementMask)
         assertEquals(1 shl 4, byId.getValue("anti_first_wave").paramElementMask)
+    }
+
+    @Test
+    fun `ICON_VOID_MARK maps elemental Void Mark to forbid_all chip and sets hasVoidMark visual hint`() {
+        val classes = EnemyIconMetaConfig.DEFAULT_CLASSES
+        val cfg = EnemyIconMetaConfig(classes, classes.associateWith { 0.65f }, stripH = 448, stripW = 768)
+        val probs = FloatArray(classes.size) { 0.01f }
+        probs[classes.indexOf("ICON_VOID_MARK")] = 0.96f
+
+        val instances = listOf(
+            EnemyIconDetectedInstance(
+                classId = "ICON_VOID_MARK",
+                score = 0.95f,
+                stripBoxNorm = floatArrayOf(0.22f, 0.16f, 0.28f, 0.26f),
+                elemMask = 1 shl 1, // FIRE (【虛之印記 - 火】 on Skuld)
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false,
+                bgProb = 0.01f
+            )
+        )
+
+        val res = EnemyIconChipMapper.mapV3Instances(probs, cfg, instances, usedDedicatedDigitModel = true)
+        assertTrue(res.hints.hasVoidMark)
+        assertTrue(res.hints.hasSpecialMarkOrFruit)
+        val chip = res.chips.single()
+        assertEquals("forbid_all", chip.id)
+        assertEquals(1 shl 1, chip.paramElementMask)
+        assertEquals("避消火·虚之印记(图标)", chip.label)
     }
 }

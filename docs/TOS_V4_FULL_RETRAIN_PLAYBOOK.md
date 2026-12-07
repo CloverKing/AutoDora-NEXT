@@ -73,7 +73,7 @@ $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $e
 # 启动统一 V4 三游戏两阶段标定工作台 (http://127.0.0.1:7870)
 powershell -ExecutionPolicy Bypass -File ml\start-annotator.ps1 -OpenBrowser
 # 1) 在「⓪ 原始抽帧与三区质检」检查帧 A/B 清晰稳定，微调敌人/敌技区、6槽队伍头像栏、版面网格框后按 Enter 放行 (crop_verified=1)
-# 2) 在「① 盘面双帧精标」与「③ 敌技顶栏实框台」确认 68 维状态/浮标与 42 类敌技框后按 Enter 保存 (label_verified=1)
+# 2) 在「① 盘面双帧精标」与「③ 敌技顶栏实框台」确认 68 维状态/浮标与 43 类敌技框（含 ICON_VOID_MARK 虛之印記）后按 Enter 保存 (label_verified=1)
 ```
 
 ### Step 3：一键导出双锁认证纯净训练集（`verified_export_certificate.json`）

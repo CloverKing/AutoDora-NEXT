@@ -1,5 +1,5 @@
 {
-  "version": "2026.11-v2.2",
+  "version": "2026.12-v2.3",
   "rules": [
     {
       "id": "forbid_cross",
@@ -253,6 +253,14 @@
       "label": "全禁消{elem}",
       "category": "COUNT_AND_ELEMENT",
       "pattern": "(?:全禁消|(?<!首[批消])禁消|不可消除)[ \\t]*([水火木光暗心]{1,4})符?石?",
+      "elementGroup": 1
+    },
+    {
+      "id": "void_mark_elem",
+      "chipId": "forbid_all",
+      "label": "避消{elem}(虚之印记)",
+      "category": "COUNT_AND_ELEMENT",
+      "pattern": "(?:虚之印记[ \\t]*[-·:：—]?[ \\t]*([水火木光暗心]{1,4})|(?:将|每回合)(?:场上)?(?:所有|的)?([水火木光暗心]{1,4})(?:属性|强化)?符石[^\\n。；;]{0,12}?虚之印记)",
       "elementGroup": 1
     },
     {

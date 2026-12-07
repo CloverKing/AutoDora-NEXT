@@ -428,6 +428,7 @@ def compute_enemy_icon_v3_loss(
 def calibrate_v3_zero_fp_thresholds(
     probs: np.ndarray,
     targets: np.ndarray,
+    class_names: list[str] | None = None,
 ) -> tuple[dict[str, float], dict[str, dict[str, Any]]]:
     thresholds: dict[str, float] = {}
     metrics: dict[str, dict[str, Any]] = {}
@@ -440,7 +441,8 @@ def calibrate_v3_zero_fp_thresholds(
         "ICON_PUZZLE",
     }
 
-    for c_idx, cname in enumerate(ENEMY_ICON_V3_CLASSES):
+    eff_classes = class_names if class_names is not None else ENEMY_ICON_V3_CLASSES
+    for c_idx, cname in enumerate(eff_classes):
         yt = targets[:, c_idx] > 0.5
         yp = probs[:, c_idx]
         pos_total = int(yt.sum())

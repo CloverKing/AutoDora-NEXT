@@ -189,6 +189,8 @@ object OrbNetSchema {
     const val IDX_EXTRA_LIGHT_PRISON = 5
     const val IDX_EXTRA_BARRIER_TERRAIN = 6
     const val IDX_EXTRA_BOARD_STARTING_BUOY = 9
+    const val IDX_CORNER_VOID_MARK = 5
+    const val IDX_CORNER_POWER_MARK = 6
 
     // Team Portrait Bar (`#87` Member Starting Buoy) specification
     const val TEAM_BAR_HEIGHT = 72
@@ -313,6 +315,7 @@ data class HybridFusionConfig(
     val acceptWeakenedProb: Float = 0.75f,
     val acceptEnchantedProb: Float = 0.80f,
     val acceptMemberBuoyProb: Float = 0.75f,
+    val acceptVoidMarkProb: Float = 0.85f,
     val requireCvRaceGateOnCleanBrightOrbs: Boolean = false,
     val hazardThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_HAZARDS) { 0.78f },
     val overlayThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_TILE_OVERLAYS) { 0.80f },
@@ -511,7 +514,21 @@ object HybridFusionPolicy {
                 }
             }
 
-            // 2c) Physical mutual exclusion & neural veto for known CV false positives:
+            // 2c) Fuse V4 corner marks: Void Mark (`#16 虛之印記`, 10 stacks = summoner death) -> HazardBits.RESERVE
+            //     so C++20 solver avoids breaking marked orbs and keeps surviving Void Mark orbs skyfall-safe.
+            val (cornerIdx, cornerProb) = pred.bestCornerMark()
+            if (cornerIdx == OrbNetSchema.IDX_CORNER_VOID_MARK && config.acceptVoidMarkProb <= 1.0f) {
+                val voidMarkTh = if (visualHints.hasVoidMark) {
+                    (config.acceptVoidMarkProb - 0.13f).coerceIn(0.68f, 0.99f)
+                } else {
+                    maxOf(config.acceptVoidMarkProb, 0.88f).coerceIn(0.75f, 0.99f)
+                }
+                if (cornerProb >= voidMarkTh) {
+                    fusedHazards = fusedHazards or HazardBits.RESERVE
+                }
+            }
+
+            // 2d) Physical mutual exclusion & neural veto for known CV false positives:
             //  - ToS Blessed Shield orbs (`加護符石`) cannot simultaneously be Ice-Sealed or Thorn
             //    (white shield frame on Dark/Light orbs otherwise fools rule-based HSV edges).
             //  - When the neural THORN head is active (`BoardMasterV4` scores 0.999+ on real Thorn

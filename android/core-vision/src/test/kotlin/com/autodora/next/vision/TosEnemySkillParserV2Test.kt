@@ -323,6 +323,23 @@ class TosEnemySkillParserV2Test {
 
         val sq2Elem = parser.parsePlainText("【水田字盾】\n以 2×2 田字形消除水符石").activeChips.first { it.id == "square_2x2" }
         assertEquals(Element.WATER.bitMask, sq2Elem.paramElementMask)
+
+        // 6. #16 虛之印記 (Skuld 【虛之印記 - 火】 exact popup wording from AutoDora_20261206_214416 -> forbid_all Fire + hasVoidMark)
+        val voidMarkRes = parser.parsePlainText(
+            "【虛之印記 - 火】\n•每回合所有火符石\n⇒ 添加虛之印記\n•每消除 1 粒虛之印記符石\n⇒ 獲得 1 重印記力量\n•疊至最高 10 重印記力量\n⇒ 回合結束時召喚師會死亡"
+        )
+        assertTrue(voidMarkRes.combinedHints.hasVoidMark)
+        assertTrue(voidMarkRes.combinedHints.hasSpecialMarkOrFruit)
+        val vmForbid = voidMarkRes.activeChips.firstOrNull { it.id == "forbid_all" }
+        assertNotNull("【虛之印記 - 火】 must emit forbid_all Fire chip!", vmForbid)
+        assertEquals(Element.FIRE.bitMask, vmForbid!!.paramElementMask)
+
+        // Body-only multi-element Void Mark without "- 火" suffix in title
+        val bodyOnlyVm = parser.parsePlainText("【虛之印記】\n每回合所有水及木符石 ⇒ 添加虛之印記")
+        assertEquals(
+            Element.WATER.bitMask or Element.WOOD.bitMask,
+            bodyOnlyVm.activeChips.first { it.id == "forbid_all" }.paramElementMask
+        )
     }
 
     @Test

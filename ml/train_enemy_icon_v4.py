@@ -80,7 +80,7 @@ from ml.supplement_loader import (  # noqa: E402
     load_cumulative_enemy_icon_supplements,
 )
 from ml.tools.build_v3_icon_bank import OUT_BANK_DIR, build_v3_icon_bank  # noqa: E402
-from ml.tools.v3_annotator.schema_v3 import DIGIT_OPS, DIGIT_UNITS, ENEMY_ICON_V3_CLASSES  # noqa: E402
+from ml.tools.v3_annotator.schema_v3 import DIGIT_OPS, DIGIT_UNITS, ENEMY_ICON_V4_CLASSES  # noqa: E402
 from ml.train_enemy_icon_v3 import (  # noqa: E402
     _load_font,
     _parse_elem_bitmask,
@@ -90,7 +90,7 @@ from ml.train_enemy_icon_v3 import (  # noqa: E402
 from ml.train_icon_digit_v3 import DynamicIconDigitTrainDataset  # noqa: E402
 from ml.train_logger import UnifiedTrainLogger  # noqa: E402
 
-CLS_TO_IDX = {c: i for i, c in enumerate(ENEMY_ICON_V3_CLASSES)}
+CLS_TO_IDX = {c: i for i, c in enumerate(ENEMY_ICON_V4_CLASSES)}
 OP_TO_IDX = {k: i for i, k in enumerate(DIGIT_OPS)}
 UNIT_TO_IDX = {k: i for i, k in enumerate(DIGIT_UNITS)}
 
@@ -205,8 +205,8 @@ def load_v4_icon_bank(bank_dir: Path) -> tuple[dict[str, list[dict[str, Any]]], 
     if not (bank_dir / "manifest.json").is_file():
         build_v3_icon_bank()
     manifest = json.loads((bank_dir / "manifest.json").read_text(encoding="utf-8"))
-    tr_bank: dict[str, list[dict[str, Any]]] = {c: [] for c in ENEMY_ICON_V3_CLASSES}
-    va_bank: dict[str, list[dict[str, Any]]] = {c: [] for c in ENEMY_ICON_V3_CLASSES}
+    tr_bank: dict[str, list[dict[str, Any]]] = {c: [] for c in ENEMY_ICON_V4_CLASSES}
+    va_bank: dict[str, list[dict[str, Any]]] = {c: [] for c in ENEMY_ICON_V4_CLASSES}
 
     for sp in manifest["sprites"]:
         cid = sp["class_id"]
@@ -237,7 +237,42 @@ def load_v4_icon_bank(bank_dir: Path) -> tuple[dict[str, list[dict[str, Any]]], 
         elif sp.get("split") == "val":
             va_bank[cid].append(item)
 
-    for c in ENEMY_ICON_V3_CLASSES:
+    if not tr_bank["ICON_VOID_MARK"]:
+        from ml.tools.v3_annotator.ref_atlas import ReferenceIconAtlas
+
+        atlas = ReferenceIconAtlas(REPO_ROOT, bank_dir / "_ref_cache")
+        base_vm = atlas._load_single_enemy_source("CARD_EMBLEM:status_16") or atlas._build_void_mark_rgba()
+        base_rgba = np.asarray(base_vm.convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS), dtype=np.uint8)
+        elem_cols = [(56, 189, 248), (244, 63, 94), (34, 197, 94), (250, 204, 21), (168, 85, 247), (244, 114, 182)]
+        vm_items: list[dict[str, Any]] = []
+        for bit_i in (-1, 0, 1, 2, 3, 4, 5):
+            im_v = Image.fromarray(base_rgba.copy(), mode="RGBA")
+            emask = 0
+            if bit_i >= 0:
+                emask = 1 << bit_i
+                dv_draw = ImageDraw.Draw(im_v)
+                rc = elem_cols[bit_i]
+                dv_draw.ellipse((40, 40, 62, 62), fill=(*rc, 250), outline=(255, 255, 255, 245), width=2)
+            vm_items.append(
+                {
+                    "sprite_id": f"VOID_MARK_E{bit_i + 1}",
+                    "class_id": "ICON_VOID_MARK",
+                    "cls_idx": CLS_TO_IDX["ICON_VOID_MARK"],
+                    "rgba": np.asarray(im_v, dtype=np.uint8),
+                    "elem_mask": emask,
+                    "is_strict": False,
+                    "is_enchanted": False,
+                    "has_digit": False,
+                    "digit_val": 100,
+                    "digit_op": 0,
+                    "digit_unit": 0,
+                    "race_idx": 0,
+                }
+            )
+        tr_bank["ICON_VOID_MARK"] = list(vm_items)
+        va_bank["ICON_VOID_MARK"] = list(vm_items)
+
+    for c in ENEMY_ICON_V4_CLASSES:
         if not tr_bank[c] and va_bank[c]:
             tr_bank[c] = list(va_bank[c])
         if not va_bank[c] and tr_bank[c]:
@@ -532,7 +567,7 @@ class Stage2RoIPretrainDataset(Dataset):
         if rng.random() < 0.12:
             cid = "ICON_RACE_SHIELD"
         else:
-            cid = ENEMY_ICON_V3_CLASSES[(idx + self.epoch * 7) % NUM_ENEMY_ICON_V4_CLASSES]
+            cid = ENEMY_ICON_V4_CLASSES[(idx + self.epoch * 7) % NUM_ENEMY_ICON_V4_CLASSES]
         sp = self.icon_bank[cid][rng.randrange(len(self.icon_bank[cid]))]
 
         if self.neg_strips:
@@ -685,11 +720,11 @@ def _compose_multi_enemy_strip(
                     continue
 
                 if slot == 0 and anchor_cls_idx is not None:
-                    cid = ENEMY_ICON_V3_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
+                    cid = ENEMY_ICON_V4_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
                 elif rng.random() < 0.08:
                     cid = "ICON_RACE_SHIELD"
                 else:
-                    cid = ENEMY_ICON_V3_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
+                    cid = ENEMY_ICON_V4_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
                 sp = icon_bank[cid][rng.randrange(len(icon_bank[cid]))]
 
                 rgba = sp["rgba"].copy()
@@ -746,11 +781,11 @@ def _compose_multi_enemy_strip(
                 if slot >= MAX_SLOTS:
                     break
                 if slot == 0 and anchor_cls_idx is not None:
-                    cid = ENEMY_ICON_V3_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
+                    cid = ENEMY_ICON_V4_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
                 elif rng.random() < 0.08:
                     cid = "ICON_RACE_SHIELD"
                 else:
-                    cid = ENEMY_ICON_V3_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
+                    cid = ENEMY_ICON_V4_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
                 sp = icon_bank[cid][rng.randrange(len(icon_bank[cid]))]
 
                 if cursor_x + icon_w > bx1:
@@ -1832,9 +1867,9 @@ def train_and_export_enemy_icon_v4(
         lora_merge_summary = None
 
     val_probs = _eval_strip_probs(export_net, val_u8, device, False, amp_dtype)
-    thresholds, cls_metrics = calibrate_v3_zero_fp_thresholds(val_probs, val_y)
+    thresholds, cls_metrics = calibrate_v3_zero_fp_thresholds(val_probs, val_y, class_names=ENEMY_ICON_V4_CLASSES)
     active_cnt = sum(1 for m in cls_metrics.values() if not m["fail_safe"])
-    th_vec = np.array([thresholds[c] for c in ENEMY_ICON_V3_CLASSES], dtype=np.float32)
+    th_vec = np.array([thresholds[c] for c in ENEMY_ICON_V4_CLASSES], dtype=np.float32)
     neg_mask = val_y.sum(axis=1) == 0
     cal_neg_fp = int(((val_probs[neg_mask] >= th_vec[None, :]).any(axis=1)).sum())
 
@@ -1865,7 +1900,7 @@ def train_and_export_enemy_icon_v4(
         "strip_size": [STRIP_V4_H, STRIP_V4_W],
         "grid_size": [GRID_V4_H, GRID_V4_W],
         "topk_instances": TOPK_V4_INSTANCES,
-        "classes": ENEMY_ICON_V3_CLASSES,
+        "classes": ENEMY_ICON_V4_CLASSES,
         "races": RACE_NAMES,
         "digit_ops": DIGIT_OPS,
         "digit_units": DIGIT_UNITS,

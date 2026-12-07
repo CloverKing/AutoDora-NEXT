@@ -49,6 +49,7 @@ from ml.tools.build_phase4_v2_board_dataset import (  # noqa: E402
 from ml.tools.v3_annotator.db import AnnotatorDB  # noqa: E402
 from ml.tools.v3_annotator.schema_v3 import (  # noqa: E402
     ENEMY_ICON_V3_CLASSES,
+    ENEMY_ICON_V4_CLASSES,
     make_default_board_annotation,
     make_default_cell,
     make_default_raw_scene_annotation,
@@ -1006,7 +1007,7 @@ class V4OnnxPrelabeler:
             x = np.transpose(np.asarray(im768, dtype=np.float32) / 255.0, (2, 0, 1))[None, ...]
             outs = self.ei_v4.run(None, {self.ei_v4.get_inputs()[0].name: x})
             _, boxes, scores, cls_idx, attrs, bg_p, _, dv_p, do_p, du_p = [o[0] for o in outs]
-            classes = self.ei_meta.get("classes", ENEMY_ICON_V3_CLASSES)
+            classes = self.ei_meta.get("classes", ENEMY_ICON_V4_CLASSES)
             th_map = self.ei_meta.get("class_thresholds", {})
             ops = self.ei_meta.get("digit_ops", ["NONE", ">=", "=", "<="])
             units = self.ei_meta.get("digit_units", ["NONE", "COM", "NUM", "STEP", "PCT", "CD_IGNORE"])
@@ -1030,7 +1031,7 @@ class V4OnnxPrelabeler:
                 vi, oi, ui = int(dv_p[k].argmax()), int(do_p[k].argmax()), int(du_p[k].argmax())
                 has_dig = bool(0 <= vi <= 99 and float(dv_p[k, vi]) >= 0.50 and units[ui] not in ("NONE", "CD_IGNORE"))
                 boxes_out.append({
-                    "class_id": cname if cname in ENEMY_ICON_V3_CLASSES else "ICON_MIN_COMBO",
+                    "class_id": cname if cname in ENEMY_ICON_V4_CLASSES else "ICON_MIN_COMBO",
                     "is_hard_negative": False,
                     "is_ignore_region": False,
                     "bbox_norm": [round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)],

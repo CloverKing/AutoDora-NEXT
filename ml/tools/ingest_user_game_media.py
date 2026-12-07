@@ -29,6 +29,7 @@ Outputs (all strictly under gitignored `backups/`):
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import hashlib
 import json
@@ -125,7 +126,9 @@ def _extract_video_pairs(video_path: Path, ffmpeg: str, target_pairs: int = 18) 
     pairs: list[tuple[float, np.ndarray, np.ndarray]] = []
     with tempfile.TemporaryDirectory(prefix="ad_user_ingest_") as tmp:
         tmp_p = Path(tmp)
-        for idx, ts in enumerate(timestamps):
+
+        def _grab_one(idx_ts: tuple[int, float]) -> tuple[int, float, np.ndarray, np.ndarray] | None:
+            idx, ts = idx_ts
             pa = tmp_p / f"f_{idx:03d}_a.jpg"
             pb = tmp_p / f"f_{idx:03d}_b.jpg"
             t_b = min(dur - 0.1, ts + 0.33)
@@ -134,7 +137,14 @@ def _extract_video_pairs(video_path: Path, ffmpeg: str, target_pairs: int = 18) 
             if pa.is_file():
                 arr_a = np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8)
                 arr_b = np.asarray(Image.open(pb).convert("RGB"), dtype=np.uint8) if pb.is_file() else arr_a.copy()
-                pairs.append((round(ts, 2), arr_a, arr_b))
+                return (idx, round(ts, 2), arr_a, arr_b)
+            return None
+
+        with ThreadPoolExecutor(max_workers=min(6, max(1, len(timestamps)))) as ex:
+            results = [r for r in ex.map(_grab_one, list(enumerate(timestamps))) if r is not None]
+        results.sort(key=lambda r: r[0])
+        for _, ts_r, arr_a, arr_b in results:
+            pairs.append((ts_r, arr_a, arr_b))
     return pairs
 
 
@@ -260,13 +270,35 @@ def _fallback_phone_geometry(game: str, rgb: np.ndarray) -> dict[str, Any]:
     return {"rows": 5, "cols": 6, "board_box": (0, by0, w, by1), "hud_box": hud, "cell_px": cell, "vp_box": (0, 0, w, h)}
 
 
+_ORT_SESSION_CACHE: dict[str, ort.InferenceSession] = {}
+_JSON_META_CACHE: dict[str, dict[str, Any]] = {}
+
+
 def _make_ort(onnx_p: Path) -> ort.InferenceSession | None:
     if not onnx_p.is_file():
         return None
+    key = str(onnx_p.resolve())
+    cached = _ORT_SESSION_CACHE.get(key)
+    if cached is not None:
+        return cached
     so = ort.SessionOptions()
     so.intra_op_num_threads = 4
     so.enable_mem_pattern = False
-    return ort.InferenceSession(str(onnx_p), sess_options=so, providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(key, sess_options=so, providers=["CPUExecutionProvider"])
+    _ORT_SESSION_CACHE[key] = sess
+    return sess
+
+
+def _read_json_cached(meta_p: Path) -> dict[str, Any]:
+    if not meta_p.is_file():
+        return {}
+    key = str(meta_p.resolve())
+    cached = _JSON_META_CACHE.get(key)
+    if cached is not None:
+        return cached
+    data = json.loads(meta_p.read_text(encoding="utf-8"))
+    _JSON_META_CACHE[key] = data
+    return data
 
 
 def _run_tos_baseline_models(
@@ -274,8 +306,8 @@ def _run_tos_baseline_models(
 ) -> None:
     bm_sess = _make_ort(ASSETS_MODELS / "board_master_v4.onnx")
     ei_sess = _make_ort(ASSETS_MODELS / "enemy_icon_v4.onnx")
-    bm_meta = json.loads((ASSETS_MODELS / "board_master_meta.json").read_text(encoding="utf-8")) if (ASSETS_MODELS / "board_master_meta.json").is_file() else {}
-    ei_meta = json.loads((ASSETS_MODELS / "enemy_icon_meta.json").read_text(encoding="utf-8")) if (ASSETS_MODELS / "enemy_icon_meta.json").is_file() else {}
+    bm_meta = _read_json_cached(ASSETS_MODELS / "board_master_meta.json")
+    ei_meta = _read_json_cached(ASSETS_MODELS / "enemy_icon_meta.json")
     elem_short = ["W", "F", "G", "L", "D", "H", "?", "U"]
     elem_zh = ["水", "火", "木", "光", "暗", "心"]
 
@@ -375,7 +407,7 @@ def _run_pad_baseline_models(game: str, scenes: list[dict[str, Any]]) -> None:
     sess = _make_ort(onnx_p)
     if sess is None:
         return
-    meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {}
+    meta = _read_json_cached(meta_p)
     enames = PAD_CLASSIC_ELEMENT_NAMES if is_c else PAD0_ELEMENT_NAMES
     fnames = PAD_CLASSIC_FLAG_NAMES if is_c else PAD0_FLAG_NAMES
     sl_ib = PAD_CLASSIC_SLICE_IS_BOARD if is_c else PAD0_SLICE_IS_BOARD
@@ -727,6 +759,14 @@ def ingest_user_game_media(
             reg.assign_or_get_split(group_id=grp_id, preferred_split="train", reason=f"media_ingest:{origin}")
             for sc in scenes:
                 if not sc.get("board_clean"):
+                    continue
+                mp_sc = sc.get("model_predictions") or {}
+                b_rate = (
+                    float((mp_sc.get("board_master_v4") or {}).get("is_rune_rate", 1.0))
+                    if game == "tos"
+                    else float((mp_sc.get(f"{game}_board_v1") or {}).get("is_board_rate", 1.0))
+                )
+                if b_rate < 0.25:
                     continue
                 aid = f"{src_id}_s{sc['index']:03d}"
                 reg.register_asset(

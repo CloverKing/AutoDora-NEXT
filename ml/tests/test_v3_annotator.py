@@ -19,6 +19,7 @@ from ml.tools.v3_annotator.exporter import export_v3_golden_dataset, export_veri
 from ml.tools.v3_annotator.ref_atlas import ReferenceIconAtlas
 from ml.tools.v3_annotator.schema_v3 import (
     ENEMY_ICON_V3_CLASSES,
+    ENEMY_ICON_V4_CLASSES,
     cell_dict_to_47_vec,
     cell_dict_to_47_vec_and_mask,
     cell_dict_to_68_vec_and_mask,
@@ -39,6 +40,8 @@ from ml.verified_gate import VerifiedDatasetGateError, require_verified_dataset_
 class TestV3AnnotatorSuite(unittest.TestCase):
     def test_v3_schema_and_lint_rules(self) -> None:
         self.assertEqual(len(ENEMY_ICON_V3_CLASSES), 42)
+        self.assertEqual(len(ENEMY_ICON_V4_CLASSES), 43)
+        self.assertIn("ICON_VOID_MARK", ENEMY_ICON_V4_CLASSES)
         self.assertIn("ICON_FULL_BOARD_CLEAR", ENEMY_ICON_V3_CLASSES)
         self.assertIn("ICON_CLEAR_ALL_ELEMENT", ENEMY_ICON_V3_CLASSES)
         self.assertIn("ICON_FORBID_CROSS", ENEMY_ICON_V3_CLASSES)
@@ -263,6 +266,7 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         ("OVERLAY", "PUZZLE"),
                         ("SKILL_SUB", "PUZZLE"),
                         ("ICON", "ICON_PUZZLE"),
+                        ("ICON", "ICON_VOID_MARK"),
                         ("SPECIAL", "IGNORE_CELL"),
                     ):
                         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ref_icon?group={grp}&id={iid}") as resp:

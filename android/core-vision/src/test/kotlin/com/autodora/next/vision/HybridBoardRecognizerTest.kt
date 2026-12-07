@@ -543,4 +543,41 @@ class HybridBoardRecognizerTest {
         assertEquals(1, fused.thornOrbsDetected)
         assertEquals(0, fused.frozenOrbsDetected)
     }
+
+    @Test
+    fun `HybridFusionPolicy maps V4 VOID_MARK corner mark to HazardBits RESERVE with visualHints prior`() {
+        val total = 30
+        val cvCells = List(total) { i ->
+            CellState(Element.MATCHABLE[i % 6], Variant.NORMAL, HazardBits.NONE, confidence = 0.94f)
+        }
+        val cvRes = RecognitionResult(
+            board = BoardState(cols = 6, rows = 5, cells = cvCells, tileFlags = List(total) { TileFlagBits.NONE }),
+            averageConfidence = 0.94f,
+            lowConfidenceIndices = emptyList(),
+            puzzleCellsDetected = 0,
+            engineName = "CV-Rule-v2.8",
+            elapsedMs = 2.0
+        )
+        val preds = List(total) { i ->
+            val base = buildPredictionRow(element = Element.MATCHABLE[i % 6], elProb = 0.97f)
+            if (i == 2) {
+                val cm = FloatArray(OrbNetSchema.NUM_CORNER_MARKS) { 0.02f }
+                cm[OrbNetSchema.IDX_CORNER_VOID_MARK] = 0.80f
+                base.copy(cornerMarkProbs = cm)
+            } else {
+                base
+            }
+        }
+        // Without hasVoidMark prior, 0.80 < 0.88 strict unprompted threshold -> no false-positive RESERVE
+        val unprompted = HybridFusionPolicy.fuse(cvRes, preds)
+        assertEquals(0, unprompted.board.cells[2].hazards and HazardBits.RESERVE)
+
+        // With hasVoidMark prior (from ICON_VOID_MARK or 【虛之印記】 OCR), 0.80 >= 0.72 -> RESERVE active!
+        val prompted = HybridFusionPolicy.fuse(
+            cvRes,
+            preds,
+            visualHints = BoardVisualHints(hasVoidMark = true)
+        )
+        assertTrue((prompted.board.cells[2].hazards and HazardBits.RESERVE) != 0)
+    }
 }

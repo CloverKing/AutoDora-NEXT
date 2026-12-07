@@ -815,6 +815,33 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
                 chips.add(WaveShieldChip("elem_burst_shield", "温律临界", ShieldCategory.COUNT_AND_ELEMENT, true, paramInt = 5, paramElementMask = 1 shl code))
             }
         }
+
+        // M. #16 虛之印記 (e.g. 【虛之印記 - 火】 / 將場上的火及木符石添加虛之印記 -> avoid clearing marked elements so 10-stack death never triggers)
+        if (norm.contains("虚之印记") &&
+            !Regex("消除[^\\n。；;]{0,8}虚之印记[^\\n。；;]{0,12}(?:才可|才能)").containsMatchIn(norm)
+        ) {
+            var vmMask = 0
+            val titleVmMatches = Regex("虚之印记[ \\t]*[-·:：—][ \\t]*([水火木光暗心](?:[、,及与和\\s]*[水火木光暗心])*)").findAll(norm)
+            for (m in titleVmMatches) {
+                vmMask = vmMask or parseElementMask(m.groupValues[1])
+            }
+            val bodyVmMatches = Regex("(?:将|每回合)?(?:场上)?(?:所有|的)?([水火木光暗心](?:[、,及与和\\s]*[水火木光暗心])*)(?:属性|强化)?符石[^\\n。；;]{0,14}?(?:添加(?:为)?|转为)虚之印记").findAll(norm)
+            for (m in bodyVmMatches) {
+                vmMask = vmMask or parseElementMask(m.groupValues[1])
+            }
+            if (vmMask != 0) {
+                matchedIds.add("typed_void_mark_forbid")
+                chips.add(
+                    WaveShieldChip(
+                        id = "forbid_all",
+                        label = "避消${formatElementsCn(vmMask)}(虚之印记)",
+                        category = ShieldCategory.COUNT_AND_ELEMENT,
+                        autoDetected = true,
+                        paramElementMask = vmMask
+                    )
+                )
+            }
+        }
     }
 
     private fun applyJsonRules(
@@ -1045,7 +1072,8 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             norm.contains("步数盾") || norm.contains("步数限制") ||
             norm.contains("累积符石盾") || norm.contains("符石禁咒") ||
             norm.contains("二属盾") || norm.contains("四属盾") || norm.contains("凝护"),
-        hasOrbProtection = norm.contains("加护符石") || norm.contains("符石加护")
+        hasOrbProtection = norm.contains("加护符石") || norm.contains("符石加护"),
+        hasVoidMark = norm.contains("虚之印记")
     )
 
     private fun hasAnyVisualHint(h: BoardVisualHints): Boolean = h.hasAny()

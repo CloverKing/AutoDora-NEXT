@@ -26,7 +26,8 @@ data class BoardVisualHints(
     val hasFrozenOrPetrified: Boolean = false,
     val hasWeatheredOrBomb: Boolean = false,
     val hasSpecialMarkOrFruit: Boolean = false,
-    val hasOrbProtection: Boolean = false
+    val hasOrbProtection: Boolean = false,
+    val hasVoidMark: Boolean = false
 ) {
     fun mergeWith(other: BoardVisualHints): BoardVisualHints = BoardVisualHints(
         hasMonochrome = hasMonochrome || other.hasMonochrome,
@@ -47,7 +48,8 @@ data class BoardVisualHints(
         hasFrozenOrPetrified = hasFrozenOrPetrified || other.hasFrozenOrPetrified,
         hasWeatheredOrBomb = hasWeatheredOrBomb || other.hasWeatheredOrBomb,
         hasSpecialMarkOrFruit = hasSpecialMarkOrFruit || other.hasSpecialMarkOrFruit,
-        hasOrbProtection = hasOrbProtection || other.hasOrbProtection
+        hasOrbProtection = hasOrbProtection || other.hasOrbProtection,
+        hasVoidMark = hasVoidMark || other.hasVoidMark
     )
 
     fun hasAny(): Boolean =
@@ -55,7 +57,7 @@ data class BoardVisualHints(
             hasElectrified || hasSticky || hasStorm || hasShattered || hasBlackHole ||
             hasBloodbath || hasBarrier || hasPurgatoryFire || hasMud || hasMiasma ||
             hasHiddenOrbs || hasFrozenOrPetrified || hasWeatheredOrBomb || hasSpecialMarkOrFruit ||
-            hasOrbProtection
+            hasOrbProtection || hasVoidMark
 }
 
 /**

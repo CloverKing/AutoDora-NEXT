@@ -26,7 +26,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from ml.schema import ELEMENT_TO_IDX, HAZARD_TO_IDX
-from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_V3_CLASSES
+from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_V4_CLASSES
 
 ICON_PX = 112
 
@@ -111,6 +111,7 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "MARK:SCORCH_MARK": "消炎/灼热印记：珠体右上角悬浮【红圈绿叶/消炎】圆章（消除减少炎之气）",
     "MARK:WEATHER_OMEN": "除雷/风化印记：珠体右上角悬浮【金圈避雷针】圆章（消除减少雷之气）",
     "MARK:UNCERTAIN": "印记看不清(免算)：右上角印记模糊难辨时使用，跳过显微印记切片导出",
+    "ICON:ICON_VOID_MARK": "【虛之印記】敌技状态栏图标：紫粉圆环漩涡印记（可带属性角标如『虛之印記-火』）；每消除1粒叠1层，满10层回合结束即死！",
 }
 
 # Official lossless `64x64` circular Race Medallions in `backups/enemy_skill_ocr_backup/icons/icons_png_all/`
@@ -236,6 +237,7 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ICON_FROZEN_PETRIFIED_HINT": ["ICON001", "ICON002"],
     "ICON_WEATHERED_BOMB_HINT": ["ICON196", "ICON197"],
     "ICON_TERRAIN_HAZARD_HINT": ["ENC:031", "ENC:032", "ICON693"],
+    "ICON_VOID_MARK": ["CARD_EMBLEM:status_16", "SYNTH_VOID_MARK"],
 }
 
 
@@ -846,6 +848,10 @@ class ReferenceIconAtlas:
             d.rounded_rectangle((44, 58, ICON_PX - 6, ICON_PX - 8), radius=8, fill=(15, 23, 42, 235), outline=(56, 189, 248, 255), width=2)
             d.text((49, 64), "奇/偶", font=_load_font(19), fill=(186, 230, 253, 255))
             return canvas
+        if kind == "SYNTH_VOID_MARK":
+            vm = self._build_void_mark_rgba().resize((ICON_PX - 18, ICON_PX - 18), Image.Resampling.LANCZOS)
+            canvas.alpha_composite(vm, (9, 9))
+            return canvas
         return None
 
     def _render_enemy_source_spec(self, spec: str) -> Image.Image | None:
@@ -886,7 +892,7 @@ class ReferenceIconAtlas:
 
 def get_visual_tips_bundle() -> dict[str, str]:
     tips = dict(VISUAL_TIPS_BY_KEY)
-    for cls_id in ENEMY_ICON_V3_CLASSES:
+    for cls_id in ENEMY_ICON_V4_CLASSES:
         key = f"ICON:{cls_id}"
         if key not in tips:
             tips[key] = f"官方敌技状态栏图标：{cls_id}（选中框后点击即可切换图标类别）"

@@ -67,7 +67,8 @@ data class EnemyIconMetaConfig(
             "ICON_ELECTRIFIED_HINT",
             "ICON_FROZEN_PETRIFIED_HINT",
             "ICON_WEATHERED_BOMB_HINT",
-            "ICON_TERRAIN_HAZARD_HINT"
+            "ICON_TERRAIN_HAZARD_HINT",
+            "ICON_VOID_MARK"
         )
 
         fun fromJson(rawJson: String): EnemyIconMetaConfig {
@@ -415,6 +416,7 @@ object EnemyIconChipMapper {
         var hasBurning = false
         var hasSticky = false
         var hasOrbProtection = false
+        var hasVoidMark = false
 
         val clsIndexMap = HashMap<String, Int>(config.classes.size)
         for (i in config.classes.indices) {
@@ -677,6 +679,20 @@ object EnemyIconChipMapper {
                         rawChips.add(WaveShieldChip("elem_burst_shield", "${formatMaskCn(mask)}暴劫$numVal(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = numVal, paramElementMask = mask))
                     }
                 }
+                "ICON_VOID_MARK" -> {
+                    hasVoidMark = true
+                    if (mask != 0) {
+                        rawChips.add(
+                            WaveShieldChip(
+                                id = "forbid_all",
+                                label = "避消${formatMaskCn(mask)}·虚之印记(图标)",
+                                category = ShieldCategory.COUNT_AND_ELEMENT,
+                                autoDetected = true,
+                                paramElementMask = mask
+                            )
+                        )
+                    }
+                }
             }
         }
 
@@ -685,7 +701,9 @@ object EnemyIconChipMapper {
             hasMonochrome = hasMonochrome,
             hasBurning = hasBurning,
             hasSticky = hasSticky,
-            hasOrbProtection = hasOrbProtection
+            hasOrbProtection = hasOrbProtection,
+            hasSpecialMarkOrFruit = hasVoidMark,
+            hasVoidMark = hasVoidMark
         )
         return EnemyIconInferenceResult(
             detectedClasses = detectedSet.toList(),

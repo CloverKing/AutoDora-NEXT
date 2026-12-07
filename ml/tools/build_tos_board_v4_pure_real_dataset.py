@@ -45,7 +45,7 @@ if str(REPO_ROOT) not in sys.path:
 from ml.badge_micro_arch import BadgeMicroNetXL  # noqa: E402
 from ml.board_master_arch import BoardMasterGridNet  # noqa: E402
 from ml.board_master_v3_arch import BoardMasterGridNetV3XL  # noqa: E402
-from ml.enemy_icon_v4_arch import ENEMY_ICON_V3_CLASSES as ENEMY_ICON_V4_CLASSES, EnemyIconUnifiedV4, STRIP_V4_H, STRIP_V4_W  # noqa: E402
+from ml.enemy_icon_v4_arch import ENEMY_ICON_V4_CLASSES, EnemyIconUnifiedV4, STRIP_V4_H, STRIP_V4_W  # noqa: E402
 from ml.schema import (  # noqa: E402
     CORNER_MARK_NAMES_V4,
     CORNER_MARK_TO_IDX_V4,

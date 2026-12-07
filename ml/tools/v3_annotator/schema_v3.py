@@ -224,6 +224,14 @@ ENEMY_ICON_V3_CATALOG: list[dict[str, Any]] = [
 ENEMY_ICON_V3_CLASSES = [item["id"] for item in ENEMY_ICON_V3_CATALOG]
 assert len(ENEMY_ICON_V3_CLASSES) == 42
 
+# Expanded 43-class V4 Enemy Icon taxonomy (adds `#16 虛之印記` `ICON_VOID_MARK`)
+ENEMY_ICON_V4_CATALOG: list[dict[str, Any]] = [
+    *ENEMY_ICON_V3_CATALOG,
+    {"id": "ICON_VOID_MARK", "zh": "虚之印记 (叠满10层即死·避消)", "py": "xzyj voidmark yinji", "elem": True, "digit": True},
+]
+ENEMY_ICON_V4_CLASSES = [item["id"] for item in ENEMY_ICON_V4_CATALOG]
+assert len(ENEMY_ICON_V4_CLASSES) == 43
+
 DIGIT_OPS = ["NONE", ">=", "=", "<="]
 DIGIT_UNITS = ["NONE", "COM", "NUM", "STEP", "PCT", "CD_IGNORE"]
 
@@ -780,7 +788,7 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
         warnings.append("已取消『无图标纯净顶栏』勾选，因为当前存在正样本图标框")
         out["is_clean_negative"] = False
 
-    valid_cls = set(ENEMY_ICON_V3_CLASSES) | {"HARD_NEG_MONSTER_PART", "IGNORE_UNCERTAIN_ICON"}
+    valid_cls = set(ENEMY_ICON_V4_CLASSES) | {"HARD_NEG_MONSTER_PART", "IGNORE_UNCERTAIN_ICON"}
     norm_boxes: list[dict[str, Any]] = []
     for idx, b in enumerate(boxes):
         cls_id = b.get("class_id", "ICON_MIN_COMBO")
@@ -850,9 +858,9 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
             "digit_unit": unit,
         })
 
-    out["boxes"] = norm_boxes[:8]
-    if len(boxes) > 8:
-        warnings.append("单屏最多保留前 8 个独立图标框 (Top-8 契约)")
+    out["boxes"] = norm_boxes[:12]
+    if len(boxes) > 12:
+        warnings.append("单屏最多保留前 12 个独立图标框 (Top-12 V4 契约)")
     return out, errors, warnings
 
 
@@ -922,7 +930,7 @@ def get_ui_schema_bundle() -> dict[str, Any]:
     haz_keys = {"BLESSED_SHIELD": "K"}
     return {
         "games": [
-            {"id": "tos", "zh": "神魔之塔 (68维+浮标+42敌技)"},
+            {"id": "tos", "zh": "神魔之塔 (68维+浮标+43敌技)"},
             {"id": "pad0", "zh": "智龙迷城 0 (21维)"},
             {"id": "pad_classic", "zh": "经典智龙迷城 (25维)"},
         ],
@@ -937,7 +945,8 @@ def get_ui_schema_bundle() -> dict[str, Any]:
         "puzzle_submodes": PUZZLE_SUBMODES,
         "traffic_submodes": TRAFFIC_SUBMODES,
         "corner_marks": [{"id": k, "zh": CORNER_MARK_LABELS_ZH[k], "key": ""} for k in CORNER_MARK_NAMES],
-        "enemy_icons_v3": ENEMY_ICON_V3_CATALOG,
+        "enemy_icons_v3": ENEMY_ICON_V4_CATALOG,
+        "enemy_icons_v4": ENEMY_ICON_V4_CATALOG,
         "digit_ops": DIGIT_OPS,
         "digit_units": DIGIT_UNITS,
         "visual_tips": get_visual_tips_bundle(),
