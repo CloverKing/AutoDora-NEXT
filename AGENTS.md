@@ -19,9 +19,9 @@ When asked to start or reopen the Android emulator so the user can see and inter
    - Wait until `adb wait-for-device` returns and `adb -s emulator-5554 shell getprop sys.boot_completed` equals `1`, then ensure overlay & accessibility permissions are active and launch `com.autodora.next/.MainActivity`.
 3. **Surface the sidecar pane pill** `[Android Device Hub](sidecar://android-cli-plugin/device-hub/)` so the user can also mirror/control the emulator inside Antigravity.
 
-## Three-Game User Media Standard Ingestion & Visual Audit Policy (Mandatory)
+## Three-Game User Media Standard Ingestion, Visual Audit, Two-Stage Workbench & Verified-Only Training Policy (Mandatory)
 
-Whenever **any** game video or screenshot enters the project from **ANY of the 3 origins** — **(1) chat attachments sent by the user** (`chat_attachment`), **(2) phone pulls via `adb pull`** (`phone_pull`), **OR (3) YouTube / internet downloads** (`youtube_download` / `web_download`) — for **any of the 3 games** (`tos` 神魔之塔, `pad0` 智龙迷城 0, `pad_classic` 经典智龙迷城), you **MUST** execute the standardized ingestion, region-separation & visual audit workflow before/alongside troubleshooting or training:
+Whenever **any** game video or screenshot enters the project from **ANY of the 3 origins** — **(1) chat attachments sent by the user** (`chat_attachment`), **(2) phone pulls via `adb pull`** (`phone_pull`), **OR (3) YouTube / internet downloads** (`youtube_download` / `web_download`) — for **any of the 3 games** (`tos` 神魔之塔, `pad0` 智龙迷城 0, `pad_classic` 经典智龙迷城), you **MUST** execute the standardized ingestion, visual audit, two-stage workbench calibration, and verified-only training workflow:
 
 1. **Run the standardized 3-game ingestion CLI (`ml/tools/ingest_user_game_media.py`)**:
    ```powershell
@@ -36,18 +36,20 @@ Whenever **any** game video or screenshot enters the project from **ANY of the 3
    ```
    - For **`phone_pull` / `chat_attachment`**: automatically archives the raw file (SHA-256 deduplicated) into gitignored `backups/<game>_user_recordings/ingested_inbox/`.
    - For **`youtube_download` / `web_download`**: enforces the cross-game title authenticity firewall (`is_authentic_title`), binds `video_id`-level zero-leakage `split_locks`, and supports `--delete-raw-after-ingest` so bulky downloaded `.mp4` files are cleanly removed right after separated clean `boards/` & `enemy_huds/` are saved.
-   - Extracts evenly spaced static dual-frame pairs `(t, t+0.33s)` (for videos) or single frames (for screenshots), detects pure board geometry (`6x5`/`6x8` for ToS, `5x4`/`6x5`/`7x6` for P&D 0 & Classic P&D), automatically filters AutoDora overlay/drawer/modal/attack-flash occlusion into `ui_audit_frames/`, and **separately saves** pure training-ready assets into gitignored `backups/corpus_lake/<game>/user_media_staging/<batch_id>/`:
-     - `boards/`: cropped pure board pairs (`*_board_a.png`, `*_board_b.png`) + ToS `team_bars/` (`*_team_a.png`, `*_team_b.png` for `#87` member starting buoy);
-     - `enemy_huds/`: cropped upper enemy & skill-icon strips (`768x448` HD for ToS, native enemy header band for P&D 0 & Classic P&D);
-     - `popups/`: any detected enemy long-press skill popup / modal screenshots;
-     - `manifest.json`: full structured metadata (including `origin`, `source_url`, `video_id`, `title`) + latest ONNX model baseline predictions;
-     - Also registers eligible clean pairs into `backups/corpus_lake/<game>/corpus_registry.sqlite` (strictly respecting `split_locks`, NEVER leaking into `golden_holdout` and NEVER committing `backups/` to git!).
+   - Extracts evenly spaced static dual-frame pairs `(t, t+0.33s)` (`raw_frames/`), detects pure board geometry (`6x5`/`6x8` for ToS, `5x4`/`6x5`/`7x6` for P&D 0 & Classic P&D), automatically rejects non-game desktop/launcher wallpapers and filters dark/light AutoDora floating drawers, modals, and attack flashes into `ui_audit_frames/`, **separately saves** `boards/`, `team_bars/`, `enemy_huds/` (`768x448` HD for ToS), `popups/`, and `manifest.json` into `backups/corpus_lake/<game>/user_media_staging/<batch_id>/`, registers clean pairs into `corpus_registry.sqlite`, **AND automatically enqueues extracted raw frame pairs into the Stage-1 Workbench (`RAW_SCENE`, `crop_verified=0, label_verified=0`)**.
 2. **Mandatory Visual Inspection + Cross-Verification (`read_file`)**:
    - Always open the generated QA contact sheets (`qa/qa_full_timeline.jpg`, `qa/qa_boards_grid.jpg`, `qa/qa_enemy_huds_grid.jpg`, and `qa/qa_popups.jpg` if present) via `read_file` and **visually inspect** every key scene alongside the automated ONNX baseline readout and game mechanics knowledge:
      - Board grid spec, base elements, enchanted/weakened/locked/special runestones, terrains, corner marks, and team portrait buoys;
      - Enemy count, `CD` values, enemy skill icons, numeric/element/race badges, long-press skill text, and non-solver distractors;
      - App overlay status, active shield chips, solved path/combo behavior, and any visual/model/solver mismatches.
    - Report the structured visual + model analysis cleanly to the user so every phone recording, chat attachment, and YouTube/web download immediately accumulates cleanly into future training corpora AND drives root-cause engineering fixes.
+3. **Mandatory Two-Stage Raw-Media & Region Annotation Workbench (`ml/start-annotator.ps1`)**:
+   - Launch via `powershell -ExecutionPolicy Bypass -File ml\start-annotator.ps1 -OpenBrowser` (serving `ml/tools/v3_annotator` on `http://127.0.0.1:7870`):
+     - **Stage 1 (`⓪ 原始抽帧与三区质检` / `RAW_SCENE`)**: verify dual-frame `(Frame A ↔ Frame B)` clarity & zero motion blur, inspect/drag/resize the separated crop boxes (**敌人与敌技顶栏框 `enemy_hud_box_norm`**, **队伍头像浮标栏 `team_bar_box_norm`**, **版面网格区 `board_box_norm`**, optional **长按敌技弹窗框 `popup_box_norm`**), reject blurry/non-battle frames, and approve (`crop_verified = 1`) to slice & enqueue Stage-2 drafts (`label_verified = 0, status = 'PENDING'`).
+     - **Stage 2 (`① 盘面双帧精标` / `② 缩略图墙` / `③ 敌技顶栏实框台` / `④ 暗色弹窗 OCR 台`)**: verify & calibrate concrete labels across ToS 68-dim + 6-slot TeamBar Buoy / P&D 0 21-dim / Classic P&D 25-dim boards and `768x448` exhaustive enemy skill icon strips (`is_exhaustive`), marking `label_verified = 1, status = 'REVIEWED'`.
+4. **Hard Verified-Only Training Rule (`ml/verified_gate.py` — Zero Unverified Pseudo-Labels)**:
+   - **ALL future training runs** across all 5 models (`train_board_master_v4.py`, `train_badge_micro_v4.py`, `train_enemy_icon_v4.py`, `train_pad0_board.py`, `train_pad_classic_board.py`) **MUST** use datasets exported via `ml.tools.v3_annotator export-v4` (or UI **`⚡ 导出已标定 V4 训练集`**), which strictly enforces `status == 'REVIEWED' AND crop_verified == 1 AND label_verified == 1` (`unverified_samples_included == 0`) and writes `verified_export_certificate.json`.
+   - Never bypass `require_verified_dataset_gate` (`--allow-unverified`) when training models intended for production promotion (`android/app/src/main/assets/models/`).
 
 ## Documentation & Screenshot Synchronization Policy (Mandatory)
 

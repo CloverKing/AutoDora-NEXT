@@ -48,6 +48,7 @@ from ml.lora import (  # noqa: E402
     set_lora_train_mode,
 )
 from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
+from ml.verified_gate import add_verified_gate_cli_args, require_verified_dataset_gate  # noqa: E402
 from ml.schema import (  # noqa: E402
     CORNER_MARK_NAMES_V4,
     EXTRA_STATE_NAMES_V4,
@@ -589,7 +590,7 @@ def _eval_micro_v4_split(
 
 
 def train_and_export_badge_micro_v4(
-    v4_data_dir: Path = REPO_ROOT / "ml" / "datasets" / "phase4_v4",
+    v4_data_dir: Path = REPO_ROOT / "ml" / "datasets" / "verified_v4",
     run_dir: Path = REPO_ROOT / "ml" / "runs" / "badge_micro_v4",
     onnx_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "badge_micro_v4.onnx",
     meta_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "badge_micro_meta.json",
@@ -603,6 +604,7 @@ def train_and_export_badge_micro_v4(
     promote_to_assets: bool = False,
     force_promote: bool = False,
     skip_gate: bool = False,
+    allow_unverified: bool = False,
     base_ckpt: Path | None = None,
     lora_name: str = "",
     lora_rank: int = 8,
@@ -612,6 +614,9 @@ def train_and_export_badge_micro_v4(
     lora_out: Path | None = None,
 ) -> dict[str, Any]:
     _ = max_supplement_share
+    require_verified_dataset_gate(
+        v4_data_dir, game="tos", required_kind="BOARD_PAIR", allow_unverified=allow_unverified
+    )
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
@@ -619,16 +624,20 @@ def train_and_export_badge_micro_v4(
     if use_amp:
         torch.backends.cudnn.benchmark = True
 
-    tr65_p = v4_data_dir / "boards_6x5_pure_real_v4_train.npz"
-    va65_p = v4_data_dir / "boards_6x5_pure_real_v4_val.npz"
-    tr68_p = v4_data_dir / "boards_6x8_pure_real_v4_train.npz"
-    va68_p = v4_data_dir / "boards_6x8_pure_real_v4_val.npz"
-    for p in (tr65_p, va65_p, tr68_p, va68_p):
-        if not p.is_file():
-            raise FileNotFoundError(f"Missing pure-real V4 board pack: {p}")
+    def _pick_npz(ver_name: str, legacy_name: str) -> Path:
+        vp = v4_data_dir / ver_name
+        return vp if vp.is_file() else (v4_data_dir / legacy_name)
 
-    tr_pools = [_BoardSplitPool(tr65_p, rows=5), _BoardSplitPool(tr68_p, rows=8)]
-    va_pools = [_BoardSplitPool(va65_p, rows=5), _BoardSplitPool(va68_p, rows=8)]
+    tr65_p = _pick_npz("boards_6x5_verified_v4_train.npz", "boards_6x5_pure_real_v4_train.npz")
+    va65_p = _pick_npz("boards_6x5_verified_v4_val.npz", "boards_6x5_pure_real_v4_val.npz")
+    tr68_p = _pick_npz("boards_6x8_verified_v4_train.npz", "boards_6x8_pure_real_v4_train.npz")
+    va68_p = _pick_npz("boards_6x8_verified_v4_val.npz", "boards_6x8_pure_real_v4_val.npz")
+    for p in (tr65_p, va65_p):
+        if not p.is_file():
+            raise FileNotFoundError(f"Missing verified V4 board pack: {p}")
+
+    tr_pools = [_BoardSplitPool(tr65_p, rows=5)] + ([_BoardSplitPool(tr68_p, rows=8)] if tr68_p.is_file() else [])
+    va_pools = [_BoardSplitPool(va65_p, rows=5)] + ([_BoardSplitPool(va68_p, rows=8)] if va68_p.is_file() else [])
 
     ds_tr = BadgeMicroV4PureRealDataset(tr_pools, augment=True, seed=301)
     # Fast stratified epoch val (~11k cells: 100% of rare/positive cells + portrait slots + 6k clean negatives)
@@ -1102,7 +1111,8 @@ def train_and_export_badge_micro_v4(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Train & export 100% pure-real 96x96 dual-frame #2 BadgeMicroV4.")
+    ap = argparse.ArgumentParser(description="Train & export 100% verified 96x96 dual-frame #2 BadgeMicroV4.")
+    ap.add_argument("--data-dir", type=Path, default=REPO_ROOT / "ml" / "datasets" / "verified_v4")
     ap.add_argument("--epochs", type=int, default=42)
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--samples-per-epoch", type=int, default=24000)
@@ -1113,9 +1123,11 @@ def main() -> int:
     ap.add_argument("--promote-to-assets", action="store_true")
     ap.add_argument("--force-promote", action="store_true")
     ap.add_argument("--skip-gate", action="store_true")
+    add_verified_gate_cli_args(ap)
     add_lora_cli_args(ap)
     args = ap.parse_args()
     train_and_export_badge_micro_v4(
+        v4_data_dir=args.data_dir,
         epochs=args.epochs,
         batch_size=args.batch_size,
         samples_per_epoch=args.samples_per_epoch,
@@ -1126,6 +1138,7 @@ def main() -> int:
         promote_to_assets=args.promote_to_assets,
         force_promote=args.force_promote,
         skip_gate=args.skip_gate,
+        allow_unverified=args.allow_unverified,
         base_ckpt=args.base_ckpt,
         lora_name=args.lora_name,
         lora_rank=args.lora_rank,

@@ -15,14 +15,21 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw
 
+from ml.schema import TEAM_BAR_H, TEAM_BAR_W
 from ml.tools.v3_annotator.db import AnnotatorDB
-from ml.tools.v3_annotator.schema_v3 import cell_dict_to_47_vec_and_mask, preview_parse_popup_lines
+from ml.tools.v3_annotator.schema_v3 import (
+    cell_dict_to_47_vec_and_mask,
+    cell_dict_to_68_vec_and_mask,
+    cell_dict_to_pad_vec_and_mask,
+    preview_parse_popup_lines,
+)
 
 
 def assign_video_split(video_id: str, val_ratio: float = 0.20) -> str:
@@ -320,3 +327,342 @@ def export_v3_golden_dataset(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return summary
+
+
+def export_verified_v4_dataset(
+    db: AnnotatorDB,
+    out_dir: Path,
+) -> dict[str, Any]:
+    """
+    Strictly Verified V4 3-Game Golden Dataset Exporter (`verified_only = True` HARD-LOCKED).
+
+    Enforces:
+      - `status == 'REVIEWED' AND crop_verified == 1 AND label_verified == 1 AND kind != 'RAW_SCENE'`
+      - ZERO `PENDING`, ZERO `AUTO_GREEN`, ZERO unverified pseudo-labels!
+      - Emits `verified_export_certificate.json` signed with SHA-256 over sample IDs & artifact digests,
+        consumed by `ml.verified_gate.require_verified_dataset_gate()` in all 5 active trainers.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    micro_dir = out_dir / "badge_micro_v4_patches"
+    strips_dir = out_dir / "enemy_strips_v4_768x448"
+    qa_dir = out_dir / "qa_contact_sheets"
+    for d in (micro_dir, strips_dir, qa_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    with db._lock:
+        all_rows = db._conn.execute("SELECT * FROM samples ORDER BY sample_id ASC").fetchall()
+
+    skipped_unverified = 0
+    rejected_count = 0
+    verified_rows: list[Any] = []
+    for r in all_rows:
+        if r["status"] == "REJECTED":
+            rejected_count += 1
+            continue
+        if r["kind"] == "RAW_SCENE":
+            continue
+        is_verified = (
+            r["status"] == "REVIEWED"
+            and int(r["crop_verified"]) == 1
+            and int(r["label_verified"]) == 1
+        )
+        if not is_verified:
+            skipped_unverified += 1
+            continue
+        verified_rows.append(r)
+
+    train_vids: dict[str, set[str]] = {"tos": set(), "pad0": set(), "pad_classic": set()}
+    val_vids: dict[str, set[str]] = {"tos": set(), "pad0": set(), "pad_classic": set()}
+
+    def _new_tos_board_bucket() -> dict[str, dict[str, list[Any]]]:
+        return {
+            sp: {
+                "a": [], "b": [], "y": [], "m": [],
+                "ta": [], "tb": [], "buoy_y": [], "buoy_m": [],
+                "w": [], "vid": [], "sid": [],
+            }
+            for sp in ("train", "val")
+        }
+
+    def _new_pad_board_bucket() -> dict[str, dict[str, list[Any]]]:
+        return {
+            sp: {"a": [], "b": [], "y": [], "m": [], "w": [], "vid": [], "sid": [], "cols": [], "rows": []}
+            for sp in ("train", "val")
+        }
+
+    tos_65 = _new_tos_board_bucket()
+    tos_68 = _new_tos_board_bucket()
+    pad0_buckets: dict[str, dict[str, dict[str, list[Any]]]] = {}
+    padc_buckets: dict[str, dict[str, dict[str, list[Any]]]] = {}
+
+    micro_records: list[dict[str, Any]] = []
+    strip_records: list[dict[str, Any]] = []
+    popup_records: list[dict[str, Any]] = []
+    verified_sample_ids: list[str] = []
+    counts_by_game_kind: Counter = Counter()
+
+    for r in verified_rows:
+        game = str(r["game"] or "tos")
+        if game not in ("tos", "pad0", "pad_classic"):
+            game = "tos"
+        kind = str(r["kind"])
+        sid = str(r["sample_id"])
+        vid = str(r["video_id"])
+        split = assign_video_split(vid)
+        (val_vids if split == "val" else train_vids)[game].add(vid)
+
+        ann = json.loads(r["annotation_json"])
+        weight = float(r["sample_weight"])
+        verified_sample_ids.append(sid)
+        counts_by_game_kind[f"{game}:{kind}"] += 1
+
+        if kind == "BOARD_PAIR":
+            pa = Path(r["media_a_path"])
+            pb = Path(r["media_b_path"]) if r["media_b_path"] else pa
+            if not pa.is_file():
+                continue
+            cols, rows_n = int(ann.get("cols", r["cols"])), int(ann.get("rows", r["rows"]))
+            cells = ann.get("cells", [])
+            if len(cells) != cols * rows_n:
+                continue
+            is_valid = bool(ann.get("is_valid_board", True))
+            ima = Image.open(pa).convert("RGB").resize((cols * 64, rows_n * 64), Image.Resampling.BOX)
+            imb = Image.open(pb).convert("RGB").resize((cols * 64, rows_n * 64), Image.Resampling.BOX)
+
+            if game == "tos":
+                ym_pairs = [cell_dict_to_68_vec_and_mask(c, is_valid_board=is_valid) for c in cells]
+                y_mat = np.asarray([p[0] for p in ym_pairs], dtype=np.float32)
+                m_mat = np.asarray([p[1] for p in ym_pairs], dtype=np.float32)
+
+                # Load TeamBar pair if present in `extra_media_path` (`*_team_a.png`)
+                ta_arr = np.zeros((TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
+                tb_arr = np.zeros((TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
+                has_team_img = False
+                ext_p = Path(r["extra_media_path"]) if r["extra_media_path"] else None
+                if ext_p and ext_p.is_file() and "team" in ext_p.stem.lower():
+                    ta_im = Image.open(ext_p).convert("RGB").resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX)
+                    ta_arr = np.asarray(ta_im, dtype=np.uint8)
+                    cand_tb = ext_p.with_name(ext_p.name.replace("_team_a", "_team_b"))
+                    tb_im = (
+                        Image.open(cand_tb).convert("RGB").resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX)
+                        if cand_tb.is_file()
+                        else ta_im
+                    )
+                    tb_arr = np.asarray(tb_im, dtype=np.uint8)
+                    has_team_img = True
+
+                buoy_col = max(0, min(6, int(ann.get("starting_buoy_col", 0))))
+                buoy_m = 1.0 if (has_team_img or buoy_col > 0) else 0.0
+
+                bucket = tos_68[split] if rows_n == 8 else tos_65[split]
+                if cols == 6 and rows_n in (5, 8):
+                    bucket["a"].append(np.asarray(ima, dtype=np.uint8))
+                    bucket["b"].append(np.asarray(imb, dtype=np.uint8))
+                    bucket["y"].append(y_mat)
+                    bucket["m"].append(m_mat)
+                    bucket["ta"].append(ta_arr)
+                    bucket["tb"].append(tb_arr)
+                    bucket["buoy_y"].append(np.int64(buoy_col))
+                    bucket["buoy_m"].append(np.float32(buoy_m))
+                    bucket["w"].append(np.float32(weight))
+                    bucket["vid"].append(vid)
+                    bucket["sid"].append(sid)
+
+                # Slice verified 68-dim single-cell patches for `#2 BadgeMicroV4`
+                if is_valid:
+                    raw_board = Image.open(pa).convert("RGB")
+                    for c_idx, c in enumerate(cells):
+                        if c.get("ignore_cell"):
+                            continue
+                        patch_pil = crop_cell_patch_64(raw_board, cols, rows_n, c_idx, mode="FULL")
+                        rel_p = f"badge_micro_v4_patches/{sid}_c{c_idx:02d}.png"
+                        patch_pil.save(out_dir / rel_p)
+                        micro_records.append({
+                            "patch_path": rel_p,
+                            "split": split,
+                            "video_id": vid,
+                            "sample_id": sid,
+                            "cell_idx": c_idx,
+                            "target_68": [round(float(x), 4) for x in y_mat[c_idx].tolist()],
+                            "mask_68": [round(float(x), 4) for x in m_mat[c_idx].tolist()],
+                            "is_team_slot": False,
+                            "has_team_buoy": False,
+                            "weight": round(weight, 3),
+                        })
+                    if has_team_img:
+                        for slot_i in range(6):
+                            sx0 = int(round(slot_i * TEAM_BAR_W / 6.0))
+                            sx1 = int(round((slot_i + 1) * TEAM_BAR_W / 6.0))
+                            slot_im = Image.fromarray(ta_arr[:, sx0:sx1]).resize((64, 64), Image.Resampling.BILINEAR)
+                            rel_tp = f"badge_micro_v4_patches/{sid}_team{slot_i + 1}.png"
+                            slot_im.save(out_dir / rel_tp)
+                            micro_records.append({
+                                "patch_path": rel_tp,
+                                "split": split,
+                                "video_id": vid,
+                                "sample_id": sid,
+                                "cell_idx": -1 - slot_i,
+                                "target_68": [0.0] * 68,
+                                "mask_68": [0.0] * 68,
+                                "is_team_slot": True,
+                                "has_team_buoy": (buoy_col == (slot_i + 1)),
+                                "weight": round(weight, 3),
+                            })
+            else:
+                ym_pad = [cell_dict_to_pad_vec_and_mask(c, game=game, is_valid_board=is_valid) for c in cells]
+                y_mat = np.asarray([p[0] for p in ym_pad], dtype=np.float32)
+                m_mat = np.asarray([p[1] for p in ym_pad], dtype=np.float32)
+                spec_key = f"{cols}x{rows_n}"
+                target_map = padc_buckets if game == "pad_classic" else pad0_buckets
+                b_spec = target_map.setdefault(spec_key, _new_pad_board_bucket())[split]
+                b_spec["a"].append(np.asarray(ima, dtype=np.uint8))
+                b_spec["b"].append(np.asarray(imb, dtype=np.uint8))
+                b_spec["y"].append(y_mat)
+                b_spec["m"].append(m_mat)
+                b_spec["w"].append(np.float32(weight))
+                b_spec["vid"].append(vid)
+                b_spec["sid"].append(sid)
+
+        elif kind == "UPPER_STRIP" and game == "tos":
+            ps = Path(r["media_a_path"])
+            if not ps.is_file():
+                continue
+            im_s = Image.open(ps).convert("RGB").resize((768, 448), Image.Resampling.BILINEAR)
+            rel_s = f"enemy_strips_v4_768x448/{sid}.png"
+            im_s.save(out_dir / rel_s)
+            strip_records.append({
+                "sample_id": sid,
+                "split": split,
+                "video_id": vid,
+                "media_path": str((out_dir / rel_s).resolve()),
+                "rel_path": rel_s,
+                "is_clean_negative": bool(ann.get("is_clean_negative", False)),
+                "is_exhaustive": bool(ann.get("is_exhaustive", True)),
+                "boxes": ann.get("boxes", []),
+                "crop_verified": True,
+                "label_verified": True,
+                "weight": round(weight, 3),
+            })
+
+        elif kind == "ENEMY_POPUP":
+            lines = ann.get("lines", [])
+            popup_records.append({
+                "sample_id": sid,
+                "game": game,
+                "split": split,
+                "video_id": vid,
+                "media_path": r["media_a_path"],
+                "tight_box_norm": ann.get("tight_box_norm", [0.05, 0.36, 0.95, 0.82]),
+                "lines": lines,
+                "parsed_chips": preview_parse_popup_lines(lines),
+            })
+
+    for g in ("tos", "pad0", "pad_classic"):
+        overlap = train_vids[g] & val_vids[g]
+        assert len(overlap) == 0, f"CRITICAL group leakage in {g}: {overlap}"
+
+    exported_files: list[str] = []
+
+    def _save_tos_npz(path: Path, d: dict[str, list[Any]]) -> int:
+        if not d["a"]:
+            return 0
+        np.savez_compressed(
+            path,
+            frame_a=np.stack(d["a"], axis=0),
+            frame_b=np.stack(d["b"], axis=0),
+            targets=np.stack(d["y"], axis=0),
+            masks=np.stack(d["m"], axis=0),
+            team_bar_a=np.stack(d["ta"], axis=0),
+            team_bar_b=np.stack(d["tb"], axis=0),
+            buoy_label=np.asarray(d["buoy_y"], dtype=np.int64),
+            buoy_mask=np.asarray(d["buoy_m"], dtype=np.float32),
+            weights=np.asarray(d["w"], dtype=np.float32),
+            video_ids=np.asarray(d["vid"]),
+            sample_ids=np.asarray(d["sid"]),
+        )
+        exported_files.append(path.name)
+        return len(d["a"])
+
+    def _save_pad_npz(path: Path, d: dict[str, list[Any]]) -> int:
+        if not d["a"]:
+            return 0
+        np.savez_compressed(
+            path,
+            frame_a=np.stack(d["a"], axis=0),
+            frame_b=np.stack(d["b"], axis=0),
+            targets=np.stack(d["y"], axis=0),
+            masks=np.stack(d["m"], axis=0),
+            weights=np.asarray(d["w"], dtype=np.float32),
+            video_ids=np.asarray(d["vid"]),
+            sample_ids=np.asarray(d["sid"]),
+        )
+        exported_files.append(path.name)
+        return len(d["a"])
+
+    n_tos65_tr = _save_tos_npz(out_dir / "boards_6x5_verified_v4_train.npz", tos_65["train"])
+    n_tos65_va = _save_tos_npz(out_dir / "boards_6x5_verified_v4_val.npz", tos_65["val"])
+    n_tos68_tr = _save_tos_npz(out_dir / "boards_6x8_verified_v4_train.npz", tos_68["train"])
+    n_tos68_va = _save_tos_npz(out_dir / "boards_6x8_verified_v4_val.npz", tos_68["val"])
+
+    pad0_counts: dict[str, dict[str, int]] = {}
+    for spec_k, sp_d in sorted(pad0_buckets.items()):
+        ntr = _save_pad_npz(out_dir / f"pad0_{spec_k}_verified_v1_train.npz", sp_d["train"])
+        nva = _save_pad_npz(out_dir / f"pad0_{spec_k}_verified_v1_val.npz", sp_d["val"])
+        pad0_counts[spec_k] = {"train": ntr, "val": nva, "total": ntr + nva}
+
+    padc_counts: dict[str, dict[str, int]] = {}
+    for spec_k, sp_d in sorted(padc_buckets.items()):
+        ntr = _save_pad_npz(out_dir / f"pad_classic_{spec_k}_verified_v1_train.npz", sp_d["train"])
+        nva = _save_pad_npz(out_dir / f"pad_classic_{spec_k}_verified_v1_val.npz", sp_d["val"])
+        padc_counts[spec_k] = {"train": ntr, "val": nva, "total": ntr + nva}
+
+    (out_dir / "badge_micro_verified_v4_manifest.json").write_text(
+        json.dumps(micro_records, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (out_dir / "enemy_strips_verified_v4_manifest.json").write_text(
+        json.dumps(strip_records, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (out_dir / "popup_ocr_verified_v4_gold.json").write_text(
+        json.dumps(popup_records, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    exported_files.extend([
+        "badge_micro_verified_v4_manifest.json",
+        "enemy_strips_verified_v4_manifest.json",
+        "popup_ocr_verified_v4_gold.json",
+    ])
+
+    sig_payload = json.dumps(
+        {"sample_ids": sorted(verified_sample_ids), "files": sorted(exported_files)},
+        sort_keys=True,
+    ).encode("utf-8")
+    cert_sha256 = hashlib.sha256(sig_payload).hexdigest()
+
+    certificate = {
+        "schema_version": 4,
+        "certificate_type": "AUTODORA_VERIFIED_TRAINING_DATASET_V4",
+        "exported_at_utc": datetime.now(timezone.utc).isoformat(),
+        "source_db": str(db.db_path),
+        "verified_only": True,
+        "crop_verified_required": True,
+        "label_verified_required": True,
+        "unverified_samples_included": 0,
+        "skipped_unverified_samples": skipped_unverified,
+        "rejected_samples_excluded": rejected_count,
+        "total_verified_samples": len(verified_sample_ids),
+        "zero_video_leakage_verified": True,
+        "verified_counts_by_game_and_kind": dict(counts_by_game_kind),
+        "tos_boards_6x5": {"train": n_tos65_tr, "val": n_tos65_va, "total": n_tos65_tr + n_tos65_va},
+        "tos_boards_6x8": {"train": n_tos68_tr, "val": n_tos68_va, "total": n_tos68_tr + n_tos68_va},
+        "tos_badge_micro_v4_patches": len(micro_records),
+        "tos_enemy_strips_v4": len(strip_records),
+        "popup_ocr_gold": len(popup_records),
+        "pad0_boards": pad0_counts,
+        "pad_classic_boards": padc_counts,
+        "exported_files": sorted(exported_files),
+        "certificate_sha256": cert_sha256,
+    }
+    (out_dir / "verified_export_certificate.json").write_text(
+        json.dumps(certificate, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return certificate

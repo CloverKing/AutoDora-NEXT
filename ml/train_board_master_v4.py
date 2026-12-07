@@ -48,6 +48,7 @@ from ml.lora import (  # noqa: E402
     set_lora_train_mode,
 )
 from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
+from ml.verified_gate import add_verified_gate_cli_args, require_verified_dataset_gate  # noqa: E402
 from ml.schema import (  # noqa: E402
     CORNER_MARK_NAMES_V4,
     EXTRA_STATE_NAMES_V4,
@@ -718,8 +719,8 @@ def _compute_pos_weights(all_y: np.ndarray, all_m: np.ndarray, sl: tuple[int, in
 
 
 def train_and_export_board_master_v4(
-    v4_data_dir: Path = REPO_ROOT / "ml" / "datasets" / "phase4_v4",
-    supplements_dir: Path | None = REPO_ROOT / "ml" / "datasets" / "phase4_v4",
+    v4_data_dir: Path = REPO_ROOT / "ml" / "datasets" / "verified_v4",
+    supplements_dir: Path | None = REPO_ROOT / "ml" / "datasets" / "verified_v4",
     run_dir: Path = REPO_ROOT / "ml" / "runs" / "board_master_v4",
     onnx_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "board_master_v4.onnx",
     meta_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "board_master_meta.json",
@@ -732,6 +733,7 @@ def train_and_export_board_master_v4(
     promote_to_assets: bool = False,
     force_promote: bool = False,
     skip_gate: bool = False,
+    allow_unverified: bool = False,
     base_ckpt: Path | None = None,
     lora_name: str = "",
     lora_rank: int = 8,
@@ -740,6 +742,9 @@ def train_and_export_board_master_v4(
     lora_resume: Path | None = None,
     lora_out: Path | None = None,
 ) -> dict[str, Any]:
+    require_verified_dataset_gate(
+        v4_data_dir, game="tos", required_kind="BOARD_PAIR", allow_unverified=allow_unverified
+    )
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
@@ -747,15 +752,23 @@ def train_and_export_board_master_v4(
     if use_amp:
         torch.backends.cudnn.benchmark = True
 
-    tr65_npz = v4_data_dir / "boards_6x5_pure_real_v4_train.npz"
-    va65_npz = v4_data_dir / "boards_6x5_pure_real_v4_val.npz"
-    tr68_npz = v4_data_dir / "boards_6x8_pure_real_v4_train.npz"
-    va68_npz = v4_data_dir / "boards_6x8_pure_real_v4_val.npz"
-    for p in (tr65_npz, va65_npz, tr68_npz, va68_npz):
+    def _pick_npz(ver_name: str, legacy_name: str) -> Path:
+        vp = v4_data_dir / ver_name
+        return vp if vp.is_file() else (v4_data_dir / legacy_name)
+
+    tr65_npz = _pick_npz("boards_6x5_verified_v4_train.npz", "boards_6x5_pure_real_v4_train.npz")
+    va65_npz = _pick_npz("boards_6x5_verified_v4_val.npz", "boards_6x5_pure_real_v4_val.npz")
+    tr68_npz = _pick_npz("boards_6x8_verified_v4_train.npz", "boards_6x8_pure_real_v4_train.npz")
+    va68_npz = _pick_npz("boards_6x8_verified_v4_val.npz", "boards_6x8_pure_real_v4_val.npz")
+    for p in (tr65_npz, va65_npz):
         if not p.is_file():
             raise FileNotFoundError(
-                f"Missing pure-real V4 dataset pack: {p}. Run `ml/tools/build_tos_board_v4_pure_real_dataset.py` first!"
+                f"Missing verified V4 6x5 board pack: {p}. Export via `ml.tools.v3_annotator export-v4` first!"
             )
+    if not tr68_npz.is_file():
+        tr68_npz = tr65_npz
+    if not va68_npz.is_file():
+        va68_npz = va65_npz
 
     tr65 = V4PureRealBoardDataset(
         tr65_npz,
@@ -1271,7 +1284,8 @@ def train_and_export_board_master_v4(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Train & export 100% pure-real 68-dim + TeamBar #1 BoardMasterV4.")
+    ap = argparse.ArgumentParser(description="Train & export 100% verified 68-dim + TeamBar #1 BoardMasterV4.")
+    ap.add_argument("--data-dir", type=Path, default=REPO_ROOT / "ml" / "datasets" / "verified_v4")
     ap.add_argument("--epochs", type=int, default=55)
     ap.add_argument("--batch-size", type=int, default=12)
     ap.add_argument("--lr", type=float, default=1.0e-3)
@@ -1281,9 +1295,12 @@ def main() -> int:
     ap.add_argument("--promote-to-assets", action="store_true")
     ap.add_argument("--force-promote", action="store_true")
     ap.add_argument("--skip-gate", action="store_true")
+    add_verified_gate_cli_args(ap)
     add_lora_cli_args(ap)
     args = ap.parse_args()
     train_and_export_board_master_v4(
+        v4_data_dir=args.data_dir,
+        supplements_dir=args.data_dir,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
@@ -1293,6 +1310,7 @@ def main() -> int:
         promote_to_assets=args.promote_to_assets,
         force_promote=args.force_promote,
         skip_gate=args.skip_gate,
+        allow_unverified=args.allow_unverified,
         base_ckpt=args.base_ckpt,
         lora_name=args.lora_name,
         lora_rank=args.lora_rank,

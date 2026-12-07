@@ -24,7 +24,11 @@ from PIL import Image
 import ml.tools.v3_annotator.ref_atlas as _ref_atlas_mod
 import ml.tools.v3_annotator.schema_v3 as _schema_v3_mod
 from ml.tools.v3_annotator.db import AnnotatorDB
-from ml.tools.v3_annotator.exporter import crop_cell_patch_64, export_v3_golden_dataset
+from ml.tools.v3_annotator.exporter import (
+    crop_cell_patch_64,
+    export_v3_golden_dataset,
+    export_verified_v4_dataset,
+)
 from ml.tools.v3_annotator.ref_atlas import ReferenceIconAtlas
 from ml.tools.v3_annotator.schema_v3 import get_ui_schema_bundle, preview_parse_popup_lines
 
@@ -64,7 +68,16 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
     db: AnnotatorDB
     atlas: ReferenceIconAtlas
     export_dir: Path
+    v4_export_dir: Path
     allowed_media_roots: tuple[Path, ...]
+    _v4_prelabeler: Any = None
+
+    @classmethod
+    def _get_v4_prelabeler(cls) -> Any:
+        if cls._v4_prelabeler is None:
+            from ml.tools.v3_annotator.prelabel_engine import V4OnnxPrelabeler
+            cls._v4_prelabeler = V4OnnxPrelabeler(REPO_ROOT)
+        return cls._v4_prelabeler
 
     def log_message(self, format: str, *args: Any) -> None:
         return  # Keep console clean during high-frequency patch thumbnail fetches
@@ -141,6 +154,7 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/samples":
                 res = self.db.list_samples(
                     kind=qs.get("kind", ["BOARD_PAIR"])[0],
+                    game=qs.get("game", ["ALL"])[0],
                     triage_tier=qs.get("triage", ["ALL"])[0],
                     status=qs.get("status", ["ALL"])[0],
                     mechanic=qs.get("mechanic", [""])[0],
@@ -232,6 +246,27 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
                 )
                 return self._send_json(res)
 
+            if route.startswith("/api/raw_scene/") and route.endswith("/approve"):
+                sid = urllib.parse.unquote(route[len("/api/raw_scene/"):-len("/approve")])
+                run_pre = bool(body.get("run_prelabel", True))
+                pre = self._get_v4_prelabeler() if run_pre else None
+                res = self.db.approve_raw_scene_crops(
+                    sample_id=sid,
+                    raw_ann=body.get("annotation", {}),
+                    prelabeler=pre,
+                )
+                return self._send_json(res, status=200 if res.get("ok") else 400)
+
+            if route == "/api/ingest_raw":
+                from ml.tools.v3_annotator.prelabel_engine import ingest_raw_videos_or_staging_to_workbench
+                raw_paths = [Path(p) for p in body.get("paths", []) if str(p).strip()]
+                game = str(body.get("game", "tos"))
+                origin = str(body.get("origin", "phone_pull"))
+                res = ingest_raw_videos_or_staging_to_workbench(
+                    self.db, raw_paths, game=game, origin=origin, target_pairs=int(body.get("target_pairs", 16))
+                )
+                return self._send_json({"ok": True, **res})
+
             if route == "/api/export":
                 summary = export_v3_golden_dataset(
                     db=self.db,
@@ -240,6 +275,10 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
                     reviewed_only=bool(body.get("reviewed_only", False)),
                 )
                 return self._send_json({"ok": True, "export_dir": str(self.export_dir), "summary": summary})
+
+            if route == "/api/export_v4":
+                cert = export_verified_v4_dataset(db=self.db, out_dir=self.v4_export_dir)
+                return self._send_json({"ok": True, "export_dir": str(self.v4_export_dir), "certificate": cert})
 
             return self._send_json({"error": f"Unknown POST endpoint: {route}"}, 404)
         except Exception as exc:
@@ -251,13 +290,17 @@ def create_workbench_server(
     host: str = "127.0.0.1",
     port: int = 7870,
     export_dir: Path | None = None,
+    v4_export_dir: Path | None = None,
     extra_media_roots: list[Path] | None = None,
 ) -> ThreadingHTTPServer:
     exp_dir = export_dir or (REPO_ROOT / "ml" / "datasets" / "phase4_v3")
+    v4_dir = v4_export_dir or (export_dir or (REPO_ROOT / "ml" / "datasets" / "verified_v4"))
     roots = [
         (REPO_ROOT / "backups").resolve(),
         (REPO_ROOT / "ml" / "datasets").resolve(),
+        db.db_path.parent.resolve(),
         exp_dir.resolve(),
+        v4_dir.resolve(),
     ]
     for er in extra_media_roots or []:
         roots.append(Path(er).resolve())
@@ -270,6 +313,7 @@ def create_workbench_server(
             "db": db,
             "atlas": atlas,
             "export_dir": exp_dir,
+            "v4_export_dir": v4_dir,
             "allowed_media_roots": tuple(roots),
         },
     )

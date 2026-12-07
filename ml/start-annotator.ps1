@@ -17,6 +17,7 @@ param(
     [int]$Port = 7870,
     [string]$DbPath = "",
     [string]$ExportDir = "",
+    [string]$V4ExportDir = "",
     [switch]$OpenBrowser,
     [switch]$IngestFirst
 )
@@ -34,6 +35,9 @@ if ([string]::IsNullOrWhiteSpace($DbPath)) {
 }
 if ([string]::IsNullOrWhiteSpace($ExportDir)) {
     $ExportDir = Join-Path $PSScriptRoot "datasets\phase4_v3"
+}
+if ([string]::IsNullOrWhiteSpace($V4ExportDir)) {
+    $V4ExportDir = Join-Path $PSScriptRoot "datasets\verified_v4"
 }
 
 Push-Location $RepoRoot
@@ -58,17 +62,18 @@ try {
         "--host", $HostAddr,
         "--port", "$Port",
         "--db", $DbPath,
-        "--export-dir", $ExportDir
+        "--export-dir", $ExportDir,
+        "--v4-export-dir", $V4ExportDir
     )
     if ($OpenBrowser) {
         $cmdArgs += "--open-browser"
     }
 
     Write-Host "==============================================================" -ForegroundColor DarkCyan
-    Write-Host " AutoDora-NEXT V3 Semi-Automatic Annotator Workbench" -ForegroundColor Cyan
-    Write-Host " URL       : http://${HostAddr}:${Port}" -ForegroundColor Green
-    Write-Host " SQLite DB : $DbPath" -ForegroundColor Gray
-    Write-Host " Export Dir: $ExportDir" -ForegroundColor Gray
+    Write-Host " AutoDora-NEXT V4 Two-Stage 3-Game Raw & Region Workbench" -ForegroundColor Cyan
+    Write-Host " URL         : http://${HostAddr}:${Port}" -ForegroundColor Green
+    Write-Host " SQLite DB   : $DbPath" -ForegroundColor Gray
+    Write-Host " V4 Verified : $V4ExportDir" -ForegroundColor Gray
     Write-Host " (Press Ctrl+C to stop the server)" -ForegroundColor DarkGray
     Write-Host "==============================================================" -ForegroundColor DarkCyan
 

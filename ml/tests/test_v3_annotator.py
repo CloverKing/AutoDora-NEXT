@@ -15,19 +15,25 @@ import numpy as np
 from PIL import Image
 
 from ml.tools.v3_annotator.db import AnnotatorDB
-from ml.tools.v3_annotator.exporter import export_v3_golden_dataset
+from ml.tools.v3_annotator.exporter import export_v3_golden_dataset, export_verified_v4_dataset
 from ml.tools.v3_annotator.ref_atlas import ReferenceIconAtlas
 from ml.tools.v3_annotator.schema_v3 import (
     ENEMY_ICON_V3_CLASSES,
     cell_dict_to_47_vec,
     cell_dict_to_47_vec_and_mask,
+    cell_dict_to_68_vec_and_mask,
+    cell_dict_to_pad_vec_and_mask,
     lint_and_normalize_board,
+    lint_and_normalize_raw_scene,
     lint_and_normalize_strip,
     make_default_board_annotation,
+    make_default_raw_scene_annotation,
     preview_parse_popup_lines,
     vec_47_to_cell_dict,
+    vec_68_to_cell_dict,
 )
 from ml.tools.v3_annotator.server import create_workbench_server
+from ml.verified_gate import VerifiedDatasetGateError, require_verified_dataset_gate
 
 
 class TestV3AnnotatorSuite(unittest.TestCase):
@@ -285,6 +291,196 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         self.assertEqual(summ["boards_6x5"]["total"], 7)
                         self.assertGreaterEqual(summ["badge_micro_patches_count"], 1)
                         self.assertEqual(summ["icon_digit_patches_count"], 1)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+            finally:
+                db.close()
+
+    def test_v4_two_stage_raw_crop_approval_68dim_pad_export_and_verified_gate(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="v4_wb_gate_") as tmp:
+            root = Path(tmp)
+            db = AnnotatorDB(root / "v4_wb.sqlite")
+            try:
+                # 1) Verify V4 68-dim & P&D 21/25-dim schema vectors + new V4 extra states
+                c68 = make_default_board_annotation(6, 5)["cells"][0]
+                c68["element"] = "FIRE"
+                c68["hazards"] = ["STICKY_CORROSION", "FLAME_TERRAIN", "BLESSED_SHIELD"]
+                c68["corner_mark"] = "VOID_MARK"
+                v68, m68 = cell_dict_to_68_vec_and_mask(c68)
+                self.assertEqual(len(v68), 68)
+                self.assertEqual(len(m68), 68)
+                rt68 = vec_68_to_cell_dict(v68)
+                self.assertEqual(rt68["element"], "FIRE")
+                self.assertIn("STICKY_CORROSION", rt68["hazards"])
+                self.assertIn("FLAME_TERRAIN", rt68["hazards"])
+                self.assertEqual(rt68["corner_mark"], "VOID_MARK")
+
+                v_pad0, _ = cell_dict_to_pad_vec_and_mask({"element": "POISON", "hazards": ["LOCKED", "ROULETTE"]}, game="pad0")
+                v_padc, _ = cell_dict_to_pad_vec_and_mask({"element": "JAMMER", "hazards": ["SUPER_BLIND", "NAIL"]}, game="pad_classic")
+                self.assertEqual(len(v_pad0), 21)
+                self.assertEqual(len(v_padc), 25)
+
+                # 2) Enqueue a Stage-1 RAW_SCENE + an unverified AUTO_GREEN board (must be blocked by export_v4!)
+                raw_a = root / "raw_xm15_a.png"
+                raw_b = root / "raw_xm15_b.png"
+                Image.fromarray(np.full((1200, 540, 3), 90, dtype=np.uint8)).save(raw_a)
+                Image.fromarray(np.full((1200, 540, 3), 92, dtype=np.uint8)).save(raw_b)
+                raw_ann = make_default_raw_scene_annotation(
+                    game="tos",
+                    cols=6,
+                    rows=5,
+                    board_box_norm=[0.0, 0.54, 1.0, 0.935],
+                    team_bar_box_norm=[0.0, 0.43, 1.0, 0.51],
+                    enemy_hud_box_norm=[0.04, 0.08, 0.96, 0.42],
+                )
+                norm_raw, r_errs, _ = lint_and_normalize_raw_scene(raw_ann)
+                self.assertEqual(r_errs, [])
+                db.upsert_prelabeled_sample(
+                    sample_id="raw_tos_01",
+                    kind="RAW_SCENE",
+                    video_id="vid_tos_01",
+                    source_dataset="phone_pull",
+                    dimension="t=1.2s",
+                    title="Raw ToS Frame",
+                    cols=6,
+                    rows=5,
+                    media_a_path=str(raw_a),
+                    media_b_path=str(raw_b),
+                    annotation=norm_raw,
+                    game="tos",
+                )
+
+                # Unverified AUTO_GREEN board (must NEVER leak into V4 verified export!)
+                unver_ann = make_default_board_annotation(6, 5)
+                for c in unver_ann["cells"]:
+                    c["element"] = "WOOD"
+                db.upsert_prelabeled_sample(
+                    sample_id="unverified_auto_green_01",
+                    kind="BOARD_PAIR",
+                    video_id="vid_unver_99",
+                    source_dataset="legacy_pseudo",
+                    dimension="pseudo",
+                    title="Unverified Pseudo Board",
+                    cols=6,
+                    rows=5,
+                    media_a_path=str(raw_a),
+                    media_b_path=str(raw_b),
+                    triage_tier="GREEN",
+                    uncertainty_score=0.02,
+                    annotation=unver_ann,
+                    game="tos",
+                )
+
+                # 3) Approve Stage-1 RAW_SCENE -> spawns Stage-2 PENDING children (crop_verified=1, label_verified=0)
+                v4_out = root / "verified_v4_out"
+                srv = create_workbench_server(db, host="127.0.0.1", port=0, v4_export_dir=v4_out, extra_media_roots=[root])
+                port = srv.server_address[1]
+                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th.start()
+                try:
+                    # Also check V4 reference artwork endpoint for newly added V4 extra states
+                    for extra_id in ("STICKY_CORROSION", "FLAME_TERRAIN", "BARRIER_TERRAIN"):
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ref_icon?group=HAZARD&id={extra_id}") as r_ic:
+                            self.assertEqual(r_ic.status, 200)
+                            self.assertGreater(len(r_ic.read()), 200)
+
+                    req_app = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/raw_scene/raw_tos_01/approve",
+                        data=json.dumps({"annotation": norm_raw, "run_prelabel": False}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_app) as resp:
+                        app_res = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(app_res["ok"])
+                        self.assertEqual(len(app_res["spawned_children"]), 2)
+
+                    child_board = db.get_sample("raw_tos_01__board")
+                    child_hud = db.get_sample("raw_tos_01__hud")
+                    assert child_board is not None and child_hud is not None
+                    self.assertTrue(child_board["crop_verified"])
+                    self.assertFalse(child_board["label_verified"])
+                    self.assertEqual(child_board["status"], "PENDING")
+
+                    # Before Stage-2 human review, export_verified_v4_dataset MUST export 0 samples & gate MUST block!
+                    cert_empty = export_verified_v4_dataset(db, v4_out)
+                    self.assertEqual(cert_empty["total_verified_samples"], 0)
+                    self.assertEqual(cert_empty["unverified_samples_included"], 0)
+                    self.assertGreaterEqual(cert_empty["skipped_unverified_samples"], 3)
+                    with self.assertRaises(VerifiedDatasetGateError):
+                        require_verified_dataset_gate(v4_out, game="tos", required_kind="BOARD_PAIR")
+
+                    # 4) Complete Stage-2 human label review on ToS board (+ TeamBar buoy #3) & HUD strip + a P&D 0 board
+                    b_ann = child_board["annotation"]
+                    b_ann["starting_buoy_col"] = 3
+                    for c in b_ann["cells"]:
+                        c["element"] = "WATER"
+                    b_ann["cells"][0]["hazards"] = ["FLAME_TERRAIN"]
+                    b_ann["cells"][0]["corner_mark"] = "VOID_MARK"
+                    db.save_sample_annotation("raw_tos_01__board", b_ann, status="REVIEWED")
+
+                    h_ann = child_hud["annotation"]
+                    h_ann["is_exhaustive"] = True
+                    h_ann["boxes"] = [{
+                        "class_id": "ICON_L_SHAPE",
+                        "bbox_norm": [0.15, 0.20, 0.25, 0.38],
+                        "elem_mask": [1, 0, 0, 0, 0, 0],
+                        "has_digit": False,
+                    }]
+                    db.save_sample_annotation("raw_tos_01__hud", h_ann, status="REVIEWED")
+
+                    pad_ann = make_default_board_annotation(6, 5)
+                    pad_ann["game"] = "pad0"
+                    for c in pad_ann["cells"]:
+                        c["element"] = "DARK"
+                    pad_ann["cells"][1]["hazards"] = ["LOCKED", "ROULETTE"]
+                    db.upsert_prelabeled_sample(
+                        sample_id="pad0_b_01",
+                        kind="BOARD_PAIR",
+                        video_id="vid_pad0_01",
+                        source_dataset="phone_pull",
+                        dimension="pad0",
+                        title="PAD0 Board",
+                        cols=6,
+                        rows=5,
+                        media_a_path=child_board["media_a_path"],
+                        media_b_path=child_board["media_b_path"],
+                        annotation=pad_ann,
+                        game="pad0",
+                        crop_verified=1,
+                        force_pending=True,
+                    )
+                    db.save_sample_annotation("pad0_b_01", pad_ann, status="REVIEWED")
+
+                    # 5) Export via `/api/export_v4` and verify certificate + training gate PASS!
+                    req_exp4 = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/export_v4",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_exp4) as resp:
+                        exp4_res = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(exp4_res["ok"])
+                        cert = exp4_res["certificate"]
+                        # Strictly 3 human-reviewed samples; unverified AUTO_GREEN board MUST remain excluded!
+                        self.assertEqual(cert["total_verified_samples"], 3)
+                        self.assertEqual(cert["unverified_samples_included"], 0)
+                        self.assertEqual(cert["skipped_unverified_samples"], 1)
+                        self.assertEqual(cert["tos_boards_6x5"]["total"], 1)
+                        self.assertEqual(cert["tos_enemy_strips_v4"], 1)
+                        self.assertEqual(cert["pad0_boards"]["6x5"]["total"], 1)
+
+                    gate_tos = require_verified_dataset_gate(v4_out, game="tos", required_kind="BOARD_PAIR")
+                    gate_hud = require_verified_dataset_gate(v4_out, game="tos", required_kind="UPPER_STRIP")
+                    gate_pad0 = require_verified_dataset_gate(v4_out, game="pad0", required_kind="BOARD_PAIR")
+                    self.assertTrue(gate_tos["verified_only"])
+                    self.assertTrue(gate_hud["verified_only"])
+                    self.assertTrue(gate_pad0["verified_only"])
+                    # pad_classic has 0 verified boards -> gate must block pad_classic until annotated!
+                    with self.assertRaises(VerifiedDatasetGateError):
+                        require_verified_dataset_gate(v4_out, game="pad_classic", required_kind="BOARD_PAIR")
                 finally:
                     srv.shutdown()
                     srv.server_close()

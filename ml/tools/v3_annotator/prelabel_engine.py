@@ -32,9 +32,12 @@ from ml.schema import (  # noqa: E402
     RACE_NAMES,
     SLICE_ELEMENT,
     SLICE_HAZARDS,
+    SLICE_IS_RUNE,
     SLICE_RACE,
     SLICE_TILE_OVERLAY,
     SLICE_VARIANT,
+    TEAM_BAR_H,
+    TEAM_BAR_W,
     TILE_OVERLAY_NAMES,
     VARIANT_NAMES,
 )
@@ -48,7 +51,10 @@ from ml.tools.v3_annotator.schema_v3 import (  # noqa: E402
     ENEMY_ICON_V3_CLASSES,
     make_default_board_annotation,
     make_default_cell,
+    make_default_raw_scene_annotation,
     vec_47_to_cell_dict,
+    vec_68_to_cell_dict,
+    vec_pad_to_cell_dict,
 )
 
 TITLE_RACE_KEYWORDS = {
@@ -900,3 +906,352 @@ def ingest_corpus_into_db(
 
     counts["patches"] = cluster_and_store_patches(db, all_patches)
     return counts
+
+
+class V4OnnxPrelabeler:
+    """
+    Lightweight V4 3-Game ONNX Draft Pre-Labeler for Stage-1 -> Stage-2 crop handoff.
+    Never marks samples as verified (`label_verified` remains `0` and `status` remains `'PENDING'`),
+    only pre-populates editable Stage-2 drafts to accelerate human verification.
+    """
+
+    def __init__(self, repo_root: Path = REPO_ROOT) -> None:
+        self.repo_root = Path(repo_root)
+        models_dir = self.repo_root / "android" / "app" / "src" / "main" / "assets" / "models"
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 4
+        opts.enable_mem_pattern = False
+
+        def _load(name: str) -> ort.InferenceSession | None:
+            p = models_dir / name
+            return ort.InferenceSession(str(p), sess_options=opts, providers=["CPUExecutionProvider"]) if p.is_file() else None
+
+        self.bm_v4 = _load("board_master_v4.onnx")
+        self.ei_v4 = _load("enemy_icon_v4.onnx")
+        self.pad0_v1 = _load("pad0_board_v1.onnx")
+        self.padc_v1 = _load("pad_classic_board_v1.onnx")
+        ei_meta_p = models_dir / "enemy_icon_meta.json"
+        self.ei_meta = json.loads(ei_meta_p.read_text(encoding="utf-8")) if ei_meta_p.is_file() else {}
+        self._popup_helper: FourTeacherPrelabeler | None = None
+
+    def prelabel_v4_board(
+        self,
+        img_a: Image.Image,
+        img_b: Image.Image,
+        cols: int = 6,
+        rows: int = 5,
+        game: str = "tos",
+        team_a: Image.Image | None = None,
+        team_b: Image.Image | None = None,
+    ) -> tuple[dict[str, Any], str, float, list[int]]:
+        ann = make_default_board_annotation(cols=cols, rows=rows, is_valid_board=True)
+        ann["game"] = game
+        w_px, h_px = cols * 64, rows * 64
+        ba = np.asarray(img_a.resize((w_px, h_px), Image.Resampling.BOX), dtype=np.float32) / 255.0
+        bb = np.asarray(img_b.resize((w_px, h_px), Image.Resampling.BOX), dtype=np.float32) / 255.0
+        dual = np.concatenate([np.transpose(ba, (2, 0, 1)), np.transpose(bb, (2, 0, 1))], axis=0)[None, ...]
+
+        if game == "tos" and self.bm_v4 is not None:
+            tb = np.zeros((1, 6, TEAM_BAR_H, TEAM_BAR_W), dtype=np.float32)
+            if team_a is not None:
+                ta_np = np.asarray(team_a.resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX), dtype=np.float32) / 255.0
+                tb_np = (
+                    np.asarray(team_b.resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX), dtype=np.float32) / 255.0
+                    if team_b is not None
+                    else ta_np
+                )
+                tb = np.concatenate([np.transpose(ta_np, (2, 0, 1)), np.transpose(tb_np, (2, 0, 1))], axis=0)[None, ...]
+            in_names = [i.name for i in self.bm_v4.get_inputs()]
+            feeds = {in_names[0]: dual}
+            if "team_bar" in in_names:
+                feeds["team_bar"] = tb
+            outs = self.bm_v4.run(None, feeds)
+            probs = outs[0][0]  # [R*C, 68]
+            if len(outs) >= 2 and team_a is not None:
+                buoy_p = outs[1][0]
+                b_idx = int(np.argmax(buoy_p))
+                if b_idx > 0 and float(buoy_p[b_idx]) >= 0.55:
+                    ann["starting_buoy_col"] = b_idx
+
+            dis_idx: list[int] = []
+            u_vals: list[float] = []
+            for idx in range(cols * rows):
+                c = vec_68_to_cell_dict(probs[idx])
+                ann["cells"][idx] = c
+                el_max = float(probs[idx, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].max())
+                u_c = max(0.0, 1.0 - el_max)
+                if c["hazards"] or c["overlays"] or c.get("corner_mark", "NONE") != "NONE":
+                    u_c = max(u_c, 0.55)
+                if el_max < 0.72 or float(probs[idx, SLICE_IS_RUNE[0]]) < 0.55:
+                    dis_idx.append(idx)
+                    u_c = max(u_c, 0.80)
+                u_vals.append(u_c)
+            u_sc = round(float(max(u_vals)) if u_vals else 0.5, 4)
+            tier = "RED" if (dis_idx or u_sc >= 0.55) else "AMBER"
+            return ann, tier, u_sc, dis_idx
+
+        sess = self.padc_v1 if game == "pad_classic" else self.pad0_v1
+        if game in ("pad0", "pad_classic") and sess is not None:
+            probs = sess.run(None, {sess.get_inputs()[0].name: dual})[0][0]
+            for idx in range(cols * rows):
+                ann["cells"][idx] = vec_pad_to_cell_dict(probs[idx], game=game)
+            return ann, "AMBER", 0.50, []
+
+        return ann, "RED", 0.80, []
+
+    def prelabel_v4_strip(self, strip_img: Image.Image) -> tuple[dict[str, Any], str, float]:
+        boxes_out: list[dict[str, Any]] = []
+        if self.ei_v4 is not None:
+            im768 = strip_img.convert("RGB").resize((768, 448), Image.Resampling.BILINEAR)
+            x = np.transpose(np.asarray(im768, dtype=np.float32) / 255.0, (2, 0, 1))[None, ...]
+            outs = self.ei_v4.run(None, {self.ei_v4.get_inputs()[0].name: x})
+            _, boxes, scores, cls_idx, attrs, bg_p, _, dv_p, do_p, du_p = [o[0] for o in outs]
+            classes = self.ei_meta.get("classes", ENEMY_ICON_V3_CLASSES)
+            th_map = self.ei_meta.get("class_thresholds", {})
+            ops = self.ei_meta.get("digit_ops", ["NONE", ">=", "=", "<="])
+            units = self.ei_meta.get("digit_units", ["NONE", "COM", "NUM", "STEP", "PCT", "CD_IGNORE"])
+            for k in range(len(scores)):
+                ci = int(cls_idx[k])
+                if ci < 0 or ci >= len(classes):
+                    continue
+                cname = classes[ci]
+                sc_v = float(scores[k])
+                bg_v = float(bg_p[k])
+                # Relaxed proposal threshold so candidate icons appear as editable draft boxes
+                th = min(0.45, float(th_map.get(cname, 0.65)))
+                if sc_v < th or bg_v >= 0.62:
+                    continue
+                x1, y1, x2, y2 = [max(0.0, min(1.0, float(v))) for v in boxes[k].tolist()]
+                if (x2 - x1) < 0.015 or (y2 - y1) < 0.02:
+                    continue
+                elem_mask = [1 if float(attrs[k, b]) >= 0.50 else 0 for b in range(6)]
+                is_strict = bool(float(attrs[k, 6]) >= 0.50) if attrs.shape[-1] > 6 else False
+                is_ench = bool(float(attrs[k, 7]) >= 0.50) if attrs.shape[-1] > 7 else False
+                vi, oi, ui = int(dv_p[k].argmax()), int(do_p[k].argmax()), int(du_p[k].argmax())
+                has_dig = bool(0 <= vi <= 99 and float(dv_p[k, vi]) >= 0.50 and units[ui] not in ("NONE", "CD_IGNORE"))
+                boxes_out.append({
+                    "class_id": cname if cname in ENEMY_ICON_V3_CLASSES else "ICON_MIN_COMBO",
+                    "is_hard_negative": False,
+                    "is_ignore_region": False,
+                    "bbox_norm": [round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)],
+                    "elem_mask": elem_mask,
+                    "elem_uncertain": False,
+                    "is_strict": is_strict,
+                    "is_enchanted": is_ench,
+                    "has_digit": has_dig,
+                    "digit_uncertain": False,
+                    "digit_op": ops[oi] if has_dig else "NONE",
+                    "digit_value": vi if has_dig else None,
+                    "digit_unit": units[ui] if has_dig else "NONE",
+                    "pre_score": round(sc_v, 3),
+                })
+        boxes_out = boxes_out[:8]
+        ann = {
+            "schema_version": 4,
+            "is_clean_negative": len(boxes_out) == 0,
+            "is_exhaustive": True,
+            "boxes": boxes_out,
+        }
+        return ann, ("RED" if boxes_out else "AMBER"), (0.75 if boxes_out else 0.45)
+
+    def prelabel_popup(self, popup_img: Image.Image) -> tuple[dict[str, Any], str, float]:
+        if self._popup_helper is None:
+            self._popup_helper = FourTeacherPrelabeler(self.repo_root)
+        return self._popup_helper.prelabel_popup(popup_img)
+
+
+def enqueue_raw_frame_pair_into_db(
+    db: AnnotatorDB,
+    *,
+    raw_a_path: Path,
+    raw_b_path: Path | None = None,
+    game: str = "tos",
+    video_id: str,
+    source_dataset: str = "phone_pull",
+    title: str = "",
+    sample_id: str = "",
+    ts_s: float = 0.0,
+    sample_weight: float = 2.0,
+) -> str:
+    """
+    Computes initial Stage-1 crop box proposals (`board_box_norm`, `team_bar_box_norm`,
+    `enemy_hud_box_norm`, `popup_box_norm`), sharpness, and dual-frame stability diff on a raw
+    frame pair, and upserts a `RAW_SCENE` (`status='PENDING', crop_verified=0, label_verified=0`)!
+    """
+    from ml.tools.clean_game_viewport import compute_laplacian_sharpness, locate_clean_viewport
+
+    pa = Path(raw_a_path).resolve()
+    pb = Path(raw_b_path).resolve() if raw_b_path and Path(raw_b_path).is_file() else pa
+    fa = np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8)
+    fb = np.asarray(Image.open(pb).convert("RGB"), dtype=np.uint8)
+    h, w, _ = fa.shape
+
+    frame_diff = float(np.abs(fa.astype(np.float32) - fb.astype(np.float32)).mean() / 255.0)
+    has_popup = bool(game == "tos" and _is_dark_modal_frame(fa))
+    vp = locate_clean_viewport(game, [fa])
+
+    if vp is not None:
+        bx0, by0, bx1, by1 = vp.board_box
+        hx0, hy0, hx1, hy1 = vp.hud_box
+        cols, rows = int(vp.cols), int(vp.rows)
+        has_board = not has_popup
+        has_hud = not has_popup
+        sharp = float(compute_laplacian_sharpness(fa[by0:by1, bx0:bx1]))
+        board_norm = [round(bx0 / w, 5), round(by0 / h, 5), round(bx1 / w, 5), round(by1 / h, 5)]
+        hud_norm = [round(hx0 / w, 5), round(hy0 / h, 5), round(hx1 / w, 5), round(hy1 / h, 5)]
+        is_clear = bool(frame_diff <= 0.085 and sharp >= 18.0)
+    else:
+        cols, rows = 6, 5
+        aspect = h / float(max(1, w))
+        by1_r = 0.935 if (game == "tos" and aspect >= 2.05) else 0.965
+        by0_r = max(0.35, by1_r - (w * 5.0 / 6.0) / float(max(1, h)))
+        board_norm = [0.0, round(by0_r, 5), 1.0, round(by1_r, 5)]
+        hud_norm = [0.04, 0.08, 0.96, 0.42]
+        sharp = float(compute_laplacian_sharpness(fa))
+        has_board = False
+        has_hud = False
+        is_clear = has_popup
+
+    ch_n = (board_norm[3] - board_norm[1]) / float(max(1, rows))
+    team_norm = (
+        [
+            board_norm[0],
+            round(max(0.0, board_norm[1] - 1.50 * ch_n), 5),
+            board_norm[2],
+            round(max(0.02, board_norm[1] - 0.38 * ch_n), 5),
+        ]
+        if game == "tos"
+        else [0.0, 0.0, 0.0, 0.0]
+    )
+
+    ann = make_default_raw_scene_annotation(
+        game=game,
+        cols=cols,
+        rows=rows,
+        board_box_norm=board_norm,
+        team_bar_box_norm=team_norm,
+        enemy_hud_box_norm=hud_norm,
+        popup_box_norm=[0.05, 0.14, 0.95, 0.78],
+        has_popup=has_popup,
+        sharpness=sharp,
+        frame_diff=frame_diff,
+    )
+    ann["is_clear_and_stable"] = is_clear
+    ann["has_board"] = has_board
+    ann["has_enemy_hud"] = has_hud
+
+    sid = sample_id or f"raw__{game}__{video_id}__{pa.stem}"
+    u_score = 0.90 if (not is_clear or vp is None) else (0.55 if frame_diff > 0.03 else 0.35)
+    tier = "RED" if u_score >= 0.55 else "AMBER"
+    tags = list(db._extract_tags_from_annotation("RAW_SCENE", ann))
+    db.upsert_prelabeled_sample(
+        sample_id=sid,
+        kind="RAW_SCENE",
+        video_id=video_id,
+        source_dataset=source_dataset,
+        dimension=f"t={ts_s:.1f}s",
+        title=title or pa.name,
+        cols=cols,
+        rows=rows,
+        media_a_path=str(pa),
+        media_b_path=str(pb),
+        triage_tier=tier,
+        uncertainty_score=u_score,
+        mechanic_tags=tags,
+        annotation=ann,
+        sample_weight=sample_weight,
+        game=game,
+        crop_verified=0,
+        label_verified=0,
+        force_pending=True,
+    )
+    return sid
+
+
+def ingest_raw_videos_or_staging_to_workbench(
+    db: AnnotatorDB,
+    paths: list[Path],
+    game: str = "tos",
+    origin: str = "phone_pull",
+    target_pairs: int = 16,
+) -> dict[str, int]:
+    """
+    Extracts `(raw_a, raw_b)` pairs from raw `.mp4` videos / screenshots (or folders thereof)
+    into `<workspace>/raw_inbox/<game>/` and enqueues Stage-1 `RAW_SCENE` items in `db`.
+    """
+    video_exts = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
+    image_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    files: list[Path] = []
+    for p in paths:
+        rp = Path(p)
+        if rp.is_file():
+            files.append(rp)
+        elif rp.is_dir():
+            for ext in (*video_exts, *image_exts):
+                files.extend(sorted(rp.rglob(f"*{ext}")))
+
+    raw_inbox = db.db_path.parent / "raw_inbox" / game
+    raw_inbox.mkdir(parents=True, exist_ok=True)
+    ffmpeg_bin: str | None = None
+    enqueued_scenes = 0
+    processed_files = 0
+
+    for fp in files:
+        # Skip already-cropped derivative folders if someone points at user_media_staging root
+        if fp.parent.name in ("boards", "team_bars", "enemy_huds", "qa", "verified_crops", "raw_inbox"):
+            continue
+        ext = fp.suffix.lower()
+        vid_id = f"{game}_{fp.stem[-28:]}"
+        out_sub = raw_inbox / vid_id
+        out_sub.mkdir(parents=True, exist_ok=True)
+
+        if ext in video_exts:
+            if ffmpeg_bin is None:
+                ffmpeg_bin = _resolve_ffmpeg_robust()
+            proc = subprocess.run(
+                [ffmpeg_bin, "-i", str(fp)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            import re as _re
+            m = _re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
+            dur = (int(m.group(1)) * 3600.0 + int(m.group(2)) * 60.0 + float(m.group(3))) if m else 24.0
+            n_pts = max(4, min(target_pairs, int(max(4, round(dur / 2.2)))))
+            ts_list = np.linspace(0.4 if dur > 2.0 else 0.0, max(0.8, dur - 0.6), n_pts).tolist()
+            for idx, ts in enumerate(ts_list):
+                pa = out_sub / f"f_{idx:03d}_a.jpg"
+                pb = out_sub / f"f_{idx:03d}_b.jpg"
+                if not pa.is_file():
+                    subprocess.run([ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{ts:.2f}", "-i", str(fp), "-frames:v", "1", "-q:v", "2", str(pa)], check=False, timeout=25)
+                if not pb.is_file():
+                    subprocess.run([ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{min(dur - 0.1, ts + 0.33):.2f}", "-i", str(fp), "-frames:v", "1", "-q:v", "2", str(pb)], check=False, timeout=25)
+                if pa.is_file():
+                    enqueue_raw_frame_pair_into_db(
+                        db,
+                        raw_a_path=pa,
+                        raw_b_path=pb if pb.is_file() else pa,
+                        game=game,
+                        video_id=vid_id,
+                        source_dataset=origin,
+                        title=fp.name,
+                        sample_id=f"raw__{game}__{vid_id}__f{idx:03d}",
+                        ts_s=float(ts),
+                    )
+                    enqueued_scenes += 1
+            processed_files += 1
+        elif ext in image_exts:
+            enqueue_raw_frame_pair_into_db(
+                db,
+                raw_a_path=fp,
+                raw_b_path=fp,
+                game=game,
+                video_id=vid_id,
+                source_dataset=origin,
+                title=fp.name,
+                sample_id=f"raw__{game}__{vid_id}__img",
+                ts_s=0.0,
+            )
+            enqueued_scenes += 1
+            processed_files += 1
+
+    db.commit()
+    return {"processed_files": processed_files, "enqueued_raw_scenes": enqueued_scenes}

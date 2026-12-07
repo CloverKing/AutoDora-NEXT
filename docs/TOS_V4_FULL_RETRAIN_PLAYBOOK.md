@@ -67,37 +67,37 @@ $env:PYTHONPATH="."
 .\ml\.venv\Scripts\python.exe -u ml/tools/fetch_tos_board_gap_youtube_1080p.py --round3 --per-query 2 --max-total-videos 16
 ```
 
-### Step 2：启动图形标定台补标缺口真值（支持全部 68 维 + `#87` 头像栏浮标）
+### Step 2：启动两阶段原始素材与分区标定工作台（`⓪ 原始抽帧裁切质检` → `①/③ 精细标注`）
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
-.\ml\.venv\Scripts\python.exe -u ml/tools/v4_gap_annotator.py
-# 浏览器打开 http://127.0.0.1:8766 -> 用标准实机图标画笔标注缺口帧 -> 自动写入 annotations.sqlite
+# 启动统一 V4 三游戏两阶段标定工作台 (http://127.0.0.1:7870)
+powershell -ExecutionPolicy Bypass -File ml\start-annotator.ps1 -OpenBrowser
+# 1) 在「⓪ 原始抽帧与三区质检」检查帧 A/B 清晰稳定，微调敌人/敌技区、6槽队伍头像栏、版面网格框后按 Enter 放行 (crop_verified=1)
+# 2) 在「① 盘面双帧精标」与「③ 敌技顶栏实框台」确认 68 维状态/浮标与 42 类敌技框后按 Enter 保存 (label_verified=1)
 ```
 
-### Step 3：零泄漏合库并刷新全谱系覆盖台账 + QA 抽检图
+### Step 3：一键导出双锁认证纯净训练集（`verified_export_certificate.json`）
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
-# 1) 重建/合入 100% 纯真实 6x5 & 6x8 棋盘库（含零泄漏校验）
-.\ml\.venv\Scripts\python.exe -u ml/tools/merge_recovered_and_round3_into_v4.py
-# 2) 刷新 #1/#2 共享覆盖状态表 v4_coverage_status.json 并生成 96x96 1.20x 格+头像槽 QA 拼图
-.\ml\.venv\Scripts\python.exe -u ml/tools/build_tos_badge_micro_v4_pure_real_dataset.py
+# 仅导出同时满足 crop_verified=1 & label_verified=1 & REVIEWED 的样本（0 伪标签混入），并签发训练证书
+.\ml\.venv\Scripts\python.exe -u -m ml.tools.v3_annotator export-v4 --out ml/datasets/verified_v4
 ```
-> **强制目视检查**：核验 `v4_coverage_status.json` 中目标缺口类 `train_pos >= 8`、`synth_boards == 0`、`zero_video_leakage == True`，并目视检查新入库样本无误标污染（杜绝 `HYcWvlicodY` 类脏标）。
+> **强制门禁（`ml/verified_gate.py`）**：五大训练脚本默认强制校验 `--data-dir` 下的 `verified_export_certificate.json`（`unverified_samples_included == 0`），严禁未审校伪标签混入重训！
 
 ### Step 4：完整重训 `#1 BoardMasterV4` 基座（从头全量 55 轮，纯 `FP32` 导出）
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
 $env:PYTORCH_CUDA_ALLOC_CONF="max_split_size_mb:128"
-# 从零完整重训（推荐用于新增缺口大类后的基座换代，RTX 4050 ~50 分钟，显存 ~3.3 GB）
-.\ml\.venv\Scripts\python.exe -u ml/train_board_master_v4.py --epochs 55 --batch-size 12 --lr 1.0e-3 --promote-to-assets
+# 从零完整重训（强制通过 verified_v4 双锁证书门禁，RTX 4050 ~50 分钟，显存 ~3.3 GB）
+.\ml\.venv\Scripts\python.exe -u ml/train_board_master_v4.py --data-dir ml/datasets/verified_v4 --epochs 55 --batch-size 12 --lr 1.0e-3 --promote-to-assets
 ```
 
 ### Step 5：完整重训 `#2 BadgeMicroV4` 基座（从头全量 42 轮，纯 `FP32` 导出）
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
 $env:PYTORCH_CUDA_ALLOC_CONF="max_split_size_mb:128"
-# 从零完整重训（`96x96` 双帧 1.20x 全状态 + 色盲黑白浮雕 + #87 盘外头像浮标，RTX 4050 ~20 分钟，显存 ~2.2 GB）
-.\ml\.venv\Scripts\python.exe -u ml/train_badge_micro_v4.py --epochs 42 --batch-size 64 --samples-per-epoch 24000 --lr 1.2e-3 --promote-to-assets
+# 从零完整重训（共享同一份 verified_v4 双锁认证集，RTX 4050 ~20 分钟，显存 ~2.2 GB）
+.\ml\.venv\Scripts\python.exe -u ml/train_badge_micro_v4.py --data-dir ml/datasets/verified_v4 --epochs 42 --batch-size 64 --samples-per-epoch 24000 --lr 1.2e-3 --promote-to-assets
 ```
 
 ### Step 6：全三游戏黄金真机总检、冻结新版只读底座、同步文档与提交 `dev`

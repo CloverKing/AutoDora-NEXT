@@ -81,6 +81,18 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:MAGIC_ORB": "魔力符石：版面珠体环绕五芒星魔法阵光环，每消除 1 粒额外 +3 Combo",
     "HAZARD:BLOOD_THORN": "刺血符石：版面珠体四周刺出猩红尖牙血刺框，消除会扣血",
     "HAZARD:MUSIC_ORB": "音乐音符珠：版面珠体罩着半透明蓝紫音符光球（不可被转化；配合音乐敌技）",
+    "HAZARD:STICKY_CORROSION": "黏腐/轨迹腐蚀(#26)：珠体覆盖紫黑/暗绿黏液，手指触碰立即停止移动",
+    "HAZARD:MIASMA": "瘴气地形(#27)：珠面漂浮毒绿孢子烟雾颗粒，经过会累积瘴气%",
+    "HAZARD:CHAR_ORB_TERRAIN": "角色符石地形(#54/#78)：格位带亮金/青色人物地形边框，须角色珠通行或停放",
+    "HAZARD:LIGHT_PRISON": "连环光牢(#41)：整行或整列贯穿耀眼青白/洋红直线激光束，触碰即停",
+    "HAZARD:BARRIER_TERRAIN": "结界地形(#44)：多格笼罩半透明蓝紫结界光膜框，结界内仅限首批消除",
+    "HAZARD:TIME_REDUCE_TERRAIN": "缩时地形(#53)：格位呈现沙漏时钟波纹，经过会扣减转珠时间",
+    "HAZARD:MUD_SWAMP": "泥沼地形(#80)：深棕泥浆气泡沼泽覆盖格位，触碰缩时并封印成员攻击",
+    "HAZARD:BOARD_STARTING_BUOY": "盘面起动浮标(#87)：单颗符石正上方悬浮发光青白/金黄菱形起手浮标",
+    "HAZARD:CORRODED": "腐化符石(#43)：暗黑紫红裂痕腐化珠态",
+    "HAZARD:WITHERED_VINE": "枯藤符石(#91)：珠体缠绕干枯棕褐藤蔓（无铁刺）",
+    "HAZARD:SLEEP": "睡眠符石(#48)：珠面带催眠气泡 / Zzz 沉睡徽记",
+    "HAZARD:FLAME_TERRAIN": "火焰停手地形(#29)：指定停手格燃烧金色火焰圆环",
     # 8 Tile Overlays
     "OVERLAY:PUZZLE": "拼图框(键P)：版面上多格连通的亮金色凹凸拼图外框，支持鼠标左键拉框涂抹！",
     "OVERLAY:STORM": "暴风地形：版面格位上方笼罩灰白色旋转狂风气旋迷雾，触碰即停",
@@ -572,6 +584,24 @@ class ReferenceIconAtlas:
                 tile = self._pick_v1_clean_rune(self._v1["element"] == ELEMENT_TO_IDX["HIDDEN"]) if (self._ensure_v1_loaded() or self._v1) else None
                 if tile is not None:
                     return self._render_board_crop_on_canvas(tile)
+            v4_extra_enc_map = {
+                "STICKY_CORROSION": "ENC:026",
+                "MIASMA": "ENC:027",
+                "CHAR_ORB_TERRAIN": "ENC:054",
+                "LIGHT_PRISON": "ENC:041",
+                "BARRIER_TERRAIN": "ENC:044",
+                "TIME_REDUCE_TERRAIN": "ENC:053",
+                "MUD_SWAMP": "ENC:080",
+                "BOARD_STARTING_BUOY": "ENC:087",
+                "CORRODED": "ENC:043",
+                "WITHERED_VINE": "ENC:091",
+                "SLEEP": "ENC:048",
+                "FLAME_TERRAIN": "ENC:029",
+            }
+            if item_id in v4_extra_enc_map:
+                im = self._render_enemy_source_spec(v4_extra_enc_map[item_id])
+                if im is not None:
+                    return im
             if item_id == "EMPTY":
                 canvas = _make_dark_slate_canvas(ICON_PX)
                 d = ImageDraw.Draw(canvas)

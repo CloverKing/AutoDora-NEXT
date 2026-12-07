@@ -13,20 +13,29 @@ from pathlib import Path
 from typing import Any
 
 from ml.schema import (
+    CORNER_MARK_NAMES_V4,
+    CORNER_MARK_TO_IDX_V4,
     ELEMENT_NAMES,
     ELEMENT_TO_IDX,
+    EXTRA_STATE_NAMES_V4,
+    EXTRA_STATE_TO_IDX_V4,
     HAZARD_NAMES,
     HAZARD_TO_IDX,
+    NUM_CORNER_MARKS_V4,
     NUM_ELEMENTS,
+    NUM_EXTRA_STATES_V4,
     NUM_HAZARDS,
     NUM_IS_RUNE,
     NUM_RACES,
     NUM_TILE_OVERLAYS,
     NUM_VARIANTS,
     OUTPUT_DIM,
+    OUTPUT_DIM_V4,
     RACE_NAMES,
     RACE_TO_IDX,
+    SLICE_CORNER_MARKS_V4,
     SLICE_ELEMENT,
+    SLICE_EXTRA_STATES_V4,
     SLICE_HAZARDS,
     SLICE_IS_RUNE,
     SLICE_RACE,
@@ -36,6 +45,24 @@ from ml.schema import (
     TILE_OVERLAY_TO_IDX,
     VARIANT_NAMES,
     VARIANT_TO_IDX,
+)
+from ml.pad0_schema import (
+    PAD0_ELEMENT_NAMES,
+    PAD0_ELEMENT_TO_IDX,
+    PAD0_FLAG_NAMES,
+    PAD0_FLAG_TO_IDX,
+    PAD0_OUTPUT_DIM,
+    PAD0_SLICE_ELEMENT,
+    PAD0_SLICE_FLAGS,
+)
+from ml.pad_classic_schema import (
+    PAD_CLASSIC_ELEMENT_NAMES,
+    PAD_CLASSIC_ELEMENT_TO_IDX,
+    PAD_CLASSIC_FLAG_NAMES,
+    PAD_CLASSIC_FLAG_TO_IDX,
+    PAD_CLASSIC_OUTPUT_DIM,
+    PAD_CLASSIC_SLICE_ELEMENT,
+    PAD_CLASSIC_SLICE_FLAGS,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -73,8 +100,8 @@ RACE_LABELS_ZH = {
     "UNCERTAIN": "⊘种族看不清(免算)",
 }
 
-EXTRA_UI_HAZARD_IDS = ["BLESSED_SHIELD", "MUSIC_ORB"]
-ALL_UI_HAZARD_NAMES = [*HAZARD_NAMES, *EXTRA_UI_HAZARD_IDS]
+EXTRA_UI_HAZARD_IDS = list(EXTRA_STATE_NAMES_V4)
+ALL_UI_HAZARD_NAMES = list(dict.fromkeys([*HAZARD_NAMES, *EXTRA_UI_HAZARD_IDS]))
 VALID_UI_HAZARDS = set(ALL_UI_HAZARD_NAMES)
 
 HAZARD_LABELS_ZH = {
@@ -97,6 +124,30 @@ HAZARD_LABELS_ZH = {
     "MAGIC_ORB": "魔力",
     "BLOOD_THORN": "刺血",
     "MUSIC_ORB": "音乐音符",
+    "STICKY_CORROSION": "黏腐/轨腐",
+    "MIASMA": "瘴气地形",
+    "CHAR_ORB_TERRAIN": "角色地形",
+    "LIGHT_PRISON": "连环光牢",
+    "BARRIER_TERRAIN": "结界地形",
+    "TIME_REDUCE_TERRAIN": "缩时地形",
+    "MUD_SWAMP": "泥沼地形",
+    "BOARD_STARTING_BUOY": "盘面浮标",
+    "CORRODED": "腐化符石",
+    "WITHERED_VINE": "枯藤符石",
+    "SLEEP": "睡眠符石",
+    "FLAME_TERRAIN": "灼炎地形",
+}
+
+PAD_ELEMENT_LABELS_ZH = {
+    "WATER": "水", "FIRE": "火", "WOOD": "木", "LIGHT": "光", "DARK": "暗", "HEART": "心",
+    "JAMMER": "邪魔", "POISON": "毒", "MORTAL_POISON": "猛毒", "BOMB": "爆弹",
+    "HIDDEN": "暗闇黑", "UNKNOWN": "⊘免算",
+}
+
+PAD_FLAG_LABELS_ZH = {
+    "ENHANCED": "强化(+)", "MINUS": "弱化(-)", "LOCKED": "锁定", "BLIND": "普通暗闇",
+    "SUPER_BLIND": "超暗闇", "THORN": "荆棘", "CLOUD": "云遮挡", "TAPE": "胶带封条",
+    "ROULETTE": "转盘轮盘", "NAIL": "钉珠", "COMBO_DROP": "枝豆", "UNMATCHABLE": "禁消红×",
 }
 
 OVERLAY_LABELS_ZH = {
@@ -299,6 +350,242 @@ def cell_dict_to_47_vec(cell: dict[str, Any], is_valid_board: bool = True) -> li
     return vec
 
 
+def cell_dict_to_68_vec_and_mask(
+    cell: dict[str, Any], is_valid_board: bool = True
+) -> tuple[list[float], list[float]]:
+    """
+    Full V4 68-dim target & partial-supervision loss mask for `#1 BoardMasterV4` & `#2 BadgeMicroV4`:
+      - `[0:47]`  : identical semantics to `cell_dict_to_47_vec_and_mask`
+      - `[47:61]` : 14 V4 Extra States (`BLESSED_SHIELD..FLAME_TERRAIN`), masked out when `extra_uncertain` or `hazards_uncertain`
+      - `[61:68]` : 7-class Corner Marks (`NONE`, `CHASE`, `GAZE`, `SCORCH_MARK`, `WEATHER_OMEN`, `VOID_MARK`, `POWER_MARK`), masked when `corner_mark == 'UNCERTAIN'`
+    """
+    v47, m47 = cell_dict_to_47_vec_and_mask(cell, is_valid_board=is_valid_board)
+    vec = [*v47, *([0.0] * (OUTPUT_DIM_V4 - OUTPUT_DIM))]
+    mask = [*m47, *([1.0] * (OUTPUT_DIM_V4 - OUTPUT_DIM))]
+
+    if not is_valid_board or bool(cell.get("ignore_cell", False)):
+        for i in range(OUTPUT_DIM, OUTPUT_DIM_V4):
+            mask[i] = 0.0
+        return vec, mask
+
+    # V4 Extra States [47:61] (stored in `hazards` or `extra_states` in UI dict)
+    if bool(cell.get("extra_uncertain", False)) or bool(cell.get("hazards_uncertain", False)):
+        for i in range(*SLICE_EXTRA_STATES_V4):
+            mask[i] = 0.0
+    else:
+        combined_ext = list(cell.get("hazards", [])) + list(cell.get("extra_states", []))
+        for st in combined_ext:
+            if st in EXTRA_STATE_TO_IDX_V4:
+                vec[SLICE_EXTRA_STATES_V4[0] + EXTRA_STATE_TO_IDX_V4[st]] = 1.0
+
+    # V4 7-class Corner Marks [61:68]
+    cm = cell.get("corner_mark", "NONE")
+    if cm == "UNCERTAIN" or cm not in CORNER_MARK_TO_IDX_V4:
+        vec[SLICE_CORNER_MARKS_V4[0] + CORNER_MARK_TO_IDX_V4["NONE"]] = 1.0
+        for i in range(*SLICE_CORNER_MARKS_V4):
+            mask[i] = 0.0
+    else:
+        vec[SLICE_CORNER_MARKS_V4[0] + CORNER_MARK_TO_IDX_V4[cm]] = 1.0
+
+    return vec, mask
+
+
+def vec_68_to_cell_dict(vec: list[float] | Any) -> dict[str, Any]:
+    """Converts a 68-dim `BoardMasterV4` probability vector into a clean V4 UI cell dict."""
+    arr = [float(x) for x in vec]
+    cell = vec_47_to_cell_dict(arr[:OUTPUT_DIM])
+    if len(arr) >= OUTPUT_DIM_V4:
+        meta_path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "board_master_meta.json"
+        ext_ths = {}
+        if meta_path.is_file():
+            ext_ths = json.loads(meta_path.read_text(encoding="utf-8")).get("extra_state_thresholds", {})
+        ext_slice = arr[SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]]
+        for i, name in enumerate(EXTRA_STATE_NAMES_V4):
+            th = float(ext_ths.get(name, 0.85))
+            if ext_slice[i] >= 0.9999 or ext_slice[i] >= th:
+                if name not in cell["hazards"]:
+                    cell["hazards"].append(name)
+        mk_slice = arr[SLICE_CORNER_MARKS_V4[0] : SLICE_CORNER_MARKS_V4[1]]
+        mk_idx = max(range(NUM_CORNER_MARKS_V4), key=lambda i: mk_slice[i])
+        cell["corner_mark"] = CORNER_MARK_NAMES_V4[mk_idx] if (mk_idx > 0 and mk_slice[mk_idx] >= 0.65) else "NONE"
+    return cell
+
+
+def cell_dict_to_pad_vec_and_mask(
+    cell: dict[str, Any], game: str = "pad0", is_valid_board: bool = True
+) -> tuple[list[float], list[float]]:
+    """Converts a P&D 0 (21-dim) or Classic P&D (25-dim) cell dict into `(target, mask)`."""
+    is_c = game == "pad_classic"
+    dim = PAD_CLASSIC_OUTPUT_DIM if is_c else PAD0_OUTPUT_DIM
+    el_to_i = PAD_CLASSIC_ELEMENT_TO_IDX if is_c else PAD0_ELEMENT_TO_IDX
+    fl_to_i = PAD_CLASSIC_FLAG_TO_IDX if is_c else PAD0_FLAG_TO_IDX
+    sl_el = PAD_CLASSIC_SLICE_ELEMENT if is_c else PAD0_SLICE_ELEMENT
+    sl_fl = PAD_CLASSIC_SLICE_FLAGS if is_c else PAD0_SLICE_FLAGS
+
+    vec = [0.0] * dim
+    mask = [1.0] * dim
+    if not is_valid_board:
+        vec[0] = 0.0
+        vec[sl_el[0] + el_to_i["UNKNOWN"]] = 1.0
+        for i in range(1, dim):
+            mask[i] = 0.0
+        return vec, mask
+    if bool(cell.get("ignore_cell", False)):
+        return vec, [0.0] * dim
+
+    elem = cell.get("element", "UNKNOWN")
+    if elem in ("UNCERTAIN", "UNKNOWN") or elem not in el_to_i:
+        vec[0] = 1.0
+        vec[sl_el[0] + el_to_i["UNKNOWN"]] = 1.0
+        mask[0] = 0.0
+        for i in range(*sl_el):
+            mask[i] = 0.0
+    else:
+        vec[0] = 1.0
+        vec[sl_el[0] + el_to_i[elem]] = 1.0
+
+    if bool(cell.get("hazards_uncertain", False)):
+        for i in range(*sl_fl):
+            mask[i] = 0.0
+    else:
+        flags = set(cell.get("pad_flags", [])) | set(cell.get("hazards", []))
+        if cell.get("variant") == "ENCHANTED":
+            flags.add("ENHANCED")
+        elif cell.get("variant") == "WEAKENED":
+            flags.add("MINUS")
+        for fl in flags:
+            if fl in fl_to_i:
+                vec[sl_fl[0] + fl_to_i[fl]] = 1.0
+    return vec, mask
+
+
+def vec_pad_to_cell_dict(vec: list[float] | Any, game: str = "pad0") -> dict[str, Any]:
+    """Converts a P&D 0 (21-dim) or Classic P&D (25-dim) probability vector into a UI cell dict."""
+    is_c = game == "pad_classic"
+    arr = [float(x) for x in vec]
+    enames = PAD_CLASSIC_ELEMENT_NAMES if is_c else PAD0_ELEMENT_NAMES
+    fnames = PAD_CLASSIC_FLAG_NAMES if is_c else PAD0_FLAG_NAMES
+    sl_el = PAD_CLASSIC_SLICE_ELEMENT if is_c else PAD0_SLICE_ELEMENT
+    sl_fl = PAD_CLASSIC_SLICE_FLAGS if is_c else PAD0_SLICE_FLAGS
+    meta_p = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / (
+        "pad_classic_board_meta.json" if is_c else "pad0_board_meta.json"
+    )
+    fl_ths = {}
+    if meta_p.is_file():
+        fl_ths = json.loads(meta_p.read_text(encoding="utf-8")).get("flag_thresholds", {})
+
+    el_slice = arr[sl_el[0] : sl_el[1]]
+    el_idx = max(range(len(enames)), key=lambda i: el_slice[i])
+    elem = enames[el_idx]
+    if arr[0] < 0.35:
+        elem = "UNKNOWN"
+
+    fl_slice = arr[sl_fl[0] : sl_fl[1]]
+    flags = [
+        fnames[i]
+        for i in range(len(fnames))
+        if fl_slice[i] >= 0.9999 or fl_slice[i] >= float(fl_ths.get(fnames[i], 0.72))
+    ]
+    cell = make_default_cell("UNKNOWN")
+    cell["element"] = elem
+    cell["hazards"] = list(flags)
+    cell["pad_flags"] = list(flags)
+    if "ENHANCED" in flags:
+        cell["variant"] = "ENCHANTED"
+    elif "MINUS" in flags:
+        cell["variant"] = "WEAKENED"
+    return cell
+
+
+def make_default_raw_scene_annotation(
+    game: str = "tos",
+    cols: int = 6,
+    rows: int = 5,
+    board_box_norm: list[float] | None = None,
+    team_bar_box_norm: list[float] | None = None,
+    enemy_hud_box_norm: list[float] | None = None,
+    popup_box_norm: list[float] | None = None,
+    has_popup: bool = False,
+    sharpness: float = 0.0,
+    frame_diff: float = 0.0,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 4,
+        "game": game,
+        "is_clear_and_stable": True,
+        "has_board": True,
+        "has_enemy_hud": True,
+        "has_popup": bool(has_popup),
+        "cols": int(cols),
+        "rows": int(rows),
+        "board_box_norm": board_box_norm or [0.0, 0.54, 1.0, 0.935],
+        "team_bar_box_norm": team_bar_box_norm or ([0.0, 0.43, 1.0, 0.51] if game == "tos" else [0.0, 0.0, 0.0, 0.0]),
+        "enemy_hud_box_norm": enemy_hud_box_norm or [0.03, 0.06, 0.97, 0.42],
+        "popup_box_norm": popup_box_norm or [0.05, 0.14, 0.95, 0.78],
+        "sharpness": round(float(sharpness), 2),
+        "frame_diff": round(float(frame_diff), 4),
+        "notes": "",
+    }
+
+
+def lint_and_normalize_raw_scene(ann: dict[str, Any]) -> tuple[dict[str, Any], list[str], list[str]]:
+    out = copy.deepcopy(ann)
+    errors: list[str] = []
+    warnings: list[str] = []
+    out.setdefault("schema_version", 4)
+    game = str(out.get("game", "tos"))
+    if game not in ("tos", "pad0", "pad_classic"):
+        errors.append(f"非法游戏标识 '{game}'")
+        game = "tos"
+    out["game"] = game
+    out["is_clear_and_stable"] = bool(out.get("is_clear_and_stable", True))
+    out["has_board"] = bool(out.get("has_board", True))
+    out["has_enemy_hud"] = bool(out.get("has_enemy_hud", True))
+    out["has_popup"] = bool(out.get("has_popup", False))
+    out["cols"] = max(3, min(8, int(out.get("cols", 6))))
+    out["rows"] = max(3, min(8, int(out.get("rows", 5))))
+
+    def _norm_box(key: str, required: bool) -> None:
+        raw_b = out.get(key, [0.0, 0.0, 1.0, 1.0])
+        if not isinstance(raw_b, list) or len(raw_b) != 4:
+            if required:
+                errors.append(f"{key} 坐标格式错误")
+            out[key] = [0.0, 0.0, 1.0, 1.0]
+            return
+        x1, y1, x2, y2 = [max(0.0, min(1.0, float(v))) for v in raw_b]
+        if x2 < x1:
+            x1, x2 = x2, x1
+        if y2 < y1:
+            y1, y2 = y2, y1
+        if required and ((x2 - x1) < 0.15 or (y2 - y1) < 0.06):
+            errors.append(f"{key} 裁切框过小 ({x2 - x1:.2f}x{y2 - y1:.2f})，请调整至完整区域")
+        out[key] = [round(x1, 5), round(y1, 5), round(x2, 5), round(y2, 5)]
+
+    if out["is_clear_and_stable"]:
+        if not out["has_board"] and not out["has_enemy_hud"] and not out["has_popup"]:
+            errors.append("清晰有效样本至少须保留『版面区』、『敌人/敌技区』或『弹窗区』之一；若整帧无效请点『废帧剔除』")
+        if out["has_board"]:
+            _norm_box("board_box_norm", required=True)
+        if out["has_enemy_hud"]:
+            _norm_box("enemy_hud_box_norm", required=True)
+        if out["has_popup"]:
+            _norm_box("popup_box_norm", required=True)
+        if game == "tos" and out["has_board"]:
+            tb = out.get("team_bar_box_norm")
+            bx1, by1, bx2, by2 = out["board_box_norm"]
+            ch = (by2 - by1) / float(max(1, out["rows"]))
+            if not tb or len(tb) != 4 or (float(tb[2]) - float(tb[0])) < 0.15:
+                out["team_bar_box_norm"] = [
+                    round(bx1, 5),
+                    round(max(0.0, by1 - 1.50 * ch), 5),
+                    round(bx2, 5),
+                    round(max(0.02, by1 - 0.38 * ch), 5),
+                ]
+            else:
+                _norm_box("team_bar_box_norm", required=False)
+    return out, errors, warnings
+
+
 _CACHED_BM_THRESHOLDS: tuple[list[float], list[float]] | None = None
 
 
@@ -361,14 +648,20 @@ def vec_47_to_cell_dict(vec: list[float] | Any) -> dict[str, Any]:
     return cell
 
 
-def lint_and_normalize_board(ann: dict[str, Any]) -> tuple[dict[str, Any], list[str], list[str]]:
+def lint_and_normalize_board(ann: dict[str, Any], game: str = "tos") -> tuple[dict[str, Any], list[str], list[str]]:
     """
     Normalizes cell dictionaries (preserving `ignore_cell` and per-head `UNCERTAIN` masks, plus
-    allowing `ENCHANTED / WEAKENED / UNCERTAIN` to coexist with `race != NONE`!) and validates rules.
+    allowing `ENCHANTED / WEAKENED / UNCERTAIN` to coexist with `race != NONE`!) and validates rules
+    for all 3 isolated games (`tos`, `pad0`, `pad_classic`).
     """
     out = copy.deepcopy(ann)
     errors: list[str] = []
     warnings: list[str] = []
+
+    eff_game = str(out.get("game") or game or "tos")
+    if eff_game not in ("tos", "pad0", "pad_classic"):
+        eff_game = "tos"
+    out["game"] = eff_game
 
     cols = int(out.get("cols", 6))
     rows = int(out.get("rows", 5))
@@ -379,6 +672,29 @@ def lint_and_normalize_board(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
         return out, errors, warnings
 
     if not is_valid:
+        return out, errors, warnings
+
+    if eff_game in ("pad0", "pad_classic"):
+        valid_el = PAD_CLASSIC_ELEMENT_TO_IDX if eff_game == "pad_classic" else PAD0_ELEMENT_TO_IDX
+        valid_fl = PAD_CLASSIC_FLAG_TO_IDX if eff_game == "pad_classic" else PAD0_FLAG_TO_IDX
+        for idx, c in enumerate(cells):
+            r_i, c_i = divmod(idx, cols)
+            coord = f"(R{r_i + 1},C{c_i + 1})"
+            c["ignore_cell"] = bool(c.get("ignore_cell", False))
+            c["hazards_uncertain"] = bool(c.get("hazards_uncertain", False))
+            if c["ignore_cell"]:
+                continue
+            elem = c.get("element", "UNKNOWN")
+            if elem == "UNCERTAIN":
+                elem = "UNKNOWN"
+                c["element"] = "UNKNOWN"
+            if elem not in valid_el:
+                errors.append(f"{coord}: 非法珠色 '{elem}'")
+                c["element"] = "UNKNOWN"
+            raw_flags = list(c.get("hazards", [])) + list(c.get("pad_flags", []))
+            norm_flags = list(dict.fromkeys(f for f in raw_flags if f in valid_fl))
+            c["hazards"] = norm_flags
+            c["pad_flags"] = norm_flags
         return out, errors, warnings
 
     puzzle_count = 0
@@ -454,8 +770,9 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
     out = copy.deepcopy(ann)
     errors: list[str] = []
     warnings: list[str] = []
-    out.setdefault("schema_version", 3)
+    out.setdefault("schema_version", 4)
     out.setdefault("is_clean_negative", False)
+    out.setdefault("is_exhaustive", True)
     boxes = out.get("boxes", [])
     if out["is_clean_negative"] and any(
         not b.get("is_hard_negative") and not b.get("is_ignore_region") for b in boxes
@@ -601,10 +918,18 @@ def get_ui_schema_bundle() -> dict[str, Any]:
     race_keys = {"GOD": "G", "DEMON": "M", "HUMAN": "H", "BEAST": "B", "DRAGON": "L", "ELF": "F", "MACHINA": "J"}
     ovl_keys = {"PUZZLE": "P"}
     race_order = [*RACE_NAMES, "UNCERTAIN"]
-    haz_order = ["BLESSED_SHIELD", *HAZARD_NAMES, "MUSIC_ORB"]
+    haz_order = ["BLESSED_SHIELD", *HAZARD_NAMES, *[x for x in EXTRA_STATE_NAMES_V4 if x != "BLESSED_SHIELD"]]
     haz_keys = {"BLESSED_SHIELD": "K"}
     return {
+        "games": [
+            {"id": "tos", "zh": "神魔之塔 (68维+浮标+42敌技)"},
+            {"id": "pad0", "zh": "智龙迷城 0 (21维)"},
+            {"id": "pad_classic", "zh": "经典智龙迷城 (25维)"},
+        ],
         "elements": [{"id": k, "zh": ELEMENT_LABELS_ZH[k], "key": elem_keys.get(k, "")} for k in elem_order],
+        "pad_elements": [{"id": k, "zh": PAD_ELEMENT_LABELS_ZH.get(k, k)} for k in PAD0_ELEMENT_NAMES],
+        "pad0_flags": [{"id": k, "zh": PAD_FLAG_LABELS_ZH.get(k, k)} for k in PAD0_FLAG_NAMES],
+        "pad_classic_flags": [{"id": k, "zh": PAD_FLAG_LABELS_ZH.get(k, k)} for k in PAD_CLASSIC_FLAG_NAMES],
         "variants": [{**opt, "key": var_keys.get(opt["id"], "")} for opt in UI_VARIANT_OPTIONS],
         "races": [{"id": k, "zh": RACE_LABELS_ZH[k], "key": race_keys.get(k, "")} for k in race_order],
         "hazards": [{"id": k, "zh": HAZARD_LABELS_ZH[k], "key": haz_keys.get(k, "")} for k in haz_order],

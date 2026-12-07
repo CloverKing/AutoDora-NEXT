@@ -18,9 +18,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from ml.tools.v3_annotator.schema_v3 import (
     lint_and_normalize_board,
+    lint_and_normalize_raw_scene,
     lint_and_normalize_strip,
+    make_default_board_annotation,
     preview_parse_popup_lines,
 )
 
@@ -61,7 +65,11 @@ class AnnotatorDB:
                 disagreement_json TEXT NOT NULL DEFAULT '[]',
                 lint_warnings_json TEXT NOT NULL DEFAULT '[]',
                 sample_weight REAL NOT NULL DEFAULT 1.0,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                game TEXT NOT NULL DEFAULT 'tos',
+                crop_verified INTEGER NOT NULL DEFAULT 0,
+                label_verified INTEGER NOT NULL DEFAULT 0,
+                parent_raw_id TEXT NOT NULL DEFAULT ''
             );
 
             CREATE INDEX IF NOT EXISTS idx_samples_kind_triage
@@ -98,7 +106,33 @@ class AnnotatorDB:
                 ON history_stack(scope_key, stack_type, hist_id DESC);
             """
         )
+        self._ensure_v4_columns()
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_samples_v4_gate ON samples(game, kind, status, crop_verified, label_verified);"
+        )
         self._conn.commit()
+
+    def _ensure_v4_columns(self) -> None:
+        cols_existing = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(samples);").fetchall()
+        }
+        migrations = [
+            ("game", "TEXT NOT NULL DEFAULT 'tos'"),
+            ("crop_verified", "INTEGER NOT NULL DEFAULT 0"),
+            ("label_verified", "INTEGER NOT NULL DEFAULT 0"),
+            ("parent_raw_id", "TEXT NOT NULL DEFAULT ''"),
+        ]
+        for col_name, col_ddl in migrations:
+            if col_name not in cols_existing:
+                self._conn.execute(f"ALTER TABLE samples ADD COLUMN {col_name} {col_ddl};")
+        self._conn.execute(
+            """
+            UPDATE samples
+            SET crop_verified = 1, label_verified = 1
+            WHERE status = 'REVIEWED' AND kind != 'RAW_SCENE' AND label_verified = 0;
+            """
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -126,12 +160,20 @@ class AnnotatorDB:
         sample_weight: float = 1.0,
         overwrite_reviewed: bool = False,
         insert_only: bool = False,
+        game: str = "tos",
+        crop_verified: int = 0,
+        label_verified: int = 0,
+        parent_raw_id: str = "",
+        force_pending: bool = False,
     ) -> None:
         now = time.time()
         tags_str = ",".join(sorted(set(mechanic_tags or [])))
         ann_str = json.dumps(annotation, ensure_ascii=False)
         dis_str = json.dumps(disagreement_indices or [])
-        default_status = "AUTO_GREEN" if triage_tier == "GREEN" else "PENDING"
+        if kind == "RAW_SCENE" or force_pending:
+            default_status = "PENDING"
+        else:
+            default_status = "AUTO_GREEN" if triage_tier == "GREEN" else "PENDING"
 
         with self._lock:
             row = self._conn.execute(
@@ -149,9 +191,15 @@ class AnnotatorDB:
                     cols, rows, media_a_path, media_b_path, extra_media_path,
                     triage_tier, uncertainty_score, status, mechanic_tags,
                     annotation_json, prelabel_json, disagreement_json,
-                    lint_warnings_json, sample_weight, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
+                    lint_warnings_json, sample_weight, updated_at,
+                    game, crop_verified, label_verified, parent_raw_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(sample_id) DO UPDATE SET
+                    cols=excluded.cols,
+                    rows=excluded.rows,
+                    media_a_path=excluded.media_a_path,
+                    media_b_path=excluded.media_b_path,
+                    extra_media_path=excluded.extra_media_path,
                     triage_tier=excluded.triage_tier,
                     uncertainty_score=excluded.uncertainty_score,
                     status=excluded.status,
@@ -160,7 +208,11 @@ class AnnotatorDB:
                     prelabel_json=excluded.prelabel_json,
                     disagreement_json=excluded.disagreement_json,
                     sample_weight=excluded.sample_weight,
-                    updated_at=excluded.updated_at
+                    updated_at=excluded.updated_at,
+                    game=excluded.game,
+                    crop_verified=excluded.crop_verified,
+                    label_verified=excluded.label_verified,
+                    parent_raw_id=excluded.parent_raw_id
                 """,
                 (
                     sample_id,
@@ -183,6 +235,10 @@ class AnnotatorDB:
                     dis_str,
                     float(sample_weight),
                     now,
+                    str(game or "tos"),
+                    int(bool(crop_verified)),
+                    int(bool(label_verified)),
+                    str(parent_raw_id or ""),
                 ),
             )
 
@@ -249,6 +305,10 @@ class AnnotatorDB:
             "lint_warnings": json.loads(row["lint_warnings_json"] or "[]"),
             "sample_weight": float(row["sample_weight"]),
             "updated_at": float(row["updated_at"]),
+            "game": row["game"] if "game" in row.keys() else "tos",
+            "crop_verified": bool(row["crop_verified"]) if "crop_verified" in row.keys() else False,
+            "label_verified": bool(row["label_verified"]) if "label_verified" in row.keys() else False,
+            "parent_raw_id": row["parent_raw_id"] if "parent_raw_id" in row.keys() else "",
         }
         if include_ann:
             ann = json.loads(row["annotation_json"])
@@ -262,6 +322,7 @@ class AnnotatorDB:
         self,
         *,
         kind: str = "BOARD_PAIR",
+        game: str = "ALL",
         triage_tier: str = "ALL",
         status: str = "ALL",
         mechanic: str = "",
@@ -272,6 +333,9 @@ class AnnotatorDB:
     ) -> dict[str, Any]:
         clauses = ["kind = ?"]
         params: list[Any] = [kind]
+        if game and game != "ALL":
+            clauses.append("game = ?")
+            params.append(game)
         if triage_tier and triage_tier != "ALL":
             clauses.append("triage_tier = ?")
             params.append(triage_tier)
@@ -322,13 +386,17 @@ class AnnotatorDB:
                 raise KeyError(f"Sample not found: {sample_id}")
 
             kind = row["kind"]
+            row_game = str(row["game"] or "tos")
             errors: list[str] = []
             warnings: list[str] = []
             norm_ann = copy.deepcopy(annotation)
 
             if status != "REJECTED":
-                if kind == "BOARD_PAIR":
-                    norm_ann, errors, warnings = lint_and_normalize_board(norm_ann)
+                if kind == "RAW_SCENE":
+                    norm_ann["game"] = str(norm_ann.get("game") or row_game)
+                    norm_ann, errors, warnings = lint_and_normalize_raw_scene(norm_ann)
+                elif kind == "BOARD_PAIR":
+                    norm_ann, errors, warnings = lint_and_normalize_board(norm_ann, game=row_game)
                 elif kind == "UPPER_STRIP":
                     norm_ann, errors, warnings = lint_and_normalize_strip(norm_ann)
 
@@ -339,6 +407,8 @@ class AnnotatorDB:
                 prev_snap = {
                     "sample_id": sample_id,
                     "status": row["status"],
+                    "crop_verified": int(row["crop_verified"]),
+                    "label_verified": int(row["label_verified"]),
                     "annotation": json.loads(row["annotation_json"]),
                     "lint_warnings": json.loads(row["lint_warnings_json"] or "[]"),
                 }
@@ -351,11 +421,26 @@ class AnnotatorDB:
                     (sample_id,),
                 )
 
+            if status == "REJECTED":
+                new_crop_v = 0
+                new_label_v = 0
+            elif kind == "RAW_SCENE":
+                new_crop_v = 1 if status == "REVIEWED" else 0
+                new_label_v = 0
+            else:
+                new_crop_v = 1 if status == "REVIEWED" else int(row["crop_verified"])
+                new_label_v = 1 if status == "REVIEWED" else 0
+
+            new_cols = int(norm_ann.get("cols", row["cols"])) if kind in ("RAW_SCENE", "BOARD_PAIR") else int(row["cols"])
+            new_rows = int(norm_ann.get("rows", row["rows"])) if kind in ("RAW_SCENE", "BOARD_PAIR") else int(row["rows"])
+            new_game = str(norm_ann.get("game", row_game)) if kind in ("RAW_SCENE", "BOARD_PAIR") else row_game
+
             tags = self._extract_tags_from_annotation(kind, norm_ann)
             self._conn.execute(
                 """
                 UPDATE samples
-                SET annotation_json = ?, status = ?, lint_warnings_json = ?, mechanic_tags = ?, updated_at = ?
+                SET annotation_json = ?, status = ?, lint_warnings_json = ?, mechanic_tags = ?,
+                    cols = ?, rows = ?, game = ?, crop_verified = ?, label_verified = ?, updated_at = ?
                 WHERE sample_id = ?
                 """,
                 (
@@ -363,6 +448,11 @@ class AnnotatorDB:
                     status,
                     json.dumps(warnings, ensure_ascii=False),
                     ",".join(sorted(tags)),
+                    new_cols,
+                    new_rows,
+                    new_game,
+                    new_crop_v,
+                    new_label_v,
                     time.time(),
                     sample_id,
                 ),
@@ -370,6 +460,209 @@ class AnnotatorDB:
             self._conn.commit()
             updated = self.get_sample(sample_id)
             return {"ok": True, "errors": [], "warnings": warnings, "sample": updated}
+
+    def approve_raw_scene_crops(
+        self,
+        sample_id: str,
+        raw_ann: dict[str, Any],
+        crop_out_dir: Path | None = None,
+        prelabeler: Any | None = None,
+    ) -> dict[str, Any]:
+        """
+        Stage 1 -> Stage 2 Hand-off:
+          1. Validates & saves `RAW_SCENE` as `REVIEWED, crop_verified=1` (or `REJECTED` if `is_clear_and_stable=False`).
+          2. Slices verified `board_box_norm` (+ ToS `team_bar_box_norm`), `enemy_hud_box_norm`, and optional
+             `popup_box_norm` into pure separated image files under gitignored `crop_out_dir`.
+          3. Enqueues child `BOARD_PAIR`, `UPPER_STRIP`, and `ENEMY_POPUP` items with ONNX draft prelabels
+             while STRICTLY keeping `crop_verified=1, label_verified=0, status='PENDING'` so Stage 2 human
+             label verification is mandatory before any training export!
+        """
+        raw_sample = self.get_sample(sample_id)
+        if raw_sample is None:
+            return {"ok": False, "errors": [f"Raw scene not found: {sample_id}"]}
+        if raw_sample["kind"] != "RAW_SCENE":
+            return {"ok": False, "errors": [f"Sample {sample_id} is {raw_sample['kind']}, expected RAW_SCENE"]}
+
+        is_clear = bool(raw_ann.get("is_clear_and_stable", True))
+        target_status = "REVIEWED" if is_clear else "REJECTED"
+        save_res = self.save_sample_annotation(sample_id, raw_ann, status=target_status)
+        if not save_res["ok"]:
+            return save_res
+        if not is_clear:
+            return {"ok": True, "sample": save_res["sample"], "spawned_children": []}
+
+        norm_ann = save_res["sample"]["annotation"]
+        game = str(norm_ann.get("game") or raw_sample.get("game") or "tos")
+        vid = str(raw_sample["video_id"])
+        src_ds = str(raw_sample["source_dataset"])
+        dim = str(raw_sample["dimension"])
+        title = str(raw_sample["title"])
+        weight = float(raw_sample["sample_weight"])
+        cols = int(norm_ann.get("cols", 6))
+        rows = int(norm_ann.get("rows", 5))
+
+        pa = Path(raw_sample["media_a_path"])
+        pb = Path(raw_sample["media_b_path"]) if raw_sample.get("media_b_path") else pa
+        if not pa.is_file():
+            return {"ok": False, "errors": [f"Missing raw Frame A file: {pa}"]}
+        ima = Image.open(pa).convert("RGB")
+        imb = Image.open(pb).convert("RGB") if pb.is_file() else ima.copy()
+        w, h = ima.size
+
+        base_out = Path(crop_out_dir) if crop_out_dir else (self.db_path.parent / "verified_crops" / game / vid)
+        base_out.mkdir(parents=True, exist_ok=True)
+        safe_stem = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in sample_id)[-72:]
+        spawned: list[dict[str, str]] = []
+
+        def _crop_norm(im: Image.Image, box_n: list[float]) -> Image.Image:
+            x1, y1, x2, y2 = box_n
+            px1 = max(0, min(w - 2, int(round(x1 * w))))
+            py1 = max(0, min(h - 2, int(round(y1 * h))))
+            px2 = max(px1 + 2, min(w, int(round(x2 * w))))
+            py2 = max(py1 + 2, min(h, int(round(y2 * h))))
+            return im.crop((px1, py1, px2, py2))
+
+        # 1) Child BOARD_PAIR (+ ToS TeamBar)
+        if norm_ann.get("has_board"):
+            ba_crop = _crop_norm(ima, norm_ann["board_box_norm"])
+            bb_crop = _crop_norm(imb, norm_ann["board_box_norm"])
+            ba_path = base_out / f"{safe_stem}_board_a.png"
+            bb_path = base_out / f"{safe_stem}_board_b.png"
+            ba_crop.save(ba_path)
+            bb_crop.save(bb_path)
+
+            team_a_str = ""
+            ta_crop: Image.Image | None = None
+            tb_crop: Image.Image | None = None
+            tb_box = norm_ann.get("team_bar_box_norm", [0, 0, 0, 0])
+            if game == "tos" and len(tb_box) == 4 and (tb_box[2] - tb_box[0]) >= 0.15 and (tb_box[3] - tb_box[1]) >= 0.02:
+                ta_crop = _crop_norm(ima, tb_box)
+                tb_crop = _crop_norm(imb, tb_box)
+                ta_path = base_out / f"{safe_stem}_team_a.png"
+                tb_path = base_out / f"{safe_stem}_team_b.png"
+                ta_crop.save(ta_path)
+                tb_crop.save(tb_path)
+                team_a_str = str(ta_path.resolve())
+
+            if prelabeler is not None and hasattr(prelabeler, "prelabel_v4_board"):
+                b_ann, tier, u_sc, dis_idx = prelabeler.prelabel_v4_board(
+                    ba_crop, bb_crop, cols=cols, rows=rows, game=game, team_a=ta_crop, team_b=tb_crop
+                )
+            else:
+                b_ann = make_default_board_annotation(cols=cols, rows=rows, is_valid_board=True)
+                b_ann["game"] = game
+                tier, u_sc, dis_idx = "RED", 0.75, []
+
+            b_sid = f"{sample_id}__board"
+            b_tags = list(self._extract_tags_from_annotation("BOARD_PAIR", b_ann))
+            self.upsert_prelabeled_sample(
+                sample_id=b_sid,
+                kind="BOARD_PAIR",
+                video_id=vid,
+                source_dataset=src_ds,
+                dimension=dim,
+                title=title,
+                cols=cols,
+                rows=rows,
+                media_a_path=str(ba_path.resolve()),
+                media_b_path=str(bb_path.resolve()),
+                extra_media_path=team_a_str,
+                triage_tier=tier,
+                uncertainty_score=u_sc,
+                mechanic_tags=b_tags,
+                annotation=b_ann,
+                disagreement_indices=dis_idx,
+                sample_weight=weight,
+                game=game,
+                crop_verified=1,
+                label_verified=0,
+                parent_raw_id=sample_id,
+                force_pending=True,
+            )
+            spawned.append({"kind": "BOARD_PAIR", "sample_id": b_sid})
+
+        # 2) Child UPPER_STRIP (Enemy & Skill Icons)
+        if norm_ann.get("has_enemy_hud"):
+            hud_native = _crop_norm(ima, norm_ann["enemy_hud_box_norm"])
+            hud_nat_path = base_out / f"{safe_stem}_hud_native.png"
+            hud_native.save(hud_nat_path)
+            if game == "tos":
+                hud_std = hud_native.resize((768, 448), Image.Resampling.BILINEAR)
+                hud_path = base_out / f"{safe_stem}_hud_768x448.png"
+                hud_std.save(hud_path)
+            else:
+                hud_std = hud_native
+                hud_path = hud_nat_path
+
+            if prelabeler is not None and hasattr(prelabeler, "prelabel_v4_strip") and game == "tos":
+                s_ann, s_tier, s_u = prelabeler.prelabel_v4_strip(hud_std)
+            else:
+                s_ann = {"schema_version": 4, "is_clean_negative": False, "is_exhaustive": True, "boxes": []}
+                s_tier, s_u = "RED", 0.70
+
+            s_sid = f"{sample_id}__hud"
+            s_tags = list(self._extract_tags_from_annotation("UPPER_STRIP", s_ann))
+            self.upsert_prelabeled_sample(
+                sample_id=s_sid,
+                kind="UPPER_STRIP",
+                video_id=vid,
+                source_dataset=src_ds,
+                dimension=dim,
+                title=title,
+                cols=1,
+                rows=1,
+                media_a_path=str(hud_path.resolve()),
+                extra_media_path=str(hud_nat_path.resolve()),
+                triage_tier=s_tier,
+                uncertainty_score=s_u,
+                mechanic_tags=s_tags,
+                annotation=s_ann,
+                sample_weight=weight,
+                game=game,
+                crop_verified=1,
+                label_verified=0,
+                parent_raw_id=sample_id,
+                force_pending=True,
+            )
+            spawned.append({"kind": "UPPER_STRIP", "sample_id": s_sid})
+
+        # 3) Child ENEMY_POPUP (Long-Press Skill Dialog)
+        if norm_ann.get("has_popup"):
+            pop_path = base_out / f"{safe_stem}_popup.png"
+            ima.save(pop_path)
+            if prelabeler is not None and hasattr(prelabeler, "prelabel_popup"):
+                p_ann, p_tier, p_u = prelabeler.prelabel_popup(ima)
+                p_ann["tight_box_norm"] = norm_ann["popup_box_norm"]
+            else:
+                p_ann = {"schema_version": 4, "tight_box_norm": norm_ann["popup_box_norm"], "lines": []}
+                p_tier, p_u = "AMBER", 0.60
+            p_sid = f"{sample_id}__popup"
+            p_tags = list(self._extract_tags_from_annotation("ENEMY_POPUP", p_ann))
+            self.upsert_prelabeled_sample(
+                sample_id=p_sid,
+                kind="ENEMY_POPUP",
+                video_id=vid,
+                source_dataset=src_ds,
+                dimension=dim,
+                title=title,
+                cols=1,
+                rows=1,
+                media_a_path=str(pop_path.resolve()),
+                triage_tier=p_tier,
+                uncertainty_score=p_u,
+                mechanic_tags=p_tags,
+                annotation=p_ann,
+                sample_weight=weight * 1.3,
+                game=game,
+                crop_verified=1,
+                label_verified=0,
+                parent_raw_id=sample_id,
+                force_pending=True,
+            )
+            spawned.append({"kind": "ENEMY_POPUP", "sample_id": p_sid})
+
+        self.commit()
+        return {"ok": True, "sample": save_res["sample"], "spawned_children": spawned}
 
     def _extract_tags_from_annotation(self, kind: str, ann: dict[str, Any]) -> set[str]:
         tags: set[str] = set()
@@ -399,6 +692,16 @@ class AnnotatorDB:
                 tags.add(b.get("class_id", ""))
                 if b.get("has_digit"):
                     tags.add("HAS_DIGIT")
+        elif kind == "RAW_SCENE":
+            if not ann.get("is_clear_and_stable", True):
+                tags.add("BLUR_OR_NON_BATTLE")
+            else:
+                if ann.get("has_board"):
+                    tags.add(f"BOARD_{ann.get('cols', 6)}x{ann.get('rows', 5)}")
+                if ann.get("has_enemy_hud"):
+                    tags.add("HAS_HUD")
+                if ann.get("has_popup"):
+                    tags.add("HAS_POPUP")
         elif kind == "ENEMY_POPUP":
             tags.add("POPUP")
             if any(ln.get("is_greyed") for ln in ann.get("lines", [])):
@@ -425,6 +728,8 @@ class AnnotatorDB:
             cur_snap = {
                 "sample_id": sample_id,
                 "status": cur_row["status"],
+                "crop_verified": int(cur_row["crop_verified"]),
+                "label_verified": int(cur_row["label_verified"]),
                 "annotation": json.loads(cur_row["annotation_json"]),
                 "lint_warnings": json.loads(cur_row["lint_warnings_json"] or "[]"),
             }
@@ -436,10 +741,18 @@ class AnnotatorDB:
 
             snap = json.loads(hist["snapshot_json"])
             tags = self._extract_tags_from_annotation(cur_row["kind"], snap["annotation"])
+            restored_crop_v = int(snap.get("crop_verified", 1 if snap["status"] == "REVIEWED" else 0))
+            restored_label_v = int(
+                snap.get(
+                    "label_verified",
+                    1 if (snap["status"] == "REVIEWED" and cur_row["kind"] != "RAW_SCENE") else 0,
+                )
+            )
             self._conn.execute(
                 """
                 UPDATE samples
-                SET annotation_json = ?, status = ?, lint_warnings_json = ?, mechanic_tags = ?, updated_at = ?
+                SET annotation_json = ?, status = ?, lint_warnings_json = ?, mechanic_tags = ?,
+                    crop_verified = ?, label_verified = ?, updated_at = ?
                 WHERE sample_id = ?
                 """,
                 (
@@ -447,6 +760,8 @@ class AnnotatorDB:
                     snap["status"],
                     json.dumps(snap.get("lint_warnings", []), ensure_ascii=False),
                     ",".join(sorted(tags)),
+                    restored_crop_v,
+                    restored_label_v,
                     time.time(),
                     sample_id,
                 ),
@@ -650,31 +965,59 @@ class AnnotatorDB:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT kind, triage_tier, status, COUNT(*) AS cnt
+                SELECT game, kind, triage_tier, status, crop_verified, label_verified, COUNT(*) AS cnt
                 FROM samples
-                GROUP BY kind, triage_tier, status
+                GROUP BY game, kind, triage_tier, status, crop_verified, label_verified
                 """
             ).fetchall()
             patch_cnt = self._conn.execute("SELECT COUNT(*) FROM patch_items").fetchone()[0]
             vid_cnt = self._conn.execute("SELECT COUNT(DISTINCT video_id) FROM samples").fetchone()[0]
 
         by_kind: dict[str, dict[str, int]] = {}
+        by_game: dict[str, dict[str, int]] = {}
         total_samples = 0
+        total_verified_ready = 0
         for r in rows:
             k = r["kind"]
+            g = r["game"] or "tos"
             cnt = int(r["cnt"])
+            is_v4_ready = (
+                r["status"] == "REVIEWED"
+                and int(r["crop_verified"]) == 1
+                and int(r["label_verified"]) == 1
+                and k != "RAW_SCENE"
+            )
             total_samples += cnt
+            if is_v4_ready:
+                total_verified_ready += cnt
             d = by_kind.setdefault(
                 k,
-                {"total": 0, "RED": 0, "AMBER": 0, "GREEN": 0, "REVIEWED": 0, "AUTO_GREEN": 0, "PENDING": 0, "REJECTED": 0},
+                {
+                    "total": 0, "RED": 0, "AMBER": 0, "GREEN": 0,
+                    "REVIEWED": 0, "AUTO_GREEN": 0, "PENDING": 0, "REJECTED": 0,
+                    "VERIFIED_READY": 0,
+                },
             )
             d["total"] += cnt
             d[r["triage_tier"]] = d.get(r["triage_tier"], 0) + cnt
             d[r["status"]] = d.get(r["status"], 0) + cnt
+            if is_v4_ready:
+                d["VERIFIED_READY"] += cnt
+
+            gd = by_game.setdefault(g, {"total": 0, "RAW_PENDING": 0, "STAGE2_PENDING": 0, "VERIFIED_READY": 0})
+            gd["total"] += cnt
+            if k == "RAW_SCENE" and r["status"] == "PENDING":
+                gd["RAW_PENDING"] += cnt
+            elif k != "RAW_SCENE" and r["status"] in ("PENDING", "AUTO_GREEN"):
+                gd["STAGE2_PENDING"] += cnt
+            if is_v4_ready:
+                gd["VERIFIED_READY"] += cnt
 
         return {
             "total_samples": total_samples,
+            "verified_ready_for_training": total_verified_ready,
             "distinct_videos_and_sessions": int(vid_cnt),
             "total_clustered_patches": int(patch_cnt),
             "by_kind": by_kind,
+            "by_game": by_game,
         }

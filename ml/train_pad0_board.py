@@ -43,6 +43,7 @@ from ml.lora import (  # noqa: E402
 )
 from ml.pad0_board_arch import Pad0BoardNetV1  # noqa: E402
 from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
+from ml.verified_gate import add_verified_gate_cli_args, require_verified_dataset_gate  # noqa: E402
 from ml.supplement_loader import (  # noqa: E402
     DEFAULT_MAX_SUPPLEMENT_SHARE,
     load_cumulative_pad_board_supplements,
@@ -425,7 +426,7 @@ def calibrate_pad0_thresholds(P: np.ndarray, T: np.ndarray, M: np.ndarray) -> di
 
 
 def train_and_export_pad0(
-    data_dir: Path = REPO_ROOT / "ml" / "datasets" / "pad0_v1",
+    data_dir: Path = REPO_ROOT / "ml" / "datasets" / "verified_v4",
     run_dir: Path = REPO_ROOT / "ml" / "runs" / "pad0_board_v1",
     onnx_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "pad0_board_v1.onnx",
     meta_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "pad0_board_meta.json",
@@ -435,6 +436,7 @@ def train_and_export_pad0(
     max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
     force_promote: bool = False,
     skip_gate: bool = False,
+    allow_unverified: bool = False,
     base_ckpt: Path | None = None,
     lora_name: str = "",
     lora_rank: int = 8,
@@ -443,6 +445,9 @@ def train_and_export_pad0(
     lora_resume: Path | None = None,
     lora_out: Path | None = None,
 ) -> dict[str, Any]:
+    require_verified_dataset_gate(
+        data_dir, game="pad0", required_kind="BOARD_PAIR", allow_unverified=allow_unverified
+    )
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
@@ -450,14 +455,21 @@ def train_and_export_pad0(
     if use_amp:
         torch.backends.cudnn.benchmark = True
 
+    tr_npz = data_dir / "pad0_6x5_verified_v1_train.npz"
+    if not tr_npz.is_file():
+        tr_npz = data_dir / "boards_6x5_train.npz"
+    va_npz = data_dir / "pad0_6x5_verified_v1_val.npz"
+    if not va_npz.is_file():
+        va_npz = data_dir / "boards_6x5_val.npz"
+
     tr_ds = Pad0DualBoardDataset(
-        data_dir / "boards_6x5_train.npz",
+        tr_npz,
         augment=True,
         seed=101,
         supplements_data_dir=data_dir,
         max_supplement_share=max_supplement_share,
     )
-    va_ds = Pad0DualBoardDataset(data_dir / "boards_6x5_val.npz", augment=False, seed=202)
+    va_ds = Pad0DualBoardDataset(va_npz, augment=False, seed=202)
     real_va_path = data_dir / "boards_6x5_val_real.npz"
     real_va_ds = Pad0DualBoardDataset(real_va_path, augment=False, seed=303) if real_va_path.is_file() else None
 
@@ -686,7 +698,7 @@ def train_and_export_pad0(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train and export Pad0BoardNetV1 ONNX")
-    parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "ml" / "datasets" / "pad0_v1")
+    parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "ml" / "datasets" / "verified_v4")
     parser.add_argument("--run-dir", type=Path, default=REPO_ROOT / "ml" / "runs" / "pad0_board_v1")
     parser.add_argument("--epochs", type=int, default=36)
     parser.add_argument("--batch-size", type=int, default=24)
@@ -694,6 +706,7 @@ def main() -> None:
     parser.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
     parser.add_argument("--force-promote", action="store_true")
     parser.add_argument("--skip-gate", action="store_true")
+    add_verified_gate_cli_args(parser)
     add_lora_cli_args(parser)
     args = parser.parse_args()
     train_and_export_pad0(
@@ -705,6 +718,7 @@ def main() -> None:
         max_supplement_share=args.max_supplement_share,
         force_promote=args.force_promote,
         skip_gate=args.skip_gate,
+        allow_unverified=args.allow_unverified,
         base_ckpt=args.base_ckpt,
         lora_name=args.lora_name,
         lora_rank=args.lora_rank,

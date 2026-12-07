@@ -19,17 +19,19 @@ import webbrowser
 from pathlib import Path
 
 from ml.tools.v3_annotator.db import AnnotatorDB
-from ml.tools.v3_annotator.exporter import export_v3_golden_dataset
+from ml.tools.v3_annotator.exporter import export_v3_golden_dataset, export_verified_v4_dataset
 from ml.tools.v3_annotator.prelabel_engine import (
     FourTeacherPrelabeler,
     extract_real_videos_to_inbox,
     ingest_corpus_into_db,
+    ingest_raw_videos_or_staging_to_workbench,
 )
 from ml.tools.v3_annotator.server import create_workbench_server
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DB = REPO_ROOT / "ml" / "datasets" / "v3_annotator_workspace" / "annotations.sqlite"
 DEFAULT_EXPORT = REPO_ROOT / "ml" / "datasets" / "phase4_v3"
+DEFAULT_V4_EXPORT = REPO_ROOT / "ml" / "datasets" / "verified_v4"
 
 
 def main() -> int:
@@ -42,17 +44,29 @@ def main() -> int:
     p_ing.add_argument("--skip-broad", action="store_true", help="Skip youtube_broad_corpus_v1 ingestion")
     p_ing.add_argument("--only-longtail-v3", action="store_true", help="Only append youtube_v3_longtail_1080p60")
 
+    p_raw = sub.add_parser("ingest-raw", help="Extract raw dual frames from videos/images into Stage-1 RAW_SCENE queue")
+    p_raw.add_argument("--db", type=Path, default=DEFAULT_DB)
+    p_raw.add_argument("--game", choices=["tos", "pad0", "pad_classic"], default="tos")
+    p_raw.add_argument("--origin", default="phone_pull")
+    p_raw.add_argument("--target-pairs", type=int, default=16)
+    p_raw.add_argument("paths", nargs="+", type=Path, help="Video/image files or directories to enqueue into Stage 1")
+
     p_srv = sub.add_parser("serve", help="Start local web workbench server")
     p_srv.add_argument("--db", type=Path, default=DEFAULT_DB)
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=7870)
     p_srv.add_argument("--export-dir", type=Path, default=DEFAULT_EXPORT)
+    p_srv.add_argument("--v4-export-dir", type=Path, default=DEFAULT_V4_EXPORT)
     p_srv.add_argument("--open-browser", action="store_true")
 
     p_exp = sub.add_parser("export", help="Export group-disjoint V3 golden dataset")
     p_exp.add_argument("--db", type=Path, default=DEFAULT_DB)
     p_exp.add_argument("--out", type=Path, default=DEFAULT_EXPORT)
     p_exp.add_argument("--reviewed-only", action="store_true")
+
+    p_exp4 = sub.add_parser("export-v4", help="Export strictly verified V4 3-game dataset + training certificate")
+    p_exp4.add_argument("--db", type=Path, default=DEFAULT_DB)
+    p_exp4.add_argument("--out", type=Path, default=DEFAULT_V4_EXPORT)
 
     p_st = sub.add_parser("stats", help="Print SQLite workspace statistics")
     p_st.add_argument("--db", type=Path, default=DEFAULT_DB)
@@ -95,11 +109,31 @@ def main() -> int:
             db.close()
         return 0
 
+    if cmd == "ingest-raw":
+        db = AnnotatorDB(args.db)
+        try:
+            res = ingest_raw_videos_or_staging_to_workbench(
+                db, list(args.paths), game=args.game, origin=args.origin, target_pairs=args.target_pairs
+            )
+            print(json.dumps({"ok": True, **res, "stats": db.get_dashboard_stats()}, ensure_ascii=False, indent=2))
+        finally:
+            db.close()
+        return 0
+
     if cmd == "export":
         db = AnnotatorDB(args.db)
         try:
             summary = export_v3_golden_dataset(db, args.out, reviewed_only=args.reviewed_only)
             print(json.dumps(summary, ensure_ascii=False, indent=2))
+        finally:
+            db.close()
+        return 0
+
+    if cmd == "export-v4":
+        db = AnnotatorDB(args.db)
+        try:
+            cert = export_verified_v4_dataset(db, args.out)
+            print(json.dumps(cert, ensure_ascii=False, indent=2))
         finally:
             db.close()
         return 0
@@ -114,7 +148,13 @@ def main() -> int:
 
     # Default: `serve`
     db = AnnotatorDB(args.db)
-    srv = create_workbench_server(db, host=args.host, port=args.port, export_dir=args.export_dir)
+    srv = create_workbench_server(
+        db,
+        host=args.host,
+        port=args.port,
+        export_dir=args.export_dir,
+        v4_export_dir=getattr(args, "v4_export_dir", DEFAULT_V4_EXPORT),
+    )
     url = f"http://{args.host}:{args.port}"
     print(f"[V3-ANNOTATOR] Workbench listening on {url} (DB: {args.db})", flush=True)
     if getattr(args, "open_browser", False):

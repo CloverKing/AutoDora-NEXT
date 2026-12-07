@@ -3,23 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AutoDora V3 半自动标定与主动学习工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <title>AutoDora V4 三游戏两阶段原始素材与分区标定工作台</title>
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <!-- Top Bar -->
   <header class="topbar">
-    <div class="brand">✦ AutoDora V3 半自动标定台</div>
+    <div class="brand">✦ AutoDora V4 两阶段标定台</div>
     <nav class="mode-tabs">
-      <button class="mode-tab active" data-mode="BOARD">① 盘面双帧画布</button>
+      <button class="mode-tab active" data-mode="RAW">⓪ 原始抽帧与三区质检</button>
+      <button class="mode-tab" data-mode="BOARD">① 盘面双帧精标</button>
       <button class="mode-tab" data-mode="CLUSTER">② 缩略图墙批标 (10×)</button>
-      <button class="mode-tab" data-mode="STRIP">③ 敌技顶栏 3× 实框台</button>
-      <button class="mode-tab" data-mode="POPUP">④ 暗色弹窗 OCR 试算台</button>
+      <button class="mode-tab" data-mode="STRIP">③ 敌技顶栏实框台</button>
+      <button class="mode-tab" data-mode="POPUP">④ 暗色弹窗 OCR 台</button>
     </nav>
     <div class="top-actions">
       <span class="stat-pill" id="globalStatPill">加载统计中...</span>
-      <button class="btn" id="btnHelp">? 快捷键指南</button>
-      <button class="btn btn-success" id="btnExport">⚡ 导出 V3 黄金数据集</button>
+      <button class="btn" id="btnIngestRaw">📥 导入原始素材</button>
+      <button class="btn" id="btnHelp">? 指南</button>
+      <button class="btn btn-success" id="btnExportV4" title="仅导出通过阶段一裁切质检 + 阶段二人工精标 (crop_verified=1 & label_verified=1) 的纯净样本并签发训练证书">⚡ 导出已标定 V4 训练集</button>
     </div>
   </header>
 
@@ -28,6 +30,14 @@
     <!-- Left Queue / Cluster Sidebar -->
     <aside class="panel panel-left">
       <div class="filter-box" id="sampleFilterBox">
+        <div class="filter-row">
+          <select id="selGame">
+            <option value="ALL">全部三游戏</option>
+            <option value="tos">神魔之塔 (tos)</option>
+            <option value="pad0">智龙迷城 0 (pad0)</option>
+            <option value="pad_classic">经典智龙迷城 (pad_classic)</option>
+          </select>
+        </div>
         <div class="filter-row">
           <select id="selTriage">
             <option value="ALL">全部分流 (红区置顶)</option>
@@ -139,8 +149,62 @@
 
     <!-- Right Inspector / Palette Panel -->
     <aside class="panel panel-right" id="rightInspector">
+      <!-- Mode 0: Stage-1 Raw Frame & 3-Region Crop QA Inspector -->
+      <div id="rawInspectorPane" style="display:flex;flex-direction:column;gap:9px;">
+        <div class="card" style="border-color:rgba(56,189,248,0.55);background:rgba(15,23,42,0.78);">
+          <div class="card-title">
+            <span>⓪ 第一阶段：抽帧清晰度、稳定性与三区裁切标定</span>
+            <span id="rawStabilityBadge" class="badge badge-AMBER">待检</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45;">
+            按 <span class="kbd">Space</span> 闪烁对比 <b>帧A ↔ 帧B</b> 检查是否有残影/转珠拖影/攻击闪白；在左侧画布<b>拖动或拉四角调整</b>琥珀框（敌人/敌技区）、紫框（队伍头像栏）、青框（版面网格），确认无误后按 <span class="kbd">Enter</span> 一键裁切并送入第二阶段精标队列！
+          </div>
+          <div class="filter-row" id="rawTelemetryRow" style="font-size:11.5px;color:#cbd5e1;justify-content:space-between;padding-top:2px;">
+            <span id="lblRawSharpness">清晰度: -</span>
+            <span id="lblRawDiff">双帧差分: -</span>
+            <span id="lblRawActiveBox" style="color:#7dd3fc;">当前框: 版面区</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">区域有效性开关 & 棋盘规格</div>
+          <label class="toggle-row"><span>画面清晰稳定 (取消则作为废帧剔除)</span><input type="checkbox" id="chkRawClear" checked /></label>
+          <label class="toggle-row"><span style="color:#7dd3fc;">☑ 保留『版面区』(青框 → 送入 ① 盘面台)</span><input type="checkbox" id="chkRawHasBoard" checked /></label>
+          <label class="toggle-row"><span style="color:#fcd34d;">☑ 保留『敌人与敌技区』(琥珀框 → 送入 ③ 敌技台)</span><input type="checkbox" id="chkRawHasHud" checked /></label>
+          <label class="toggle-row"><span style="color:#f472b6;">☑ 保留『长按敌技弹窗』(粉框 → 送入 ④ 弹窗台)</span><input type="checkbox" id="chkRawHasPopup" /></label>
+          <div class="filter-row" style="margin-top:4px;">
+            <select id="selRawGame">
+              <option value="tos">神魔之塔 (tos)</option>
+              <option value="pad0">智龙迷城 0 (pad0)</option>
+              <option value="pad_classic">经典智龙迷城 (pad_classic)</option>
+            </select>
+            <select id="selRawGridSpec">
+              <option value="6x5">6 × 5 标准盘</option>
+              <option value="6x8">6 × 8 扩版违建</option>
+              <option value="7x6">7 × 6 大盘面</option>
+              <option value="5x4">5 × 4 小盘面</option>
+            </select>
+          </div>
+          <button class="btn" id="btnSnapTeamBar" title="根据当前版面框顶部自动对齐神魔之塔 6 槽队伍头像浮标栏">⚡ 按版面框自动贴合队伍头像栏</button>
+        </div>
+
+        <div class="card raw-peek-card">
+          <div class="card-title"><span>🔍 敌人与敌技区实时裁切预览 (琥珀框)</span></div>
+          <canvas id="rawPreviewHud" width="352" height="198" style="width:100%;height:auto;border-radius:6px;"></canvas>
+          <div class="card-title" id="rawTeamPreviewTitle"><span>🔍 队伍头像浮标栏预览 (紫框 · 6槽)</span></div>
+          <canvas id="rawPreviewTeam" width="352" height="56" style="width:100%;height:auto;border-radius:6px;"></canvas>
+          <div class="card-title"><span>🔍 版面网格对齐预览 (青框 · 虚线须贴合珠缝)</span></div>
+          <canvas id="rawPreviewBoard" width="352" height="260" style="width:100%;height:auto;border-radius:6px;"></canvas>
+        </div>
+
+        <div class="filter-row">
+          <button class="btn btn-danger" id="btnRawReject" style="flex:1;">✕ 模糊/非战斗废帧剔除 (X)</button>
+          <button class="btn btn-success" id="btnRawApprove" style="flex:1.6;">✓ 清晰稳定·裁切送标 (Enter)</button>
+        </div>
+      </div>
+
       <!-- Mode 1 Board Brushes -->
-      <div id="boardPalettePane" style="display:flex;flex-direction:column;gap:9px;">
+      <div id="boardPalettePane" class="hidden" style="display:flex;flex-direction:column;gap:9px;">
         <div class="card raw-peek-card">
           <div class="card-title">
             <span>🔍 光标格无遮挡原图 (帧A / 帧B)</span>
@@ -157,9 +221,12 @@
           <label class="toggle-row"><span>有效战斗盘面 (取消则为硬负样本)</span><input type="checkbox" id="chkValidBoard" checked /></label>
           <label class="toggle-row"><span>幽闭黑白灰度空间 (标真实底色!)</span><input type="checkbox" id="chkMonoBoard" /></label>
           <label class="toggle-row"><span>全盘暗化环境</span><input type="checkbox" id="chkDimmedBoard" /></label>
-          <div class="toggle-row">
-            <span>起动浮标头像列 (0=无, 1~6)</span>
+          <div class="toggle-row" id="rowBuoyCol">
+            <span>起动浮标头像列 (0=无, 点下方头像槽 1~6)</span>
             <input type="number" id="inpBuoyCol" min="0" max="6" value="0" style="width:64px;" />
+          </div>
+          <div id="teamBarSlotWrap" style="display:flex;flex-direction:column;gap:4px;">
+            <canvas id="teamBarCanvas" width="360" height="58" title="点击 1~6 号队伍成员槽一键标定/取消 #87 起动浮标" style="width:100%;height:58px;border-radius:6px;cursor:pointer;"></canvas>
           </div>
           <button class="btn" id="btnPropagateRace" title="将当前选中种族一键传播至同视频其余波次候选格">⚡ 同视频队伍种族一键传播 (Ctrl+Shift+R)</button>
         </div>
@@ -193,30 +260,30 @@
           <div class="visual-grid cols-5" id="paletteElements"></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="cardVariants">
           <div class="card-title">② 珠型变体 & 加护白盾珠 (键 E 强化 / W 弱化 / K 白盾 / U 免算)</div>
           <div class="visual-grid cols-5" id="paletteVariants"></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="cardRaces">
           <div class="card-title">③ 7大官方种族圆章 (版面完整实珠 · 键 G/M/H/B/L/F/J)</div>
           <div class="visual-grid cols-5" id="paletteRaces"></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="cardMarks">
           <div class="card-title">④ 6类右上敌技角标印记 (虚之印记/力的印记/淡化/净化/消炎/除雷)</div>
           <div class="visual-grid cols-4" id="paletteMarks"></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="cardHazards">
           <div class="card-title">
-            <span>⑤ 19类特殊符石状态 (含加护盾珠[键K] · 可与种族叠加 · 右键擦除)</span>
+            <span id="lblHazardsTitle">⑤ 31类特殊符石状态与V4地形 (含加护[K] · 右键擦除)</span>
             <button class="btn" id="btnClearCellStates" data-ref-group="SPECIAL" data-ref-id="ERASE_STATES" data-ref-zh="橡皮擦模式" style="padding:2px 7px;font-size:11px;">✦ 橡皮擦</button>
           </div>
           <div class="visual-grid cols-4" id="paletteHazards"></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="cardOverlays">
           <div class="card-title">⑥ 8类跨格地形与拼图框 (版面实貌 · 支持拖拽拉框!)</div>
           <div class="visual-grid cols-4" id="paletteOverlays"></div>
           <div class="filter-row" style="margin-top:4px;">
@@ -249,6 +316,10 @@
               <div class="raw-peek-note">支持<b>拖动框体平移</b>、<b>拖四角微调大小</b>；按住 <span class="kbd">V</span> 隐藏全部框线看原图；<b>Shift+拖拽</b> 在重叠处新建框。</div>
             </div>
           </div>
+          <label class="toggle-row" style="padding:2px 0;">
+            <span>☑ 本帧全部敌技图标已标完备 (is_exhaustive)</span>
+            <input type="checkbox" id="chkStripExhaustive" checked />
+          </label>
           <button class="btn" id="btnMarkCleanNeg">✓ 标为「无敌技图标纯净负样本」并下一张</button>
         </div>
 
@@ -329,6 +400,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

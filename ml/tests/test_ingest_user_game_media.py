@@ -42,6 +42,22 @@ class TestIngestUserGameMedia(unittest.TestCase):
         self.assertEqual(b_rsn3, "skill_modal_overlay")
         self.assertFalse(h_ok3)
 
+        # Simulated light-theme AutoDora white floating drawer covering upper HUD
+        light_drawer_hud = np.full((448, 768, 3), (242, 244, 248), dtype=np.uint8)
+        _, h_ok4, _, h_rsn4 = ing._classify_region_cleanliness(clean_board, light_drawer_hud)
+        self.assertFalse(h_ok4)
+        self.assertEqual(h_rsn4, "autodora_light_drawer_overlay")
+
+        # Simulated Android home-screen smooth wallpaper when board detector fell back (used_fallback_geom=True)
+        smooth_wallpaper = np.full((320, 384, 3), (70, 128, 86), dtype=np.uint8)
+        b_ok5, h_ok5, b_rsn5, h_rsn5 = ing._classify_region_cleanliness(
+            smooth_wallpaper, clean_hud, used_fallback_geom=True
+        )
+        self.assertFalse(b_ok5)
+        self.assertFalse(h_ok5)
+        self.assertEqual(b_rsn5, "no_game_board_detected")
+        self.assertEqual(h_rsn5, "no_game_board_detected")
+
     def test_screenshot_ingestion_separates_board_and_enemy_hud_for_all_three_games(self) -> None:
         rng = np.random.default_rng(7)
         tmp_dir = Path(tempfile.mkdtemp(prefix="test_ingest_media_"))
@@ -55,6 +71,7 @@ class TestIngestUserGameMedia(unittest.TestCase):
 
                 orig_raw = ing.GAME_RAW_DIRS[game]
                 ing.GAME_RAW_DIRS[game] = tmp_dir / f"raw_{game}"
+                wb_db = tmp_dir / "wb_test.sqlite"
                 try:
                     res = ing.ingest_user_game_media(
                         input_path=img_path,
@@ -62,6 +79,8 @@ class TestIngestUserGameMedia(unittest.TestCase):
                         origin="chat_attachment",
                         note="unit_test_synthetic",
                         register_corpus=False,
+                        enqueue_workbench=True,
+                        workbench_db_path=wb_db,
                     )
                 finally:
                     ing.GAME_RAW_DIRS[game] = orig_raw
@@ -73,6 +92,7 @@ class TestIngestUserGameMedia(unittest.TestCase):
                 self.assertEqual(manifest["game"], game)
                 self.assertEqual(manifest["clean_boards"], 1)
                 self.assertEqual(manifest["clean_enemy_huds"], 1)
+                self.assertEqual(manifest["enqueued_workbench_raw_scenes"], 1)
                 sc = manifest["scenes"][0]
                 self.assertTrue(Path(sc["board_a_path"]).is_file())
                 self.assertTrue(Path(sc["board_b_path"]).is_file())

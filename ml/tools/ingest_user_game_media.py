@@ -77,6 +77,7 @@ from ml.pad_classic_schema import (  # noqa: E402
     PAD_CLASSIC_SLICE_FLAGS,
     PAD_CLASSIC_SLICE_IS_BOARD,
 )
+from ml.tools.build_phase4_v2_board_dataset import has_6x5_grid_periodicity  # noqa: E402
 from ml.tools.clean_game_viewport import (  # noqa: E402
     compute_laplacian_sharpness,
     dhash64_hex,
@@ -151,18 +152,24 @@ def _detect_popup_modal(rgb: np.ndarray) -> bool:
     return dark_frac >= 0.48 and 0.008 <= bright_text_frac <= 0.18 and bot_v < 95.0
 
 
-def _classify_region_cleanliness(board_a: np.ndarray, hud_a: np.ndarray) -> tuple[bool, bool, str, str]:
+def _classify_region_cleanliness(
+    board_a: np.ndarray,
+    hud_a: np.ndarray,
+    *,
+    used_fallback_geom: bool = False,
+) -> tuple[bool, bool, str, str]:
     """
     Independently evaluates whether `board_a` and `hud_a` are pure un-occluded game regions
     suitable for training staging (`boards/`, `enemy_huds/`, `CorpusRegistry`), separating
-    out AutoDora floating drawers, Board Editor badge overlays, active-skill modals, and
-    combo-damage flashes into `ui_audit_frames/`.
+    out AutoDora floating drawers (both dark-slate AND light-white themes!), Board Editor
+    badge overlays, active-skill modals, combo-damage flashes, and non-battle Android launcher
+    wallpapers into `ui_audit_frames/`.
     Returns `(board_clean, hud_clean, board_reason, hud_reason)`.
     """
     hf = hud_a.astype(np.float32)
     bf = board_a.astype(np.float32)
 
-    # 1) AutoDora dark-slate floating drawer / board editor panel covering upper enemy HUD
+    # 1a) AutoDora dark-slate floating drawer / board editor panel covering upper enemy HUD
     hud_slate = float(
         ((hf[..., 2] > hf[..., 0] + 4.0)
          & (hf[..., 0] >= 14.0) & (hf[..., 0] <= 62.0)
@@ -170,9 +177,27 @@ def _classify_region_cleanliness(board_a: np.ndarray, hud_a: np.ndarray) -> tupl
          & (hf[..., 2] >= 26.0) & (hf[..., 2] <= 92.0)).mean()
     )
     hud_flat = float((np.abs(hf[:, 1:] - hf[:, :-1]).mean(axis=-1) < 2.5).mean()) if hf.shape[1] > 1 else 0.0
-    hud_overlay_drawer = (hud_slate >= 0.25 and hud_flat >= 0.65)
-    # Board editor panel has even denser flat navy chrome & draws text badges directly on orbs
+    hud_dark_drawer = (hud_slate >= 0.25 and hud_flat >= 0.65)
     board_editor_open = (hud_slate >= 0.54 and hud_flat >= 0.82)
+
+    # 1b) AutoDora light-theme white/grey floating drawer covering upper enemy HUD
+    hud_light_neutral = float(
+        ((hf.min(axis=-1) >= 195.0) & ((hf.max(axis=-1) - hf.min(axis=-1)) <= 24.0)).mean()
+    )
+    hud_light_drawer = (hud_light_neutral >= 0.24 and hud_flat >= 0.60)
+    board_light_neutral = float(
+        ((bf.min(axis=-1) >= 198.0) & ((bf.max(axis=-1) - bf.min(axis=-1)) <= 24.0)).mean()
+    )
+    board_flat = float((np.abs(bf[:, 1:] - bf[:, :-1]).mean(axis=-1) < 3.0).mean()) if bf.shape[1] > 1 else 0.0
+    board_light_drawer = (board_light_neutral >= 0.26 and board_flat >= 0.58)
+
+    # 1c) Non-game Android launcher / wallpaper detection when board detector returned None
+    no_board_wallpaper = False
+    if used_fallback_geom and board_flat >= 0.52:
+        b384 = np.asarray(Image.fromarray(board_a).resize((384, 320), Image.Resampling.BILINEAR), dtype=np.uint8)
+        ok_grid, _ = has_6x5_grid_periodicity(b384)
+        if not ok_grid:
+            no_board_wallpaper = True
 
     # 2) Board modal / combo damage flash
     bh, bw = bf.shape[:2]
@@ -185,8 +210,12 @@ def _classify_region_cleanliness(board_a: np.ndarray, hud_a: np.ndarray) -> tupl
 
     hud_clean = True
     hud_reason = "clean"
-    if hud_overlay_drawer:
+    if hud_dark_drawer:
         hud_clean, hud_reason = False, "autodora_drawer_overlay"
+    elif hud_light_drawer:
+        hud_clean, hud_reason = False, "autodora_light_drawer_overlay"
+    elif no_board_wallpaper:
+        hud_clean, hud_reason = False, "no_game_board_detected"
     elif combo_flash:
         hud_clean, hud_reason = False, "combo_attack_flash"
     elif skill_modal:
@@ -194,7 +223,11 @@ def _classify_region_cleanliness(board_a: np.ndarray, hud_a: np.ndarray) -> tupl
 
     board_clean = True
     board_reason = "clean"
-    if skill_modal:
+    if no_board_wallpaper:
+        board_clean, board_reason = False, "no_game_board_detected"
+    elif board_light_drawer:
+        board_clean, board_reason = False, "autodora_light_drawer_overlay"
+    elif skill_modal:
         board_clean, board_reason = False, "skill_modal_overlay"
     elif combo_flash:
         board_clean, board_reason = False, "combo_attack_flash"
@@ -478,6 +511,8 @@ def ingest_user_game_media(
     video_id: str = "",
     title: str = "",
     delete_raw_after_ingest: bool = False,
+    enqueue_workbench: bool | None = None,
+    workbench_db_path: Path | None = None,
 ) -> dict[str, Any]:
     assert game in VALID_GAMES, f"Unsupported game: {game}"
     assert origin in VALID_ORIGINS, f"Unsupported origin: {origin} (expected one of {VALID_ORIGINS})"
@@ -528,12 +563,13 @@ def ingest_user_game_media(
 
     # 3) Separate Board vs Enemy HUD vs Popups into training-ready staging directory
     staging_dir = REPO_ROOT / "backups" / "corpus_lake" / game / "user_media_staging" / batch_id
+    raw_frames_dir = staging_dir / "raw_frames"
     boards_dir = staging_dir / "boards"
     teams_dir = staging_dir / "team_bars"
     huds_dir = staging_dir / "enemy_huds"
     popups_dir = staging_dir / "popups"
     audit_dir = staging_dir / "ui_audit_frames"
-    for d in (boards_dir, teams_dir, huds_dir, popups_dir, audit_dir):
+    for d in (raw_frames_dir, boards_dir, teams_dir, huds_dir, popups_dir, audit_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     scenes: list[dict[str, Any]] = []
@@ -543,11 +579,15 @@ def ingest_user_game_media(
 
     for idx, (ts_s, fa, fb) in enumerate(pairs):
         full_thumbs.append((f"#{idx:02d} t={ts_s:.1f}s", Image.fromarray(fa)))
+        raw_a_p = raw_frames_dir / f"raw_{idx:03d}_t{ts_s:.1f}s_a.jpg"
+        raw_b_p = raw_frames_dir / f"raw_{idx:03d}_t{ts_s:.1f}s_b.jpg"
+        Image.fromarray(fa).save(raw_a_p, quality=92)
+        Image.fromarray(fb).save(raw_b_p, quality=92)
         # Detect enemy long-press skill popup modal (ToS)
         if game == "tos" and _detect_popup_modal(fa):
             pp_p = popups_dir / f"popup_{idx:03d}_t{ts_s:.1f}s.png"
             Image.fromarray(fa).save(pp_p)
-            popups.append({"index": idx, "ts": ts_s, "popup_path": str(pp_p)})
+            popups.append({"index": idx, "ts": ts_s, "popup_path": str(pp_p), "raw_a_path": str(raw_a_p), "raw_b_path": str(raw_b_p)})
             continue
 
         # Locate pure viewport + board + enemy HUD (with deterministic phone fallback if overlay covers edges)
@@ -587,8 +627,10 @@ def ingest_user_game_media(
         seen_hashes.add(combo_h)
 
         # Classify cleanliness independently for board vs enemy HUD so occluded AutoDora UI
-        # frames NEVER contaminate training staging (`boards/`, `enemy_huds/`, `CorpusRegistry`).
-        board_clean, hud_clean, board_reason, hud_reason = _classify_region_cleanliness(board_a, hud_a)
+        # frames & non-battle wallpapers NEVER contaminate training staging (`boards/`, `enemy_huds/`, `CorpusRegistry`).
+        board_clean, hud_clean, board_reason, hud_reason = _classify_region_cleanliness(
+            board_a, hud_a, used_fallback_geom=used_fallback
+        )
 
         ba_p_str, bb_p_str, hd_p_str, ta_p_str, tb_p_str, audit_p_str = "", "", "", "", "", ""
         if board_clean:
@@ -638,6 +680,8 @@ def ingest_user_game_media(
             "hud_box_px": list(abs_hud),
             "board_dhash": dh_b,
             "hud_dhash": dh_h,
+            "raw_a_path": str(raw_a_p),
+            "raw_b_path": str(raw_b_p),
             "board_a_path": ba_p_str,
             "board_b_path": bb_p_str,
             "team_a_path": ta_p_str,
@@ -720,6 +764,49 @@ def ingest_user_game_media(
                 )
                 registered_cnt += 1
 
+    # 5b) Enqueue extracted raw frame pairs into Two-Stage Annotator Workbench (`RAW_SCENE` queue)
+    do_wb = register_corpus if enqueue_workbench is None else bool(enqueue_workbench)
+    enqueued_wb_cnt = 0
+    if do_wb and (scenes or popups):
+        from ml.tools.v3_annotator.db import AnnotatorDB
+        from ml.tools.v3_annotator.prelabel_engine import enqueue_raw_frame_pair_into_db
+
+        wb_db_file = workbench_db_path or (REPO_ROOT / "ml" / "datasets" / "v3_annotator_workspace" / "annotations.sqlite")
+        wb_db = AnnotatorDB(wb_db_file)
+        try:
+            eff_vid_wb = video_id.strip() or f"{stem_clean}_{file_sha[:8]}"
+            for sc in scenes:
+                if sc.get("board_reason") == "no_game_board_detected" and not sc.get("hud_clean"):
+                    continue
+                enqueue_raw_frame_pair_into_db(
+                    wb_db,
+                    raw_a_path=Path(sc["raw_a_path"]),
+                    raw_b_path=Path(sc["raw_b_path"]),
+                    game=game,
+                    video_id=eff_vid_wb,
+                    source_dataset=origin,
+                    title=title.strip() or input_path.name,
+                    sample_id=f"raw__{game}__{eff_vid_wb}__s{sc['index']:03d}",
+                    ts_s=float(sc["ts"]),
+                )
+                enqueued_wb_cnt += 1
+            for pp in popups:
+                enqueue_raw_frame_pair_into_db(
+                    wb_db,
+                    raw_a_path=Path(pp["raw_a_path"]),
+                    raw_b_path=Path(pp["raw_b_path"]),
+                    game=game,
+                    video_id=eff_vid_wb,
+                    source_dataset=origin,
+                    title=title.strip() or input_path.name,
+                    sample_id=f"raw__{game}__{eff_vid_wb}__p{pp['index']:03d}",
+                    ts_s=float(pp["ts"]),
+                )
+                enqueued_wb_cnt += 1
+            wb_db.commit()
+        finally:
+            wb_db.close()
+
     # 6) Build Visual Audit Contact Sheets
     qa_paths = _build_qa_sheets(staging_dir, scenes, popups, full_thumbs)
 
@@ -753,6 +840,7 @@ def ingest_user_game_media(
         "ui_audit_frames": ui_audit_cnt,
         "saved_popups": len(popups),
         "registered_corpus_assets": registered_cnt,
+        "enqueued_workbench_raw_scenes": enqueued_wb_cnt,
         "qa_sheets": qa_paths,
         "scenes": scenes,
         "popups": popups,
@@ -798,6 +886,7 @@ def main() -> int:
     ap.add_argument("--target-pairs", type=int, default=18, help="Max evenly spaced pairs to sample from a video.")
     ap.add_argument("--delete-raw-after-ingest", action="store_true", help="Delete input raw media after separated clean assets are saved (ideal for YouTube/web downloads).")
     ap.add_argument("--no-register", action="store_true", help="Skip CorpusRegistry SQLite registration.")
+    ap.add_argument("--no-workbench", action="store_true", help="Skip Stage-1 Annotator Workbench RAW_SCENE enqueueing.")
     args = ap.parse_args()
     ingest_user_game_media(
         input_path=args.input,
@@ -810,6 +899,7 @@ def main() -> int:
         video_id=args.video_id,
         title=args.title,
         delete_raw_after_ingest=args.delete_raw_after_ingest,
+        enqueue_workbench=(False if args.no_workbench else not args.no_register),
     )
     return 0
 

@@ -3,11 +3,13 @@
   const ELEM_COLORS = {
     WATER: "#38bdf8", FIRE: "#f43f5e", WOOD: "#22c55e",
     LIGHT: "#facc15", DARK: "#a855f7", HEART: "#f472b6",
+    JAMMER: "#94a3b8", POISON: "#c084fc", MORTAL_POISON: "#7e22ce", BOMB: "#fb923c",
     HIDDEN: "#64748b", UNKNOWN: "#94a3b8", EMPTY: "#1e293b",
   };
   const ELEM_SHORT = {
     WATER: "水", FIRE: "火", WOOD: "木", LIGHT: "光", DARK: "暗",
-    HEART: "心", HIDDEN: "隐", UNKNOWN: "底?", UNCERTAIN: "底?", EMPTY: "空",
+    HEART: "心", JAMMER: "邪", POISON: "毒", MORTAL_POISON: "猛", BOMB: "爆",
+    HIDDEN: "隐", UNKNOWN: "底?", UNCERTAIN: "底?", EMPTY: "空",
   };
   const RACE_SHORT = {
     NONE: "", GOD: "神", DEMON: "魔", HUMAN: "人",
@@ -19,13 +21,24 @@
     BLOOD_DRAIN_LOCKED: "锁", PETRIFIED: "石", BOMB: "炸", QUESTION: "?",
     BLACK_WHITE: "黑白", PURGATORY_FIRE: "狱", EVIL_ENERGY: "邪", THORN: "棘",
     COAGULATED: "凝", FOAM: "泡", LUMINOUS: "流", MAGIC_ORB: "魔", BLOOD_THORN: "刺",
+    STICKY_CORROSION: "黏", MIASMA: "瘴", CHAR_ORB_TERRAIN: "角", LIGHT_PRISON: "牢",
+    BARRIER_TERRAIN: "界", TIME_REDUCE_TERRAIN: "缩", MUD_SWAMP: "沼", BOARD_STARTING_BUOY: "标",
+    CORRODED: "腐", WITHERED_VINE: "藤", SLEEP: "眠", FLAME_TERRAIN: "炎",
+    ENHANCED: "+", MINUS: "-", LOCKED: "锁", BLIND: "暗", SUPER_BLIND: "超暗",
+    CLOUD: "云", TAPE: "封", ROULETTE: "轮", NAIL: "钉", COMBO_DROP: "豆", UNMATCHABLE: "禁",
   };
 
   let schema = null;
-  let currentMode = "BOARD"; // BOARD | CLUSTER | STRIP | POPUP
+  let currentMode = "RAW"; // RAW | BOARD | CLUSTER | STRIP | POPUP
   let sampleList = [];
   let currentIndex = -1;
   let currentSample = null;
+  let imgTeamA = null;
+  let activePaletteGame = "tos";
+
+  // Stage-1 RAW_SCENE Interactive Crop Box State
+  let activeRawBoxKey = "board_box_norm";
+  let rawDrag = null; // { mode: 'MOVE'|'RESIZE', boxKey, corner?, x0, y0, orig }
 
   // Canvas & Dual-Frame State
   const mainCanvas = document.getElementById("mainCanvas");
@@ -88,14 +101,15 @@
 
   async function refreshGlobalStats() {
     const st = await apiGet("/api/stats");
-    const b = (st.by_kind && st.by_kind.BOARD_PAIR) || { total: 0, RED: 0, REVIEWED: 0 };
-    const s = (st.by_kind && st.by_kind.UPPER_STRIP) || { total: 0, RED: 0, REVIEWED: 0 };
-    const p = (st.by_kind && st.by_kind.ENEMY_POPUP) || { total: 0 };
+    const rw = (st.by_kind && st.by_kind.RAW_SCENE) || { total: 0, PENDING: 0, REVIEWED: 0 };
+    const b = (st.by_kind && st.by_kind.BOARD_PAIR) || { total: 0, PENDING: 0, VERIFIED_READY: 0 };
+    const s = (st.by_kind && st.by_kind.UPPER_STRIP) || { total: 0, PENDING: 0, VERIFIED_READY: 0 };
+    const vReady = st.verified_ready_for_training || 0;
     document.getElementById("globalStatPill").innerHTML =
-      `盘面 <b>${b.total}</b> (🔴${b.RED} · ✓${b.REVIEWED}) | 顶栏 <b>${s.total}</b> (🔴${s.RED}) | 弹窗 <b>${p.total}</b> | 切片簇 <b>${st.total_clustered_patches}</b>`;
+      `⓪待裁切 <b>${rw.PENDING || 0}</b>/${rw.total} | ①盘面 ✓<b>${b.VERIFIED_READY || 0}</b>/${b.total} | ③顶栏 ✓<b>${s.VERIFIED_READY || 0}</b>/${s.total} | 🏅双锁可训 <b>${vReady}</b>`;
   }
 
-  const REF_VER = "11";
+  const REF_VER = "12";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -106,6 +120,8 @@
     "WEATHERED", "ELECTRIFIED", "FROZEN", "ICE_SEALED", "BLOOD_DRAIN_LOCKED",
     "PETRIFIED", "BOMB", "QUESTION", "BLACK_WHITE", "PURGATORY_FIRE",
     "EVIL_ENERGY", "THORN", "COAGULATED", "FOAM", "LUMINOUS", "MAGIC_ORB", "BLOOD_THORN",
+    "STICKY_CORROSION", "MIASMA", "CHAR_ORB_TERRAIN", "LIGHT_PRISON", "BARRIER_TERRAIN",
+    "TIME_REDUCE_TERRAIN", "MUD_SWAMP", "BOARD_STARTING_BUOY", "CORRODED", "WITHERED_VINE", "SLEEP", "FLAME_TERRAIN",
     "PUZZLE", "STORM", "SHATTERED", "BURNING_TILE", "SCORCHING_TILE",
     "END_FORBIDDEN_BLOODBATH", "BLACK_HOLE", "TRAFFIC_LIGHT_MARKER",
   ]);
@@ -198,8 +214,10 @@
     if (card) card.classList.add("hidden");
   }
 
-  function buildPalettes() {
-    const makeBtns = (containerId, list, brushKind) => {
+  function buildPalettes(forGame = "tos") {
+    activePaletteGame = forGame || "tos";
+    const isPad = activePaletteGame === "pad0" || activePaletteGame === "pad_classic";
+    const makeBtns = (containerId, list, brushKind, useTextCard = false) => {
       const wrap = document.getElementById(containerId);
       wrap.innerHTML = "";
       list.forEach((item) => {
@@ -207,50 +225,67 @@
         b.className = "brush-btn visual-card";
         b.dataset.kind = brushKind;
         b.dataset.val = item.id;
-        b.dataset.refGroup = brushKind;
-        b.dataset.refId = item.id;
-        b.dataset.refZh = item.key ? `${item.zh} (快捷键 ${item.key})` : item.zh;
-
-        const imgUrl = `/api/ref_icon?group=${encodeURIComponent(brushKind)}&id=${encodeURIComponent(item.id)}&v=${REF_VER}`;
-        const kbdHtml = item.key ? `<span class="vc-kbd">${item.key}</span>` : "";
-
-        b.innerHTML = `
-          <div class="vc-thumb-wrap">
-            <img class="vc-main-img" src="${imgUrl}" alt="" loading="lazy" />
-            ${kbdHtml}
-          </div>
-          <span class="vc-label">${shortCardLabel(item.zh)}</span>
-        `;
+        if (!useTextCard) {
+          b.dataset.refGroup = brushKind;
+          b.dataset.refId = item.id;
+          b.dataset.refZh = item.key ? `${item.zh} (快捷键 ${item.key})` : item.zh;
+          const imgUrl = `/api/ref_icon?group=${encodeURIComponent(brushKind)}&id=${encodeURIComponent(item.id)}&v=${REF_VER}`;
+          const kbdHtml = item.key ? `<span class="vc-kbd">${item.key}</span>` : "";
+          b.innerHTML = `
+            <div class="vc-thumb-wrap">
+              <img class="vc-main-img" src="${imgUrl}" alt="" loading="lazy" />
+              ${kbdHtml}
+            </div>
+            <span class="vc-label">${shortCardLabel(item.zh)}</span>
+          `;
+        } else {
+          b.style.padding = "7px 5px";
+          b.innerHTML = `<span class="vc-label" style="font-size:12px;">${item.zh}</span>`;
+        }
         b.onclick = () => selectBrush(brushKind, item.id, item.zh);
         wrap.appendChild(b);
       });
     };
-    makeBtns("paletteElements", schema.elements, "ELEMENT");
-    makeBtns("paletteVariants", schema.variants, "VARIANT");
-    // Also surface `BLESSED_SHIELD` (`加护白盾`, key K) right inside `② 珠型变体` above the fold so users never have to scroll to find it!
-    {
-      const vWrap = document.getElementById("paletteVariants");
-      const sb = document.createElement("button");
-      sb.className = "brush-btn visual-card";
-      sb.dataset.kind = "HAZARD";
-      sb.dataset.val = "BLESSED_SHIELD";
-      sb.dataset.refGroup = "HAZARD";
-      sb.dataset.refId = "BLESSED_SHIELD";
-      sb.dataset.refZh = "加护白盾珠 / 带盾牌符石 (快捷键 K · 可与强化/种族章同时叠加)";
-      sb.innerHTML = `
-        <div class="vc-thumb-wrap">
-          <img class="vc-main-img" src="/api/ref_icon?group=HAZARD&id=BLESSED_SHIELD&v=${REF_VER}" alt="" loading="lazy" />
-          <span class="vc-kbd">K</span>
-        </div>
-        <span class="vc-label" style="color:#7dd3fc;">加护白盾</span>
-      `;
-      sb.onclick = () => selectBrush("HAZARD", "BLESSED_SHIELD", "加护白盾珠");
-      vWrap.appendChild(sb);
+
+    if (isPad) {
+      makeBtns("paletteElements", schema.pad_elements || schema.elements, "ELEMENT", true);
+      const flList = activePaletteGame === "pad_classic" ? (schema.pad_classic_flags || []) : (schema.pad0_flags || []);
+      makeBtns("paletteHazards", flList, "HAZARD", true);
+      document.getElementById("lblHazardsTitle").textContent =
+        activePaletteGame === "pad_classic" ? "② 经典 P&D 12类盘面状态 (点击叠加/取消)" : "② P&D 0 8类盘面状态 (点击叠加/取消)";
+    } else {
+      makeBtns("paletteElements", schema.elements, "ELEMENT", false);
+      makeBtns("paletteVariants", schema.variants, "VARIANT", false);
+      {
+        const vWrap = document.getElementById("paletteVariants");
+        const sb = document.createElement("button");
+        sb.className = "brush-btn visual-card";
+        sb.dataset.kind = "HAZARD";
+        sb.dataset.val = "BLESSED_SHIELD";
+        sb.dataset.refGroup = "HAZARD";
+        sb.dataset.refId = "BLESSED_SHIELD";
+        sb.dataset.refZh = "加护白盾珠 / 带盾牌符石 (快捷键 K · 可与强化/种族章同时叠加)";
+        sb.innerHTML = `
+          <div class="vc-thumb-wrap">
+            <img class="vc-main-img" src="/api/ref_icon?group=HAZARD&id=BLESSED_SHIELD&v=${REF_VER}" alt="" loading="lazy" />
+            <span class="vc-kbd">K</span>
+          </div>
+          <span class="vc-label" style="color:#7dd3fc;">加护白盾</span>
+        `;
+        sb.onclick = () => selectBrush("HAZARD", "BLESSED_SHIELD", "加护白盾珠");
+        vWrap.appendChild(sb);
+      }
+      makeBtns("paletteRaces", schema.races, "RACE", false);
+      makeBtns("paletteHazards", schema.hazards, "HAZARD", false);
+      makeBtns("paletteOverlays", schema.overlays, "OVERLAY", false);
+      makeBtns("paletteMarks", schema.corner_marks, "MARK", false);
+      document.getElementById("lblHazardsTitle").textContent = "⑤ 31类特殊符石状态与V4地形 (含加护[K] · 右键擦除)";
     }
-    makeBtns("paletteRaces", schema.races, "RACE");
-    makeBtns("paletteHazards", schema.hazards, "HAZARD");
-    makeBtns("paletteOverlays", schema.overlays, "OVERLAY");
-    makeBtns("paletteMarks", schema.corner_marks, "MARK");
+
+    ["cardVariants", "cardRaces", "cardMarks", "cardOverlays", "rowBuoyCol", "teamBarSlotWrap", "btnPropagateRace"].forEach((cid) => {
+      const el = document.getElementById(cid);
+      if (el) el.classList.toggle("hidden", isPad);
+    });
 
     document.getElementById("btnClearCellStates").onclick = () =>
       selectBrush("ERASE_STATES", "ERASE", "橡皮擦(清状态)");
@@ -344,6 +379,7 @@
 
     const ws = document.getElementById("mainWorkspace");
     const rightPane = document.getElementById("rightInspector");
+    const rawPane = document.getElementById("rawInspectorPane");
     const boardPane = document.getElementById("boardPalettePane");
     const stripPane = document.getElementById("stripInspectorPane");
     const sampleFilter = document.getElementById("sampleFilterBox");
@@ -368,12 +404,14 @@
     } else {
       ws.classList.remove("single-pane");
       rightPane.classList.remove("hidden");
+      rawPane.classList.toggle("hidden", mode !== "RAW");
       boardPane.classList.toggle("hidden", mode !== "BOARD");
       stripPane.classList.toggle("hidden", mode !== "STRIP");
     }
 
+    if (mode === "RAW") zoom = 1.0;
     if (mode === "BOARD") zoom = 1.5;
-    if (mode === "STRIP") zoom = 2.1;
+    if (mode === "STRIP") zoom = 1.2;
     document.getElementById("zoomLabel").textContent = `${zoom.toFixed(1)}×`;
 
     if (mode === "CLUSTER") {
@@ -384,6 +422,7 @@
   }
 
   function currentApiKind() {
+    if (currentMode === "RAW") return "RAW_SCENE";
     if (currentMode === "STRIP") return "UPPER_STRIP";
     if (currentMode === "POPUP") return "ENEMY_POPUP";
     return "BOARD_PAIR";
@@ -391,11 +430,12 @@
 
   async function loadSampleQueue() {
     const kind = currentApiKind();
+    const game = document.getElementById("selGame").value;
     const triage = document.getElementById("selTriage").value;
     const status = document.getElementById("selStatus").value;
     const mech = encodeURIComponent(document.getElementById("inpMechanic").value.trim());
     const q = encodeURIComponent(document.getElementById("inpSearch").value.trim());
-    const data = await apiGet(`/api/samples?kind=${kind}&triage=${triage}&status=${status}&mechanic=${mech}&q=${q}&limit=250`);
+    const data = await apiGet(`/api/samples?kind=${kind}&game=${game}&triage=${triage}&status=${status}&mechanic=${mech}&q=${q}&limit=250`);
     sampleList = data.items || [];
     renderSampleSidebar();
     if (sampleList.length > 0) {
@@ -414,10 +454,11 @@
     sampleList.forEach((it, idx) => {
       const div = document.createElement("div");
       div.className = "sample-item" + (idx === currentIndex ? " selected" : "");
-      const stIcon = it.status === "REVIEWED" ? "✓已审" : (it.status === "REJECTED" ? "✕废帧" : it.status);
+      const dualLock = (it.crop_verified && it.label_verified) ? "🏅双锁" : (it.crop_verified ? "✂已裁" : "");
+      const stIcon = it.status === "REVIEWED" ? `✓已审 ${dualLock}` : (it.status === "REJECTED" ? "✕废帧" : `${it.status} ${dualLock}`);
       div.innerHTML = `
         <div class="sample-head">
-          <span class="badge badge-${it.triage_tier}">${it.triage_tier} · ${it.uncertainty_score.toFixed(2)}</span>
+          <span class="badge badge-${it.triage_tier}">[${(it.game || "tos").toUpperCase()}] ${it.triage_tier}</span>
           <span class="status-dot status-${it.status}">${stIcon}</span>
         </div>
         <div class="sample-sub" title="${it.title}">${it.title || it.sample_id}</div>
@@ -439,13 +480,24 @@
 
     const urlA = `/api/media?path=${encodeURIComponent(currentSample.media_a_path)}`;
     const urlB = currentSample.media_b_path ? `/api/media?path=${encodeURIComponent(currentSample.media_b_path)}` : null;
-    [imgA, imgB] = await Promise.all([loadImage(urlA), loadImage(urlB)]);
+    const hasTeamExtra = currentSample.extra_media_path && currentSample.extra_media_path.toLowerCase().includes("team");
+    const urlTeam = hasTeamExtra ? `/api/media?path=${encodeURIComponent(currentSample.extra_media_path)}` : null;
+    [imgA, imgB, imgTeamA] = await Promise.all([loadImage(urlA), loadImage(urlB), loadImage(urlTeam)]);
 
     document.getElementById("sampleMetaInfo").textContent =
-      `[${idx + 1}/${sampleList.length}] ${currentSample.video_id} (${currentSample.cols}×${currentSample.rows})`;
+      `[${idx + 1}/${sampleList.length}] [${(currentSample.game || "tos").toUpperCase()}] ${currentSample.video_id} (${currentSample.cols}×${currentSample.rows})`;
 
-    if (currentMode === "BOARD") {
+    if (currentMode === "RAW") {
+      syncRawInspector();
+      renderMainCanvas();
+      updateRawCropPreviews();
+    } else if (currentMode === "BOARD") {
+      const sampleGame = currentSample.game || currentSample.annotation.game || "tos";
+      if (sampleGame !== activePaletteGame) {
+        buildPalettes(sampleGame);
+      }
       syncBoardGlobals();
+      renderTeamBarCanvas();
       hoverBoardCellIdx = 0;
       renderMainCanvas();
       updateBoardRawCellPreview(0);
@@ -563,8 +615,192 @@
     document.getElementById("inpBuoyCol").value = a.starting_buoy_col || 0;
   }
 
+  function renderTeamBarCanvas() {
+    const cv = document.getElementById("teamBarCanvas");
+    if (!cv || !currentSample || currentMode !== "BOARD") return;
+    const g = cv.getContext("2d");
+    g.fillStyle = "#0b0e14";
+    g.fillRect(0, 0, cv.width, cv.height);
+    if (imgTeamA) {
+      g.drawImage(imgTeamA, 0, 0, cv.width, cv.height);
+    } else {
+      g.fillStyle = "#64748b";
+      g.font = "11px Microsoft YaHei UI, sans-serif";
+      g.fillText("无独立头像栏图 · 可直接点击槽位 1~6 标定成员起动浮标", 24, 33);
+    }
+    const buoyCol = parseInt(currentSample.annotation.starting_buoy_col || 0, 10);
+    const sw = cv.width / 6;
+    for (let i = 0; i < 6; i++) {
+      const x = i * sw;
+      const isAct = buoyCol === (i + 1);
+      g.strokeStyle = isAct ? "#38bdf8" : "rgba(255,255,255,0.22)";
+      g.lineWidth = isAct ? 3 : 1;
+      g.strokeRect(x + 1, 1, sw - 2, cv.height - 2);
+      g.fillStyle = isAct ? "rgba(56,189,248,0.88)" : "rgba(15,23,42,0.72)";
+      g.fillRect(x + 2, 2, isAct ? 44 : 18, 14);
+      g.fillStyle = isAct ? "#000" : "#cbd5e1";
+      g.font = "bold 10px Consolas, Microsoft YaHei UI, sans-serif";
+      g.fillText(isAct ? `#${i + 1}浮标` : `${i + 1}`, x + 5, 12.5);
+    }
+  }
+
+  function syncRawInspector() {
+    if (!currentSample || currentMode !== "RAW") return;
+    const a = currentSample.annotation;
+    document.getElementById("chkRawClear").checked = a.is_clear_and_stable !== false;
+    document.getElementById("chkRawHasBoard").checked = a.has_board !== false;
+    document.getElementById("chkRawHasHud").checked = a.has_enemy_hud !== false;
+    document.getElementById("chkRawHasPopup").checked = !!a.has_popup;
+    const g = a.game || currentSample.game || "tos";
+    document.getElementById("selRawGame").value = g;
+    const spec = `${a.cols || 6}x${a.rows || 5}`;
+    const specSel = document.getElementById("selRawGridSpec");
+    if ([...specSel.options].some((o) => o.value === spec)) specSel.value = spec;
+    document.getElementById("lblRawSharpness").textContent = `清晰度: ${(a.sharpness || 0).toFixed(1)}`;
+    document.getElementById("lblRawDiff").textContent = `双帧差分: ${((a.frame_diff || 0) * 100).toFixed(2)}%`;
+    const badge = document.getElementById("rawStabilityBadge");
+    if (a.is_clear_and_stable === false) {
+      badge.className = "badge badge-RED";
+      badge.textContent = "疑似模糊/非战斗帧";
+    } else {
+      badge.className = "badge badge-GREEN";
+      badge.textContent = "清晰稳定待放行";
+    }
+    document.getElementById("rawTeamPreviewTitle").classList.toggle("hidden", g !== "tos");
+    document.getElementById("rawPreviewTeam").classList.toggle("hidden", g !== "tos");
+  }
+
+  function updateRawCropPreviews() {
+    if (!currentSample || currentMode !== "RAW" || !imgA) return;
+    const a = currentSample.annotation;
+    const src = (showingFrameB && imgB) ? imgB : imgA;
+    const drawBoxTo = (canvasId, boxNorm, drawGridCols = 0, drawGridRows = 0) => {
+      const cv = document.getElementById(canvasId);
+      if (!cv) return;
+      const g = cv.getContext("2d");
+      g.fillStyle = "#0b0e14";
+      g.fillRect(0, 0, cv.width, cv.height);
+      if (!boxNorm || boxNorm.length !== 4) return;
+      const [x1, y1, x2, y2] = boxNorm;
+      if (x2 - x1 < 0.02 || y2 - y1 < 0.02) return;
+      g.drawImage(src, x1 * src.width, y1 * src.height, (x2 - x1) * src.width, (y2 - y1) * src.height, 0, 0, cv.width, cv.height);
+      if (drawGridCols > 0 && drawGridRows > 0) {
+        g.save();
+        g.strokeStyle = "rgba(56, 189, 248, 0.78)";
+        g.setLineDash([4, 3]);
+        g.lineWidth = 1.2;
+        for (let c = 1; c < drawGridCols; c++) {
+          const gx = (c * cv.width) / drawGridCols;
+          g.beginPath(); g.moveTo(gx, 0); g.lineTo(gx, cv.height); g.stroke();
+        }
+        for (let r = 1; r < drawGridRows; r++) {
+          const gy = (r * cv.height) / drawGridRows;
+          g.beginPath(); g.moveTo(0, gy); g.lineTo(cv.width, gy); g.stroke();
+        }
+        g.restore();
+      }
+    };
+    if (a.has_enemy_hud !== false) drawBoxTo("rawPreviewHud", a.enemy_hud_box_norm);
+    if ((a.game || currentSample.game || "tos") === "tos" && a.has_board !== false) {
+      drawBoxTo("rawPreviewTeam", a.team_bar_box_norm, 6, 1);
+    }
+    if (a.has_board !== false) drawBoxTo("rawPreviewBoard", a.board_box_norm, a.cols || 6, a.rows || 5);
+  }
+
+  function getActiveRawBoxesList() {
+    if (!currentSample || currentMode !== "RAW") return [];
+    const a = currentSample.annotation;
+    const g = a.game || currentSample.game || "tos";
+    const list = [];
+    if (a.has_enemy_hud !== false) list.push({ key: "enemy_hud_box_norm", label: "敌人/敌技区 (HUD)", color: "#f59e0b" });
+    if (g === "tos" && a.has_board !== false) list.push({ key: "team_bar_box_norm", label: "队伍头像栏 (6槽)", color: "#a855f7" });
+    if (a.has_board !== false) list.push({ key: "board_box_norm", label: `版面区 (${a.cols || 6}×${a.rows || 5})`, color: "#38bdf8" });
+    if (a.has_popup) list.push({ key: "popup_box_norm", label: "长按敌技弹窗 (OCR)", color: "#f472b6" });
+    return list;
+  }
+
   function renderMainCanvas() {
     if (!currentSample || !imgA) return;
+    if (currentMode === "RAW") {
+      const fitScale = Math.min(1.0, 680 / Math.max(1, imgA.height));
+      mainCanvas.width = Math.round(imgA.width * fitScale * zoom);
+      mainCanvas.height = Math.round(imgA.height * fitScale * zoom);
+      const activeImg = (showingFrameB && imgB) ? imgB : imgA;
+      ctx.drawImage(activeImg, 0, 0, mainCanvas.width, mainCanvas.height);
+
+      if (showDiffHeatmap && imgB) {
+        const off = document.createElement("canvas");
+        off.width = 270; off.height = 480;
+        const oc = off.getContext("2d");
+        oc.drawImage(imgA, 0, 0, off.width, off.height);
+        const dA = oc.getImageData(0, 0, off.width, off.height).data;
+        oc.drawImage(imgB, 0, 0, off.width, off.height);
+        const dB = oc.getImageData(0, 0, off.width, off.height);
+        const p = dB.data;
+        for (let i = 0; i < p.length; i += 4) {
+          const df = Math.min(255, (Math.abs(dA[i] - p[i]) + Math.abs(dA[i+1] - p[i+1]) + Math.abs(dA[i+2] - p[i+2])) * 1.6);
+          p[i] = df; p[i+1] = Math.round(df * 0.3); p[i+2] = 255 - df; p[i+3] = df > 20 ? 175 : 25;
+        }
+        oc.putImageData(dB, 0, 0);
+        ctx.drawImage(off, 0, 0, mainCanvas.width, mainCanvas.height);
+      }
+
+      if (peekingRaw || overlayMode === "RAW") return;
+      const a = currentSample.annotation;
+      const boxes = getActiveRawBoxesList();
+      boxes.forEach(({ key, label, color }) => {
+        const b = a[key];
+        if (!b || b.length !== 4) return;
+        const rx = b[0] * mainCanvas.width;
+        const ry = b[1] * mainCanvas.height;
+        const rw = (b[2] - b[0]) * mainCanvas.width;
+        const rh = (b[3] - b[1]) * mainCanvas.height;
+        const isSel = key === activeRawBoxKey;
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isSel ? 2.6 : 1.7;
+        ctx.strokeRect(rx, ry, rw, rh);
+
+        // Draw internal grid seams on Board & TeamBar boxes for 1px visual alignment!
+        if (key === "board_box_norm") {
+          const cols = a.cols || 6, rows = a.rows || 5;
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.1;
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+          for (let c = 1; c < cols; c++) {
+            ctx.beginPath(); ctx.moveTo(rx + (c * rw) / cols, ry); ctx.lineTo(rx + (c * rw) / cols, ry + rh); ctx.stroke();
+          }
+          for (let r = 1; r < rows; r++) {
+            ctx.beginPath(); ctx.moveTo(rx, ry + (r * rh) / rows); ctx.lineTo(rx + rw, ry + (r * rh) / rows); ctx.stroke();
+          }
+        } else if (key === "team_bar_box_norm") {
+          ctx.setLineDash([3, 3]);
+          ctx.lineWidth = 1.0;
+          ctx.strokeStyle = "rgba(168, 85, 247, 0.65)";
+          for (let c = 1; c < 6; c++) {
+            ctx.beginPath(); ctx.moveTo(rx + (c * rw) / 6, ry); ctx.lineTo(rx + (c * rw) / 6, ry + rh); ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        ctx.font = "bold 11px Microsoft YaHei UI, sans-serif";
+        const tw = ctx.measureText(label).width + 10;
+        const ly = Math.max(2, ry - 18);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+        ctx.fillRect(rx, ly, tw, 17);
+        ctx.fillStyle = color;
+        ctx.fillText(label, rx + 5, ly + 12.5);
+
+        if (isSel) {
+          ctx.fillStyle = color;
+          [[rx, ry], [rx + rw, ry], [rx, ry + rh], [rx + rw, ry + rh]].forEach(([hx, hy]) => {
+            ctx.fillRect(hx - 4, hy - 4, 8, 8);
+          });
+        }
+      });
+      return;
+    }
     if (currentMode === "BOARD") {
       const cols = currentSample.annotation.cols || 6;
       const rows = currentSample.annotation.rows || 5;
@@ -715,8 +951,8 @@
         ctx.strokeRect(c0 * cw, r0 * ch, (c1 - c0 + 1) * cw, (r1 - r0 + 1) * ch);
       }
     } else if (currentMode === "STRIP") {
-      const baseW = 512;
-      const baseH = 288;
+      const baseW = (imgA && imgA.width >= 640) ? 640 : 512;
+      const baseH = (imgA && imgA.width > 0) ? Math.round((baseW * imgA.height) / imgA.width) : 360;
       mainCanvas.width = Math.round(baseW * zoom);
       mainCanvas.height = Math.round(baseH * zoom);
       ctx.drawImage(imgA, 0, 0, mainCanvas.width, mainCanvas.height);
@@ -892,6 +1128,43 @@
 
   mainCanvas.addEventListener("mousedown", (ev) => {
     if (!currentSample) return;
+    if (currentMode === "RAW") {
+      const rect = mainCanvas.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      const boxes = getActiveRawBoxesList();
+      const tolX = 10 / Math.max(1, rect.width);
+      const tolY = 10 / Math.max(1, rect.height);
+
+      // 1) Check 4-corner resize handles on active box first
+      const curB = currentSample.annotation[activeRawBoxKey];
+      if (curB && curB.length === 4) {
+        const corners = [["nw", curB[0], curB[1]], ["ne", curB[2], curB[1]], ["sw", curB[0], curB[3]], ["se", curB[2], curB[3]]];
+        const hitC = corners.find(([, cx, cy]) => Math.abs(nx - cx) <= tolX && Math.abs(ny - cy) <= tolY);
+        if (hitC) {
+          rawDrag = { mode: "RESIZE", boxKey: activeRawBoxKey, corner: hitC[0], orig: [...curB] };
+          return;
+        }
+      }
+      // 2) Hit-test smallest containing region box
+      let hitBox = null;
+      let bestArea = 1e9;
+      boxes.forEach((item) => {
+        const b = currentSample.annotation[item.key];
+        if (!b || b.length !== 4) return;
+        if (nx >= b[0] && nx <= b[2] && ny >= b[1] && ny <= b[3]) {
+          const area = (b[2] - b[0]) * (b[3] - b[1]);
+          if (area < bestArea) { bestArea = area; hitBox = item; }
+        }
+      });
+      if (hitBox) {
+        activeRawBoxKey = hitBox.key;
+        document.getElementById("lblRawActiveBox").textContent = `当前框: ${hitBox.label}`;
+        rawDrag = { mode: "MOVE", boxKey: hitBox.key, x0: nx, y0: ny, orig: [...currentSample.annotation[hitBox.key]] };
+        renderMainCanvas();
+      }
+      return;
+    }
     if (currentMode === "BOARD") {
       const pos = getBoardCellFromEvent(ev);
       if (!pos) return;
@@ -966,6 +1239,30 @@
   });
 
   window.addEventListener("mousemove", (ev) => {
+    if (currentMode === "RAW" && rawDrag && currentSample) {
+      const rect = mainCanvas.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      if (rawDrag.mode === "MOVE") {
+        const dx = nx - rawDrag.x0;
+        const dy = ny - rawDrag.y0;
+        const [ox1, oy1, ox2, oy2] = rawDrag.orig;
+        const bw = ox2 - ox1, bh = oy2 - oy1;
+        const nx1 = Math.max(0, Math.min(1 - bw, ox1 + dx));
+        const ny1 = Math.max(0, Math.min(1 - bh, oy1 + dy));
+        currentSample.annotation[rawDrag.boxKey] = [nx1, ny1, nx1 + bw, ny1 + bh];
+      } else if (rawDrag.mode === "RESIZE") {
+        let [x1, y1, x2, y2] = rawDrag.orig;
+        if (rawDrag.corner.includes("w")) x1 = Math.min(x2 - 0.10, nx);
+        if (rawDrag.corner.includes("e")) x2 = Math.max(x1 + 0.10, nx);
+        if (rawDrag.corner.includes("n")) y1 = Math.min(y2 - 0.03, ny);
+        if (rawDrag.corner.includes("s")) y2 = Math.max(y1 + 0.03, ny);
+        currentSample.annotation[rawDrag.boxKey] = [x1, y1, x2, y2];
+      }
+      updateRawCropPreviews();
+      renderMainCanvas();
+      return;
+    }
     if (currentMode === "BOARD" && currentSample) {
       const pos = getBoardCellFromEvent(ev);
       if (pos && pos.idx !== hoverBoardCellIdx) {
@@ -1009,6 +1306,10 @@
   });
 
   window.addEventListener("mouseup", () => {
+    if (currentMode === "RAW" && rawDrag) {
+      rawDrag = null;
+      return;
+    }
     if (currentMode === "BOARD" && isDraggingBoard && dragStartCell && dragCurrCell && currentSample) {
       const cols = currentSample.annotation.cols || 6;
       const r0 = Math.min(dragStartCell.r, dragCurrCell.r);
@@ -1105,6 +1406,7 @@
     document.getElementById("btnToggleIgnoreBox").classList.toggle("active", !!(bx && bx.is_ignore_region));
     document.getElementById("btnToggleHardNeg").classList.toggle("active", !!(bx && bx.is_hard_negative));
     document.getElementById("chkDigitUncertain").checked = !!(bx && bx.digit_uncertain);
+    document.getElementById("chkStripExhaustive").checked = currentSample.annotation.is_exhaustive !== false;
     document.getElementById("selDigitOp").value = bx ? (bx.digit_op || "NONE") : "NONE";
     document.getElementById("inpDigitVal").value = (bx && bx.digit_value !== null && bx.digit_value !== undefined) ? bx.digit_value : "";
     document.getElementById("selDigitUnit").value = bx ? (bx.digit_unit || "NONE") : "NONE";
@@ -1118,13 +1420,57 @@
     renderMainCanvas();
   }
 
+  async function approveCurrentRawScene(isClearOverride = null) {
+    if (!currentSample || currentMode !== "RAW") return;
+    const a = currentSample.annotation;
+    a.is_clear_and_stable = isClearOverride !== null ? isClearOverride : document.getElementById("chkRawClear").checked;
+    a.has_board = document.getElementById("chkRawHasBoard").checked;
+    a.has_enemy_hud = document.getElementById("chkRawHasHud").checked;
+    a.has_popup = document.getElementById("chkRawHasPopup").checked;
+    a.game = document.getElementById("selRawGame").value;
+    const [cs, rs] = document.getElementById("selRawGridSpec").value.split("x").map((v) => parseInt(v, 10));
+    a.cols = cs || 6;
+    a.rows = rs || 5;
+
+    setStatus(a.is_clear_and_stable ? "✂ 正在裁切三区纯净子样本并生成 V4 草稿预标..." : "✕ 正在将模糊/非战斗帧标记剔除...");
+    const res = await apiPost(`/api/raw_scene/${encodeURIComponent(currentSample.sample_id)}/approve`, {
+      annotation: a,
+      run_prelabel: true,
+    });
+    if (!res.ok) {
+      alert("第一阶段质检校验未通过：\n" + (res.errors || []).join("\n"));
+      return;
+    }
+    currentSample = res.sample;
+    sampleList[currentIndex].status = currentSample.status;
+    sampleList[currentIndex].crop_verified = currentSample.crop_verified;
+    const spawned = (res.spawned_children || []).map((c) => c.kind).join(" + ");
+    setStatus(
+      a.is_clear_and_stable
+        ? `✓ 已完成裁切质检并送入第二阶段队列 (${spawned || "无子区"})！请继续或切至 ①/③ 精标`
+        : `✕ 已剔除无效原始帧 ${currentSample.sample_id}`
+    );
+    await refreshGlobalStats();
+    renderSampleSidebar();
+    if (currentIndex + 1 < sampleList.length) {
+      await openSampleAt(currentIndex + 1);
+    } else {
+      renderMainCanvas();
+    }
+  }
+
   async function saveCurrentSample(advanceNext = false, overrideStatus = "REVIEWED") {
     if (!currentSample) return;
+    if (currentMode === "RAW") {
+      return approveCurrentRawScene(overrideStatus === "REJECTED" ? false : null);
+    }
     if (currentMode === "BOARD") {
       currentSample.annotation.is_valid_board = document.getElementById("chkValidBoard").checked;
       currentSample.annotation.is_monochrome_space = document.getElementById("chkMonoBoard").checked;
       currentSample.annotation.is_dimmed_board = document.getElementById("chkDimmedBoard").checked;
       currentSample.annotation.starting_buoy_col = parseInt(document.getElementById("inpBuoyCol").value || "0", 10);
+    } else if (currentMode === "STRIP") {
+      currentSample.annotation.is_exhaustive = document.getElementById("chkStripExhaustive").checked;
     }
     const res = await apiPost(`/api/sample/${encodeURIComponent(currentSample.sample_id)}/save`, {
       annotation: currentSample.annotation,
@@ -1136,8 +1482,10 @@
     }
     currentSample = res.sample;
     sampleList[currentIndex].status = currentSample.status;
+    sampleList[currentIndex].crop_verified = currentSample.crop_verified;
+    sampleList[currentIndex].label_verified = currentSample.label_verified;
     const warnTxt = (res.warnings && res.warnings.length) ? ` (提示: ${res.warnings.join("; ")})` : "";
-    setStatus(`✓ 已保存 ${currentSample.sample_id}${warnTxt}`);
+    setStatus(`🏅 已人工确认标定 (双锁就绪) ${currentSample.sample_id}${warnTxt}`);
     await refreshGlobalStats();
     renderSampleSidebar();
     if (advanceNext && currentIndex + 1 < sampleList.length) {
@@ -1355,11 +1703,75 @@
     });
     document.getElementById("btnRefreshList").onclick = async () => {
       schema = await apiGet("/api/schema");
-      buildPalettes();
+      buildPalettes(activePaletteGame);
       await loadSampleQueue();
     };
+    document.getElementById("selGame").onchange = () => loadSampleQueue();
     document.getElementById("selTriage").onchange = () => loadSampleQueue();
     document.getElementById("selStatus").onchange = () => loadSampleQueue();
+
+    // Stage-1 Raw Inspector bindings
+    ["chkRawClear", "chkRawHasBoard", "chkRawHasHud", "chkRawHasPopup"].forEach((cid) => {
+      document.getElementById(cid).onchange = () => {
+        if (!currentSample || currentMode !== "RAW") return;
+        currentSample.annotation.is_clear_and_stable = document.getElementById("chkRawClear").checked;
+        currentSample.annotation.has_board = document.getElementById("chkRawHasBoard").checked;
+        currentSample.annotation.has_enemy_hud = document.getElementById("chkRawHasHud").checked;
+        currentSample.annotation.has_popup = document.getElementById("chkRawHasPopup").checked;
+        syncRawInspector();
+        updateRawCropPreviews();
+        renderMainCanvas();
+      };
+    });
+    document.getElementById("selRawGame").onchange = (e) => {
+      if (!currentSample || currentMode !== "RAW") return;
+      currentSample.annotation.game = e.target.value;
+      syncRawInspector();
+      updateRawCropPreviews();
+      renderMainCanvas();
+    };
+    document.getElementById("selRawGridSpec").onchange = (e) => {
+      if (!currentSample || currentMode !== "RAW") return;
+      const [cs, rs] = e.target.value.split("x").map((v) => parseInt(v, 10));
+      currentSample.annotation.cols = cs || 6;
+      currentSample.annotation.rows = rs || 5;
+      updateRawCropPreviews();
+      renderMainCanvas();
+    };
+    document.getElementById("btnSnapTeamBar").onclick = () => {
+      if (!currentSample || currentMode !== "RAW") return;
+      const b = currentSample.annotation.board_box_norm || [0, 0.54, 1, 0.935];
+      const ch = (b[3] - b[1]) / Math.max(1, currentSample.annotation.rows || 5);
+      currentSample.annotation.team_bar_box_norm = [b[0], Math.max(0, b[1] - 1.5 * ch), b[2], Math.max(0.02, b[1] - 0.38 * ch)];
+      updateRawCropPreviews();
+      renderMainCanvas();
+    };
+    document.getElementById("btnRawApprove").onclick = () => approveCurrentRawScene(true);
+    document.getElementById("btnRawReject").onclick = () => approveCurrentRawScene(false);
+
+    // TeamBar 6-slot clicker
+    const tbCv = document.getElementById("teamBarCanvas");
+    if (tbCv) {
+      tbCv.onclick = (ev) => {
+        if (!currentSample || currentMode !== "BOARD") return;
+        const r = tbCv.getBoundingClientRect();
+        const slot = Math.min(6, Math.max(1, Math.floor(((ev.clientX - r.left) / Math.max(1, r.width)) * 6) + 1));
+        const cur = parseInt(currentSample.annotation.starting_buoy_col || 0, 10);
+        const nextVal = cur === slot ? 0 : slot;
+        currentSample.annotation.starting_buoy_col = nextVal;
+        document.getElementById("inpBuoyCol").value = nextVal;
+        renderTeamBarCanvas();
+      };
+    }
+    document.getElementById("inpBuoyCol").onchange = (e) => {
+      if (!currentSample || currentMode !== "BOARD") return;
+      currentSample.annotation.starting_buoy_col = Math.max(0, Math.min(6, parseInt(e.target.value || "0", 10)));
+      renderTeamBarCanvas();
+    };
+    document.getElementById("chkStripExhaustive").onchange = (e) => {
+      if (!currentSample || currentMode !== "STRIP") return;
+      currentSample.annotation.is_exhaustive = e.target.checked;
+    };
     document.getElementById("selClusterGroup").onchange = () => { activeClusterId = "ALL"; loadClusterMode(); };
     document.getElementById("chkUnassignedOnly").onchange = () => loadClusterMode();
 
@@ -1472,8 +1884,9 @@
     };
 
     document.getElementById("btnHelp").onclick = showHelpModal;
+    document.getElementById("btnIngestRaw").onclick = showIngestRawModal;
     document.getElementById("btnCloseModal").onclick = () => document.getElementById("infoModal").classList.remove("open");
-    document.getElementById("btnExport").onclick = runExportDataset;
+    document.getElementById("btnExportV4").onclick = runExportVerifiedV4Dataset;
 
     // Global Hotkeys
     window.addEventListener("keydown", async (ev) => {
@@ -1488,6 +1901,7 @@
         showingFrameB = !showingFrameB;
         updateFrameBtns();
         renderMainCanvas();
+        if (currentMode === "RAW") updateRawCropPreviews();
         return;
       }
       if (ev.key === "Enter") { ev.preventDefault(); await saveCurrentSample(true, "REVIEWED"); return; }
@@ -1617,12 +2031,70 @@
     setStatus("✓ V3 黄金数据集导出成功！");
   }
 
+  function showIngestRawModal() {
+    document.getElementById("modalTitle").textContent = "📥 导入原始视频 / 截图目录至第一阶段 (⓪ 原始抽帧与三区质检)";
+    document.getElementById("modalBody").innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <p style="font-size:12.5px;color:var(--text-muted);">
+          输入本地视频文件（<code>.mp4</code>）、截图或目录路径（如 <code>backups/tos_user_recordings</code>），工作台将自动抽取双帧对并送入 <b>⓪ 原始抽帧与三区质检</b> 队列。
+        </p>
+        <div class="filter-row">
+          <select id="mdlIngestGame" style="max-width:210px;">
+            <option value="tos">神魔之塔 (tos)</option>
+            <option value="pad0">智龙迷城 0 (pad0)</option>
+            <option value="pad_classic">经典智龙迷城 (pad_classic)</option>
+          </select>
+          <input type="text" id="mdlIngestPath" placeholder="例如: backups/tos_user_recordings/ingested_inbox" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn btn-primary" id="mdlBtnRunIngest">开始抽帧入列</button>
+        </div>
+      </div>
+    `;
+    document.getElementById("infoModal").classList.add("open");
+    document.getElementById("mdlBtnRunIngest").onclick = async () => {
+      const p = document.getElementById("mdlIngestPath").value.trim();
+      const g = document.getElementById("mdlIngestGame").value;
+      if (!p) return alert("请输入有效的视频或目录路径");
+      setStatus(`⏳ 正在从 ${p} 抽取双帧并建立第一阶段质检队列...`);
+      const res = await apiPost("/api/ingest_raw", { paths: [p], game: g, origin: "workbench_import" });
+      if (!res.ok) return alert("导入失败: " + (res.error || "未知错误"));
+      document.getElementById("infoModal").classList.remove("open");
+      setStatus(`✓ 成功处理 ${res.processed_files} 个素材，新增 ${res.enqueued_raw_scenes} 组待质检原始双帧！`);
+      await refreshGlobalStats();
+      await switchMode("RAW");
+    };
+  }
+
+  async function runExportVerifiedV4Dataset() {
+    setStatus("⚡ 正在执行双锁检验 (crop_verified=1 & label_verified=1) 并导出三游戏 V4 纯净训练集与训练许可证书...");
+    const res = await apiPost("/api/export_v4", {});
+    if (!res.ok) return alert("导出失败: " + res.error);
+    const c = res.certificate;
+    document.getElementById("modalTitle").textContent = "🏅 V4 双锁认证纯净训练集导出完成";
+    document.getElementById("modalBody").innerHTML = `
+      <p>导出目录：<code>${res.export_dir}</code></p>
+      <p>训练许可证书：<code>verified_export_certificate.json</code> (SHA-256: <code>${(c.certificate_sha256 || "").slice(0, 16)}...</code>)</p>
+      <ul style="padding-left:18px;margin-top:6px;">
+        <li><b>双锁硬门禁核验</b>：已标定入库样本 <b>${c.total_verified_samples}</b> 条 · 未标定样本混入数 = <b>${c.unverified_samples_included}</b>（自动拦截跳过未审校样本 <b>${c.skipped_unverified_samples}</b> 条）</li>
+        <li><b>神魔之塔 #1 BoardMasterV4 (68维+浮标)</b>：6×5 共 <b>${c.tos_boards_6x5.total}</b> 盘 · 6×8 共 <b>${c.tos_boards_6x8.total}</b> 盘</li>
+        <li><b>神魔之塔 #2 BadgeMicroV4 (64×64单格+头像槽)</b>：<b>${c.tos_badge_micro_v4_patches}</b> 枚</li>
+        <li><b>神魔之塔 #3 EnemyIconUnifiedV4 (768×448完备顶栏)</b>：<b>${c.tos_enemy_strips_v4}</b> 条 · 弹窗 OCR：<b>${c.popup_ocr_gold}</b> 张</li>
+        <li><b>智龙迷城 0 / 经典 P&D 盘面集</b>：<code>${JSON.stringify(c.pad0_boards)}</code> / <code>${JSON.stringify(c.pad_classic_boards)}</code></li>
+      </ul>
+    `;
+    document.getElementById("infoModal").classList.add("open");
+    setStatus(`🏅 V4 已标定训练集导出成功（共 ${c.total_verified_samples} 条双锁认证样本，0 伪标签混入）！`);
+  }
+
   async function init() {
     schema = await apiGet("/api/schema");
-    buildPalettes();
+    buildPalettes("tos");
     bindEvents();
+    const st = await apiGet("/api/stats");
     await refreshGlobalStats();
-    await switchMode("BOARD");
+    const rawPending = st.by_kind && st.by_kind.RAW_SCENE && st.by_kind.RAW_SCENE.PENDING > 0;
+    await switchMode(rawPending ? "RAW" : "BOARD");
   }
 
   init();

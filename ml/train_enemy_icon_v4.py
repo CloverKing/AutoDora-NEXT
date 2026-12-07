@@ -59,6 +59,7 @@ from ml.enemy_icon_v4_arch import (  # noqa: E402
     in_graph_roi_crop,
 )
 from ml.export_onnx import export_enemy_icon_v4_to_onnx  # noqa: E402
+from ml.verified_gate import add_verified_gate_cli_args, require_verified_dataset_gate  # noqa: E402
 from ml.icon_digit_arch import (  # noqa: E402
     DIGIT_ROI_H,
     DIGIT_ROI_W,
@@ -245,7 +246,9 @@ def load_v4_icon_bank(bank_dir: Path) -> tuple[dict[str, list[dict[str, Any]]], 
 
 
 def _load_real_neg_strips(data_dir: Path, split: str, max_count: int = 1200) -> list[np.ndarray]:
-    manifest_p = data_dir / "enemy_strips_manifest.json"
+    manifest_p = data_dir / "enemy_strips_verified_v4_manifest.json"
+    if not manifest_p.is_file():
+        manifest_p = data_dir / "enemy_strips_manifest.json"
     strips: list[np.ndarray] = []
     if manifest_p.is_file():
         records = json.loads(manifest_p.read_text(encoding="utf-8"))
@@ -1215,8 +1218,8 @@ def _split_verifier_param_groups(verifier: nn.Module) -> tuple[list[nn.Parameter
 
 
 def train_and_export_enemy_icon_v4(
-    data_dir: Path = REPO_ROOT / "ml" / "datasets" / "phase4_v3",
-    mined_huds_json: Path = DEFAULT_MINED_HUDS_JSON,
+    data_dir: Path = REPO_ROOT / "ml" / "datasets" / "verified_v4",
+    mined_huds_json: Path | None = None,
     icon_bank_dir: Path = OUT_BANK_DIR,
     run_dir: Path = REPO_ROOT / "ml" / "runs" / "enemy_icon_v4",
     onnx_out: Path = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models" / "enemy_icon_v4.onnx",
@@ -1231,6 +1234,7 @@ def train_and_export_enemy_icon_v4(
     promote_to_assets: bool = False,
     force_promote: bool = False,
     skip_gate: bool = False,
+    allow_unverified: bool = False,
     resume_ckpt: Path | None = None,
     base_ckpt: Path | None = None,
     lora_name: str = "",
@@ -1240,6 +1244,9 @@ def train_and_export_enemy_icon_v4(
     lora_resume: Path | None = None,
     lora_out: Path | None = None,
 ) -> dict[str, Any]:
+    require_verified_dataset_gate(
+        data_dir, game="tos", required_kind="UPPER_STRIP", allow_unverified=allow_unverified
+    )
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
@@ -1260,7 +1267,9 @@ def train_and_export_enemy_icon_v4(
     dig_tr = dict(np.load(dig_tr_p)) if dig_tr_p.is_file() else None
     dig_va = dict(np.load(dig_va_p)) if dig_va_p.is_file() else None
 
-    manifest_p = data_dir / "enemy_strips_manifest.json"
+    manifest_p = data_dir / "enemy_strips_verified_v4_manifest.json"
+    if not manifest_p.is_file():
+        manifest_p = data_dir / "enemy_strips_manifest.json"
     tr_real: list[tuple[np.ndarray, np.ndarray, bool]] = []
     va_imgs: list[np.ndarray] = []
     va_targets: list[np.ndarray] = []
@@ -2167,21 +2176,24 @@ def _eval_race_val(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Train & export unified 12-slot 2D+1D #3 EnemyIconUnifiedV4 on GPU.")
+    ap.add_argument("--data-dir", type=Path, default=REPO_ROOT / "ml" / "datasets" / "verified_v4")
     ap.add_argument("--pretrain-epochs", type=int, default=15)
     ap.add_argument("--joint-epochs", type=int, default=22)
     ap.add_argument("--batch-size", type=int, default=6)
     ap.add_argument("--grad-accum", type=int, default=2)
     ap.add_argument("--lr", type=float, default=1.2e-3)
     ap.add_argument("--dynamic-per-epoch", type=int, default=2000)
-    ap.add_argument("--mined-huds-json", type=Path, default=DEFAULT_MINED_HUDS_JSON)
+    ap.add_argument("--mined-huds-json", type=Path, default=None)
     ap.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
     ap.add_argument("--promote-to-assets", action="store_true")
     ap.add_argument("--force-promote", action="store_true")
     ap.add_argument("--skip-gate", action="store_true")
     ap.add_argument("--resume-ckpt", type=Path, default=None)
+    add_verified_gate_cli_args(ap)
     add_lora_cli_args(ap)
     args = ap.parse_args()
     train_and_export_enemy_icon_v4(
+        data_dir=args.data_dir,
         mined_huds_json=args.mined_huds_json,
         pretrain_epochs=args.pretrain_epochs,
         joint_epochs=args.joint_epochs,
@@ -2193,6 +2205,7 @@ def main() -> int:
         promote_to_assets=args.promote_to_assets,
         force_promote=args.force_promote,
         skip_gate=args.skip_gate,
+        allow_unverified=args.allow_unverified,
         resume_ckpt=args.resume_ckpt,
         base_ckpt=args.base_ckpt,
         lora_name=args.lora_name,
