@@ -25,8 +25,11 @@ class Pad0SettingsTouchConfigTest {
 
     @Test
     fun toSwipeConfigForPad0MapsAllThreeTouchModesAndHyperOsEdgeGuard() {
-        val chained = AppSettings(stepDurationMs = 82L, pad0TouchMode = Pad0TouchMode.CHAINED_SMOOTH)
-            .toSwipeConfigFor(GameProfile.PAD0, screenWidthPx = 1200, screenHeightPx = 2670)
+        val chained = AppSettings(
+            stepDurationMs = 24L, // TOS speed must NEVER bleed into P&D 0!
+            pad0StepDurationMs = 82L,
+            pad0TouchMode = Pad0TouchMode.CHAINED_SMOOTH
+        ).toSwipeConfigFor(GameProfile.PAD0, screenWidthPx = 1200, screenHeightPx = 2670)
         assertEquals(82L, chained.stepDurationMs)
         assertFalse(chained.singleAtomicStroke)
         assertTrue(chained.primeStartTapBeforeSwipe)
@@ -35,20 +38,20 @@ class Pad0SettingsTouchConfigTest {
         assertTrue("Edge guard must exceed 68px GestureStub", chained.safeEdgeMarginPx > 68f)
         assertTrue("Bottom guard must keep y < 2576px Delay region", 2670f - chained.safeBottomInsetPx < 2576f)
 
-        val atomic = AppSettings(stepDurationMs = 24L, pad0TouchMode = Pad0TouchMode.SINGLE_ATOMIC_SMOOTH)
+        val atomic = AppSettings(pad0StepDurationMs = 24L, pad0TouchMode = Pad0TouchMode.SINGLE_ATOMIC_SMOOTH)
             .toSwipeConfigFor(GameProfile.PAD0, screenWidthPx = 1200, screenHeightPx = 2670)
         assertEquals(48L, atomic.stepDurationMs)
         assertTrue(atomic.singleAtomicStroke)
         assertTrue(atomic.primeStartTapBeforeSwipe)
 
-        val direct = AppSettings(stepDurationMs = 68L, pad0TouchMode = Pad0TouchMode.DIRECT_NO_PRIME)
+        val direct = AppSettings(pad0StepDurationMs = 68L, pad0TouchMode = Pad0TouchMode.DIRECT_NO_PRIME)
             .toSwipeConfigFor(GameProfile.PAD0, screenWidthPx = 1200, screenHeightPx = 2670)
         assertEquals(70L, direct.stepDurationMs)
         assertFalse(direct.singleAtomicStroke)
         assertFalse(direct.primeStartTapBeforeSwipe)
 
         // TOS remains completely unaffected
-        val tos = AppSettings(stepDurationMs = 24L).toSwipeConfigFor(GameProfile.TOS, 1200, 2670)
+        val tos = AppSettings(stepDurationMs = 24L, pad0StepDurationMs = 95L).toSwipeConfigFor(GameProfile.TOS, 1200, 2670)
         assertEquals(24L, tos.stepDurationMs)
         assertFalse(tos.singleAtomicStroke)
         assertFalse(tos.primeStartTapBeforeSwipe)

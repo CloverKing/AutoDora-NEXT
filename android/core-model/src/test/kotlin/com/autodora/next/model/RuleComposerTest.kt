@@ -560,4 +560,25 @@ class RuleComposerTest {
         assertTrue(composed.mustClearBloodDrain)
         assertTrue(composed.mustClearBurning)
     }
+
+    @Test
+    fun `compose maps multi-count shape shields with per-shape element masks into ShapeShieldRule`() {
+        val base = TeamBasePreset("default", "Default")
+        val chips = listOf(
+            WaveShieldChip("l_shape", "L形盾×2", ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 2, paramElementMask = Element.WATER.bitMask),
+            WaveShieldChip("t_shape", "T形盾×3", ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 3, paramElementMask = Element.WOOD.bitMask),
+            WaveShieldChip("square_2x2", "田字 2×2 盾×2", ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 2, paramElementMask = Element.FIRE.bitMask),
+            WaveShieldChip("square_3x3", "正方 3×3 盾×2", ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 2, paramElementMask = Element.DARK.bitMask)
+        )
+        val composed = RuleComposer.compose(base, chips)
+        assertEquals(2, composed.shapeShield.requireLCount)
+        assertEquals(Element.WATER.bitMask, composed.shapeShield.lElementsMask)
+        assertEquals(3, composed.shapeShield.requireTCount)
+        assertEquals(Element.WOOD.bitMask, composed.shapeShield.tElementsMask)
+        assertEquals(2, composed.shapeShield.requireSquare2x2Count)
+        assertEquals(Element.FIRE.bitMask, composed.shapeShield.sq2x2ElementsMask)
+        assertEquals(2, composed.shapeShield.requireSquare3x3Count)
+        assertEquals(Element.DARK.bitMask, composed.shapeShield.sq3x3ElementsMask)
+        assertTrue(composed.shapeShield.strictShape)
+    }
 }

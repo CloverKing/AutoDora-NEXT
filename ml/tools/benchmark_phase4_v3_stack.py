@@ -148,7 +148,6 @@ def run_step6_benchmark(
         ("#4_IconDigitRoIHeadXL", assets_dir / "models/icon_digit_v3.onnx"),
         ("#5F_PPOCRv5_Det_Mobile", assets_dir / "ocr/ch_PP-OCRv5_det_mobile.onnx"),
         ("#6F_PPOCRv5_Rec_Mobile", assets_dir / "ocr/ch_PP-OCRv5_rec_mobile.onnx"),
-        ("#5S_PPOCRv5_Det_Server", assets_dir / "ocr/ch_PP-OCRv5_det_server.onnx"),
         ("#6S_PPOCRv5_Rec_Server", assets_dir / "ocr/ch_PP-OCRv5_rec_server.onnx"),
     ]
 

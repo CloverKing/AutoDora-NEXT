@@ -158,4 +158,40 @@ class StageWaveScriptParserTest {
         assertTrue(scripts.all { it.stageKey.isNotBlank() && it.stageName.isNotBlank() && it.waves.isNotEmpty() })
         assertTrue(scripts.any { st -> st.waves.any { it.isBoss && it.chips.isNotEmpty() } })
     }
+
+    @Test
+    fun `mergeScrolledStageScripts stitches multi-page waves without dropping earlier waves or mixing stages`() {
+        val parser = loadParser()
+        val page1 = StageWaveScriptParser.parseStageInfoLines(
+            listOf(
+                OcrTextLine("夢魘級 測試關卡", 80, 120, 420, 150, 0.99f),
+                OcrTextLine("WAVE 1", 80, 210, 210, 240, 0.99f),
+                OcrTextLine("【≥6連擊盾】", 80, 250, 320, 280, 0.98f),
+                OcrTextLine("WAVE 2", 80, 330, 210, 360, 0.99f),
+                OcrTextLine("【燃燒軌跡】", 80, 370, 320, 400, 0.98f)
+            ),
+            parser
+        )!!.script.copy(updatedAtMs = 10_000L)
+
+        val page2 = StageWaveScriptParser.parseStageInfoLines(
+            listOf(
+                OcrTextLine("WAVE 2", 80, 210, 210, 240, 0.99f),
+                OcrTextLine("【燃燒軌跡】", 80, 250, 320, 280, 0.98f),
+                OcrTextLine("WAVE 3", 80, 330, 210, 360, 0.99f),
+                OcrTextLine("【反首消水】", 80, 370, 320, 400, 0.98f)
+            ),
+            parser
+        )!!.script.copy(updatedAtMs = 15_000L)
+
+        val stitched = StageWaveScriptParser.mergeScrolledStageScripts(page1, page2)
+        assertEquals("夢魘級 測試關卡", stitched.stageName)
+        assertEquals(listOf(1, 2, 3), stitched.waves.map { it.waveIndex })
+        assertEquals(1, stitched.waves[1].skillTitles.size)
+
+        // Switching to a different dungeon name MUST NOT stitch old waves!
+        val differentStage = page2.copy(stageName = "另一個全新地獄級", updatedAtMs = 18_000L)
+        val unmerged = StageWaveScriptParser.mergeScrolledStageScripts(stitched, differentStage)
+        assertEquals("另一個全新地獄級", unmerged.stageName)
+        assertEquals(listOf(2, 3), unmerged.waves.map { it.waveIndex })
+    }
 }

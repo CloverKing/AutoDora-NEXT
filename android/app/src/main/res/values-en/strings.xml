@@ -746,10 +746,10 @@
     <string name="tab_enemy_hub">Enemies</string>
     <string name="section_ai_vision">AI Vision &amp; Enemy Recognition</string>
     <string name="ai_engine_active_fmt">Active Board Engine: %1$s</string>
-    <string name="ai_models_ready_fmt">V3 Board: %1$s · V3 Icons: %2$s · PP-OCRv5: %3$s</string>
+    <string name="ai_models_ready_fmt">V4 Board: %1$s · V4 Icons: %2$s · PP-OCRv5: %3$s</string>
     <string name="ai_model_ready">Ready</string>
     <string name="ai_model_missing">Missing</string>
-    <string name="mode_enemy_icon_title">In-Battle Enemy Icon Detection (EnemyIconV3-XL)</string>
+    <string name="mode_enemy_icon_title">In-Battle Enemy Icon Detection (EnemyIconV4)</string>
     <string name="mode_enemy_icon_sub">When no script or popup is active, runs 2-tick stable icon scanning to add safe shields &amp; Monochrome AI recovery (0 FP on negatives)</string>
     <string name="section_stage_scripts_hub">Stage Wave Scripts</string>
     <string name="section_enemy_kb_hub">Enemy Skill KB &amp; Hot-Reload</string>
@@ -809,6 +809,15 @@
     <string name="shield_forbid_cross">Forbid Cross</string>
     <string name="shield_sq_3x3">3×3 Square</string>
     <string name="shape_elem_opt_label">Shape Color (Optional)</string>
+    <string name="shape_kind_cross">Cross</string>
+    <string name="shape_kind_l">L-Shape</string>
+    <string name="shape_kind_t">T-Shape</string>
+    <string name="shape_kind_sq2">2×2</string>
+    <string name="shape_kind_sq3">3×3</string>
+    <string name="shape_forbid_cross_short">No Cross</string>
+    <string name="shape_count_label_fmt">%1$s · Count</string>
+    <string name="shape_count_fmt">×%1$d</string>
+    <string name="shape_elem_opt_fmt">%1$s Color (Optional)</string>
     <string name="section_rows_amel">Row Matches (Rows 1–5)</string>
     <string name="row_off_fmt">Row %1$d · Off</string>
     <string name="row_on_fmt">Row %1$d · %2$d</string>
@@ -1165,5 +1174,14 @@
     <string name="help_pad_classic_skills_title">Classic P&amp;D 6-Slot Skills &amp; Roulette Guide</string>
     <string name="help_pad_classic_skills_body" formatted="false">[6-Slot Team Skill Bar]\nClassic P&amp;D uses 6 slots: Slot 1 = Leader, Slots 2–5 = 4 Subs, Slot 6 = Helper.\n• Taps only slots with an active ready glow in strict Order (#1–#6) — ideal for transform leads and loop systems.\n• Triggers: Every Turn, Low Color, Low Heart, Hazard Present, or Specific Wave.\n• Includes Auto-Cast master switch, Auto-Tap Skill Confirm, settle delay, and synced Quick Roulette Extraction toggle.</string>
     <string name="help_pad_classic_quick_modes_title">Classic P&amp;D Control Modes &amp; Swipe Speed</string>
-    <string name="help_pad_classic_quick_modes_body" formatted="false">[Control Modes]\n• Preview-Confirm: Draws the planned path &amp; combo count before executing on ▶.\n• Hold-Replan: Supports hold-to-reveal replanning.\n\n[6-Tier Speed &amp; Sub-Pixel Alignment]\n• 6 speed tiers (2s Turbo to Steady): Pairs with Shizuku 120 Hz and zero-jitter 22–32 ms corner-jumping diagonals.\n• 2D orb-grid auto-bounds locks the board to ±0.5 px; 1px nudge buttons remain available for fine tweaks.</string>
+    <string name="help_pad_classic_quick_modes_body" formatted="false">[Control Modes]\n• Preview-Confirm: Draws the planned path &amp; combo count before executing on ▶.\n• Blind Sweep+Solve: Configure full-dark serpentine sweep &amp; replan in Strategy → Hazards &amp; Gimmicks.\n\n[6-Tier Speed &amp; Sub-Pixel Alignment]\n• 6 speed tiers (2s Turbo to Steady), strictly isolated per game: Pairs with Shizuku 120 Hz and zero-jitter 22–32 ms corner-jumping diagonals.\n• 2D orb-grid auto-bounds locks the board to ±0.5 px; 1px nudge buttons remain available for fine tweaks.</string>
+    <string name="section_ai_vision_pad">AI Vision &amp; Dedicated Board Engine</string>
+    <string name="ai_models_ready_pad_fmt">Dedicated Board ONNX: %1$s · Isolated CV Fallback: Ready</string>
+    <string name="overview_pill_skills_on_fmt">Skills %1$d/%2$d</string>
+    <string name="overview_pill_skills_off">Skills Off</string>
+    <string name="overview_pad_status_fmt">Board %1$s · Skills %2$s (Wave W%3$d)</string>
+    <string name="pad_slot_enabled">Enabled</string>
+    <string name="pad_slot_disabled">Disabled</string>
+    <string name="pad_current_wave_label">Current Wave (for Specific-Wave trigger)</string>
+    <string name="pad_current_wave_fmt">Wave W%1$d</string>
 </resources>

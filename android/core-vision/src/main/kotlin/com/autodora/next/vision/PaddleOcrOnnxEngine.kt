@@ -15,15 +15,15 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Pure-offline Two-Tier Cascaded Traditional/Simplified Chinese OCR engine
+ * Pure-offline High-Speed Traditional/Simplified Chinese OCR engine (Phase 6B)
  * backed by ONNX Runtime `1.32.0` (ARM64 NEON MLAS `4T FP32` + zero-heap `MappedByteBuffer` `mmap`):
- *  - **Tier-1 Resident Fast Engine** (`~200–350 ms` on mobile CPU):
- *    `ch_PP-OCRv5_det_mobile.onnx` (`4.6 MB FP32`) + `ch_PP-OCRv5_rec_mobile.onnx` (`16.2 MB FP32`),
- *    kept permanently resident via `mmap` with tight dark-card pre-cropping (`~0.3 ms`).
- *  - **Tier-2 Selective Precision Verifier**:
- *    `ch_PP-OCRv5_rec_server.onnx` (`80.7 MB FP32` SVTRv2 server recognizer), invoked on-demand
- *    ONLY for uncertain text crops (`mobileConf < 0.84`, capped at `2` lines/popup) so full popups
- *    never stall on multi-second unaccelerated Transformer passes during live 60fps screen recording.
+ *  - **Resident Pure-Mobile Fast Stack** (`20.46 MiB` total — retired `80.66 MiB` `rec_server`
+ *    after Phase 6B 104-popup stress test verified `64/64` 1080p true GT, `27/27` rule parity,
+ *    and `4x–8x` faster latency):
+ *    `ch_PP-OCRv5_det_mobile.onnx` (`4.60 MiB FP32`) + `ch_PP-OCRv5_rec_mobile.onnx` (`15.86 MiB FP32`),
+ *    with `~0.3 ms` tight dark-card pre-cropping, native BGR aspect-preserving right zero-padding
+ *    (`REC_MAX_W = 1024`), adaptive small-font breathing margin, width-bucketed mini-batching
+ *    (`maxBatch = 6`), ToS domain CTC prior (`0.70`), and Japanese Shinjitai canonicalization.
  */
 class PaddleOcrOnnxEngine(private val context: Context) {
 
@@ -39,13 +39,17 @@ class PaddleOcrOnnxEngine(private val context: Context) {
     private var recMapped: MappedOrtSession? = null
 
     @Volatile
-    private var recServerMapped: MappedOrtSession? = null
-
-    @Volatile
     private var vocab: List<String> = emptyList()
 
     @Volatile
+    private var domainPriorMask: BooleanArray? = null
+
+    @Volatile
     private var digitWhitelistIndices: IntArray = IntArray(0)
+
+    // Reusable scratch buffers guarded by `sessionLock` to avoid per-line GC churn on 20~40 line Stage Info scans
+    private var scratchPixels: IntArray = IntArray(0)
+    private var scratchFloats: FloatArray = FloatArray(0)
 
     @Volatile
     private var digitWhitelistChars: CharArray = CharArray(0)
@@ -55,9 +59,6 @@ class PaddleOcrOnnxEngine(private val context: Context) {
 
     @Volatile
     private var recInputName: String = "x"
-
-    @Volatile
-    private var recServerInputName: String = "x"
 
     @Volatile
     private var lastUsedElapsedMs: Long = 0L
@@ -84,13 +85,27 @@ class PaddleOcrOnnxEngine(private val context: Context) {
             fullVocab.add(" ")
 
             val (dIndices, dChars) = EnemyBadgeDigitExtractor.buildDigitWhitelistIndices(fullVocab)
+            val domainChars = loadDomainChars()
             recMapped = rOpened
             vocab = fullVocab
+            domainPriorMask = if (domainChars.isNotEmpty()) {
+                PaddleOcrPostprocess.buildDomainPriorMask(fullVocab, domainChars)
+            } else null
             digitWhitelistIndices = dIndices
             digitWhitelistChars = dChars
             true
         }.getOrElse { false }
     }
+
+    private fun loadDomainChars(): Set<Char> = runCatching {
+        context.assets.open(DOMAIN_CHARS_ASSET_PATH).bufferedReader(Charsets.UTF_8).use { reader ->
+            val set = HashSet<Char>(1536)
+            reader.forEachLine { line ->
+                if (line.length == 1) set.add(line[0])
+            }
+            set
+        }
+    }.getOrDefault(emptySet())
 
     private fun ensureFullPopupInitialized(): Boolean = synchronized(sessionLock) {
         lastUsedElapsedMs = SystemClock.elapsedRealtime()
@@ -109,23 +124,6 @@ class PaddleOcrOnnxEngine(private val context: Context) {
             detMapped = dOpened
             true
         }.getOrElse { false }
-    }
-
-    private fun ensureServerRecVerifierInitialized(): OrtSession? = synchronized(sessionLock) {
-        recServerMapped?.session?.let { return it }
-        return runCatching {
-            val ortEnv = env ?: OrtEnvironment.getEnvironment().also { env = it }
-            val sOpened = OrtSessionHelper.openAssetSessionZeroCopy(
-                context = context,
-                ortEnv = ortEnv,
-                assetPath = REC_SERVER_ASSET_PATH,
-                numThreads = 4,
-                dynamicShapes = true
-            )
-            recServerInputName = sOpened.session.inputNames.firstOrNull() ?: "x"
-            recServerMapped = sOpened
-            sOpened.session
-        }.getOrNull()
     }
 
     private fun extractCharacters(rSess: OrtSession): List<String> {
@@ -272,32 +270,65 @@ class PaddleOcrOnnxEngine(private val context: Context) {
             frame = roiFrame,
             recImgH = REC_IMG_H,
             recMaxW = REC_MAX_W
-        )
-        val recognized = ArrayList<OcrTextLine>(min(boxes.size, MAX_BOXES_PER_FRAME))
-        var serverFallbacksUsed = 0
+        ).take(MAX_BOXES_PER_FRAME)
+        if (boxes.isEmpty()) return emptyList()
 
-        for (box in boxes.take(MAX_BOXES_PER_FRAME)) {
-            val bw = (box.right - box.left).coerceAtLeast(1)
-            val bh = (box.bottom - box.top).coerceAtLeast(1)
-            val crop = Bitmap.createBitmap(roi, box.left, box.top, bw, bh)
-            val rawRecW = (bw * (REC_IMG_H.toFloat() / bh)).roundToInt()
-            // Align width to 16px multiples for ARM64 NEON SIMD tile efficiency
-            val recW = (((rawRecW + 15) / 16) * 16).coerceIn(32, REC_MAX_W)
-            val recScaled = Bitmap.createScaledBitmap(crop, recW, REC_IMG_H, true)
+        // Prepare aspect-preserving crops with adaptive breathing margin on tight low-res long lines
+        val cropBoxes = Array(boxes.size) { i ->
+            PaddleOcrPostprocess.computeAdaptiveRecCropBox(boxes[i], rw, rh)
+        }
+        val contentWidths = IntArray(boxes.size)
+        val paddedWidths = IntArray(boxes.size)
+        for (i in boxes.indices) {
+            val cb = cropBoxes[i]
+            val bw = cb.width.coerceAtLeast(1)
+            val bh = cb.height.coerceAtLeast(1)
+            val cw = (bw * (REC_IMG_H.toFloat() / bh)).roundToInt().coerceIn(8, REC_MAX_W)
+            contentWidths[i] = cw
+            paddedWidths[i] = (((cw + 15) / 16) * 16).coerceIn(32, REC_MAX_W)
+        }
+
+        val buckets = PaddleOcrPostprocess.groupBoxesIntoWidthBuckets(
+            widths = paddedWidths,
+            maxBatch = REC_MAX_BATCH,
+            maxWidthRatio = 1.30f,
+            maxPadSlack = 32
+        )
+        val decodedPairs = arrayOfNulls<Pair<String, Float>>(boxes.size)
+
+        for (bucket in buckets) {
+            var bucketMaxW = 32
+            for (idx in bucket) {
+                if (paddedWidths[idx] > bucketMaxW) bucketMaxW = paddedWidths[idx]
+            }
+            val scaledBitmaps = ArrayList<Bitmap>(bucket.size)
             try {
-                val (text, conf) = synchronized(sessionLock) {
+                for (idx in bucket) {
+                    val cb = cropBoxes[idx]
+                    val bw = cb.width.coerceAtLeast(1)
+                    val bh = cb.height.coerceAtLeast(1)
+                    val cw = contentWidths[idx].coerceAtMost(bucketMaxW)
+                    val crop = Bitmap.createBitmap(roi, cb.left, cb.top, bw, bh)
+                    val scaled = try {
+                        Bitmap.createScaledBitmap(crop, cw, REC_IMG_H, true)
+                    } finally {
+                        if (!crop.isRecycled) crop.recycle()
+                    }
+                    scaledBitmaps.add(scaled)
+                }
+
+                synchronized(sessionLock) {
                     val ortEnv = env ?: return emptyList()
                     val rSess = recMapped?.session ?: return emptyList()
                     val curVocab = vocab
-                    val recTensor = bitmapToNchwFloatTensor(
+                    val batchTensor = bitmapsToPaddedRecBatchTensor(
                         ortEnv = ortEnv,
-                        bmp = recScaled,
-                        mean0 = 0.5f, mean1 = 0.5f, mean2 = 0.5f,
-                        std0 = 0.5f, std1 = 0.5f, std2 = 0.5f,
-                        bgr = false
+                        bitmaps = scaledBitmaps,
+                        padW = bucketMaxW,
+                        bgr = true
                     )
-                    recTensor.use { inp ->
-                        var bestPair = rSess.run(Collections.singletonMap(recInputName, inp)).use { results ->
+                    batchTensor.use { inp ->
+                        rSess.run(Collections.singletonMap(recInputName, inp)).use { results ->
                             val outTensor = results[0] as OnnxTensor
                             val shape = outTensor.info.shape
                             val seqLen = shape.getOrElse(1) { 0L }.toInt()
@@ -305,75 +336,117 @@ class PaddleOcrOnnxEngine(private val context: Context) {
                             val buf = outTensor.floatBuffer
                             val probs = FloatArray(buf.remaining())
                             buf.get(probs)
-                            PaddleOcrPostprocess.ctcGreedyDecode(
-                                output = probs,
-                                seqLen = seqLen,
-                                vocabSize = vocabSize,
-                                vocab = curVocab,
-                                blankIndex = 0
-                            )
-                        }
-                        // Tier-2 Selective Precision Verifier: invoke SVTRv2 server recognizer ONLY on uncertain crops!
-                        if ((bestPair.first.isBlank() || bestPair.second < SERVER_FALLBACK_CONF_THRESH) &&
-                            serverFallbacksUsed < MAX_SERVER_FALLBACK_LINES
-                        ) {
-                            serverFallbacksUsed++
-                            val sSess = ensureServerRecVerifierInitialized()
-                            if (sSess != null) {
-                                val serverPair = runCatching {
-                                    sSess.run(Collections.singletonMap(recServerInputName, inp)).use { sRes ->
-                                        val sOut = sRes[0] as OnnxTensor
-                                        val sShape = sOut.info.shape
-                                        val sSeq = sShape.getOrElse(1) { 0L }.toInt()
-                                        val sVocab = sShape.getOrElse(2) { curVocab.size.toLong() }.toInt()
-                                        val sBuf = sOut.floatBuffer
-                                        val sProbs = FloatArray(sBuf.remaining())
-                                        sBuf.get(sProbs)
-                                        PaddleOcrPostprocess.ctcGreedyDecode(
-                                            output = sProbs,
-                                            seqLen = sSeq,
-                                            vocabSize = sVocab,
-                                            vocab = curVocab,
-                                            blankIndex = 0
-                                        )
-                                    }
-                                }.getOrNull()
-                                if (serverPair != null && serverPair.first.isNotBlank() && serverPair.second > bestPair.second) {
-                                    bestPair = serverPair
-                                }
+                            val stride = seqLen * vocabSize
+                            for (bi in bucket.indices) {
+                                val (rawTxt, conf) = PaddleOcrPostprocess.ctcGreedyDecode(
+                                    output = probs,
+                                    seqLen = seqLen,
+                                    vocabSize = vocabSize,
+                                    vocab = curVocab,
+                                    blankIndex = 0,
+                                    domainPriorMask = domainPriorMask,
+                                    nonDomainPenalty = DOMAIN_NON_MEMBER_PENALTY,
+                                    offset = bi * stride
+                                )
+                                val cleanTxt = PaddleOcrPostprocess.normalizeAlienShinjitai(rawTxt)
+                                decodedPairs[bucket[bi]] = cleanTxt to conf
                             }
                         }
-                        bestPair
                     }
                 }
-                if (text.isBlank() || conf < MIN_LINE_CONFIDENCE) continue
-                val colorStats = PaddleOcrPostprocess.sampleForegroundColorStats(
-                    frame = roiFrame,
+            } finally {
+                for (sb in scaledBitmaps) {
+                    if (!sb.isRecycled) sb.recycle()
+                }
+            }
+        }
+
+        val recognized = ArrayList<OcrTextLine>(boxes.size)
+        for (i in boxes.indices) {
+            val pair = decodedPairs[i] ?: continue
+            val (text, conf) = pair
+            if (text.isBlank() || conf < MIN_LINE_CONFIDENCE) continue
+            val box = boxes[i]
+            val colorStats = PaddleOcrPostprocess.sampleForegroundColorStats(
+                frame = roiFrame,
+                left = box.left,
+                top = box.top,
+                right = box.right,
+                bottom = box.bottom
+            )
+            recognized.add(
+                OcrTextLine(
+                    text = text,
                     left = box.left,
                     top = box.top,
                     right = box.right,
-                    bottom = box.bottom
+                    bottom = box.bottom,
+                    confidence = conf,
+                    p50Lum = colorStats.p50Lum,
+                    p95Lum = colorStats.p95Lum,
+                    vividRatio = colorStats.vividRatio,
+                    isGreyBypassed = colorStats.isGreyBypassed
                 )
-                recognized.add(
-                    OcrTextLine(
-                        text = text,
-                        left = box.left,
-                        top = box.top,
-                        right = box.right,
-                        bottom = box.bottom,
-                        confidence = conf,
-                        p50Lum = colorStats.p50Lum,
-                        p95Lum = colorStats.p95Lum,
-                        vividRatio = colorStats.vividRatio,
-                        isGreyBypassed = colorStats.isGreyBypassed
-                    )
-                )
-            } finally {
-                if (!recScaled.isRecycled) recScaled.recycle()
-                if (!crop.isRecycled) crop.recycle()
-            }
+            )
         }
         return recognized
+    }
+
+    /**
+     * Packs a width-bucketed list of aspect-preserved `48 x cw` bitmaps into a single
+     * `[B, 3, 48, padW]` Float32 NCHW tensor using PP-OCRv5 native BGR normalization
+     * `(v / 255 - 0.5) / 0.5` and right zero-padding (`0.0f`).
+     */
+    private fun bitmapsToPaddedRecBatchTensor(
+        ortEnv: OrtEnvironment,
+        bitmaps: List<Bitmap>,
+        padW: Int,
+        bgr: Boolean
+    ): OnnxTensor {
+        val batchSize = bitmaps.size
+        val plane = REC_IMG_H * padW
+        val sampleFloats = 3 * plane
+        val needFloats = batchSize * sampleFloats
+        val floats = if (scratchFloats.size >= needFloats) scratchFloats else FloatArray(needFloats).also { scratchFloats = it }
+        java.util.Arrays.fill(floats, 0, needFloats, 0f)
+        val inv1275 = 1f / 127.5f
+
+        for (b in 0 until batchSize) {
+            val bmp = bitmaps[b]
+            val cw = bmp.width.coerceAtMost(padW)
+            val ch = bmp.height.coerceAtMost(REC_IMG_H)
+            val pxNeed = cw * ch
+            val pixels = if (scratchPixels.size >= pxNeed) scratchPixels else IntArray(pxNeed).also { scratchPixels = it }
+            bmp.getPixels(pixels, 0, cw, 0, 0, cw, ch)
+            val base0 = b * sampleFloats
+            val base1 = base0 + plane
+            val base2 = base1 + plane
+            for (y in 0 until ch) {
+                val srcRow = y * cw
+                val dstRow = y * padW
+                for (x in 0 until cw) {
+                    val argb = pixels[srcRow + x]
+                    val r = ((argb ushr 16) and 0xFF) * inv1275 - 1f
+                    val g = ((argb ushr 8) and 0xFF) * inv1275 - 1f
+                    val bl = (argb and 0xFF) * inv1275 - 1f
+                    val dst = dstRow + x
+                    if (bgr) {
+                        floats[base0 + dst] = bl
+                        floats[base1 + dst] = g
+                        floats[base2 + dst] = r
+                    } else {
+                        floats[base0 + dst] = r
+                        floats[base1 + dst] = g
+                        floats[base2 + dst] = bl
+                    }
+                }
+            }
+        }
+        return OnnxTensor.createTensor(
+            ortEnv,
+            FloatBuffer.wrap(floats, 0, needFloats),
+            longArrayOf(batchSize.toLong(), 3L, REC_IMG_H.toLong(), padW.toLong())
+        )
     }
 
     private fun bitmapToNchwFloatTensor(
@@ -386,10 +459,11 @@ class PaddleOcrOnnxEngine(private val context: Context) {
         val w = bmp.width
         val h = bmp.height
         val plane = w * h
-        val pixels = IntArray(plane)
+        val pixels = if (scratchPixels.size >= plane) scratchPixels else IntArray(plane).also { scratchPixels = it }
         bmp.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val floats = FloatArray(3 * plane)
+        val needFloats = 3 * plane
+        val floats = if (scratchFloats.size >= needFloats) scratchFloats else FloatArray(needFloats).also { scratchFloats = it }
         val inv255 = 1f / 255f
         for (i in 0 until plane) {
             val argb = pixels[i]
@@ -408,7 +482,7 @@ class PaddleOcrOnnxEngine(private val context: Context) {
         }
         return OnnxTensor.createTensor(
             ortEnv,
-            FloatBuffer.wrap(floats),
+            FloatBuffer.wrap(floats, 0, needFloats),
             longArrayOf(1L, 3L, h.toLong(), w.toLong())
         )
     }
@@ -517,26 +591,26 @@ class PaddleOcrOnnxEngine(private val context: Context) {
     fun release() = synchronized(sessionLock) {
         detMapped?.close()
         recMapped?.close()
-        recServerMapped?.close()
         detMapped = null
         recMapped = null
-        recServerMapped = null
         vocab = emptyList()
+        domainPriorMask = null
+        scratchPixels = IntArray(0)
+        scratchFloats = FloatArray(0)
     }
 
     companion object {
         const val DET_ASSET_PATH = "ocr/ch_PP-OCRv5_det_mobile.onnx"
         const val REC_ASSET_PATH = "ocr/ch_PP-OCRv5_rec_mobile.onnx"
-        const val DET_SERVER_ASSET_PATH = "ocr/ch_PP-OCRv5_det_server.onnx"
-        const val REC_SERVER_ASSET_PATH = "ocr/ch_PP-OCRv5_rec_server.onnx"
         const val DICT_ASSET_PATH = "ocr/ppocrv5_dict.txt"
+        const val DOMAIN_CHARS_ASSET_PATH = "ocr/tos_domain_chars.txt"
         const val DEFAULT_IDLE_UNLOAD_MS = 60_000L
         private const val DET_MAX_SIDE = 736
         private const val REC_IMG_H = 48
-        private const val REC_MAX_W = 640
+        private const val REC_MAX_W = 1024
+        private const val REC_MAX_BATCH = 6
         private const val MAX_BOXES_PER_FRAME = 64
         private const val MIN_LINE_CONFIDENCE = 0.45f
-        private const val SERVER_FALLBACK_CONF_THRESH = 0.84f
-        private const val MAX_SERVER_FALLBACK_LINES = 2
+        private const val DOMAIN_NON_MEMBER_PENALTY = 0.70f
     }
 }

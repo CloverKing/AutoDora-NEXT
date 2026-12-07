@@ -227,4 +227,79 @@ class PaddleOcrPostprocessTest {
         assertEquals(122, merged[2].left)
         assertEquals(260, merged[2].right)
     }
+
+    @Test
+    fun `ctcGreedyDecode domain prior rescues alien Shinjitai glyphs without blocking confident novel chars`() {
+        // index 0=blank, 1=連(domain), 2=擊(domain), 3=撃(Japanese non-domain), 4=龖(novel non-domain)
+        val vocab = listOf("blank", "連", "擊", "撃", "龖", " ")
+        val mask = PaddleOcrPostprocess.buildDomainPriorMask(vocab, setOf('連', '擊'))
+        val vocabSize = vocab.size
+        // 3 timesteps:
+        // t=0: '連' (0.94)
+        // t=1: close tie between Japanese '撃' (0.49) and authentic '擊' (0.45) -> prior MUST rescue '擊'!
+        // t=2: strongly confident novel char '龖' (0.92 vs 0.02) -> MUST NOT be blocked!
+        val probs = FloatArray(3 * vocabSize) { 0.01f }
+        probs[0 * vocabSize + 1] = 0.94f
+        probs[1 * vocabSize + 3] = 0.49f
+        probs[1 * vocabSize + 2] = 0.45f
+        probs[2 * vocabSize + 4] = 0.92f
+        probs[2 * vocabSize + 1] = 0.02f
+
+        val (withoutPrior, _) = PaddleOcrPostprocess.ctcGreedyDecode(probs, 3, vocabSize, vocab, blankIndex = 0)
+        assertEquals("連撃龖", withoutPrior)
+
+        val (withPrior, conf) = PaddleOcrPostprocess.ctcGreedyDecode(
+            output = probs,
+            seqLen = 3,
+            vocabSize = vocabSize,
+            vocab = vocab,
+            blankIndex = 0,
+            domainPriorMask = mask,
+            nonDomainPenalty = 0.80f
+        )
+        assertEquals("連擊龖", withPrior)
+        assertTrue("Unpenalized avg confidence should remain ~0.77, got $conf", conf in 0.70f..0.85f)
+    }
+
+    @Test
+    fun `Phase 6B adaptive small-font crop box, width bucketing, batched CTC offset, and Shinjitai cleanup`() {
+        // 1) Adaptive small-font breathing margin triggers ONLY on tight low-res long lines (h in 21..30, w >= 5*h)
+        val tightSmall = OcrBox(left = 82, top = 195, right = 318, bottom = 221, score = 0.92f) // 236x26
+        val expanded = PaddleOcrPostprocess.computeAdaptiveRecCropBox(tightSmall, roiW = 500, roiH = 400)
+        assertEquals(OcrBox(78, 191, 322, 225, 0.92f), expanded)
+
+        val crisp1080p = OcrBox(left = 80, top = 200, right = 520, bottom = 246, score = 0.95f) // 440x46 -> untouched!
+        assertEquals(crisp1080p, PaddleOcrPostprocess.computeAdaptiveRecCropBox(crisp1080p, roiW = 900, roiH = 800))
+
+        val ultraLow = OcrBox(left = 10, top = 20, right = 130, bottom = 36, score = 0.85f) // 120x16 -> untouched!
+        assertEquals(ultraLow, PaddleOcrPostprocess.computeAdaptiveRecCropBox(ultraLow, roiW = 260, roiH = 300))
+
+        // 2) Width-bucketed mini-batching groups similar widths <= 6 and splits wide outliers cleanly
+        val widths = intArrayOf(480, 64, 496, 80, 72, 512, 96, 960)
+        val buckets = PaddleOcrPostprocess.groupBoxesIntoWidthBuckets(widths, maxBatch = 6)
+        assertEquals(3, buckets.size)
+        assertEquals(setOf(1, 3, 4, 6), buckets[0].toSet()) // 64..96
+        assertEquals(setOf(0, 2, 5), buckets[1].toSet())    // 480..512
+        assertEquals(setOf(7), buckets[2].toSet())          // 960
+
+        // 3) Batched CTC offset decoding matches zero-copy slice of [B=2, T=3, V=5]
+        val vocab = listOf("blank", "首", "消", "火", " ")
+        val vSize = vocab.size
+        val batchProbs = FloatArray(2 * 3 * vSize) { 0.01f }
+        // Batch 0: 首消火
+        batchProbs[0 * vSize + 1] = 0.95f
+        batchProbs[1 * vSize + 2] = 0.95f
+        batchProbs[2 * vSize + 3] = 0.95f
+        // Batch 1: 火首
+        val off1 = 3 * vSize
+        batchProbs[off1 + 0 * vSize + 3] = 0.92f
+        batchProbs[off1 + 1 * vSize + 0] = 0.92f
+        batchProbs[off1 + 2 * vSize + 1] = 0.92f
+        assertEquals("首消火", PaddleOcrPostprocess.ctcGreedyDecode(batchProbs, 3, vSize, vocab, offset = 0).first)
+        assertEquals("火首", PaddleOcrPostprocess.ctcGreedyDecode(batchProbs, 3, vSize, vocab, offset = off1).first)
+
+        // 4) Pure Japanese Shinjitai canonicalizer fixes alien glyphs while leaving zh-TW & zh-CN intact
+        assertEquals("【反首消火符石盾-反擊】轉化強化", PaddleOcrPostprocess.normalizeAlienShinjitai("【反首消火符石盾-反撃】転化強化"))
+        assertEquals("首消水符石强化", PaddleOcrPostprocess.normalizeAlienShinjitai("首消水符石强化"))
+    }
 }

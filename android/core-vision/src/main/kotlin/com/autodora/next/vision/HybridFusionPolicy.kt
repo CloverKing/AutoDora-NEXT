@@ -104,12 +104,99 @@ object OrbNetSchema {
     const val IDX_HAZ_ICE_SEALED = 3
     const val IDX_HAZ_QUESTION = 7
     const val IDX_HAZ_BLACK_WHITE = 8
+    const val IDX_HAZ_THORN = 11
     const val IDX_OV_STORM = 1
     const val IDX_OV_SHATTERED = 2
     const val IDX_OV_BURNING = 3
     const val IDX_OV_SCORCHING = 4
     const val IDX_OV_BLOODBATH = 5
     const val IDX_OV_BLACK_HOLE = 6
+
+    // Phase 4 V4 Full-Spectrum Pure-Real Extension (`OUTPUT_DIM_V4 = 68`)
+    const val SCHEMA_VERSION_V4 = 4
+    const val OUTPUT_DIM_V4 = 68
+    const val OFFSET_EXTRA_STATES = 47
+    const val NUM_EXTRA_STATES = 14
+    const val OFFSET_CORNER_MARKS = 61
+    const val NUM_CORNER_MARKS = 7
+
+    val EXTRA_STATE_NAMES = arrayOf(
+        "BLESSED_SHIELD",
+        "MUSIC_ORB",
+        "STICKY_CORROSION",
+        "MIASMA",
+        "CHAR_ORB_TERRAIN",
+        "LIGHT_PRISON",
+        "BARRIER_TERRAIN",
+        "TIME_REDUCE_TERRAIN",
+        "MUD_SWAMP",
+        "BOARD_STARTING_BUOY",
+        "CORRODED",
+        "WITHERED_VINE",
+        "SLEEP",
+        "FLAME_TERRAIN"
+    )
+
+    val EXTRA_STATE_TILE_FLAG_MAP = intArrayOf(
+        TileFlagBits.BLESSED_SHIELD,           // 0  BLESSED_SHIELD
+        TileFlagBits.NONE,                     // 1  MUSIC_ORB
+        TileFlagBits.TRAIL_CORROSION,          // 2  STICKY_CORROSION
+        TileFlagBits.MIASMA,                   // 3  MIASMA
+        TileFlagBits.CHAR_ORB_PASS,            // 4  CHAR_ORB_TERRAIN
+        TileFlagBits.NONE,                     // 5  LIGHT_PRISON (HazardBits)
+        TileFlagBits.BARRIER_FIRST_WAVE_ONLY,  // 6  BARRIER_TERRAIN
+        TileFlagBits.NONE,                     // 7  TIME_REDUCE_TERRAIN
+        TileFlagBits.NONE,                     // 8  MUD_SWAMP
+        TileFlagBits.NONE,                     // 9  BOARD_STARTING_BUOY
+        TileFlagBits.NONE,                     // 10 CORRODED (HazardBits)
+        TileFlagBits.NONE,                     // 11 WITHERED_VINE (HazardBits)
+        TileFlagBits.NONE,                     // 12 SLEEP (HazardBits)
+        TileFlagBits.BURNING_TILE              // 13 FLAME_TERRAIN
+    )
+
+    val EXTRA_STATE_HAZARD_BIT_MAP = intArrayOf(
+        HazardBits.NONE,                       // 0  BLESSED_SHIELD
+        HazardBits.NONE,                       // 1  MUSIC_ORB
+        HazardBits.STICKY_ORB,                 // 2  STICKY_CORROSION
+        HazardBits.NONE,                       // 3  MIASMA
+        HazardBits.NONE,                       // 4  CHAR_ORB_TERRAIN
+        HazardBits.LIGHT_PRISON,               // 5  LIGHT_PRISON
+        HazardBits.NONE,                       // 6  BARRIER_TERRAIN
+        HazardBits.NONE,                       // 7  TIME_REDUCE_TERRAIN
+        HazardBits.NONE,                       // 8  MUD_SWAMP
+        HazardBits.NONE,                       // 9  BOARD_STARTING_BUOY
+        HazardBits.CORRODED,                   // 10 CORRODED
+        HazardBits.WITHERED_VINE,              // 11 WITHERED_VINE
+        HazardBits.SLEEP,                      // 12 SLEEP
+        HazardBits.NONE                        // 13 FLAME_TERRAIN
+    )
+
+    val CORNER_MARK_NAMES = arrayOf(
+        "NONE",
+        "CHASE",
+        "GAZE",
+        "SCORCH_MARK",
+        "WEATHER_OMEN",
+        "VOID_MARK",
+        "POWER_MARK"
+    )
+
+    const val IDX_EXTRA_BLESSED_SHIELD = 0
+    const val IDX_EXTRA_MUSIC_ORB = 1
+    const val IDX_EXTRA_STICKY_CORROSION = 2
+    const val IDX_EXTRA_MIASMA = 3
+    const val IDX_EXTRA_CHAR_ORB_TERRAIN = 4
+    const val IDX_EXTRA_LIGHT_PRISON = 5
+    const val IDX_EXTRA_BARRIER_TERRAIN = 6
+    const val IDX_EXTRA_BOARD_STARTING_BUOY = 9
+
+    // Team Portrait Bar (`#87` Member Starting Buoy) specification
+    const val TEAM_BAR_HEIGHT = 72
+    const val TEAM_BAR_WIDTH = 384
+    const val TEAM_BAR_TOP_CELL_RATIO = 1.50f
+    const val TEAM_BAR_BOTTOM_CELL_RATIO = 0.38f
+    const val TEAM_BAR_BUOY_CLASSES = 7
+    const val TEAM_BAR_ATTR_CLASSES = 6
 }
 
 data class CellModelPrediction(
@@ -118,7 +205,9 @@ data class CellModelPrediction(
     val variantProbs: FloatArray,
     val raceProbs: FloatArray,
     val hazardProbs: FloatArray,
-    val tileOverlayProbs: FloatArray
+    val tileOverlayProbs: FloatArray,
+    val extraStateProbs: FloatArray = FloatArray(OrbNetSchema.NUM_EXTRA_STATES),
+    val cornerMarkProbs: FloatArray = FloatArray(OrbNetSchema.NUM_CORNER_MARKS) { if (it == 0) 1f else 0f }
 ) {
     fun bestElement(): Pair<Element, Float> {
         var bestIdx = Element.UNKNOWN.code
@@ -168,6 +257,18 @@ data class CellModelPrediction(
         return RaceType.fromCode(bestIdx) to bestP
     }
 
+    fun bestCornerMark(): Pair<Int, Float> {
+        var bestIdx = 0
+        var bestP = -1f
+        for (i in 0 until minOf(OrbNetSchema.NUM_CORNER_MARKS, cornerMarkProbs.size)) {
+            if (cornerMarkProbs[i] > bestP) {
+                bestP = cornerMarkProbs[i]
+                bestIdx = i
+            }
+        }
+        return bestIdx to bestP
+    }
+
     companion object {
         fun fromOutputRow(row: FloatArray, offset: Int = 0): CellModelPrediction {
             require(row.size >= offset + OrbNetSchema.OUTPUT_DIM) {
@@ -178,13 +279,25 @@ data class CellModelPrediction(
             val rc = FloatArray(OrbNetSchema.NUM_RACES) { i -> row[offset + OrbNetSchema.OFFSET_RACE + i] }
             val hz = FloatArray(OrbNetSchema.NUM_HAZARDS) { i -> row[offset + OrbNetSchema.OFFSET_HAZARDS + i] }
             val ov = FloatArray(OrbNetSchema.NUM_TILE_OVERLAYS) { i -> row[offset + OrbNetSchema.OFFSET_TILE_OVERLAY + i] }
+            val ex = if (row.size >= offset + OrbNetSchema.OFFSET_EXTRA_STATES + OrbNetSchema.NUM_EXTRA_STATES) {
+                FloatArray(OrbNetSchema.NUM_EXTRA_STATES) { i -> row[offset + OrbNetSchema.OFFSET_EXTRA_STATES + i] }
+            } else {
+                FloatArray(OrbNetSchema.NUM_EXTRA_STATES)
+            }
+            val mk = if (row.size >= offset + OrbNetSchema.OUTPUT_DIM_V4) {
+                FloatArray(OrbNetSchema.NUM_CORNER_MARKS) { i -> row[offset + OrbNetSchema.OFFSET_CORNER_MARKS + i] }
+            } else {
+                FloatArray(OrbNetSchema.NUM_CORNER_MARKS) { if (it == 0) 1f else 0f }
+            }
             return CellModelPrediction(
                 isRune = row[offset + OrbNetSchema.OFFSET_IS_RUNE],
                 elementProbs = el,
                 variantProbs = va,
                 raceProbs = rc,
                 hazardProbs = hz,
-                tileOverlayProbs = ov
+                tileOverlayProbs = ov,
+                extraStateProbs = ex,
+                cornerMarkProbs = mk
             )
         }
     }
@@ -199,9 +312,11 @@ data class HybridFusionConfig(
     val acceptRaceProb: Float = 0.82f,
     val acceptWeakenedProb: Float = 0.75f,
     val acceptEnchantedProb: Float = 0.80f,
+    val acceptMemberBuoyProb: Float = 0.75f,
     val requireCvRaceGateOnCleanBrightOrbs: Boolean = false,
     val hazardThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_HAZARDS) { 0.78f },
-    val overlayThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_TILE_OVERLAYS) { 0.80f }
+    val overlayThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_TILE_OVERLAYS) { 0.80f },
+    val extraStateThresholds: FloatArray = FloatArray(OrbNetSchema.NUM_EXTRA_STATES) { 1.01f }
 )
 
 /**
@@ -238,7 +353,9 @@ object HybridFusionPolicy {
             variantProbs = va,
             raceProbs = rc,
             hazardProbs = hz,
-            tileOverlayProbs = ov
+            tileOverlayProbs = ov,
+            extraStateProbs = v3.extraStateProbs.copyOf(),
+            cornerMarkProbs = v3.cornerMarkProbs.copyOf()
         )
     }
 
@@ -248,7 +365,9 @@ object HybridFusionPolicy {
         totalElapsedMs: Double = cvResult.elapsedMs,
         config: HybridFusionConfig = HybridFusionConfig(),
         visualHints: BoardVisualHints = BoardVisualHints(),
-        v2RealPredictions: List<CellModelPrediction>? = null
+        v2RealPredictions: List<CellModelPrediction>? = null,
+        memberBuoyProbs: FloatArray? = null,
+        memberAttrProbs: Array<FloatArray>? = null
     ): RecognitionResult {
         val board = cvResult.board
         val total = board.cols * board.rows
@@ -371,6 +490,43 @@ object HybridFusionPolicy {
                 }
             }
             fusedHazards = SkillPriorVisionFilter.filterCellHazards(fusedHazards, pred, visualHints)
+
+            // 2b) Fuse V4 14-dim extra states (Blessed Shield, Sticky Corrosion, Miasma, Char Orb Terrain,
+            //     Light Prison, Barrier Terrain, Corroded, Withered Vine, Sleep, Flame Terrain)
+            if (pred.extraStateProbs.size >= OrbNetSchema.NUM_EXTRA_STATES) {
+                for (ei in 0 until OrbNetSchema.NUM_EXTRA_STATES) {
+                    val th = config.extraStateThresholds.getOrElse(ei) { 1.01f }
+                    if (th > 1.0f) continue
+                    if (pred.extraStateProbs[ei] >= th) {
+                        val tf = OrbNetSchema.EXTRA_STATE_TILE_FLAG_MAP[ei]
+                        if (tf != TileFlagBits.NONE) {
+                            fusedFlags = fusedFlags or tf
+                            outFlags[idx] = fusedFlags
+                        }
+                        val hb = OrbNetSchema.EXTRA_STATE_HAZARD_BIT_MAP[ei]
+                        if (hb != HazardBits.NONE) {
+                            fusedHazards = fusedHazards or hb
+                        }
+                    }
+                }
+            }
+
+            // 2c) Physical mutual exclusion & neural veto for known CV false positives:
+            //  - ToS Blessed Shield orbs (`加護符石`) cannot simultaneously be Ice-Sealed or Thorn
+            //    (white shield frame on Dark/Light orbs otherwise fools rule-based HSV edges).
+            //  - When the neural THORN head is active (`BoardMasterV4` scores 0.999+ on real Thorn
+            //    orbs and 0/27k FPs), veto CV-only THORN when neural THORN confidence is near zero.
+            if ((fusedFlags and TileFlagBits.BLESSED_SHIELD) != 0) {
+                fusedHazards = fusedHazards and (HazardBits.ICE_SEALED or HazardBits.THORN).inv()
+            }
+            val thornTh = config.hazardThresholds.getOrElse(OrbNetSchema.IDX_HAZ_THORN) { 1.01f }
+            if ((fusedHazards and HazardBits.THORN) != 0 &&
+                thornTh <= 1.0f &&
+                pred.isRune >= 0.50f &&
+                pred.hazardProbs.getOrElse(OrbNetSchema.IDX_HAZ_THORN) { 0f } < 0.25f
+            ) {
+                fusedHazards = fusedHazards and HazardBits.THORN.inv()
+            }
 
             // 3) Fuse element
             val (cnnEl, cnnElProb) = pred.bestElement()
@@ -525,8 +681,54 @@ object HybridFusionPolicy {
             }
         }
 
+        // 5) Fuse `#87` Team Portrait Bar Member Starting Buoy (CV authority + AI fallback & attr enrichment)
+        var fusedBuoyCol = cvResult.startingBuoyCol
+        var fusedBuoyElement = cvResult.startingBuoyElement
+        if (memberBuoyProbs != null && memberBuoyProbs.size >= OrbNetSchema.TEAM_BAR_BUOY_CLASSES && board.cols == 6) {
+            if (fusedBuoyCol !in 0..5) {
+                var bestCol = -1
+                var bestProb = -1f
+                for (c in 0 until 6) {
+                    val p = memberBuoyProbs[c + 1]
+                    if (p > bestProb) {
+                        bestProb = p
+                        bestCol = c
+                    }
+                }
+                val effectiveBuoyTh = if (cvResult.isDimmedBoard) {
+                    (config.acceptMemberBuoyProb - 0.08f).coerceAtLeast(0.62f)
+                } else {
+                    config.acceptMemberBuoyProb
+                }
+                if (bestCol in 0..5 && bestProb >= effectiveBuoyTh) {
+                    fusedBuoyCol = bestCol
+                }
+            }
+            if (fusedBuoyCol in 0..5 && fusedBuoyElement == Element.UNKNOWN && memberAttrProbs != null) {
+                val colAttrs = memberAttrProbs.getOrNull(fusedBuoyCol)
+                if (colAttrs != null && colAttrs.size >= 5) {
+                    var bestAttr = -1
+                    var bestAttrP = -1f
+                    for (a in 0 until 5) {
+                        if (colAttrs[a] > bestAttrP) {
+                            bestAttrP = colAttrs[a]
+                            bestAttr = a
+                        }
+                    }
+                    if (bestAttr in 0..4 && bestAttrP >= 0.55f) {
+                        fusedBuoyElement = Element.fromCode(bestAttr)
+                    }
+                }
+            }
+        }
+
         val stormCount = outFlags.count { (it and TileFlagBits.STORM) != 0 }
-        val fusedBoard = board.copy(cells = outCells, tileFlags = outFlags)
+        val fusedBoard = board.copy(
+            cells = outCells,
+            tileFlags = outFlags,
+            startingBuoyCol = fusedBuoyCol,
+            startingBuoyElement = fusedBuoyElement
+        )
         return cvResult.copy(
             board = fusedBoard,
             averageConfidence = if (total > 0) confSum / total else 0f,
@@ -555,7 +757,9 @@ object HybridFusionPolicy {
             shatteredTilesDetected = outFlags.count { (it and TileFlagBits.SHATTERED) != 0 },
             blackWhiteOrbsDetected = fusedBoard.cells.count { (it.hazards and HazardBits.BLACK_WHITE) != 0 },
             blessedShieldOrbsDetected = outFlags.count { (it and TileFlagBits.BLESSED_SHIELD) != 0 },
-            blessedShieldElementsMask = fusedBoard.blessedShieldElementMask()
+            blessedShieldElementsMask = fusedBoard.blessedShieldElementMask(),
+            startingBuoyCol = fusedBuoyCol,
+            startingBuoyElement = fusedBuoyElement
         )
     }
 }

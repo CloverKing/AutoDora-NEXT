@@ -246,7 +246,7 @@ class TosEnemySkillParserV2Test {
         assertFalse(tBlk.rawBodyZhTw.contains("AVE3"))
         val tChip = tBlk.chips.firstOrNull { it.id == "t_shape" }
         assertNotNull(tChip)
-        assertEquals(0, tChip!!.paramInt)
+        assertEquals(3, tChip!!.paramInt)
         assertEquals(Element.LIGHT.bitMask, tChip.paramElementMask)
 
         val curseBlk = splitRes.allBlocks[1]
@@ -361,7 +361,12 @@ class TosEnemySkillParserV2Test {
                             val id = ec["id"]!!.jsonPrimitive.content
                             val pInt = ec["paramInt"]?.jsonPrimitive?.intOrNull ?: 0
                             val pMask = ec["paramElementMask"]?.jsonPrimitive?.intOrNull ?: 0
-                            res.activeChips.any { g -> g.id == id && g.paramInt == pInt && g.paramElementMask == pMask }
+                            val isLegacyShapeCount = pInt == 0 && id in setOf("l_shape", "t_shape", "square_2x2", "square_3x3")
+                            res.activeChips.any { g ->
+                                g.id == id &&
+                                    (if (isLegacyShapeCount) g.paramInt >= 1 else g.paramInt == pInt) &&
+                                    g.paramElementMask == pMask
+                            }
                         } && res.allBlocks.none { it.parseStatus == EnemySkillParseStatus.UNPARSED }
                         if (gotOk) paramPass++ else failures.add("PARAM $caseId got=${res.activeChips.map { "${it.id}(${it.paramInt},${it.paramElementMask})" }}")
                     }
@@ -465,5 +470,38 @@ class TosEnemySkillParserV2Test {
         assertEquals(1, parseRes.allBlocks.size)
         assertEquals("連環光牢", parseRes.allBlocks.single().titleZhTw)
         assertEquals(EnemySkillParseStatus.PARSED, parseRes.allBlocks.single().parseStatus)
+    }
+
+    @Test
+    fun `parses multi-count L, T, 2x2 and 3x3 shape shields including real Xiaomi 15 2x Water L-shape popup`() {
+        val parser = loadParser()
+
+        // Real Xiaomi 15 Boss popup: 戰線裁剪‧斯庫爾德 【水 L字限盾 (≥2 組)】
+        val dualWaterL = parser.parsePlainText(
+            "【水 L字限盾 (≥2 組)】\n• 以【L】形首批消除\n≥2 組 5 粒水符石\n⇒ 才能對敵人造成傷害"
+        ).activeChips.first { it.id == "l_shape" }
+        assertEquals(2, dualWaterL.paramInt)
+        assertEquals(Element.WATER.bitMask, dualWaterL.paramElementMask)
+
+        // Triple T-shape generic
+        val tripleT = parser.parsePlainText(
+            "【T字限盾 (≥3 組)】\n以【T】形首批消除 ≥3 組 5 粒符石才能對敵人造成傷害"
+        ).activeChips.first { it.id == "t_shape" }
+        assertEquals(3, tripleT.paramInt)
+        assertEquals(0, tripleT.paramElementMask)
+
+        // Dual 2x2 Fire Square
+        val dualSq2 = parser.parsePlainText(
+            "【雙火田字盾】\n以 2×2 田字形首批消除 2 組火符石"
+        ).activeChips.first { it.id == "square_2x2" }
+        assertEquals(2, dualSq2.paramInt)
+        assertEquals(Element.FIRE.bitMask, dualSq2.paramElementMask)
+
+        // Dual 3x3 Dark Square
+        val dualSq3 = parser.parsePlainText(
+            "【正方 3×3 盾 (≥2 組)】\n以 3×3 消除 2 組暗符石"
+        ).activeChips.first { it.id == "square_3x3" }
+        assertEquals(2, dualSq3.paramInt)
+        assertEquals(Element.DARK.bitMask, dualSq3.paramElementMask)
     }
 }

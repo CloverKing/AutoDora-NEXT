@@ -76,7 +76,8 @@ data class AiModelsStatus(
     val boardEngineLabel: String = "",
     val hasBoardMasterOnnx: Boolean = false,
     val hasEnemyIconOnnx: Boolean = false,
-    val hasOcrOnnx: Boolean = false
+    val hasOcrOnnx: Boolean = false,
+    val hasPadBoardOnnx: Boolean = false
 )
 
 private enum class HomeTab(val labelRes: Int) {
@@ -315,14 +316,28 @@ fun DashboardScreen(
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        val padEnabledSkills = when (settings.activeGameProfile) {
+                                            GameProfile.PAD0 -> if (settings.pad0SkillConfig.autoCastEnabled) {
+                                                settings.pad0SkillConfig.slots.count { it.enabled }
+                                            } else 0
+                                            GameProfile.PAD_CLASSIC -> if (settings.padClassicSkillConfig.autoCastEnabled) {
+                                                settings.padClassicSkillConfig.slots.count { it.enabled }
+                                            } else 0
+                                            GameProfile.TOS -> 0
+                                        }
                                         when {
-                                            tab == HomeTab.STRATEGIES && activeWaveChips.isNotEmpty() -> {
+                                            tab == HomeTab.STRATEGIES && !isPadFamily && activeWaveChips.isNotEmpty() -> {
                                                 BadgedBox(badge = { Badge { Text("${activeWaveChips.size}") } }) {
                                                     Icon(icon, contentDescription = label, tint = fgColor, modifier = Modifier.size(19.dp))
                                                 }
                                             }
-                                            tab == HomeTab.ENEMY_HUB && activeStageScript != null -> {
+                                            tab == HomeTab.ENEMY_HUB && !isPadFamily && activeStageScript != null -> {
                                                 BadgedBox(badge = { Badge { Text("W$activeStageWaveIndex") } }) {
+                                                    Icon(icon, contentDescription = label, tint = fgColor, modifier = Modifier.size(19.dp))
+                                                }
+                                            }
+                                            tab == HomeTab.ENEMY_HUB && isPadFamily && padEnabledSkills > 0 -> {
+                                                BadgedBox(badge = { Badge { Text("$padEnabledSkills") } }) {
                                                     Icon(icon, contentDescription = label, tint = fgColor, modifier = Modifier.size(19.dp))
                                                 }
                                             }
@@ -506,8 +521,12 @@ private fun OverviewTab(
     onShowHelp: (String, String) -> Unit
 ) {
     val ctx = LocalContext.current
-    val speedPreset = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
-    val touchReady = when (settings.touchEngineMode) {
+    val activeProfile = settings.activeGameProfile
+    val isPadFamily = activeProfile.isPadFamily
+    val speedPreset = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMsFor(activeProfile))
+    val activeTouchEngineMode = settings.touchEngineModeFor(activeProfile)
+    val activeCaptureMode = settings.captureModeFor(activeProfile)
+    val touchReady = when (activeTouchEngineMode) {
         TouchEngineMode.SHIZUKU -> health.shizukuStatus.isReadyForTouch
         TouchEngineMode.ACCESSIBILITY -> health.accessibilityConnected
         TouchEngineMode.AUTO_PREFER_SHIZUKU -> health.shizukuStatus.isReadyForTouch || health.accessibilityConnected
@@ -563,7 +582,7 @@ private fun OverviewTab(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 InfoPill(
-                    label = stringResource(R.string.overview_pill_steps, settings.maxStepsFor(settings.activeGameProfile)),
+                    label = stringResource(R.string.overview_pill_steps, settings.maxStepsFor(activeProfile)),
                     onClick = { onNavigateTab(HomeTab.SETTINGS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -572,15 +591,48 @@ private fun OverviewTab(
                     onClick = { onNavigateTab(HomeTab.SETTINGS) },
                     modifier = Modifier.weight(1f)
                 )
-                InfoPill(
-                    label = stringResource(R.string.overview_pill_shields, activeWaveChips.size),
-                    onClick = { onNavigateTab(HomeTab.STRATEGIES) },
-                    modifier = Modifier.weight(1f)
-                )
+                if (!isPadFamily) {
+                    InfoPill(
+                        label = stringResource(R.string.overview_pill_shields, activeWaveChips.size),
+                        onClick = { onNavigateTab(HomeTab.STRATEGIES) },
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    val (skillsOn, enabledCnt, totalSlots) = when (activeProfile) {
+                        GameProfile.PAD0 -> Triple(
+                            settings.pad0SkillConfig.autoCastEnabled,
+                            settings.pad0SkillConfig.slots.count { it.enabled },
+                            settings.pad0SkillConfig.slots.size
+                        )
+                        GameProfile.PAD_CLASSIC -> Triple(
+                            settings.padClassicSkillConfig.autoCastEnabled,
+                            settings.padClassicSkillConfig.slots.count { it.enabled },
+                            settings.padClassicSkillConfig.slots.size
+                        )
+                        GameProfile.TOS -> Triple(false, 0, 0)
+                    }
+                    InfoPill(
+                        label = if (skillsOn) {
+                            stringResource(R.string.overview_pill_skills_on_fmt, enabledCnt, totalSlots)
+                        } else {
+                            stringResource(R.string.overview_pill_skills_off)
+                        },
+                        onClick = { onNavigateTab(HomeTab.ENEMY_HUB) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             Surface(
-                onClick = { onNavigateTab(if (activeStageScript != null) HomeTab.ENEMY_HUB else HomeTab.SETTINGS) },
+                onClick = {
+                    onNavigateTab(
+                        when {
+                            isPadFamily -> HomeTab.ENEMY_HUB
+                            activeStageScript != null -> HomeTab.ENEMY_HUB
+                            else -> HomeTab.SETTINGS
+                        }
+                    )
+                },
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -591,7 +643,9 @@ private fun OverviewTab(
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.overview_ai_status_title),
+                        text = stringResource(
+                            if (isPadFamily) R.string.section_ai_vision_pad else R.string.overview_ai_status_title
+                        ),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
@@ -601,38 +655,68 @@ private fun OverviewTab(
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (activeStageScript != null) {
-                        val totalW = activeStageScript.waves.lastOrNull()?.waveIndex ?: activeStageScript.waves.size
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.stage_scripts_active_banner_fmt,
-                                    activeStageScript.stageName,
-                                    activeStageWaveIndex,
-                                    totalW
-                                ),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f).padding(end = 6.dp)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                CompactActionButton(label = "‹", onClick = { onStepStageWave(-1) })
-                                CompactActionButton(label = "›", onClick = { onStepStageWave(+1) })
-                                CompactActionButton(
-                                    label = stringResource(R.string.knowledge_btn_stop_stage),
-                                    destructive = true,
-                                    onClick = onDeactivateStageScript
+                    if (!isPadFamily) {
+                        if (activeStageScript != null) {
+                            val totalW = activeStageScript.waves.lastOrNull()?.waveIndex ?: activeStageScript.waves.size
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.stage_scripts_active_banner_fmt,
+                                        activeStageScript.stageName,
+                                        activeStageWaveIndex,
+                                        totalW
+                                    ),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f).padding(end = 6.dp)
                                 )
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    CompactActionButton(label = "‹", onClick = { onStepStageWave(-1) })
+                                    CompactActionButton(label = "›", onClick = { onStepStageWave(+1) })
+                                    CompactActionButton(
+                                        label = stringResource(R.string.knowledge_btn_stop_stage),
+                                        destructive = true,
+                                        onClick = onDeactivateStageScript
+                                    )
+                                }
                             }
+                        } else {
+                            Text(
+                                text = stringResource(R.string.overview_no_stage_script),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clickable { onNavigateTab(HomeTab.ENEMY_HUB) }
+                            )
                         }
                     } else {
+                        val spec = if (activeProfile == GameProfile.PAD0) settings.pad0BoardSpec else settings.padClassicBoardSpec
+                        val specLabel = when (spec) {
+                            Pad0BoardSpec.AUTO -> stringResource(R.string.pad0_spec_auto)
+                            Pad0BoardSpec.GRID_6X5 -> "6×5"
+                            Pad0BoardSpec.GRID_7X6 -> "7×6"
+                            Pad0BoardSpec.GRID_5X4 -> "5×4"
+                        }
+                        val skillLabel = when (activeProfile) {
+                            GameProfile.PAD0 -> if (settings.pad0SkillConfig.autoCastEnabled) {
+                                "${settings.pad0SkillConfig.slots.count { it.enabled }}/5"
+                            } else stringResource(R.string.ov_toggle_off)
+                            GameProfile.PAD_CLASSIC -> if (settings.padClassicSkillConfig.autoCastEnabled) {
+                                "${settings.padClassicSkillConfig.slots.count { it.enabled }}/6"
+                            } else stringResource(R.string.ov_toggle_off)
+                            GameProfile.TOS -> ""
+                        }
                         Text(
-                            text = stringResource(R.string.overview_no_stage_script),
+                            text = stringResource(
+                                R.string.overview_pad_status_fmt,
+                                specLabel,
+                                skillLabel,
+                                settings.currentWaveFor(activeProfile)
+                            ),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.clickable { onNavigateTab(HomeTab.ENEMY_HUB) }
@@ -756,14 +840,14 @@ private fun OverviewTab(
                     TouchEngineMode.entries.forEach { mode ->
                         CompactChoicePill(
                             label = LocaleHelper.touchEngineModeLabel(ctx, mode),
-                            selected = settings.touchEngineMode == mode,
-                            onClick = { onUpdateSettings { it.copy(touchEngineMode = mode) } },
+                            selected = activeTouchEngineMode == mode,
+                            onClick = { onUpdateSettings { it.withTouchEngineModeFor(it.activeGameProfile, mode) } },
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                val useA11yCapture = CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.ACCESSIBILITY
+                val useA11yCapture = CaptureRouter.effectiveMode(activeCaptureMode) == CaptureMode.ACCESSIBILITY
                 PermissionItemRow(
                     title = stringResource(R.string.perm_capture_title),
                     subtitle = stringResource(
@@ -782,13 +866,13 @@ private fun OverviewTab(
                         CompactChoicePill(
                             label = stringResource(R.string.capture_mode_a11y),
                             selected = useA11yCapture,
-                            onClick = { onUpdateSettings { it.copy(captureMode = CaptureMode.ACCESSIBILITY) } },
+                            onClick = { onUpdateSettings { it.withCaptureModeFor(it.activeGameProfile, CaptureMode.ACCESSIBILITY) } },
                             modifier = Modifier.weight(1.25f)
                         )
                         CompactChoicePill(
                             label = stringResource(R.string.capture_mode_media),
                             selected = !useA11yCapture,
-                            onClick = { onUpdateSettings { it.copy(captureMode = CaptureMode.MEDIA_PROJECTION) } },
+                            onClick = { onUpdateSettings { it.withCaptureModeFor(it.activeGameProfile, CaptureMode.MEDIA_PROJECTION) } },
                             modifier = Modifier.weight(0.95f)
                         )
                     }
@@ -1793,17 +1877,35 @@ private fun SettingsTab(
     val context = LocalContext.current
     val overlayPalette = remember(settings.themeMode) { OverlayThemeResolver.resolve(context, settings.themeMode) }
 
-    val isPad0 = settings.activeGameProfile == GameProfile.PAD0
-    val isPadClassic = settings.activeGameProfile == GameProfile.PAD_CLASSIC
-    val isPadFamily = settings.activeGameProfile.isPadFamily
-    val activeMaxSteps = settings.maxStepsFor(settings.activeGameProfile)
-    val maxStepsUpperBound = when (settings.activeGameProfile) {
+    val activeProfile = settings.activeGameProfile
+    val isPad0 = activeProfile == GameProfile.PAD0
+    val isPadClassic = activeProfile == GameProfile.PAD_CLASSIC
+    val isPadFamily = activeProfile.isPadFamily
+    val activeMaxSteps = settings.maxStepsFor(activeProfile)
+    val activeBeamWidth = settings.beamWidthFor(activeProfile)
+    val activeStepMs = settings.stepDurationMsFor(activeProfile)
+    val activeCountdown = settings.countdownSecondsFor(activeProfile)
+    val activeTestMode = settings.testModeOnlyDrawFor(activeProfile)
+    val activeInvertX = settings.invertDragXFor(activeProfile)
+    val activeInvertY = settings.invertDragYFor(activeProfile)
+    val activeDiagAllowed = settings.allowDiagonalFor(activeProfile)
+    val activeShowStop = settings.showEmergencyStopFor(activeProfile)
+    val activeShowRec = settings.showFloatingRecordButtonFor(activeProfile)
+    val activeUseAi = settings.useAiRecognizerFor(activeProfile)
+    val activeShowBadges = settings.showOrbBadgesOnPathFor(activeProfile)
+    val activeCaptureMode = settings.captureModeFor(activeProfile)
+    val activeTouchEngineMode = settings.touchEngineModeFor(activeProfile)
+    val activeTrainingCollect = settings.trainingDataCollectionFor(activeProfile)
+    val activeBarVertical = settings.floatingBarVerticalFor(activeProfile)
+    val activeBarDockRight = settings.floatingBarDockRightFor(activeProfile)
+
+    val maxStepsUpperBound = when (activeProfile) {
         GameProfile.PAD0 -> 120
         GameProfile.PAD_CLASSIC -> 160
         GameProfile.TOS -> 300
     }
     var maxStepsInput by remember { mutableStateOf(activeMaxSteps.toString()) }
-    LaunchedEffect(activeMaxSteps, settings.activeGameProfile) {
+    LaunchedEffect(activeMaxSteps, activeProfile) {
         if (maxStepsInput.toIntOrNull() != activeMaxSteps) {
             maxStepsInput = activeMaxSteps.toString()
         }
@@ -1813,30 +1915,44 @@ private fun SettingsTab(
     var showClearTrainingConfirm by remember { mutableStateOf(false) }
 
     val msUnit = stringResource(R.string.unit_ms)
-    val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(settings.stepDurationMs)
-    val invertActive = settings.invertDragX || settings.invertDragY
-    val activeDiagAllowed = when (settings.activeGameProfile) {
-        GameProfile.PAD0 -> settings.pad0AllowDiagonal
-        GameProfile.PAD_CLASSIC -> settings.padClassicAllowDiagonal
-        GameProfile.TOS -> settings.allowDiagonalMove
+    val activeSpeed = SwipeSpeedPreset.fromStepDurationMs(activeStepMs)
+    val invertActive = activeInvertX || activeInvertY
+    val modesTotalCount = if (isPadFamily) 5 else 7
+    val enabledModesCount = if (isPadFamily) {
+        listOf(
+            activeTestMode,
+            invertActive,
+            activeDiagAllowed,
+            activeShowStop,
+            activeShowRec
+        ).count { it }
+    } else {
+        listOf(
+            activeTestMode,
+            settings.holdReplanEnabled,
+            invertActive,
+            activeDiagAllowed,
+            settings.humanMode,
+            activeShowStop,
+            activeShowRec
+        ).count { it }
     }
-    val enabledModesCount = listOf(
-        settings.testModeOnlyDraw,
-        settings.holdReplanEnabled,
-        invertActive,
-        activeDiagAllowed,
-        settings.humanMode,
-        settings.showEmergencyStop,
-        settings.showFloatingRecordButton
-    ).count { it }
-    val aiVisionEnabledCount = listOf(
-        settings.useAiRecognizer,
-        settings.autoCapturePreBattleStageInfo,
-        settings.autoCaptureInBattleEnemyInfo,
-        settings.autoEnemyIconDetectEnabled,
-        settings.calibration.autoDetectWeijian,
-        settings.showOrbBadgesOnPath
-    ).count { it }
+    val aiVisionTotalCount = if (isPadFamily) 2 else 6
+    val aiVisionEnabledCount = if (isPadFamily) {
+        listOf(
+            activeUseAi,
+            activeShowBadges
+        ).count { it }
+    } else {
+        listOf(
+            activeUseAi,
+            settings.autoCapturePreBattleStageInfo,
+            settings.autoCaptureInBattleEnemyInfo,
+            settings.autoEnemyIconDetectEnabled,
+            settings.calibration.autoDetectWeijian,
+            activeShowBadges
+        ).count { it }
+    }
 
     Column(
         modifier = Modifier
@@ -1845,11 +1961,11 @@ private fun SettingsTab(
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // 0. Indigo Drawer: AI Vision & Split Pre-Battle / In-Battle Capture Switches (1:1 synced with Floating Settings Indigo!)
+        // 0. Indigo Drawer: AI Vision (TOS: 6 switches; P&D 0 / Classic P&D: 2 isolated board-vision switches)
         ColoredCollapsibleDrawerCard(
-            title = stringResource(R.string.section_ai_vision),
+            title = stringResource(if (isPadFamily) R.string.section_ai_vision_pad else R.string.section_ai_vision),
             accentColor = DrawerAccentColors.Indigo,
-            summaryText = "$aiVisionEnabledCount/6",
+            summaryText = "$aiVisionEnabledCount/$aiVisionTotalCount",
             highlighted = aiVisionEnabledCount > 0,
             initialExpanded = true,
             onHelp = {
@@ -1876,12 +1992,19 @@ private fun SettingsTab(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = stringResource(
-                            R.string.ai_models_ready_fmt,
-                            if (aiModelsStatus.hasBoardMasterOnnx) readyLbl else missLbl,
-                            if (aiModelsStatus.hasEnemyIconOnnx) readyLbl else missLbl,
-                            if (aiModelsStatus.hasOcrOnnx) readyLbl else missLbl
-                        ),
+                        text = if (isPadFamily) {
+                            stringResource(
+                                R.string.ai_models_ready_pad_fmt,
+                                if (aiModelsStatus.hasPadBoardOnnx) readyLbl else missLbl
+                            )
+                        } else {
+                            stringResource(
+                                R.string.ai_models_ready_fmt,
+                                if (aiModelsStatus.hasBoardMasterOnnx) readyLbl else missLbl,
+                                if (aiModelsStatus.hasEnemyIconOnnx) readyLbl else missLbl,
+                                if (aiModelsStatus.hasOcrOnnx) readyLbl else missLbl
+                            )
+                        },
                         fontSize = 10.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1891,54 +2014,56 @@ private fun SettingsTab(
                 SwitchSettingRow(
                     title = stringResource(R.string.mode_ai_vision_title),
                     subtitle = stringResource(R.string.mode_ai_vision_sub),
-                    checked = settings.useAiRecognizer,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(useAiRecognizer = v) } }
+                    checked = activeUseAi,
+                    onCheckedChange = { v -> onUpdateSettings { it.withUseAiRecognizerFor(it.activeGameProfile, v) } }
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SwitchSettingRow(
-                    title = stringResource(R.string.ai_capture_pre_battle_title),
-                    subtitle = stringResource(R.string.ai_capture_pre_battle_sub),
-                    checked = settings.autoCapturePreBattleStageInfo,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoCapturePreBattleStageInfo = v) } }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SwitchSettingRow(
-                    title = stringResource(R.string.ai_capture_in_battle_title),
-                    subtitle = stringResource(R.string.ai_capture_in_battle_sub),
-                    checked = settings.autoCaptureInBattleEnemyInfo,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoCaptureInBattleEnemyInfo = v) } }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SwitchSettingRow(
-                    title = stringResource(R.string.mode_enemy_icon_title),
-                    subtitle = stringResource(R.string.mode_enemy_icon_sub),
-                    checked = settings.autoEnemyIconDetectEnabled,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoEnemyIconDetectEnabled = v) } }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SwitchSettingRow(
-                    title = stringResource(R.string.mode_weijian_title),
-                    subtitle = stringResource(R.string.mode_weijian_sub),
-                    checked = settings.calibration.autoDetectWeijian,
-                    onCheckedChange = { v ->
-                        onUpdateSettings { it.copy(calibration = it.calibration.copy(autoDetectWeijian = v)) }
-                    }
-                )
+                if (!isPadFamily) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingRow(
+                        title = stringResource(R.string.ai_capture_pre_battle_title),
+                        subtitle = stringResource(R.string.ai_capture_pre_battle_sub),
+                        checked = settings.autoCapturePreBattleStageInfo,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(autoCapturePreBattleStageInfo = v) } }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingRow(
+                        title = stringResource(R.string.ai_capture_in_battle_title),
+                        subtitle = stringResource(R.string.ai_capture_in_battle_sub),
+                        checked = settings.autoCaptureInBattleEnemyInfo,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(autoCaptureInBattleEnemyInfo = v) } }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingRow(
+                        title = stringResource(R.string.mode_enemy_icon_title),
+                        subtitle = stringResource(R.string.mode_enemy_icon_sub),
+                        checked = settings.autoEnemyIconDetectEnabled,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(autoEnemyIconDetectEnabled = v) } }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingRow(
+                        title = stringResource(R.string.mode_weijian_title),
+                        subtitle = stringResource(R.string.mode_weijian_sub),
+                        checked = settings.calibration.autoDetectWeijian,
+                        onCheckedChange = { v ->
+                            onUpdateSettings { it.copy(calibration = it.calibration.copy(autoDetectWeijian = v)) }
+                        }
+                    )
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchSettingRow(
                     title = stringResource(R.string.mode_badges_title),
                     subtitle = stringResource(R.string.mode_badges_sub),
-                    checked = settings.showOrbBadgesOnPath,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(showOrbBadgesOnPath = v) } }
+                    checked = activeShowBadges,
+                    onCheckedChange = { v -> onUpdateSettings { it.withShowOrbBadgesOnPathFor(it.activeGameProfile, v) } }
                 )
             }
         }
 
-        // 1. Purple Drawer: Appearance, Theme Mode & Display Language
+        // 1. Purple Drawer: Appearance, Theme Mode & Per-Game Floating Bar Layout
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_appearance),
             accentColor = DrawerAccentColors.Purple,
-            summaryText = "${LocaleHelper.themeLabel(context, settings.themeMode)} · ${LocaleHelper.languageLabel(context, settings.language)} · ${stringResource(if (settings.floatingBarVertical) R.string.floating_bar_vertical else R.string.floating_bar_horizontal)}${stringResource(if (settings.floatingBarDockRight) R.string.floating_bar_dock_right else R.string.floating_bar_dock_left)}",
+            summaryText = "${LocaleHelper.themeLabel(context, settings.themeMode)} · ${LocaleHelper.languageLabel(context, settings.language)} · ${stringResource(if (activeBarVertical) R.string.floating_bar_vertical else R.string.floating_bar_horizontal)}${stringResource(if (activeBarDockRight) R.string.floating_bar_dock_right else R.string.floating_bar_dock_left)}",
             highlighted = true,
             initialExpanded = true,
             onHelp = {
@@ -1979,14 +2104,14 @@ private fun SettingsTab(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 CompactChoicePill(
                     label = stringResource(R.string.floating_bar_horizontal),
-                    selected = !settings.floatingBarVertical,
-                    onClick = { onUpdateSettings { it.copy(floatingBarVertical = false) } },
+                    selected = !activeBarVertical,
+                    onClick = { onUpdateSettings { it.withFloatingBarVerticalFor(it.activeGameProfile, false) } },
                     modifier = Modifier.weight(1f)
                 )
                 CompactChoicePill(
                     label = stringResource(R.string.floating_bar_vertical),
-                    selected = settings.floatingBarVertical,
-                    onClick = { onUpdateSettings { it.copy(floatingBarVertical = true) } },
+                    selected = activeBarVertical,
+                    onClick = { onUpdateSettings { it.withFloatingBarVerticalFor(it.activeGameProfile, true) } },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1995,25 +2120,43 @@ private fun SettingsTab(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 CompactChoicePill(
                     label = stringResource(R.string.floating_bar_dock_left),
-                    selected = !settings.floatingBarDockRight,
-                    onClick = { onUpdateSettings { it.copy(floatingBarDockRight = false, floatingBarPosXRatio = -1f) } },
+                    selected = !activeBarDockRight,
+                    onClick = {
+                        onUpdateSettings {
+                            it.withFloatingBarPositionFor(
+                                profile = it.activeGameProfile,
+                                dockRight = false,
+                                posXRatio = -1f,
+                                posYRatio = it.floatingBarPosYRatioFor(it.activeGameProfile)
+                            )
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 CompactChoicePill(
                     label = stringResource(R.string.floating_bar_dock_right),
-                    selected = settings.floatingBarDockRight,
-                    onClick = { onUpdateSettings { it.copy(floatingBarDockRight = true, floatingBarPosXRatio = -1f) } },
+                    selected = activeBarDockRight,
+                    onClick = {
+                        onUpdateSettings {
+                            it.withFloatingBarPositionFor(
+                                profile = it.activeGameProfile,
+                                dockRight = true,
+                                posXRatio = -1f,
+                                posYRatio = it.floatingBarPosYRatioFor(it.activeGameProfile)
+                            )
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
             Text(stringResource(R.string.floating_bar_memory_hint), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        // 2. Amber Drawer: Swipe Speed Presets + Slim Native Slider (+ P&D 0 Touch Mode when in P&D 0!)
+        // 2. Amber Drawer: Swipe Speed Presets + Slim Native Slider (Strictly Isolated per Game!)
         val speedSummaryText = if (isPad0) {
-            "${LocaleHelper.speedLabel(context, activeSpeed)} · ${settings.stepDurationMs} $msUnit · ${LocaleHelper.pad0TouchModeLabel(context, settings.pad0TouchMode)}"
+            "${LocaleHelper.speedLabel(context, activeSpeed)} · $activeStepMs $msUnit · ${LocaleHelper.pad0TouchModeLabel(context, settings.pad0TouchMode)}"
         } else {
-            "${LocaleHelper.speedLabel(context, activeSpeed)} · ${settings.stepDurationMs} $msUnit"
+            "${LocaleHelper.speedLabel(context, activeSpeed)} · $activeStepMs $msUnit"
         }
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_speed),
@@ -2046,7 +2189,9 @@ private fun SettingsTab(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(cardShape)
-                                    .clickable { onUpdateSettings { it.copy(stepDurationMs = preset.stepDurationMs) } }
+                                    .clickable {
+                                        onUpdateSettings { it.withStepDurationMsFor(it.activeGameProfile, preset.stepDurationMs) }
+                                    }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 3.5.dp, horizontal = 4.dp),
@@ -2075,8 +2220,8 @@ private fun SettingsTab(
                 }
             }
             SlimNativeSlider(
-                value = settings.stepDurationMs.toFloat().coerceIn(20f, 120f),
-                onValueChange = { v -> onUpdateSettings { it.copy(stepDurationMs = v.roundToLong()) } },
+                value = activeStepMs.toFloat().coerceIn(20f, 120f),
+                onValueChange = { v -> onUpdateSettings { it.withStepDurationMsFor(it.activeGameProfile, v.roundToLong()) } },
                 valueRange = 20f..120f
             )
             if (isPad0) {
@@ -2114,11 +2259,11 @@ private fun SettingsTab(
             }
         }
 
-        // 3. Blue Drawer: Solver Budget, Hold-Replan Budgets & Pre-Swipe Countdown Pills
+        // 3. Blue Drawer: Solver Budget, Hold-Replan Budgets (TOS only) & Pre-Swipe Countdown Pills
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_engine_steps),
             accentColor = DrawerAccentColors.Blue,
-            summaryText = "${activeMaxSteps}${stringResource(R.string.unit_steps)} · ${settings.beamWidth}",
+            summaryText = "${activeMaxSteps}${stringResource(R.string.unit_steps)} · $activeBeamWidth",
             highlighted = true,
             initialExpanded = true,
             onHelp = {
@@ -2149,7 +2294,7 @@ private fun SettingsTab(
                 fontSize = 10.5.sp,
                 color = if (maxStepsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
-            val stepPresets = when (settings.activeGameProfile) {
+            val stepPresets = when (activeProfile) {
                 GameProfile.PAD0 -> listOf(28, 40, 52, 64, 80)
                 GameProfile.PAD_CLASSIC -> listOf(30, 45, 60, 80, 120)
                 GameProfile.TOS -> listOf(30, 60, 100, 150, 200)
@@ -2170,45 +2315,50 @@ private fun SettingsTab(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SliderSettingRow(
                 label = stringResource(R.string.slider_beam),
-                valueText = "${settings.beamWidth}",
-                value = settings.beamWidth.toFloat().coerceIn(40f, 600f),
+                valueText = "$activeBeamWidth",
+                value = activeBeamWidth.toFloat().coerceIn(40f, 600f),
                 valueRange = 40f..600f,
-                onValueChange = { v -> onUpdateSettings { it.copy(beamWidth = ((v / 20f).roundToInt() * 20).coerceIn(40, 600)) } }
-            )
-            SliderSettingRow(
-                label = stringResource(R.string.slider_hold_delay),
-                valueText = "${settings.holdReplanDelayMs} $msUnit",
-                value = settings.holdReplanDelayMs.toFloat().coerceIn(240f, 900f),
-                valueRange = 240f..900f,
-                onValueChange = { v -> onUpdateSettings { it.copy(holdReplanDelayMs = ((v / 20f).roundToLong() * 20L).coerceIn(240L, 900L)) } }
-            )
-            Text(stringResource(R.string.slider_hold_delay_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            val solveSecFormatted = String.format(Locale.US, "%.2fs", settings.holdReplanSolveTimeMs / 1000.0)
-            SliderSettingRow(
-                label = stringResource(R.string.slider_hold_solve_time),
-                valueText = "$solveSecFormatted (${settings.holdReplanSolveTimeMs} $msUnit)",
-                value = settings.holdReplanSolveTimeMs.toFloat().coerceIn(150f, 3500f),
-                valueRange = 150f..3500f,
                 onValueChange = { v ->
-                    onUpdateSettings {
-                        it.copy(holdReplanSolveTimeMs = ((v / 50f).roundToLong() * 50L).coerceIn(150L, 3500L))
+                    val snapped = ((v / 20f).roundToInt() * 20).coerceIn(40, 600)
+                    onUpdateSettings { it.withBeamWidthFor(it.activeGameProfile, snapped) }
+                }
+            )
+            if (!isPadFamily) {
+                SliderSettingRow(
+                    label = stringResource(R.string.slider_hold_delay),
+                    valueText = "${settings.holdReplanDelayMs} $msUnit",
+                    value = settings.holdReplanDelayMs.toFloat().coerceIn(240f, 900f),
+                    valueRange = 240f..900f,
+                    onValueChange = { v -> onUpdateSettings { it.copy(holdReplanDelayMs = ((v / 20f).roundToLong() * 20L).coerceIn(240L, 900L)) } }
+                )
+                Text(stringResource(R.string.slider_hold_delay_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val solveSecFormatted = String.format(Locale.US, "%.2fs", settings.holdReplanSolveTimeMs / 1000.0)
+                SliderSettingRow(
+                    label = stringResource(R.string.slider_hold_solve_time),
+                    valueText = "$solveSecFormatted (${settings.holdReplanSolveTimeMs} $msUnit)",
+                    value = settings.holdReplanSolveTimeMs.toFloat().coerceIn(150f, 3500f),
+                    valueRange = 150f..3500f,
+                    onValueChange = { v ->
+                        onUpdateSettings {
+                            it.copy(holdReplanSolveTimeMs = ((v / 50f).roundToLong() * 50L).coerceIn(150L, 3500L))
+                        }
+                    }
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for ((presetLabel, presetMs) in listOf("0.3s" to 300L, "0.6s" to 600L, "1.2s" to 1200L, "2.0s" to 2000L, "3.5s" to 3500L)) {
+                        CompactChoicePill(
+                            label = presetLabel,
+                            selected = settings.holdReplanSolveTimeMs == presetMs,
+                            onClick = { onUpdateSettings { it.copy(holdReplanSolveTimeMs = presetMs) } },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for ((presetLabel, presetMs) in listOf("0.3s" to 300L, "0.6s" to 600L, "1.2s" to 1200L, "2.0s" to 2000L, "3.5s" to 3500L)) {
-                    CompactChoicePill(
-                        label = presetLabel,
-                        selected = settings.holdReplanSolveTimeMs == presetMs,
-                        onClick = { onUpdateSettings { it.copy(holdReplanSolveTimeMs = presetMs) } },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                Text(stringResource(R.string.slider_hold_solve_time_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(stringResource(R.string.slider_hold_solve_time_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            // Compact Pre-Swipe Countdown Selector Pills (replaces oversized 56dp dropdown!)
+            // Compact Pre-Swipe Countdown Selector Pills (strictly per-game!)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(stringResource(R.string.slider_countdown), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -2216,19 +2366,19 @@ private fun SettingsTab(
                     val txt = if (sec == 0) stringResource(R.string.countdown_none) else stringResource(R.string.unit_seconds, sec)
                     CompactChoicePill(
                         label = txt,
-                        selected = settings.countdownSeconds == sec,
-                        onClick = { onUpdateSettings { it.copy(countdownSeconds = sec) } },
+                        selected = activeCountdown == sec,
+                        onClick = { onUpdateSettings { it.withCountdownSecondsFor(it.activeGameProfile, sec) } },
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // 4. Teal Drawer: Mode & Control Switches
+        // 4. Teal Drawer: Mode & Control Switches (Strictly Isolated per Game!)
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_modes),
             accentColor = DrawerAccentColors.Teal,
-            summaryText = "$enabledModesCount/7",
+            summaryText = "$enabledModesCount/$modesTotalCount",
             highlighted = enabledModesCount > 0,
             initialExpanded = true,
             onHelp = {
@@ -2242,50 +2392,52 @@ private fun SettingsTab(
                 SwitchSettingRow(
                     title = stringResource(R.string.mode_test_title),
                     subtitle = stringResource(R.string.mode_test_sub),
-                    checked = settings.testModeOnlyDraw,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(testModeOnlyDraw = v) } }
+                    checked = activeTestMode,
+                    onCheckedChange = { v -> onUpdateSettings { it.withTestModeOnlyDrawFor(it.activeGameProfile, v) } }
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SwitchSettingRow(
-                    title = stringResource(R.string.mode_hold_title),
-                    subtitle = stringResource(R.string.mode_hold_sub),
-                    checked = settings.holdReplanEnabled,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(holdReplanEnabled = v) } }
-                )
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (settings.holdReplanEnabled) DrawerAccentColors.Teal.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                if (!isPadFamily) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingRow(
+                        title = stringResource(R.string.mode_hold_title),
+                        subtitle = stringResource(R.string.mode_hold_sub),
+                        checked = settings.holdReplanEnabled,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(holdReplanEnabled = v) } }
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (settings.holdReplanEnabled) DrawerAccentColors.Teal.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.mode_hold_trigger_label),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (settings.holdReplanEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            CompactChoicePill(
-                                label = stringResource(R.string.mode_hold_trigger_inplace),
-                                selected = !settings.holdReplanNudge,
-                                onClick = { onUpdateSettings { it.copy(holdReplanNudge = false) } },
-                                modifier = Modifier.weight(1f)
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.mode_hold_trigger_label),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (settings.holdReplanEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            CompactChoicePill(
-                                label = stringResource(R.string.mode_hold_trigger_nudge),
-                                selected = settings.holdReplanNudge,
-                                onClick = { onUpdateSettings { it.copy(holdReplanNudge = true) } },
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                CompactChoicePill(
+                                    label = stringResource(R.string.mode_hold_trigger_inplace),
+                                    selected = !settings.holdReplanNudge,
+                                    onClick = { onUpdateSettings { it.copy(holdReplanNudge = false) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CompactChoicePill(
+                                    label = stringResource(R.string.mode_hold_trigger_nudge),
+                                    selected = settings.holdReplanNudge,
+                                    onClick = { onUpdateSettings { it.copy(holdReplanNudge = true) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Text(stringResource(R.string.mode_hold_trigger_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(stringResource(R.string.mode_hold_trigger_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -2301,8 +2453,8 @@ private fun SettingsTab(
                         ).forEach { (lblRes, ix, iy) ->
                             CompactChoicePill(
                                 label = stringResource(lblRes),
-                                selected = settings.invertDragX == ix && settings.invertDragY == iy,
-                                onClick = { onUpdateSettings { it.copy(invertDragX = ix, invertDragY = iy) } }
+                                selected = activeInvertX == ix && activeInvertY == iy,
+                                onClick = { onUpdateSettings { it.withInvertDragFor(it.activeGameProfile, ix, iy) } }
                             )
                         }
                     }
@@ -2312,51 +2464,45 @@ private fun SettingsTab(
                     title = stringResource(R.string.mode_diag_title),
                     subtitle = stringResource(R.string.mode_diag_sub),
                     checked = activeDiagAllowed,
-                    onCheckedChange = { v ->
-                        onUpdateSettings {
-                            when (it.activeGameProfile) {
-                                GameProfile.PAD0 -> it.copy(pad0AllowDiagonal = v)
-                                GameProfile.PAD_CLASSIC -> it.copy(padClassicAllowDiagonal = v)
-                                GameProfile.TOS -> it.copy(allowDiagonalMove = v)
-                            }
-                        }
+                    onCheckedChange = { v -> onUpdateSettings { it.withAllowDiagonalFor(it.activeGameProfile, v) } }
+                )
+                if (!isPadFamily) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(modifier = Modifier.padding(vertical = 3.dp)) {
+                        Text(stringResource(R.string.mode_question_mem_title), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+                        Text(stringResource(R.string.mode_question_mem_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Column(modifier = Modifier.padding(vertical = 3.dp)) {
-                    Text(stringResource(R.string.mode_question_mem_title), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
-                    Text(stringResource(R.string.mode_question_mem_sub), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingRow(
+                        title = stringResource(R.string.mode_human_title),
+                        subtitle = stringResource(R.string.mode_human_sub),
+                        checked = settings.humanMode,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(humanMode = v) } }
+                    )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SwitchSettingRow(
-                    title = stringResource(R.string.mode_human_title),
-                    subtitle = stringResource(R.string.mode_human_sub),
-                    checked = settings.humanMode,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(humanMode = v) } }
-                )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchSettingRow(
                     title = stringResource(R.string.mode_stop_title),
                     subtitle = stringResource(R.string.mode_stop_sub),
-                    checked = settings.showEmergencyStop,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(showEmergencyStop = v) } }
+                    checked = activeShowStop,
+                    onCheckedChange = { v -> onUpdateSettings { it.withShowEmergencyStopFor(it.activeGameProfile, v) } }
                 )
                 if (CaptureRouter.isAccessibilityCaptureSupported()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    val useA11yCap = CaptureRouter.effectiveMode(settings.captureMode) == CaptureMode.ACCESSIBILITY
+                    val useA11yCap = CaptureRouter.effectiveMode(activeCaptureMode) == CaptureMode.ACCESSIBILITY
                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(stringResource(R.string.capture_mode_title), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             CompactChoicePill(
                                 label = stringResource(R.string.capture_mode_a11y),
                                 selected = useA11yCap,
-                                onClick = { onUpdateSettings { it.copy(captureMode = CaptureMode.ACCESSIBILITY) } },
+                                onClick = { onUpdateSettings { it.withCaptureModeFor(it.activeGameProfile, CaptureMode.ACCESSIBILITY) } },
                                 modifier = Modifier.weight(1.25f)
                             )
                             CompactChoicePill(
                                 label = stringResource(R.string.capture_mode_media),
                                 selected = !useA11yCap,
-                                onClick = { onUpdateSettings { it.copy(captureMode = CaptureMode.MEDIA_PROJECTION) } },
+                                onClick = { onUpdateSettings { it.withCaptureModeFor(it.activeGameProfile, CaptureMode.MEDIA_PROJECTION) } },
                                 modifier = Modifier.weight(0.95f)
                             )
                         }
@@ -2399,8 +2545,8 @@ private fun SettingsTab(
                         TouchEngineMode.entries.forEach { mode ->
                             CompactChoicePill(
                                 label = LocaleHelper.touchEngineModeLabel(context, mode),
-                                selected = settings.touchEngineMode == mode,
-                                onClick = { onUpdateSettings { it.copy(touchEngineMode = mode) } },
+                                selected = activeTouchEngineMode == mode,
+                                onClick = { onUpdateSettings { it.withTouchEngineModeFor(it.activeGameProfile, mode) } },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -2421,23 +2567,23 @@ private fun SettingsTab(
                 SwitchSettingRow(
                     title = stringResource(R.string.mode_floating_record_title),
                     subtitle = stringResource(R.string.mode_floating_record_sub),
-                    checked = settings.showFloatingRecordButton,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(showFloatingRecordButton = v) } }
+                    checked = activeShowRec,
+                    onCheckedChange = { v -> onUpdateSettings { it.withShowFloatingRecordButtonFor(it.activeGameProfile, v) } }
                 )
             }
         }
 
-        // 4.5. Rose Drawer: On-Device Training Collector
+        // 4.5. Rose Drawer: On-Device Training Collector (Per-Game Toggle!)
         val mbUsedText = String.format(Locale.US, "%.2f", trainingStats.totalBytes / (1024.0 * 1024.0))
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.section_training_collector),
             accentColor = DrawerAccentColors.Rose,
-            summaryText = if (settings.trainingDataCollectionEnabled) {
+            summaryText = if (activeTrainingCollect) {
                 stringResource(R.string.training_collect_on_badge, trainingStats.totalSamples)
             } else {
                 stringResource(R.string.training_collect_off_badge)
             },
-            highlighted = settings.trainingDataCollectionEnabled && trainingStats.totalSamples > 0,
+            highlighted = activeTrainingCollect && trainingStats.totalSamples > 0,
             initialExpanded = true,
             onHelp = {
                 onShowHelp(
@@ -2449,8 +2595,8 @@ private fun SettingsTab(
             SwitchSettingRow(
                 title = stringResource(R.string.training_collect_switch_title),
                 subtitle = stringResource(R.string.training_collect_switch_sub),
-                checked = settings.trainingDataCollectionEnabled,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(trainingDataCollectionEnabled = v) } }
+                checked = activeTrainingCollect,
+                onCheckedChange = { v -> onUpdateSettings { it.withTrainingDataCollectionFor(it.activeGameProfile, v) } }
             )
             Surface(shape = RoundedCornerShape(9.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Text(
@@ -2868,10 +3014,12 @@ internal fun ElementColorTogglePill(
         ),
         modifier = modifier.heightIn(min = 27.dp)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.5.dp)) {
             Text(
                 text = label,
                 fontSize = 11.5.sp,
+                lineHeight = 14.sp,
+                maxLines = 1,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
@@ -2946,12 +3094,14 @@ private fun InfoPill(label: String, onClick: () -> Unit, modifier: Modifier = Mo
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
+        modifier = modifier.heightIn(min = 27.dp)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.5.dp)) {
             Text(
                 text = label,
                 fontSize = 11.sp,
+                lineHeight = 14.sp,
+                maxLines = 1,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
@@ -3212,6 +3362,8 @@ internal fun CompactActionButton(
             Text(
                 text = label,
                 fontSize = 11.5.sp,
+                lineHeight = 14.sp,
+                maxLines = 1,
                 fontWeight = FontWeight.SemiBold,
                 color = fg,
                 textAlign = TextAlign.Center

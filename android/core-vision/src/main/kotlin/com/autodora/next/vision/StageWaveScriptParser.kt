@@ -273,6 +273,86 @@ object StageWaveScriptParser {
         }
     }
 
+    /**
+     * Incrementally stitches multi-page scrolled `STAGE_INFO_MODAL` OCR captures of the same
+     * dungeon (e.g., Wave 1..4 on page 1 + Wave 4..10 after scrolling down) without dropping
+     * previously captured waves or duplicating overlapping wave skills.
+     *
+     * Stitches ONLY when [existing] is an `OCR_STAGE_INFO` script captured recently within
+     * [maxSessionGapMs] and shares either a compatible stage name or an overlapping/adjacent
+     * wave range (`min(incoming) <= max(existing) + 2`). Otherwise returns [incoming] cleanly
+     * so switching to a brand-new dungeon never mixes scripts!
+     */
+    fun mergeScrolledStageScripts(
+        existing: StageWaveScript?,
+        incoming: StageWaveScript,
+        maxSessionGapMs: Long = 45_000L
+    ): StageWaveScript {
+        if (existing == null || existing.waves.isEmpty() || incoming.waves.isEmpty()) return incoming
+        if (!existing.sourceType.equals("STAGE_INFO_OCR", ignoreCase = true)) return incoming
+        val ageMs = incoming.updatedAtMs - existing.updatedAtMs
+        if (ageMs < 0L || ageMs > maxSessionGapMs) return incoming
+
+        val existingNameNorm = TosEnemySkillParserV2.normalizeText(existing.stageName).trim()
+        val incomingNameNorm = TosEnemySkillParserV2.normalizeText(incoming.stageName).trim()
+        val genericNames = setOf("stageinfo", "stage info", "stage", "关卡资讯", "關卡資訊", "wikistage", "wiki stage", "")
+        val genericStageRegex = Regex("^stage\\s*\\d*w?$", RegexOption.IGNORE_CASE)
+        val existingGeneric = existingNameNorm in genericNames || genericStageRegex.matches(existingNameNorm)
+        val incomingGeneric = incomingNameNorm in genericNames || genericStageRegex.matches(incomingNameNorm)
+        val namesConflict = !existingGeneric && !incomingGeneric &&
+            existingNameNorm != incomingNameNorm &&
+            !existingNameNorm.contains(incomingNameNorm) &&
+            !incomingNameNorm.contains(existingNameNorm)
+        if (namesConflict) return incoming
+
+        val exMax = existing.waves.maxOf { it.waveIndex }
+        val exMin = existing.waves.minOf { it.waveIndex }
+        val inMax = incoming.waves.maxOf { it.waveIndex }
+        val inMin = incoming.waves.minOf { it.waveIndex }
+        val compatibleWaveSpan = (inMin <= exMax + 2) && (inMax >= exMin - 2)
+        if (!compatibleWaveSpan) return incoming
+
+        val mergedMap = LinkedHashMap<Int, StageWaveEntry>()
+        for (w in existing.waves) {
+            mergedMap[w.waveIndex] = w
+        }
+        for (w in incoming.waves) {
+            val prev = mergedMap[w.waveIndex]
+            if (prev == null) {
+                mergedMap[w.waveIndex] = w
+            } else {
+                val mergedTitles = (prev.skillTitles + w.skillTitles)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                val mergedChips = (prev.chips + w.chips).distinctBy {
+                    "${it.id}#${it.paramInt}#${it.paramElementMask}"
+                }
+                val mergedHints = prev.visualHints.mergeWith(w.visualHints)
+                mergedMap[w.waveIndex] = StageWaveEntry(
+                    waveIndex = w.waveIndex,
+                    isBoss = prev.isBoss || w.isBoss,
+                    skillTitles = mergedTitles,
+                    chips = mergedChips,
+                    visualHints = mergedHints
+                )
+            }
+        }
+        val mergedWaves = mergedMap.values.sortedBy { it.waveIndex }
+        val chosenName = when {
+            !incomingGeneric && (existingGeneric || incoming.stageName.length >= existing.stageName.length) -> incoming.stageName
+            !existingGeneric -> existing.stageName
+            else -> incoming.stageName
+        }
+        return incoming.copy(
+            stageKey = computeStageKey(chosenName, mergedWaves),
+            stageName = chosenName,
+            waves = mergedWaves,
+            dungeonSeries = if (!existingGeneric) existing.dungeonSeries else incoming.dungeonSeries,
+            updatedAtMs = maxOf(existing.updatedAtMs, incoming.updatedAtMs)
+        )
+    }
+
     fun computeStageKey(stageName: String, waves: List<StageWaveEntry>): String {
         val signature = buildString {
             append(TosEnemySkillParserV2.normalizeText(stageName))

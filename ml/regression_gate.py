@@ -58,14 +58,20 @@ from ml.pad_classic_schema import (
     PAD_CLASSIC_SLICE_IS_BOARD,
 )
 from ml.schema import (
+    CORNER_MARK_NAMES_V4,
     ELEMENT_NAMES,
+    EXTRA_STATE_NAMES_V4,
     HAZARD_NAMES,
     RACE_NAMES,
+    SLICE_CORNER_MARKS_V4,
     SLICE_ELEMENT,
+    SLICE_EXTRA_STATES_V4,
     SLICE_HAZARDS,
     SLICE_IS_RUNE,
     SLICE_RACE,
     SLICE_TILE_OVERLAY,
+    TEAM_BAR_H,
+    TEAM_BAR_W,
     TILE_OVERLAY_NAMES,
 )
 
@@ -100,6 +106,27 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
         "onnx_name": "enemy_icon_v3.onnx",
         "meta_name": "enemy_icon_meta.json",
         "run_dir": REPO_ROOT / "ml" / "runs" / "enemy_icon_v3",
+    },
+    "tos_board_master_v4": {
+        "game": "tos",
+        "onnx_name": "board_master_v4.onnx",
+        "meta_name": "board_master_meta.json",
+        "run_dir": REPO_ROOT / "ml" / "runs" / "board_master_v4",
+        "golden_manifest_key": "tos_board_master_v3",
+    },
+    "tos_badge_micro_v4": {
+        "game": "tos",
+        "onnx_name": "badge_micro_v4.onnx",
+        "meta_name": "badge_micro_meta.json",
+        "run_dir": REPO_ROOT / "ml" / "runs" / "badge_micro_v4",
+        "golden_manifest_key": "tos_badge_micro_v3",
+    },
+    "tos_enemy_icon_v4": {
+        "game": "tos",
+        "onnx_name": "enemy_icon_v4.onnx",
+        "meta_name": "enemy_icon_meta.json",
+        "run_dir": REPO_ROOT / "ml" / "runs" / "enemy_icon_v4",
+        "golden_manifest_key": "tos_enemy_icon_v3",
     },
     "pad0_board_v1": {
         "game": "pad0",
@@ -143,6 +170,32 @@ METADATA_BUDGETS: dict[str, dict[str, tuple[str, float]]] = {
         "strict_acc": ("higher", 0.005),
         "enchanted_acc": ("higher", 0.010),
         "has_digit_acc": ("higher", 0.008),
+    },
+    "tos_board_master_v4": {
+        "active_total_25": ("higher", 0.0),
+        "val_is_rune_acc": ("higher", 0.005),
+        "val_clean6_elem_acc": ("higher", 0.008),
+        "val_clean6_6x8_acc": ("higher", 0.010),
+        "val_mono_elem_acc": ("higher", 0.010),
+        "val_race_macro_recall": ("higher", 0.012),
+        "val_haz_macro_f1_050": ("higher", 0.015),
+    },
+    "tos_badge_micro_v4": {
+        "val_clean6_elem_acc": ("higher", 0.008),
+        "val_relief_all_acc": ("higher", 0.010),
+        "val_mono_elem_acc": ("higher", 0.015),
+        "val_race_macro_recall": ("higher", 0.012),
+        "val_race_none_recall": ("higher", 0.006),
+        "val_mark_macro_recall": ("higher", 0.012),
+        "val_traffic_acc": ("higher", 0.008),
+        "val_portrait_buoy_acc": ("higher", 0.010),
+    },
+    "tos_enemy_icon_v4": {
+        "active_zero_fp_classes": ("higher", 0.0),
+        "val_calibrated_neg_fp": ("lower", 0.0),
+        "val_macro_f1_at_0_50": ("higher", 0.015),
+        "val_digit_acc": ("higher", 0.010),
+        "val_race7_acc": ("higher", 0.020),
     },
     "pad0_board_v1": {
         "is_board_acc": ("higher", 0.005),
@@ -226,7 +279,7 @@ def verify_onnx_asset_integrity(onnx_path: Path) -> dict[str, Any]:
 def extract_canonical_metrics(model_key: str, meta: dict[str, Any]) -> dict[str, float]:
     """Normalizes per-model metadata JSON into flat canonical metric keys."""
     out: dict[str, float] = {}
-    if model_key == "tos_board_master_v3":
+    if model_key in ("tos_board_master_v3", "tos_board_master_v4"):
         if "active_total_25" in meta:
             out["active_total_25"] = float(meta["active_total_25"])
         vs = meta.get("val_summary") or {}
@@ -240,18 +293,30 @@ def extract_canonical_metrics(model_key: str, meta: dict[str, Any]) -> dict[str,
         ):
             if k in vs and vs[k] is not None:
                 out[k] = float(vs[k])
-    elif model_key == "tos_badge_micro_v3":
+    elif model_key in ("tos_badge_micro_v3", "tos_badge_micro_v4"):
         m = meta.get("metrics") or {}
-        for k in ("val_race_macro_recall", "val_mark_macro_recall", "val_traffic_acc", "val_mono_elem_acc", "val_blessed_f1"):
+        for k in (
+            "val_clean6_elem_acc",
+            "val_relief_all_acc",
+            "val_race_macro_recall",
+            "val_mark_macro_recall",
+            "val_traffic_acc",
+            "val_mono_elem_acc",
+            "val_blessed_f1",
+            "val_portrait_buoy_acc",
+        ):
             if k in m and m[k] is not None:
                 out[k] = float(m[k])
         pr = m.get("val_per_race_recall") or {}
         if "NONE" in pr:
             out["val_race_none_recall"] = float(pr["NONE"])
-    elif model_key == "tos_enemy_icon_v3":
-        for k in ("active_zero_fp_classes", "val_calibrated_neg_fp", "val_macro_f1_at_0_50"):
+    elif model_key in ("tos_enemy_icon_v3", "tos_enemy_icon_v4"):
+        for k in ("active_zero_fp_classes", "val_calibrated_neg_fp", "val_macro_f1_at_0_50", "val_race7_acc"):
             if k in meta and meta[k] is not None:
                 out[k] = float(meta[k])
+        dm = meta.get("val_digit_metrics") or {}
+        if "val_acc" in dm and dm["val_acc"] is not None:
+            out["val_digit_acc"] = float(dm["val_acc"])
         am = meta.get("attribute_metrics") or {}
         for k in ("strict_acc", "enchanted_acc", "has_digit_acc"):
             if k in am and am[k] is not None:
@@ -357,11 +422,16 @@ def _load_board_pair(case: dict[str, Any], suite_dir: Path, rows: int, cols: int
 
 def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[dict[str, Any]], suite_dir: Path) -> dict[str, Any]:
     sess = _make_ort_session(onnx_path)
-    in_name = sess.get_inputs()[0].name
+    in_names = [i.name for i in sess.get_inputs()]
+    in_name = in_names[0]
+    has_team_bar = "team_bar" in in_names
     haz_ths = [float(meta["hazard_thresholds"][h]) for h in HAZARD_NAMES]
     ovl_ths = [float(meta["tile_overlay_thresholds"][o]) for o in TILE_OVERLAY_NAMES]
+    extra_th_map = meta.get("extra_state_thresholds") or {}
+    extra_ths = [float(extra_th_map.get(e, 1.01)) for e in EXTRA_STATE_NAMES_V4]
     haz_idx = {h: i for i, h in enumerate(HAZARD_NAMES)}
     ovl_idx = {o: i for i, o in enumerate(TILE_OVERLAY_NAMES)}
+    extra_idx = {e: i for i, e in enumerate(EXTRA_STATE_NAMES_V4)}
 
     results: list[dict[str, Any]] = []
     for case in cases:
@@ -370,7 +440,32 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
         cols = int(case.get("cols", 6))
         a, b = _load_board_pair(case, suite_dir, rows, cols)
         dual = np.concatenate([np.transpose(a, (2, 0, 1)), np.transpose(b, (2, 0, 1))], axis=0)[None, ...]
-        probs = sess.run(None, {in_name: dual})[0][0]  # [R*C, 47]
+        feed: dict[str, np.ndarray] = {in_name: dual}
+        if has_team_bar:
+            tb = np.zeros((1, 6, TEAM_BAR_H, TEAM_BAR_W), dtype=np.float32)
+            if "frame_a" in case and case.get("board_crop_px") is not None:
+                pa = Path(case["frame_a"])
+                pb = Path(case.get("frame_b", case["frame_a"]))
+                if not pa.is_absolute():
+                    pa = suite_dir / pa
+                if not pb.is_absolute():
+                    pb = suite_dir / pb
+                if pa.is_file() and pb.is_file():
+                    bx0, by0, bx1, by1 = [float(v) for v in case["board_crop_px"]]
+                    ch = (by1 - by0) / float(max(1, rows))
+                    ty0 = int(round(by0 - 1.50 * ch))
+                    ty1 = int(round(by0 - 0.38 * ch))
+                    im_a = Image.open(pa).convert("RGB")
+                    im_b = Image.open(pb).convert("RGB")
+                    if ty0 >= 0 and ty1 > ty0 + 8 and bx1 <= im_a.width:
+                        ca = im_a.crop((int(round(bx0)), ty0, int(round(bx1)), ty1)).resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX)
+                        cb = im_b.crop((int(round(bx0)), ty0, int(round(bx1)), ty1)).resize((TEAM_BAR_W, TEAM_BAR_H), Image.Resampling.BOX)
+                        ta = np.transpose(np.asarray(ca, dtype=np.float32) / 255.0, (2, 0, 1))
+                        tb_arr = np.transpose(np.asarray(cb, dtype=np.float32) / 255.0, (2, 0, 1))
+                        tb = np.concatenate([ta, tb_arr], axis=0)[None, ...]
+            feed["team_bar"] = tb
+        raw_outs = sess.run(None, feed)
+        probs = raw_outs[0][0]  # [R*C, 47 or 68]
         ncells = rows * cols
 
         is_rune_rate = float((probs[:, SLICE_IS_RUNE[0]] >= 0.50).mean())
@@ -386,6 +481,15 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
             o: int((probs[:, SLICE_TILE_OVERLAY[0] + oi] >= ovl_ths[oi]).sum())
             for o, oi in ovl_idx.items()
         }
+        extra_counts = (
+            {
+                e: int((probs[:, SLICE_EXTRA_STATES_V4[0] + ei] >= extra_ths[ei]).sum())
+                for e, ei in extra_idx.items()
+            }
+            if probs.shape[-1] >= SLICE_EXTRA_STATES_V4[1]
+            else {}
+        )
+        all_state_counts = {**haz_counts, **ovl_counts, **extra_counts}
 
         failures: list[str] = []
         gt_elems = _parse_gt_elements(case.get("expected_elements"), TOS_SHORT_TO_ELEM)
@@ -414,15 +518,23 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
             fp_total += race_non_none
 
         for hname, min_cnt in (case.get("required_hazards") or {}).items():
-            cnt = haz_counts.get(hname, ovl_counts.get(hname, 0))
+            cnt = all_state_counts.get(hname, 0)
             if cnt < int(min_cnt):
                 failures.append(f"required {hname}={cnt} < {min_cnt}")
 
         for hname, max_cnt in (case.get("forbidden_hazards_max") or {}).items():
-            cnt = haz_counts.get(hname, ovl_counts.get(hname, 0))
+            cnt = all_state_counts.get(hname, 0)
             fp_total += cnt
             if cnt > int(max_cnt):
                 failures.append(f"forbidden {hname}={cnt} > {max_cnt}")
+
+        if "expected_starting_buoy_col" in case and len(raw_outs) >= 2:
+            buoy_p = raw_outs[1][0]  # [7]
+            pred_cls = int(buoy_p.argmax())
+            pred_col = pred_cls - 1  # -1 for NONE, 0..5 for col
+            exp_col = int(case["expected_starting_buoy_col"])
+            if pred_col != exp_col:
+                failures.append(f"starting_buoy_col={pred_col} (p={float(buoy_p[pred_cls]):.3f}) != expected {exp_col}")
 
         results.append(
             {
@@ -434,16 +546,32 @@ def _eval_tos_board_master(onnx_path: Path, meta: dict[str, Any], cases: list[di
                 "element_mismatches": elem_mismatches,
                 "fp_total": fp_total,
                 "race_non_none": race_non_none,
-                "active_hazards": {k: v for k, v in {**haz_counts, **ovl_counts}.items() if v > 0},
+                "active_hazards": {k: v for k, v in all_state_counts.items() if v > 0},
             }
         )
     return _summarize_case_results("tos_board_master_v3", results)
 
 
-def _eval_tos_badge_micro(onnx_path: Path, meta: dict[str, Any], cases: list[dict[str, Any]], suite_dir: Path) -> dict[str, Any]:
+def _eval_tos_badge_micro(
+    onnx_path: Path,
+    meta: dict[str, Any],
+    cases: list[dict[str, Any]],
+    suite_dir: Path,
+    model_key: str = "tos_badge_micro_v3",
+) -> dict[str, Any]:
     sess = _make_ort_session(onnx_path)
-    in_name = sess.get_inputs()[0].name
-    race_th = float(meta.get("accept_race_prob", 0.72))
+    inp0 = sess.get_inputs()[0]
+    in_name = inp0.name
+    in_ch = int(inp0.shape[1]) if (len(inp0.shape) >= 2 and isinstance(inp0.shape[1], int)) else 3
+    is_v4_dual = in_ch == 6 or len(sess.get_outputs()) == 4
+    patch_px = int(meta.get("patch_size", 96 if is_v4_dual else 64))
+    ctx_scale = float(meta.get("context_scale", 1.20 if is_v4_dual else 1.0))
+    race_th = float(meta.get("accept_race_prob", 0.78 if is_v4_dual else 0.72))
+    extra_ths = meta.get("extra_state_thresholds") or {}
+    from ml.schema import EXTRA_STATE_NAMES_V4, SLICE_EXTRA_STATES_V4, SLICE_RACE
+    from ml.tools.build_tos_badge_micro_v4_pure_real_dataset import crop_dual_cell_96_seam_aware
+
+    bs_bit = SLICE_EXTRA_STATES_V4[0] + EXTRA_STATE_NAMES_V4.index("BLESSED_SHIELD")
 
     results: list[dict[str, Any]] = []
     for case in cases:
@@ -456,31 +584,72 @@ def _eval_tos_badge_micro(onnx_path: Path, meta: dict[str, Any], cases: list[dic
                 npz_p = suite_dir / npz_p
             with np.load(npz_p, allow_pickle=False) as z:
                 patches_u8 = z["images"] if "images" in z else z["patches"]
+            if is_v4_dual:
+                p_rs = np.stack(
+                    [np.asarray(Image.fromarray(img).resize((patch_px, patch_px), Image.Resampling.BOX), dtype=np.uint8) for img in patches_u8],
+                    axis=0,
+                )
+                xa = np.transpose(p_rs.astype(np.float32) / 255.0, (0, 3, 1, 2))
+                x = np.concatenate([xa, xa], axis=1)
+            else:
+                x = np.transpose(patches_u8.astype(np.float32) / 255.0, (0, 3, 1, 2))
+            n = len(patches_u8)
         else:
             pa = Path(case["frame_a"])
             if not pa.is_absolute():
                 pa = suite_dir / pa
-            im = Image.open(pa).convert("RGB")
+            im_a = Image.open(pa).convert("RGB")
+            pb_s = case.get("frame_b")
+            if pb_s:
+                pb = Path(pb_s)
+                if not pb.is_absolute():
+                    pb = suite_dir / pb
+                im_b = Image.open(pb).convert("RGB") if pb.is_file() else im_a
+            else:
+                im_b = im_a
             if case.get("board_crop_px") is not None:
-                im = im.crop(tuple(int(v) for v in case["board_crop_px"]))
-            w, h = im.size
-            cw, ch = w / float(cols), h / float(rows)
-            plist = []
-            for r in range(rows):
-                for c in range(cols):
-                    crop = im.crop((int(round(c * cw)), int(round(r * ch)), int(round((c + 1) * cw)), int(round((r + 1) * ch))))
-                    plist.append(np.asarray(crop.resize((64, 64), Image.Resampling.BOX), dtype=np.uint8))
-            patches_u8 = np.stack(plist, axis=0)
+                box = tuple(int(v) for v in case["board_crop_px"])
+                im_a = im_a.crop(box)
+                im_b = im_b.crop(box)
+            if is_v4_dual:
+                arr_a = np.asarray(im_a, dtype=np.uint8)
+                arr_b = np.asarray(im_b, dtype=np.uint8)
+                pa_l, pb_l = [], []
+                for ci in range(rows * cols):
+                    ca, cb = crop_dual_cell_96_seam_aware(arr_a, arr_b, rows, cols, ci, context_scale=ctx_scale, out_size=patch_px)
+                    pa_l.append(ca)
+                    pb_l.append(cb)
+                xa = np.transpose(np.stack(pa_l, axis=0).astype(np.float32) / 255.0, (0, 3, 1, 2))
+                xb = np.transpose(np.stack(pb_l, axis=0).astype(np.float32) / 255.0, (0, 3, 1, 2))
+                x = np.concatenate([xa, xb], axis=1)
+                n = rows * cols
+            else:
+                w, h = im_a.size
+                cw, ch = w / float(cols), h / float(rows)
+                plist = []
+                for r in range(rows):
+                    for c in range(cols):
+                        crop = im_a.crop((int(round(c * cw)), int(round(r * ch)), int(round((c + 1) * cw)), int(round((r + 1) * ch))))
+                        plist.append(np.asarray(crop.resize((64, 64), Image.Resampling.BOX), dtype=np.uint8))
+                patches_u8 = np.stack(plist, axis=0)
+                x = np.transpose(patches_u8.astype(np.float32) / 255.0, (0, 3, 1, 2))
+                n = len(patches_u8)
 
-        x = np.transpose(patches_u8.astype(np.float32) / 255.0, (0, 3, 1, 2))
-        race_p, _mark_p, traf_p, _mono_p, aux_p = sess.run(None, {in_name: x})
+        if is_v4_dual:
+            cell_p, traf_p, _mono_p, _buoy_p = sess.run(None, {in_name: x})
+            race_p = cell_p[:, SLICE_RACE[0] : SLICE_RACE[1]]
+            blessed_probs = cell_p[:, bs_bit]
+            blessed_th = float(extra_ths.get("BLESSED_SHIELD", case.get("blessed_threshold", 0.70)))
+            if blessed_th > 1.0:
+                blessed_th = float(case.get("blessed_threshold", 0.70))
+        else:
+            race_p, _mark_p, traf_p, _mono_p, aux_p = sess.run(None, {in_name: x})
+            blessed_probs = aux_p[:, 1]
+            blessed_th = float(case.get("blessed_threshold", 0.70))
 
-        n = len(patches_u8)
         race_pred = [RACE_NAMES[int(race_p[i].argmax())] if float(race_p[i].max()) >= race_th else "NONE" for i in range(n)]
         false_races = sum(1 for r in race_pred if r != "NONE")
         traf_hits = sum(1 for i in range(n) if int(traf_p[i].argmax()) != 0 and float(traf_p[i].max()) >= 0.75)
-        blessed_probs = aux_p[:, 1]
-        blessed_th = float(case.get("blessed_threshold", 0.70))
         blessed_indices = [i for i in range(n) if float(blessed_probs[i]) >= blessed_th]
 
         failures: list[str] = []
@@ -521,14 +690,22 @@ def _eval_tos_badge_micro(onnx_path: Path, meta: dict[str, Any], cases: list[dic
                 "traf_hits": traf_hits,
             }
         )
-    return _summarize_case_results("tos_badge_micro_v3", results)
+    return _summarize_case_results(model_key, results)
 
 
-def _eval_tos_enemy_icon(onnx_path: Path, meta: dict[str, Any], cases: list[dict[str, Any]], suite_dir: Path) -> dict[str, Any]:
+def _eval_tos_enemy_icon(
+    onnx_path: Path,
+    meta: dict[str, Any],
+    cases: list[dict[str, Any]],
+    suite_dir: Path,
+    model_key: str = "tos_enemy_icon_v3",
+) -> dict[str, Any]:
     sess = _make_ort_session(onnx_path)
     in_name = sess.get_inputs()[0].name
     classes = list(meta.get("classes") or ENEMY_ICON_V3_CLASSES)
     th_map = meta["class_thresholds"]
+    strip_sz = meta.get("strip_size") or [STRIP_V3_H, STRIP_V3_W]
+    strip_h, strip_w = int(strip_sz[0]), int(strip_sz[1])
 
     results: list[dict[str, Any]] = []
     for case in cases:
@@ -541,7 +718,7 @@ def _eval_tos_enemy_icon(onnx_path: Path, meta: dict[str, Any], cases: list[dict
             w, h = im.size
             y0_r, y1_r = case.get("strip_y_ratios", [0.04, 0.40])
             im = im.crop((0, int(h * y0_r), w, int(h * y1_r)))
-        im = im.resize((STRIP_V3_W, STRIP_V3_H), Image.Resampling.BOX)
+        im = im.resize((strip_w, strip_h), Image.Resampling.BOX)
         x = np.transpose(np.asarray(im, dtype=np.float32) / 255.0, (2, 0, 1))[None, ...]
         probs = sess.run(None, {in_name: x})[0][0]
         fired = [classes[i] for i in range(len(classes)) if float(probs[i]) >= float(th_map.get(classes[i], 1.01))]
@@ -571,7 +748,7 @@ def _eval_tos_enemy_icon(onnx_path: Path, meta: dict[str, Any], cases: list[dict
                 "fired_icons": fired,
             }
         )
-    return _summarize_case_results("tos_enemy_icon_v3", results)
+    return _summarize_case_results(model_key, results)
 
 
 def _eval_pad_board(
@@ -685,16 +862,21 @@ def evaluate_golden_suite_for_model(
         return {"model_key": model_key, "total_cases": 0, "passed_cases": 0, "failed_cases": 0, "all_passed": True, "cases": [], "missing_manifest": True}
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    all_cases = manifest.get("models", {}).get(model_key, [])
+    reg_cfg = MODEL_REGISTRY[model_key]
+    all_cases = manifest.get("models", {}).get(model_key) or manifest.get("models", {}).get(
+        reg_cfg.get("golden_manifest_key", ""), []
+    )
     if not all_cases:
         return {"model_key": model_key, "total_cases": 0, "passed_cases": 0, "failed_cases": 0, "all_passed": True, "cases": []}
 
-    if model_key == "tos_board_master_v3":
-        return _eval_tos_board_master(onnx_path, meta, all_cases, sdir)
-    if model_key == "tos_badge_micro_v3":
-        return _eval_tos_badge_micro(onnx_path, meta, all_cases, sdir)
-    if model_key == "tos_enemy_icon_v3":
-        return _eval_tos_enemy_icon(onnx_path, meta, all_cases, sdir)
+    if model_key in ("tos_board_master_v3", "tos_board_master_v4"):
+        res = _eval_tos_board_master(onnx_path, meta, all_cases, sdir)
+        res["model_key"] = model_key
+        return res
+    if model_key in ("tos_badge_micro_v3", "tos_badge_micro_v4"):
+        return _eval_tos_badge_micro(onnx_path, meta, all_cases, sdir, model_key=model_key)
+    if model_key in ("tos_enemy_icon_v3", "tos_enemy_icon_v4"):
+        return _eval_tos_enemy_icon(onnx_path, meta, all_cases, sdir, model_key=model_key)
     if model_key == "pad0_board_v1":
         return _eval_pad_board(
             model_key, onnx_path, meta, all_cases, sdir,
@@ -797,12 +979,13 @@ def evaluate_and_promote_candidate(
     suite_dir: Path | None = None,
     force_promote: bool = False,
     skip_gate: bool = False,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """
     Runs all 3 gates (Integrity, Validation Metadata Delta, Golden Real-Device A/B)
     and atomically promotes `candidate_onnx` + `candidate_meta` to production ONLY if all
-    gates pass (or `force_promote=True`). Otherwise leaves production assets untouched and
-    raises `RegressionGateError`!
+    gates pass (or `force_promote=True`) and `dry_run=False`. Otherwise leaves production
+    assets untouched and raises `RegressionGateError` when blocked!
     """
     run_dir.mkdir(parents=True, exist_ok=True)
     report_path = run_dir / "ab_gate_report.json"
@@ -825,7 +1008,7 @@ def evaluate_and_promote_candidate(
     promoted = False
     backup_dir: str | None = None
 
-    if all_passed or force_promote or skip_gate:
+    if (all_passed or force_promote or skip_gate) and not dry_run:
         if has_baseline:
             ts = time.strftime("%Y%m%d_%H%M%S")
             bdir = run_dir / "backups" / ts
@@ -846,6 +1029,7 @@ def evaluate_and_promote_candidate(
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "passed": all_passed,
         "promoted": promoted,
+        "dry_run": dry_run,
         "force_promote": force_promote,
         "skip_gate": skip_gate,
         "backup_dir": backup_dir,
@@ -857,7 +1041,11 @@ def evaluate_and_promote_candidate(
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    status_tag = "PASS -> PROMOTED" if (all_passed and promoted) else ("FORCED PROMOTION" if promoted else "BLOCKED (PRODUCTION UNTOUCHED)")
+    status_tag = (
+        "PASS (DRY-RUN)"
+        if (all_passed and dry_run)
+        else ("PASS -> PROMOTED" if (all_passed and promoted) else ("FORCED PROMOTION" if promoted else "BLOCKED (PRODUCTION UNTOUCHED)"))
+    )
     print(
         f"\n[A/B Regression Gate | {model_key}] {status_tag}\n"
         f"  Integrity : {'OK' if integrity['passed'] else 'FAIL'} ({integrity.get('size_mb')} MiB FP32)\n"
@@ -873,7 +1061,7 @@ def evaluate_and_promote_candidate(
     for line in integrity.get("issues", []) + meta_cmp.get("violations", []) + golden_ab.get("regressions", []):
         print(f"    ! {line}", flush=True)
 
-    if not promoted:
+    if not all_passed and not force_promote and not skip_gate:
         reasons = integrity.get("issues", []) + meta_cmp.get("violations", []) + golden_ab.get("regressions", [])
         raise RegressionGateError(
             f"Promotion BLOCKED for {model_key} ({len(reasons)} regression(s)). "

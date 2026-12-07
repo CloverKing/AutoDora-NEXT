@@ -746,10 +746,10 @@
     <string name="tab_enemy_hub">敵技</string>
     <string name="section_ai_vision">AI 視覺與敵技識別引擎</string>
     <string name="ai_engine_active_fmt">當前識盤引擎：%1$s</string>
-    <string name="ai_models_ready_fmt">V3 盤面：%1$s · V3 圖示：%2$s · PP-OCRv5：%3$s</string>
+    <string name="ai_models_ready_fmt">V4 盤面：%1$s · V4 圖示：%2$s · PP-OCRv5：%3$s</string>
     <string name="ai_model_ready">就緒</string>
     <string name="ai_model_missing">未載入</string>
-    <string name="mode_enemy_icon_title">戰中敵區圖示自動識別（EnemyIconV3-XL）</string>
+    <string name="mode_enemy_icon_title">戰中敵區圖示自動識別（EnemyIconV4）</string>
     <string name="mode_enemy_icon_sub">無劇本且未長按敵人時，2-tick 穩態掃描敵區圖示補齊無歧義盾牌並聯動幽閉空間復色（純負樣本 0 誤報）</string>
     <string name="section_stage_scripts_hub">關卡波次劇本庫</string>
     <string name="section_enemy_kb_hub">本地敵技知識庫與規則熱更新</string>
@@ -809,6 +809,15 @@
     <string name="shield_forbid_cross">避消十字(十之詛咒)</string>
     <string name="shield_sq_3x3">正方 3×3 盾</string>
     <string name="shape_elem_opt_label">指定幾何盾顏色（選填）</string>
+    <string name="shape_kind_cross">十字</string>
+    <string name="shape_kind_l">L字</string>
+    <string name="shape_kind_t">T字</string>
+    <string name="shape_kind_sq2">田字2×2</string>
+    <string name="shape_kind_sq3">正方3×3</string>
+    <string name="shape_forbid_cross_short">禁十字</string>
+    <string name="shape_count_label_fmt">%1$s · 要求次數</string>
+    <string name="shape_count_fmt">%1$d 組</string>
+    <string name="shape_elem_opt_fmt">指定 %1$s 屬性（選填）</string>
     <string name="section_rows_amel">橫排消除（第 1～5 橫行）</string>
     <string name="row_off_fmt">行%1$d · 關</string>
     <string name="row_on_fmt">行%1$d · %2$d珠</string>
@@ -1165,5 +1174,14 @@
     <string name="help_pad_classic_skills_title">經典《龍族拼圖》6 格主動技與輪盤快捷說明</string>
     <string name="help_pad_classic_skills_body" formatted="false">【6 格編隊主動技自動化】\n經典《龍族拼圖》編隊為 6 卡位：1=隊長（Leader）、2–5=4 名隊員（Sub）、6=戰友（Helper）。\n• 僅對偵測到亮燈就緒光環的卡位依序（#1–#6）施放，支援每回合循環、缺指定色、缺心珠、妨礙珠出現與指定波次觸發；\n• 開關項：「算盤前自動施放主動技」總控、「自動點擊技能確認框」（遊戲內關閉確認時可關此項提速）與動畫穩定延時；\n• 快捷轉盤取珠與策略頁「高階轉盤取珠模式」雙向同步。</string>
     <string name="help_pad_classic_quick_modes_title">經典《龍族拼圖》操控模式與滑珠速度</string>
-    <string name="help_pad_classic_quick_modes_body" formatted="false">【核心操控模式】\n• 預覽再執行：先繪製路線預覽與預計連擊/步數，確認無誤再點 ▶ 執行；關閉則識別後立即滑珠。\n• 滑珠後按住重算：適合局部暗闇破黑或中途重算。\n\n【6 檔滑珠速度與微調】\n• 支援 2 秒極速至穩健共 6 檔，搭配 Shizuku 120Hz 引擎與 22–32ms 零抖動斜穿跨角，3–4 秒檔即可兼顧高速與 100% 實消一致。\n• 2D 珠心/格縫相關匹配自動鎖框（±0.5px），亦可隨時用 ±1px 方向鍵微調。</string>
+    <string name="help_pad_classic_quick_modes_body" formatted="false">【核心操控模式】\n• 預覽再執行：先繪製路線預覽與預計連擊/步數，確認無誤再點 ▶ 執行；關閉則識別後立即滑珠。\n• 暗闇全黑破黑：前往「策略 → 機關與妨礙」可獨立開啟/調整暗闇蛇形破黑續解。\n\n【6 檔滑珠速度與微調】\n• 支援 2 秒極速至穩健共 6 檔，且與其他遊戲完全獨立保存，搭配 Shizuku 120Hz 引擎與 22–32ms 零抖動斜穿跨角，3–4 秒檔即可兼顧高速與 100% 實消一致。\n• 2D 珠心/格縫相關匹配自動鎖框（±0.5px），亦可隨時用 ±1px 方向鍵微調。</string>
+    <string name="section_ai_vision_pad">AI 視覺與專盤識盤引擎</string>
+    <string name="ai_models_ready_pad_fmt">專用盤面 ONNX：%1$s · 獨立 CV 兜底：就緒</string>
+    <string name="overview_pill_skills_on_fmt">主動技 %1$d/%2$d</string>
+    <string name="overview_pill_skills_off">主動技 關</string>
+    <string name="overview_pad_status_fmt">規格 %1$s · 主動技 %2$s（目前 W%3$d）</string>
+    <string name="pad_slot_enabled">已啟用</string>
+    <string name="pad_slot_disabled">已關閉</string>
+    <string name="pad_current_wave_label">目前波次（用於「指定波次」觸發）</string>
+    <string name="pad_current_wave_fmt">目前波次 W%1$d</string>
 </resources>

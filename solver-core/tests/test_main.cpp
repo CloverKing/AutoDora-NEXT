@@ -2747,6 +2747,88 @@ static void testPadClassicClearAllVsFirstWaveForbidAndFixedStart() {
             "clearAllFirstWave must clear all Water orbs strictly in Wave 1");
 }
 
+// 68. Hold-and-Replan Nudged from Traffic Light StartAllowed -> Strictly Ends on EndRequired!
+void testHoldAndReplanNudgedFromTrafficLightStartToEnd() {
+    // Realistic full-screen '?' + Traffic Light stage right AFTER pressing StartAllowed (1,5)
+    // and nudging 1 cell inward to (1,4) to flip all '?' orbs open:
+    //  - Board STILL carries StartAllowed at (1,5) AND EndRequired at (3,2)
+    //  - Solver receives fixedStartCell = (1,4) (where the finger is now holding)
+    //  - Solver MUST start at (1,4) (NOT rejected by StartAllowed=(1,5)!) AND MUST end strictly on (3,2)!
+    BoardState b = BoardState::fromString(
+        "WFGLDH"
+        "GLDHWF"
+        "DHWFGL"
+        "HWFGLD"
+        "FGLDHW",
+        6, 5
+    );
+    b.setTileFlag(1, 5, TileFlagBits::StartAllowed);
+    b.setTileFlag(3, 2, TileFlagBits::EndRequired);
+
+    RuleConfig r;
+    r.allowDiagonalMove = false;
+    r.fixedStartCell = static_cast<int8_t>(b.index(1, 4));
+    r.maxSteps = 40;
+    r.beamWidth = 220;
+    r.maxTimeMs = 350;
+    r.minTotalCombo = 5;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, r);
+    require(!out.solutions.empty(), "Hold-Replan Traffic Light continuation must find a solution");
+    const auto& best = out.solutions[0];
+    verifyPathReplay(b, r, best);
+    require(best.start == (CellCoord{1, 4}),
+            "Hold-Replan continuation must strictly begin at nudged fixedStartCell (1,4)");
+    require(best.waypoints.back() == (CellCoord{3, 2}),
+            "Hold-Replan continuation must strictly terminate on Traffic Light EndRequired (3,2)");
+    require(best.simulation.totalCombo >= 5,
+            "Hold-Replan Traffic Light continuation should still achieve >=5C");
+    require((best.evaluation.satisfiedFlags & ShieldStatusBits::TrafficLight) != 0,
+            "TrafficLight shield status must be satisfied on EndRequired (3,2)");
+}
+
+// =========================================================================
+// 69. Multi-Count Shape Shields: 2x Water L-Shape (水 L字限盾 >=2組) & 2x 2x2
+// =========================================================================
+void testMultiCountShapeShieldsDualL() {
+    // 10 Water orbs scattered on a 6x5 board -> solver must assemble TWO disjoint exact 5-orb Water L-shapes!
+    BoardState b = BoardState::fromString(
+        "WFWFGL"
+        "HWDWFW"
+        "GWHWLD"
+        "FWLWGW"
+        "DWFWGH",
+        6, 5
+    );
+
+    RuleConfig r;
+    r.shapeShield.requireLCount = 2;
+    r.shapeShield.lElementsMask = elementBit(Element::Water);
+    r.shapeShield.strictShape = true;
+    r.maxSteps = 45;
+    r.beamWidth = 280;
+    r.maxTimeMs = 900;
+    r.allowDiagonalMove = false;
+
+    PuzzleSolver solver;
+    SolveOutput out = solver.solve(b, r);
+    require(!out.solutions.empty(), "2x Water L-shape must find a solution");
+    const auto& best = out.solutions[0];
+    verifyPathReplay(b, r, best);
+
+    uint8_t waterExactLCount = 0;
+    for (uint8_t gi = 0; gi < best.simulation.groupCount; ++gi) {
+        const MatchGroup& g = best.simulation.groups[gi];
+        if (g.wave == 1 && g.element == Element::Water && g.isLShape && g.orbCount == 5) {
+            waterExactLCount++;
+        }
+    }
+    require(waterExactLCount >= 2, "Must form >= 2 disjoint exact 5-orb Water L-shapes in Wave 1");
+    require((best.evaluation.satisfiedFlags & ShieldStatusBits::ShapeShield) != 0,
+            "ShapeShield must be marked satisfied for 2x Water L-shape");
+}
+
 int main() {
     std::cout << "=== AutoDora-NEXT C++20 Solver Core Test Suite ===\n";
 
@@ -2817,6 +2899,8 @@ int main() {
     runTest("65. Classic P&D Heart-L Shield (5% DR) & T-Shape 5-Orb Attack (8x)", testPadClassicHeartLAndTShape5);
     runTest("66. Classic P&D Nail Orb, Edamame (+1C) & Cross Clears Super Blind", testPadClassicNailEdamameAndSuperBlindCross);
     runTest("67. Classic P&D Total ClearAll vs Wave-1 ClearAll, ForbidAll & Fixed Start", testPadClassicClearAllVsFirstWaveForbidAndFixedStart);
+    runTest("68. Hold-and-Replan Nudged from Traffic Light StartAllowed -> EndRequired", testHoldAndReplanNudgedFromTrafficLightStartToEnd);
+    runTest("69. Multi-Count Shape Shields: 2x Water L-Shape (水 L字限盾 ≥2組)", testMultiCountShapeShieldsDualL);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

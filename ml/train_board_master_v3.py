@@ -38,6 +38,12 @@ if str(REPO_ROOT) not in sys.path:
 
 from ml.board_master_v3_arch import BoardMasterGridNetV3XL  # noqa: E402
 from ml.export_onnx import export_board_master_v3_to_onnx  # noqa: E402
+from ml.lora import (  # noqa: E402
+    add_lora_cli_args,
+    lora_parameters,
+    maybe_init_lora_session,
+    set_lora_train_mode,
+)
 from ml.regression_gate import evaluate_and_promote_candidate  # noqa: E402
 from ml.supplement_loader import (  # noqa: E402
     DEFAULT_MAX_SUPPLEMENT_SHARE,
@@ -601,6 +607,13 @@ def train_and_export_board_master_v3(
     max_supplement_share: float = DEFAULT_MAX_SUPPLEMENT_SHARE,
     force_promote: bool = False,
     skip_gate: bool = False,
+    base_ckpt: Path | None = None,
+    lora_name: str = "",
+    lora_rank: int = 8,
+    lora_alpha: float = 16.0,
+    lora_dropout: float = 0.05,
+    lora_resume: Path | None = None,
+    lora_out: Path | None = None,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -675,17 +688,34 @@ def train_and_export_board_master_v3(
     loader_va68 = DataLoader(va68, batch_size=16, shuffle=False, num_workers=0, drop_last=False)
 
     model = BoardMasterGridNetV3XL().to(device)
-    init_ckpt = resume_ckpt or (run_dir / "board_master_v3_best.pt" if stage2_finetune else None)
-    if init_ckpt is not None and init_ckpt.is_file():
-        prev_st = torch.load(init_ckpt, map_location=device, weights_only=True)
-        model.load_state_dict(prev_st["model_state"])
-        print(f"[Stage-2 Resume] Loaded initial weights from {init_ckpt} (prev best ep={prev_st.get('epoch')})", flush=True)
+    best_ckpt = run_dir / "board_master_v3_best.pt"
+    lora_session = maybe_init_lora_session(
+        model=model,
+        model_key="tos_board_master_v3",
+        lora_name=lora_name,
+        base_ckpt=base_ckpt,
+        lora_rank=lora_rank,
+        lora_alpha=lora_alpha,
+        lora_dropout=lora_dropout,
+        lora_resume=lora_resume,
+        lora_out=lora_out,
+        fallback_ckpt=best_ckpt,
+    )
+    if lora_session:
+        model = model.to(device)
+    else:
+        init_ckpt = resume_ckpt or (best_ckpt if stage2_finetune else None)
+        if init_ckpt is not None and init_ckpt.is_file():
+            prev_st = torch.load(init_ckpt, map_location=device, weights_only=True)
+            model.load_state_dict(prev_st["model_state"])
+            print(f"[Stage-2 Resume] Loaded initial weights from {init_ckpt} (prev best ep={prev_st.get('epoch')})", flush=True)
     ema_model = copy.deepcopy(model).eval()
     param_count = sum(p.numel() for p in model.parameters())
 
     print(
         f"================================================================================\n"
-        f"[#1 BoardMasterGridNetV3-XL] device={device} amp={amp_dtype} params={param_count:,} ({param_count/1e6:.2f}M) stage2={stage2_finetune}\n"
+        f"[#1 BoardMasterGridNetV3-XL] device={device} amp={amp_dtype} params={param_count:,} ({param_count/1e6:.2f}M) "
+        f"stage2={stage2_finetune} lora={lora_session.lora_name if lora_session else 'OFF'}\n"
         f"  6x5 boards: train={len(tr65):,} (real={int(tr65.is_real.sum())}) | val={len(va65):,} (real={int(va65.is_real.sum())})\n"
         f"  6x8 boards: train={len(tr68):,} (real={int(tr68.is_real.sum())}) | val={len(va68):,} (real={int(va68.is_real.sum())})\n"
         f"  domain_weights: real_boost={real_boost:.2f}x, synth_scale={synth_scale:.2f}x\n"
@@ -694,11 +724,13 @@ def train_and_export_board_master_v3(
         flush=True,
     )
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=2.0e-4)
+    opt_params = lora_parameters(model) if lora_session else list(model.parameters())
+    optimizer = torch.optim.AdamW(opt_params, lr=lr, weight_decay=2.0e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=lr * 0.02)
 
     best_score = -1.0
-    best_ckpt = run_dir / "board_master_v3_best.pt"
+    best_epoch_saved = 0
+    best_rec_saved: dict[str, Any] = {}
     history: list[dict[str, Any]] = []
     t_start = time.time()
     bw_idx = HAZARD_TO_IDX["BLACK_WHITE"]
@@ -707,7 +739,10 @@ def train_and_export_board_master_v3(
         ep_t0 = time.time()
         tr65.set_epoch(ep)
         tr68.set_epoch(ep)
-        model.train()
+        if lora_session:
+            set_lora_train_mode(model, freeze_bn_stats=True)
+        else:
+            model.train()
 
         cutmix_rng = random.Random(7000 + ep * 97)
         sum_tot = torch.zeros((), device=device)
@@ -873,14 +908,24 @@ def train_and_export_board_master_v3(
             flush=True,
         )
 
-        if (stage2_finetune or ep >= 6 or best_score < 0.0) and score > best_score:
+        if (stage2_finetune or lora_session is not None or ep >= 6 or best_score < 0.0) and score > best_score:
             best_score = score
-            torch.save({"model_state": eval_net.state_dict(), "epoch": ep, "metrics": rec}, best_ckpt)
+            best_epoch_saved = ep
+            best_rec_saved = rec
+            if lora_session:
+                lora_session.save_best(eval_net, epoch=ep, metrics=rec)
+            else:
+                torch.save({"model_state": eval_net.state_dict(), "epoch": ep, "metrics": rec}, best_ckpt)
 
-    best_st = torch.load(best_ckpt, map_location="cpu", weights_only=True)
-    export_net = BoardMasterGridNetV3XL().to(device)
-    export_net.load_state_dict(best_st["model_state"])
-    export_net.eval()
+    lora_merge_summary: dict[str, Any] | None = None
+    if lora_session:
+        export_net, lora_merge_summary = lora_session.build_merged_export_model(BoardMasterGridNetV3XL, device=device)
+        best_st = {"epoch": best_epoch_saved, "metrics": best_rec_saved}
+    else:
+        best_st = torch.load(best_ckpt, map_location="cpu", weights_only=True)
+        export_net = BoardMasterGridNetV3XL().to(device)
+        export_net.load_state_dict(best_st["model_state"])
+        export_net.eval()
 
     vp65, vt65, vm65 = _eval_board_split(export_net, loader_va65, device, use_amp, amp_dtype)
     vp68, vt68, vm68 = _eval_board_split(export_net, loader_va68, device, use_amp, amp_dtype)
@@ -960,6 +1005,8 @@ def train_and_export_board_master_v3(
             "tile_overlay": ovl_metrics,
         },
     }
+    if lora_merge_summary is not None:
+        meta_payload["lora_merge"] = lora_merge_summary
     (run_dir / "train_history.json").write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
     (run_dir / "eval_report.json").write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -994,6 +1041,7 @@ def main() -> int:
     ap.add_argument("--max-supplement-share", type=float, default=DEFAULT_MAX_SUPPLEMENT_SHARE)
     ap.add_argument("--force-promote", action="store_true", help="Override A/B regression gate block (still writes report & backup)")
     ap.add_argument("--skip-gate", action="store_true", help="Skip A/B golden gate check")
+    add_lora_cli_args(ap)
     args = ap.parse_args()
     train_and_export_board_master_v3(
         epochs=args.epochs,
@@ -1003,6 +1051,13 @@ def main() -> int:
         max_supplement_share=args.max_supplement_share,
         force_promote=args.force_promote,
         skip_gate=args.skip_gate,
+        base_ckpt=args.base_ckpt,
+        lora_name=args.lora_name,
+        lora_rank=args.lora_rank,
+        lora_alpha=args.lora_alpha,
+        lora_dropout=args.lora_dropout,
+        lora_resume=args.lora_resume,
+        lora_out=args.lora_out,
     )
     return 0
 

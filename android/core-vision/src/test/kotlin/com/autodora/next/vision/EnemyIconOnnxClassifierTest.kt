@@ -208,4 +208,110 @@ class EnemyIconOnnxClassifierTest {
         assertEquals(3 * 48 * 64, roi.size)
         assertEquals(0x20 / 255f, roi[0], 0.01f)
     }
+
+    @Test
+    fun `V4 unified Stage-2 supports explicit BACKGROUND veto, 7-Race shield readout, and in-graph digit probs`() {
+        val classes = EnemyIconMetaConfig.DEFAULT_CLASSES
+        val cfg = EnemyIconMetaConfig(classes, classes.associateWith { 0.70f }, stripH = 448, stripW = 768)
+        val probs = FloatArray(classes.size) { 0.05f }
+        probs[classes.indexOf("ICON_RACE_SHIELD")] = 0.96f
+        probs[classes.indexOf("ICON_CROSS_SHIELD")] = 0.92f
+
+        val instances = listOf(
+            // Enemy 1: GOD race shield (`raceIdx = 1 -> RaceType.GOD.bitMask = 1`)
+            EnemyIconDetectedInstance(
+                classId = "ICON_RACE_SHIELD",
+                score = 0.95f,
+                stripBoxNorm = floatArrayOf(0.18f, 0.14f, 0.25f, 0.25f),
+                elemMask = 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false,
+                bgProb = 0.02f,
+                raceIdx = 1,
+                raceProb = 0.94f
+            ),
+            // Enemy 2: DRAGON race shield (`raceIdx = 5 -> RaceType.DRAGON.bitMask = 16`)
+            EnemyIconDetectedInstance(
+                classId = "ICON_RACE_SHIELD",
+                score = 0.93f,
+                stripBoxNorm = floatArrayOf(0.55f, 0.14f, 0.62f, 0.25f),
+                elemMask = 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false,
+                bgProb = 0.03f,
+                raceIdx = 5,
+                raceProb = 0.91f
+            ),
+            // Stage-2 explicit BACKGROUND veto (`bgProb = 0.78f >= 0.45f`) -> must suppress false Cross Shield!
+            EnemyIconDetectedInstance(
+                classId = "ICON_CROSS_SHIELD",
+                score = 0.88f,
+                stripBoxNorm = floatArrayOf(0.75f, 0.14f, 0.82f, 0.25f),
+                elemMask = 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false,
+                bgProb = 0.78f
+            )
+        )
+
+        val res = EnemyIconChipMapper.mapV3Instances(probs, cfg, instances, usedDedicatedDigitModel = true)
+        assertFalse("Stage-2 BACKGROUND veto must reject false Cross Shield!", "ICON_CROSS_SHIELD" in res.detectedClasses)
+        val raceChip = res.chips.first { it.id == "race_orb_shield" }
+        assertEquals((1 shl 0) or (1 shl 4), raceChip.paramInt) // GOD | DRAGON
+        assertEquals("神龙族符石盾(图标)", raceChip.label)
+
+        // Verify V4 probability-space digit decoding
+        val vP = FloatArray(101) { 0.001f }.apply { this[9] = 0.92f }
+        val oP = floatArrayOf(0.02f, 0.95f, 0.02f, 0.01f) // >=
+        val uP = floatArrayOf(0.01f, 0.96f, 0.01f, 0.01f, 0.005f, 0.005f) // COM
+        val dp = EnemyIconChipMapper.decodeV4DigitProbs(vP, oP, uP)
+        assertEquals(9, dp.digitValue)
+        assertEquals(">=", dp.op)
+        assertEquals("COM", dp.unit)
+        assertFalse(dp.isCdIgnore)
+    }
+
+    @Test
+    fun `neutral ICON_ORB_PROTECTION with empty elemMask emits chip and 20-to-9 stacked lower icons stay unclipped`() {
+        val classes = EnemyIconMetaConfig.DEFAULT_CLASSES
+        val cfg = EnemyIconMetaConfig(classes, classes.associateWith { 0.65f }, stripH = 448, stripW = 768)
+        val probs = FloatArray(classes.size) { 0.02f }
+        probs[classes.indexOf("ICON_ORB_PROTECTION")] = 0.97f
+        probs[classes.indexOf("ICON_ANTI_FIRST_WAVE")] = 0.91f
+
+        val instances = listOf(
+            // Neutral cyan-white Orb Protection shield (elemMask = 0, real Xiaomi 15 175415 behavior)
+            EnemyIconDetectedInstance(
+                classId = "ICON_ORB_PROTECTION",
+                score = 0.97f,
+                stripBoxNorm = floatArrayOf(0.19f, 0.485f, 0.24f, 0.565f),
+                elemMask = 0,
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false,
+                bgProb = 0.001f
+            ),
+            // Lower vertically stacked icon at stripY = 0.84 -> screenY = 0.08 + 0.84*0.34 = 0.3656 (<= 0.385)
+            EnemyIconDetectedInstance(
+                classId = "ICON_ANTI_FIRST_WAVE",
+                score = 0.91f,
+                stripBoxNorm = floatArrayOf(0.19f, 0.80f, 0.24f, 0.88f),
+                elemMask = 1 shl 4, // DARK
+                isStrict = false,
+                isEnchanted = false,
+                hasDigit = false,
+                bgProb = 0.01f
+            )
+        )
+
+        val res = EnemyIconChipMapper.mapV3Instances(probs, cfg, instances, usedDedicatedDigitModel = true)
+        val byId = res.chips.associateBy { it.id }
+        assertTrue(res.hints.hasOrbProtection)
+        assertEquals("符石加护(图标)", byId.getValue("keep_element_at_least_one").label)
+        assertEquals(0, byId.getValue("keep_element_at_least_one").paramElementMask)
+        assertEquals(1 shl 4, byId.getValue("anti_first_wave").paramElementMask)
+    }
 }

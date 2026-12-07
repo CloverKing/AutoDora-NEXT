@@ -164,6 +164,8 @@ internal fun PadUnifiedStrategyTab(
                             Text(
                                 text = stringResource(R.string.btn_reset_strategy),
                                 fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -219,7 +221,17 @@ internal fun PadUnifiedStrategyTab(
                     CompactChoicePill(
                         label = stringResource(R.string.goal_group_high_combo),
                         selected = goalGroup == StrategyGoalMode.HIGH_COMBO,
-                        onClick = { updateCfg { it.copy(goalMode = StrategyGoalMode.HIGH_COMBO) } }
+                        onClick = {
+                            updateCfg {
+                                val clearMinDist = it.goalMode.normalizedGroup().let { g ->
+                                    g == StrategyGoalMode.N_COLOR_BALANCE || g == StrategyGoalMode.N_COLOR_ALL
+                                }
+                                it.copy(
+                                    goalMode = StrategyGoalMode.HIGH_COMBO,
+                                    minDistinctElements = if (clearMinDist) 0 else it.minDistinctElements
+                                )
+                            }
+                        }
                     )
                     CompactChoicePill(
                         label = stringResource(R.string.goal_group_n_balance),
@@ -355,7 +367,12 @@ internal fun PadUnifiedStrategyTab(
                         CompactChoicePill(
                             label = lbl,
                             selected = cfg.minTotalCombo == c && cfg.exactTotalCombo < 0,
-                            onClick = { updateCfg { it.copy(minTotalCombo = c, exactTotalCombo = -1) } }
+                            onClick = {
+                                updateCfg {
+                                    val adjMax = if (c > 0 && it.maxTotalCombo in 0 until c) -1 else it.maxTotalCombo
+                                    it.copy(minTotalCombo = c, exactTotalCombo = -1, maxTotalCombo = adjMax)
+                                }
+                            }
                         )
                     }
                     CompactChoicePill(
@@ -394,7 +411,13 @@ internal fun PadUnifiedStrategyTab(
                         label = stringResource(R.string.pad_min_combo_label),
                         valueText = "≥${cfg.minTotalCombo}C",
                         onMinus = { updateCfg { it.copy(minTotalCombo = (it.minTotalCombo - 1).coerceIn(0, 15)) } },
-                        onPlus = { updateCfg { it.copy(minTotalCombo = (it.minTotalCombo + 1).coerceIn(1, 15)) } }
+                        onPlus = {
+                            updateCfg {
+                                val nxt = (it.minTotalCombo + 1).coerceIn(1, 15)
+                                val adjMax = if (it.maxTotalCombo in 0 until nxt) -1 else it.maxTotalCombo
+                                it.copy(minTotalCombo = nxt, maxTotalCombo = adjMax)
+                            }
+                        }
                     )
                 }
                 if (cfg.exactTotalCombo >= 1) {
@@ -418,7 +441,16 @@ internal fun PadUnifiedStrategyTab(
                         CompactChoicePill(
                             label = lbl,
                             selected = cfg.maxTotalCombo == mc,
-                            onClick = { updateCfg { it.copy(maxTotalCombo = mc, exactTotalCombo = if (mc >= 0) -1 else it.exactTotalCombo) } }
+                            onClick = {
+                                updateCfg {
+                                    val adjMin = if (mc >= 0 && it.minTotalCombo > mc) 0 else it.minTotalCombo
+                                    it.copy(
+                                        maxTotalCombo = mc,
+                                        minTotalCombo = adjMin,
+                                        exactTotalCombo = if (mc >= 0) -1 else it.exactTotalCombo
+                                    )
+                                }
+                            }
                         )
                     }
                     CompactChoicePill(
@@ -431,7 +463,13 @@ internal fun PadUnifiedStrategyTab(
                     NumericStepperRow(
                         label = stringResource(R.string.pad_max_combo_label),
                         valueText = "≤${cfg.maxTotalCombo}C",
-                        onMinus = { updateCfg { it.copy(maxTotalCombo = (it.maxTotalCombo - 1).coerceIn(1, 15)) } },
+                        onMinus = {
+                            updateCfg {
+                                val nxt = (it.maxTotalCombo - 1).coerceIn(1, 15)
+                                val adjMin = if (it.minTotalCombo > nxt) 0 else it.minTotalCombo
+                                it.copy(maxTotalCombo = nxt, minTotalCombo = adjMin)
+                            }
+                        },
                         onPlus = { updateCfg { it.copy(maxTotalCombo = (it.maxTotalCombo + 1).coerceIn(1, 15)) } }
                     )
                 }
@@ -744,9 +782,9 @@ internal fun PadUnifiedStrategyTab(
             }
         }
 
-        // ==================== Drawer ⑤: 预算与起手 (Blue — Full TOS Parity) ====================
+        // ==================== Drawer ⑤: 预算与起手 (Blue — Full TOS Parity, Strictly Per-Game) ====================
         val effSteps = if (cfg.useSystemSteps) sysMaxSteps else cfg.maxSteps
-        val effBeam = if (cfg.useSystemBeam) settings.beamWidth else cfg.beamWidth
+        val effBeam = if (cfg.useSystemBeam) settings.beamWidthFor(profile) else cfg.beamWidth
         val diagTag = when {
             cfg.useSystemDiagonal -> stringResource(R.string.diag_follow_system)
             cfg.allowDiagonalMove -> stringResource(R.string.diag_force_on)
@@ -1022,8 +1060,8 @@ internal fun PadClassicActiveSkillTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         ColoredCollapsibleDrawerCard(
             title = stringResource(R.string.pad0_sec_skill_global),
@@ -1067,6 +1105,14 @@ internal fun PadClassicActiveSkillTab(
                         )
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val curWave = settings.currentWaveFor(GameProfile.PAD_CLASSIC)
+                NumericStepperRow(
+                    label = stringResource(R.string.pad_current_wave_label),
+                    valueText = "W$curWave",
+                    onMinus = { onUpdateSettings { it.withCurrentWaveFor(GameProfile.PAD_CLASSIC, (curWave - 1).coerceIn(1, 20)) } },
+                    onPlus = { onUpdateSettings { it.withCurrentWaveFor(GameProfile.PAD_CLASSIC, (curWave + 1).coerceIn(1, 20)) } }
+                )
             }
         }
 
@@ -1133,7 +1179,7 @@ internal fun PadClassicActiveSkillTab(
                                 )
                                 Spacer(Modifier.weight(1f))
                                 CompactChoicePill(
-                                    label = if (slot.enabled) "已启用" else "已关闭",
+                                    label = stringResource(if (slot.enabled) R.string.pad_slot_enabled else R.string.pad_slot_disabled),
                                     selected = slot.enabled,
                                     onClick = {
                                         updateSlot {
@@ -1245,6 +1291,7 @@ internal fun PadClassicActiveSkillTab(
                 }
             }
         }
+        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -1327,6 +1374,8 @@ internal fun PadElementRuleMatrixSection(
                     Text(
                         text = stringResource(R.string.btn_reset_matrix),
                         fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -1383,13 +1432,15 @@ internal fun PadElementRuleMatrixSection(
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = badgeColor,
-                    modifier = Modifier.width(30.dp).height(30.dp)
+                    modifier = Modifier.width(30.dp).height(27.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = LocaleHelper.elementLabel(ctx, e),
                             color = Color.White,
                             fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            maxLines = 1,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -1621,6 +1672,7 @@ internal fun PadElementRuleMatrixSection(
                 }
             }
         }
+        Spacer(Modifier.height(6.dp))
     }
 }
 

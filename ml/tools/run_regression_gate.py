@@ -128,7 +128,16 @@ def main() -> int:
     ap.add_argument("--out-json", type=Path, default=None)
     args = ap.parse_args()
 
-    keys = [args.model] if args.model else [k for k, v in MODEL_REGISTRY.items() if args.game == "all" or v["game"] == args.game]
+    if args.model:
+        keys = [args.model]
+    else:
+        # Automatically audit active production models (preferring promoted V4 over retired V3!)
+        keys = []
+        for k, v in MODEL_REGISTRY.items():
+            if not (args.game == "all" or v["game"] == args.game):
+                continue
+            if (ASSETS_MODELS_DIR / v["onnx_name"]).is_file():
+                keys.append(k)
     results = [audit_model(k, baseline_git_ref=args.baseline_git_ref, baseline_dir=args.baseline_dir) for k in keys]
 
     if args.out_json:

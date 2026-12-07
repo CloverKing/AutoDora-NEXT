@@ -19,6 +19,36 @@ When asked to start or reopen the Android emulator so the user can see and inter
    - Wait until `adb wait-for-device` returns and `adb -s emulator-5554 shell getprop sys.boot_completed` equals `1`, then ensure overlay & accessibility permissions are active and launch `com.autodora.next/.MainActivity`.
 3. **Surface the sidecar pane pill** `[Android Device Hub](sidecar://android-cli-plugin/device-hub/)` so the user can also mirror/control the emulator inside Antigravity.
 
+## Three-Game User Media Standard Ingestion & Visual Audit Policy (Mandatory)
+
+Whenever **any** game video or screenshot enters the project from **ANY of the 3 origins** — **(1) chat attachments sent by the user** (`chat_attachment`), **(2) phone pulls via `adb pull`** (`phone_pull`), **OR (3) YouTube / internet downloads** (`youtube_download` / `web_download`) — for **any of the 3 games** (`tos` 神魔之塔, `pad0` 智龙迷城 0, `pad_classic` 经典智龙迷城), you **MUST** execute the standardized ingestion, region-separation & visual audit workflow before/alongside troubleshooting or training:
+
+1. **Run the standardized 3-game ingestion CLI (`ml/tools/ingest_user_game_media.py`)**:
+   ```powershell
+   $env:PYTHONPATH="."; .\ml\.venv\Scripts\python.exe -u ml/tools/ingest_user_game_media.py `
+     --input "<absolute-or-repo-path-to-video-or-screenshot>" `
+     --game tos|pad0|pad_classic `
+     --origin phone_pull|chat_attachment|youtube_download|web_download `
+     --source-url "<optional YouTube/web URL>" `
+     --video-id "<optional YouTube video_id>" `
+     --title "<optional video/page title for cross-game firewall>" `
+     --note "<brief context>"
+   ```
+   - For **`phone_pull` / `chat_attachment`**: automatically archives the raw file (SHA-256 deduplicated) into gitignored `backups/<game>_user_recordings/ingested_inbox/`.
+   - For **`youtube_download` / `web_download`**: enforces the cross-game title authenticity firewall (`is_authentic_title`), binds `video_id`-level zero-leakage `split_locks`, and supports `--delete-raw-after-ingest` so bulky downloaded `.mp4` files are cleanly removed right after separated clean `boards/` & `enemy_huds/` are saved.
+   - Extracts evenly spaced static dual-frame pairs `(t, t+0.33s)` (for videos) or single frames (for screenshots), detects pure board geometry (`6x5`/`6x8` for ToS, `5x4`/`6x5`/`7x6` for P&D 0 & Classic P&D), automatically filters AutoDora overlay/drawer/modal/attack-flash occlusion into `ui_audit_frames/`, and **separately saves** pure training-ready assets into gitignored `backups/corpus_lake/<game>/user_media_staging/<batch_id>/`:
+     - `boards/`: cropped pure board pairs (`*_board_a.png`, `*_board_b.png`) + ToS `team_bars/` (`*_team_a.png`, `*_team_b.png` for `#87` member starting buoy);
+     - `enemy_huds/`: cropped upper enemy & skill-icon strips (`768x448` HD for ToS, native enemy header band for P&D 0 & Classic P&D);
+     - `popups/`: any detected enemy long-press skill popup / modal screenshots;
+     - `manifest.json`: full structured metadata (including `origin`, `source_url`, `video_id`, `title`) + latest ONNX model baseline predictions;
+     - Also registers eligible clean pairs into `backups/corpus_lake/<game>/corpus_registry.sqlite` (strictly respecting `split_locks`, NEVER leaking into `golden_holdout` and NEVER committing `backups/` to git!).
+2. **Mandatory Visual Inspection + Cross-Verification (`read_file`)**:
+   - Always open the generated QA contact sheets (`qa/qa_full_timeline.jpg`, `qa/qa_boards_grid.jpg`, `qa/qa_enemy_huds_grid.jpg`, and `qa/qa_popups.jpg` if present) via `read_file` and **visually inspect** every key scene alongside the automated ONNX baseline readout and game mechanics knowledge:
+     - Board grid spec, base elements, enchanted/weakened/locked/special runestones, terrains, corner marks, and team portrait buoys;
+     - Enemy count, `CD` values, enemy skill icons, numeric/element/race badges, long-press skill text, and non-solver distractors;
+     - App overlay status, active shield chips, solved path/combo behavior, and any visual/model/solver mismatches.
+   - Report the structured visual + model analysis cleanly to the user so every phone recording, chat attachment, and YouTube/web download immediately accumulates cleanly into future training corpora AND drives root-cause engineering fixes.
+
 ## Documentation & Screenshot Synchronization Policy (Mandatory)
 
 Whenever performing **any** feature addition, functional optimization, solver/vision/touch improvement, UI/UX adjustment, or version bump, **always update the corresponding documentation files in the same commit**:

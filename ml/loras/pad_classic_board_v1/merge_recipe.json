@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "model_key": "pad_classic_board_v1",
+  "game": "pad_classic",
+  "base_checkpoint": "ml/base_checkpoints/pad_classic_board_v1_base_v1.pt",
+  "base_sha256": "8db4b6080494f0fd6c724eceb9ced9e420724786dc792acb05346ec395d84bed",
+  "merge_method": "ties",
+  "ties_density": 0.25,
+  "adapters": [],
+  "updated_at": "2026-12-04T04:17:21.658250+00:00"
+}
