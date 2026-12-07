@@ -234,6 +234,8 @@ def _classify_region_cleanliness(
         board_clean, board_reason = False, "no_game_board_detected"
     elif board_light_drawer:
         board_clean, board_reason = False, "autodora_light_drawer_overlay"
+    elif skill_modal and ad_board_reason == "autodora_dark_drawer_on_board":
+        board_clean, board_reason = False, "skill_modal_overlay"
     elif ad_board_hit:
         board_clean, board_reason = False, ad_board_reason
     elif skill_modal:

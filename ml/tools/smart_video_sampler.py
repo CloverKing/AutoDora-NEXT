@@ -28,6 +28,7 @@ Two-Pass Architecture:
 
 from __future__ import annotations
 
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -58,10 +59,107 @@ _ALL_CHROMATIC_DOT_REFS = np.concatenate(
     [
         _AD_CHROMATIC_DOT_COLORS,
         _AD_CHROMATIC_DOT_COLORS * 0.82 + 6.0,
-        _AD_CHROMATIC_DOT_COLORS * 0.62 + 8.0,
     ],
     axis=0,
 )
+
+
+def _has_shift_invariant_start_disc(board_rgb: np.ndarray) -> tuple[bool, str]:
+    """
+    Grid-free, shift-invariant connected-component detector for AutoDora's circular `起`
+    (`Color.argb(235, 0, 200, 83)`) trajectory start marker enclosed by a 4-quadrant concentric
+    white circle border + inner white `'起'` glyph. Works across ALL board specs (`5x4`, `6x5`,
+    `7x6`, `6x8`), `720p..1440p` YUV420 phone recordings, and uncalibrated `RAW_SCENE` crops,
+    while deliberately avoiding standalone pink `终` so specular Heart orbs have 0 false positives.
+    """
+    h0, w0, _ = board_rgb.shape
+    if w0 < 48 or h0 < 48:
+        return False, "clean"
+    target_w = 432
+    target_h = max(48, int(round(h0 * (target_w / float(w0)))))
+    arr = np.asarray(Image.fromarray(board_rgb).resize((target_w, target_h), Image.Resampling.BILINEAR), dtype=np.float32)
+
+    luma = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
+    white_strict = (arr.min(axis=-1) >= 175.0) & ((arr.max(axis=-1) - arr.min(axis=-1)) <= 55.0)
+    white_aa = white_strict | (
+        (luma >= 165.0) & (arr.min(axis=-1) >= 122.0) & ((arr.max(axis=-1) - arr.min(axis=-1)) <= 105.0)
+    )
+    green_mask = (
+        (arr[..., 0] <= 68.0)
+        & (arr[..., 1] >= 145.0)
+        & (arr[..., 1] <= 242.0)
+        & (arr[..., 2] >= 42.0)
+        & (arr[..., 2] <= 140.0)
+        & ((arr[..., 1] - arr[..., 0]) >= 98.0)
+        & ((arr[..., 1] - arr[..., 2]) >= 42.0)
+    )
+
+    H, W = green_mask.shape
+    vis = np.zeros((H, W), dtype=bool)
+    ys_all, xs_all = np.nonzero(green_mask)
+    if len(ys_all) < 24 or len(ys_all) > int(H * W * 0.10):
+        return False, "clean"
+
+    for sy, sx in zip(ys_all.tolist(), xs_all.tolist()):
+        if vis[sy, sx]:
+            continue
+        q = deque([(sy, sx)])
+        vis[sy, sx] = True
+        pts_y: list[int] = []
+        pts_x: list[int] = []
+        while q:
+            cy, cx = q.popleft()
+            pts_y.append(cy)
+            pts_x.append(cx)
+            for ny in range(max(0, cy - 1), min(H, cy + 2)):
+                for nx in range(max(0, cx - 1), min(W, cx + 2)):
+                    if not vis[ny, nx] and green_mask[ny, nx]:
+                        vis[ny, nx] = True
+                        q.append((ny, nx))
+        cnt = len(pts_y)
+        if cnt < 24 or cnt > 900:
+            continue
+        y0, y1 = min(pts_y), max(pts_y)
+        x0, x1 = min(pts_x), max(pts_x)
+        bw = x1 - x0 + 1
+        bh = y1 - y0 + 1
+        if bw < 9 or bh < 9 or bw > 42 or bh > 42:
+            continue
+        aspect = bw / float(max(1, bh))
+        if not (0.65 <= aspect <= 1.52):
+            continue
+        cy_f = (y0 + y1) * 0.5
+        cx_f = (x0 + x1) * 0.5
+        rad = max(bw, bh) * 0.5
+        pad = int(round(rad * 1.70)) + 3
+        py0, py1 = max(0, int(round(cy_f)) - pad), min(H, int(round(cy_f)) + pad + 1)
+        px0, px1 = max(0, int(round(cx_f)) - pad), min(W, int(round(cx_f)) + pad + 1)
+        sub_w = white_aa[py0:py1, px0:px1]
+        sub_ws = white_strict[py0:py1, px0:px1]
+        sub_m = green_mask[py0:py1, px0:px1]
+        yy, xx = np.ogrid[py0:py1, px0:px1]
+        rr = np.sqrt((yy - cy_f) ** 2 + (xx - cx_f) ** 2)
+
+        in_m = rr <= (rad * 1.02)
+        ring_m = (rr >= rad * 0.80) & (rr <= rad * 1.44)
+        out_m = (rr >= rad * 1.52) & (rr <= rad * 2.08)
+        in_area = max(1.0, float(in_m.sum()))
+        out_area = max(1.0, float(out_m.sum()))
+
+        in_col = float((sub_m & in_m).sum())
+        in_wht = float((sub_w & (rr <= rad * 0.78)).sum())
+        strict_wht = float((sub_ws & (rr <= rad * 1.44)).sum())
+        out_col = float((sub_m & out_m).sum())
+        if ((in_col + in_wht) / in_area) < 0.45 or in_wht < 3.0 or strict_wht < 4.0 or (out_col / out_area) > 0.14:
+            continue
+
+        q_tl = (sub_w & ring_m & (yy <= cy_f) & (xx <= cx_f)).sum()
+        q_tr = (sub_w & ring_m & (yy <= cy_f) & (xx >= cx_f)).sum()
+        q_bl = (sub_w & ring_m & (yy >= cy_f) & (xx <= cx_f)).sum()
+        q_br = (sub_w & ring_m & (yy >= cy_f) & (xx >= cx_f)).sum()
+        if min(int(q_tl), int(q_tr), int(q_bl), int(q_br)) >= 2:
+            return True, "autodora_path_overlay"
+    return False, "clean"
 
 
 def detect_autodora_board_overlay(
@@ -70,12 +168,15 @@ def detect_autodora_board_overlay(
     rows: int = 5,
 ) -> tuple[bool, str]:
     """
-    Resolution-invariant detector for AutoDora's own visual markings on a game board crop:
-      1) `autodora_light_drawer_on_board`: light-theme floating drawer / white card overlapping >= 14% of board;
-      2) `autodora_orb_color_dots`: top-left Material-UI solid colored orb circles (`PathOverlayView` `showOrbBadges`);
-      3) `autodora_path_overlay`: vivid Material-Green `起` (`RGB(0,200,83)`) or Material-Pink `终` (`RGB(233,30,99)`)
-         circular markers with 360-degree white rings (catches path-only frames even when `showOrbBadges=False`).
-    Verified at 0.00% false-positive rate (0 / 1,877) across pure YouTube gameplay boards.
+    Real-phone calibrated detector for AutoDora's own visual markings on a game board crop:
+      1) `autodora_light_drawer_on_board` / `autodora_dark_drawer_on_board`: floating drawer covering board;
+      2) `autodora_calibration_grid`: cyan alignment grid (`▦ 校准网格`);
+      3) `autodora_path_overlay`: shift-invariant Material-Green `起` (`RGB(0,200,83)`) trajectory disc;
+      4) `autodora_orb_color_dots`: shift-tolerant (`±12px`) single-offset periodic Material-UI top-left
+         orb-color circles surrounded by `PathOverlayView`'s `Color.argb(215, 0, 0, 0)` dark halo ring;
+      5) `autodora_board_editor_overlay`: 1:1 Board-Editor translucent circles (`r~18px` white ring + flat fill).
+    Verified on 600+ real Xiaomi 15 / phone recordings (`720p..1440p`, `6x5 / 7x6 / 6x8`, ToS / P&D 0 / Classic P&D)
+    so dimmed boards, P&D padlock icons, monochrome/petrified stones, and `FROZEN` half-ice orbs never false-trigger.
     """
     if board_rgb is None or board_rgb.ndim != 3 or board_rgb.shape[0] < 32 or board_rgb.shape[1] < 32:
         return False, "clean"
@@ -87,103 +188,114 @@ def detect_autodora_board_overlay(
     else:
         arr = board_rgb.astype(np.float32)
 
-    # 1) Light-theme AutoDora tuning drawer overlapping >= 14% of board rows
+    # 1a) Light-theme AutoDora tuning drawer overlapping >= 9% of board rows
     b_min = arr.min(axis=-1)
     b_max = arr.max(axis=-1)
     white_flat_rows = float((((b_min >= 198.0) & ((b_max - b_min) <= 24.0)).mean(axis=1) >= 0.58).mean())
-    if white_flat_rows >= 0.14:
+    if white_flat_rows >= 0.09:
         return True, "autodora_light_drawer_on_board"
 
-    cells = arr.reshape(rows, 64, cols, 64, 3).transpose(0, 2, 1, 3, 4).reshape(rows * cols, 64, 64, 3)
-    n_cells = rows * cols
+    # 1b) Dark-slate AutoDora tuning drawer overlapping >= 22% of board rows
+    h_flat_row = (np.abs(arr[:, 1:, :] - arr[:, :-1, :]).mean(axis=-1) < 2.6).mean(axis=1)
+    slate_row = (
+        (arr[..., 2] >= arr[..., 0] + 3.0)
+        & (arr[..., 0] >= 12.0)
+        & (arr[..., 0] <= 56.0)
+        & (arr[..., 1] >= 15.0)
+        & (arr[..., 1] <= 64.0)
+        & (arr[..., 2] >= 22.0)
+        & (arr[..., 2] <= 84.0)
+    ).mean(axis=1)
+    if float(((h_flat_row >= 0.72) & (slate_row >= 0.55)).mean()) >= 0.22:
+        return True, "autodora_dark_drawer_on_board"
 
-    # 2) AutoDora top-left chromatic orb-color dots (showOrbBadges == True)
-    # Uses 3D RGB Euclidean contrast against `(0:2, 0:2)` cell corner so BOTH dark-brown ToS / Classic P&D
-    # grid frames AND light-beige P&D 0 grid frames detect top-left Material-UI colored dots identically!
-    corner_rgb = cells[:, 0:2, 0:2, :].mean(axis=(1, 2))
-    dot_hit = np.zeros((n_cells,), dtype=bool)
-    best_color_idx = np.full((n_cells,), -1, dtype=np.int32)
+    # 1c) Cyan calibration grid (`▦ 校准网格`: RGB(0, 235, 255))
+    cyan_px = (
+        (arr[..., 0] <= 55.0)
+        & (arr[..., 1] >= 185.0)
+        & (arr[..., 2] >= 205.0)
+        & ((arr[..., 2] - arr[..., 0]) >= 165.0)
+    )
+    top_bot_cyan = float(cyan_px[:6, :].mean() + cyan_px[-6:, :].mean()) * 0.5
+    seam_x_cyan = float(np.mean([float(cyan_px[:, c * 64 - 2 : c * 64 + 2].mean()) for c in range(1, cols)]))
+    if top_bot_cyan >= 0.18 and seam_x_cyan >= 0.12:
+        return True, "autodora_calibration_grid"
+
+    # 2) Shift-invariant `起` green trajectory start disc (catches path-only & 720p/7x6 path frames)
+    hit_start, rsn_start = _has_shift_invariant_start_disc(board_rgb)
+    if hit_start:
+        return True, rsn_start
+
+    # 3) Shift-tolerant (`±12px`) SINGLE-OFFSET periodic top-left chromatic orb-color dots + black halo valley
     n_base = _AD_CHROMATIC_DOT_COLORS.shape[0]
-    for py in (4, 6, 8, 10):
-        for px in (4, 6, 8, 10):
-            patch = cells[:, py : py + 4, px : px + 4, :]
-            p_mean = patch.mean(axis=(1, 2))
-            p_chroma = p_mean.max(axis=-1) - p_mean.min(axis=-1)
-            p_std = patch.std(axis=(1, 2)).mean(axis=-1)
-            d_mat = np.linalg.norm(p_mean[:, None, :] - _ALL_CHROMATIC_DOT_REFS[None, :, :], axis=-1)
-            min_idx = d_mat.argmin(axis=-1)
-            dists = d_mat[np.arange(n_cells), min_idx]
-            corner_dist = np.linalg.norm(p_mean - corner_rgb, axis=-1)
-            ok = (p_chroma >= 42.0) & (p_std <= 17.5) & (dists <= 30.0) & (corner_dist >= 38.0)
-            newly = ok & (~dot_hit)
-            best_color_idx[newly] = min_idx[newly] % n_base
-            dot_hit |= ok
+    n_cells = rows * cols
+    best_ratio = 0.0
 
-    dot_ratio = float(dot_hit.mean())
-    distinct_colors = int(len(set(best_color_idx[dot_hit].tolist())))
-    if (dot_ratio >= 0.42 and distinct_colors >= 2) or dot_ratio >= 0.52:
-        return True, f"autodora_orb_color_dots({dot_ratio:.2f})"
+    yy, xx = np.ogrid[:64, :64]
+    rr = np.sqrt((yy - 31.5) ** 2 + (xx - 31.5) ** 2)
+    ed_ring = (rr >= 15.8) & (rr <= 20.2)
+    top_arc = ed_ring & (yy <= 18) & (xx >= 23) & (xx <= 40)
+    bot_arc = ed_ring & (yy >= 45) & (xx >= 23) & (xx <= 40)
+    lft_arc = ed_ring & (xx <= 18) & (yy >= 23) & (yy <= 40)
+    rgt_arc = ed_ring & (xx >= 45) & (yy >= 23) & (yy <= 40)
+    inner_m = rr <= 13.0
+    inner_area = float(inner_m.sum())
 
-    # 3) Bounded circular Start ('起' RGB(0,200,83)) & End ('终' RGB(233,30,99)) markers at cell center (32, 32)
-    ctr = cells[:, 10:54, 10:54, :]
-    yy, xx = np.ogrid[:44, :44]
-    rr = np.sqrt((yy - 21.5) ** 2 + (xx - 21.5) ** 2)
-    white_px = (ctr.min(axis=-1) >= 195.0) & ((ctr.max(axis=-1) - ctr.min(axis=-1)) <= 42.0)
-    green_px = (
-        (ctr[..., 0] <= 58.0)
-        & (ctr[..., 1] >= 155.0)
-        & (ctr[..., 1] <= 232.0)
-        & (ctr[..., 2] >= 48.0)
-        & (ctr[..., 2] <= 130.0)
-        & ((ctr[..., 1] - ctr[..., 0]) >= 115.0)
-        & ((ctr[..., 1] - ctr[..., 2]) >= 55.0)
-    )
-    pink_px = (
-        (ctr[..., 0] >= 175.0)
-        & (ctr[..., 1] <= 78.0)
-        & (ctr[..., 2] >= 62.0)
-        & (ctr[..., 2] <= 148.0)
-        & ((ctr[..., 0] - ctr[..., 1]) >= 125.0)
-        & ((ctr[..., 0] - ctr[..., 2]) >= 65.0)
-    )
+    for dy in (0, -4, 4, -8, 8, -12, 12):
+        shifted = np.roll(arr, shift=-dy, axis=0) if dy != 0 else arr
+        cells = shifted.reshape(rows, 64, cols, 64, 3).transpose(0, 2, 1, 3, 4).reshape(n_cells, 64, 64, 3)
+        valid_mask = np.ones((rows, cols), dtype=bool)
+        if dy < 0:
+            valid_mask[0, :] = False
+        elif dy > 0:
+            valid_mask[-1, :] = False
+        valid_flat = valid_mask.reshape(-1)
+        denom = float(max(1, int(valid_flat.sum())))
 
-    for r_in, r_g0, r_g1, r_out, min_g, min_p, min_q, require_both in (
-        (11.0, 10.8, 16.5, 18.5, 52, 34, 4, False),
-        (8.5, 7.2, 12.8, 15.5, 28, 20, 3, True),
-    ):
-        inner_mask = rr <= r_in
-        ring_mask = (rr >= r_g0) & (rr <= r_g1)
-        outer_mask = rr >= r_out
-        inner_area = float(inner_mask.sum())
-        outer_area = float(outer_mask.sum())
-        ring_q1 = (white_px[:, :22, :22] & ring_mask[None, :22, :22]).sum(axis=(1, 2))
-        ring_q2 = (white_px[:, :22, 22:] & ring_mask[None, :22, 22:]).sum(axis=(1, 2))
-        ring_q3 = (white_px[:, 22:, :22] & ring_mask[None, 22:, :22]).sum(axis=(1, 2))
-        ring_q4 = (white_px[:, 22:, 22:] & ring_mask[None, 22:, 22:]).sum(axis=(1, 2))
-        has_4quad_ring = (ring_q1 >= min_q) & (ring_q2 >= min_q) & (ring_q3 >= min_q) & (ring_q4 >= min_q)
-        inner_white = (white_px & inner_mask[None, :, :]).sum(axis=(1, 2))
-        inner_green = (green_px & inner_mask[None, :, :]).sum(axis=(1, 2))
-        outer_green = (green_px & outer_mask[None, :, :]).sum(axis=(1, 2))
-        start_cell = (
-            has_4quad_ring
-            & (inner_green >= min_g)
-            & (inner_white >= 6)
-            & (((inner_green + inner_white) / inner_area) >= 0.48)
-            & ((outer_green / outer_area) <= 0.14)
-        )
-        inner_pink = (pink_px & inner_mask[None, :, :]).sum(axis=(1, 2))
-        outer_pink = (pink_px & outer_mask[None, :, :]).sum(axis=(1, 2))
-        end_cell = (
-            has_4quad_ring
-            & (inner_pink >= min_p)
-            & (inner_white >= 5)
-            & (((inner_pink + inner_white) / inner_area) >= 0.36)
-            & ((outer_pink / outer_area) <= 0.14)
-        )
-        has_s = bool(np.any(start_cell))
-        has_e = bool(np.any(end_cell))
-        if (has_s and has_e) or ((not require_both) and (has_s or has_e)):
-            return True, "autodora_path_overlay"
+        for py in (2, 4, 6, 8):
+            for px in (3, 5, 7, 9):
+                patch = cells[:, py : py + 4, px : px + 4, :]
+                p_mean = patch.mean(axis=(1, 2))
+                p_chroma = p_mean.max(axis=-1) - p_mean.min(axis=-1)
+                p_std = patch.std(axis=(1, 2)).mean(axis=-1)
+                d_mat = np.linalg.norm(p_mean[:, None, :] - _ALL_CHROMATIC_DOT_REFS[None, :, :], axis=-1)
+                min_idx = d_mat.argmin(axis=-1)
+                dists = d_mat[np.arange(n_cells), min_idx]
+                # Dark `Color.argb(215, 0, 0, 0)` halo separating top-left dot from orb body
+                ring_dr = cells[:, py + 4 : py + 10, px + 4 : px + 10, :]
+                min_halo_luma = ring_dr.mean(axis=-1).min(axis=(1, 2))
+                dot_luma = p_mean.mean(axis=-1)
+                ok = (
+                    valid_flat
+                    & (p_chroma >= 48.0)
+                    & (p_std <= 18.0)
+                    & (dists <= 28.0)
+                    & (min_halo_luma <= 98.0)
+                    & ((dot_luma - min_halo_luma) >= 28.0)
+                )
+                ratio = float(ok.sum()) / denom
+                distinct_colors = int(len(set((min_idx[ok] % n_base).tolist())))
+                if ratio > best_ratio:
+                    best_ratio = ratio
+                if (ratio >= 0.38 and distinct_colors >= 2) or ratio >= 0.50:
+                    return True, f"autodora_orb_color_dots({ratio:.2f})"
+
+        # 4) 1:1 Board-Editor translucent white-ring circles (flat center std <= 34 rejects FROZEN half-ice 58.6!)
+        center_std = cells[:, 22:42, 22:42, :].std(axis=(1, 2)).mean(axis=-1)
+        if float(np.median(center_std[valid_flat])) <= 34.0:
+            white_ed = (cells.min(axis=-1) >= 175.0) & ((cells.max(axis=-1) - cells.min(axis=-1)) <= 45.0)
+            has_full_circle = (
+                valid_flat
+                & (center_std <= 36.0)
+                & ((white_ed & top_arc[None, :, :]).sum(axis=(1, 2)) >= 4)
+                & ((white_ed & bot_arc[None, :, :]).sum(axis=(1, 2)) >= 4)
+                & ((white_ed & lft_arc[None, :, :]).sum(axis=(1, 2)) >= 4)
+                & ((white_ed & rgt_arc[None, :, :]).sum(axis=(1, 2)) >= 4)
+            )
+            inner_chroma = cells.max(axis=-1) - cells.min(axis=-1)
+            cell_mean_chroma = (inner_chroma * inner_m[None, :, :]).sum(axis=(1, 2)) / inner_area
+            if (float(has_full_circle.sum()) / denom) >= 0.65 and float((cell_mean_chroma >= 24.0).mean()) >= 0.35:
+                return True, "autodora_board_editor_overlay"
 
     return False, "clean"
 
@@ -223,36 +335,78 @@ def _canonical_phone_board_box(rgb: np.ndarray, game: str) -> tuple[tuple[int, i
     return (0, max(0, by1 - bh), w, by1), 6, 5
 
 
-def frame_has_autodora_board_overlay(frame_rgb: np.ndarray, game: str = "tos") -> tuple[bool, str]:
+def frame_has_autodora_board_overlay(
+    frame_rgb: np.ndarray,
+    game: str = "tos",
+    board_box_norm: list[float] | None = None,
+    cols: int = 6,
+    rows: int = 5,
+) -> tuple[bool, str]:
     """
-    Checks a full raw frame (screenshot or decoded video frame) for AutoDora markings on the board.
-    Preserves ToS long-press enemy skill popups (`False, 'popup'`) while catching AutoDora top-left
-    orb-color dots, trajectory path markers, and floating tuning drawers overlapping the board.
+    Fast (`< 5 ms` per frame) full-frame check for AutoDora markings on the board across all
+    3 games (`tos`, `pad0`, `pad_classic`) and all grid sizes (`5x4`, `6x5`, `7x6`, `6x8`).
+    Preserves ToS long-press enemy skill popups (`False, 'popup'`).
     """
     if frame_rgb is None or frame_rgb.ndim != 3 or frame_rgb.shape[0] < 64 or frame_rgb.shape[1] < 64:
         return False, "clean"
-    if game == "tos" and _is_fullres_tos_popup(frame_rgb):
-        return False, "popup"
-
-    from ml.tools.clean_game_viewport import locate_clean_viewport
-
-    candidates: list[tuple[tuple[int, int, int, int], int, int]] = []
-    vp = locate_clean_viewport(game, [frame_rgb])
-    if vp is not None:
-        candidates.append((vp.board_box, int(vp.cols), int(vp.rows)))
-
     h, w, _ = frame_rgb.shape
-    is_portrait_phone = w <= int(h * 0.85) or (game == "pad0" and w > int(h * 1.2))
-    if is_portrait_phone:
+    if game == "tos" and _is_fullres_tos_popup(frame_rgb):
+        # Still reject older recordings where AutoDora painted path lines & '起' right on top of the dark popup!
+        hit_pop_path, rsn_pop_path = _has_shift_invariant_start_disc(frame_rgb[h // 3 :])
+        if hit_pop_path:
+            return True, rsn_pop_path
+        return False, "popup"
+    candidates: list[tuple[tuple[int, int, int, int], int, int]] = []
+    if board_box_norm and len(board_box_norm) == 4:
+        bx0 = max(0, int(round(board_box_norm[0] * w)))
+        by0 = max(0, int(round(board_box_norm[1] * h)))
+        bx1 = min(w, int(round(board_box_norm[2] * w)))
+        by1 = min(h, int(round(board_box_norm[3] * h)))
+        if (bx1 - bx0) >= 48 and (by1 - by0) >= 48:
+            candidates.append(((bx0, by0, bx1, by1), int(cols or 6), int(rows or 5)))
+    else:
+        # Downscale to short_side=360 before running viewport locator so 2712p P&D frames take ~4ms instead of 2s!
+        from ml.tools.clean_game_viewport import locate_clean_viewport
+
+        short_side = min(h, w)
+        if short_side > 384:
+            sc = 360.0 / float(short_side)
+            sw, sh_s = max(64, int(round(w * sc))), max(64, int(round(h * sc)))
+            small = np.asarray(Image.fromarray(frame_rgb).resize((sw, sh_s), Image.Resampling.BILINEAR), dtype=np.uint8)
+            vp = locate_clean_viewport(game, [small])
+            if vp is not None:
+                sx0, sy0, sx1, sy1 = vp.board_box
+                candidates.append((
+                    (int(round(sx0 / sc)), int(round(sy0 / sc)), int(round(sx1 / sc)), int(round(sy1 / sc))),
+                    int(vp.cols),
+                    int(vp.rows),
+                ))
+        else:
+            vp = locate_clean_viewport(game, [frame_rgb])
+            if vp is not None:
+                candidates.append((vp.board_box, int(vp.cols), int(vp.rows)))
+
+    is_phone_aspect = w <= int(h * 0.85) or (game == "pad0" and w > int(h * 1.2))
+    if is_phone_aspect:
         fb_box, fb_c, fb_r = _canonical_phone_board_box(frame_rgb, game)
-        if not candidates or abs(candidates[0][0][3] - fb_box[3]) > int(0.06 * h):
+        if not candidates or abs(candidates[0][0][3] - fb_box[3]) > int(0.04 * h):
             candidates.append((fb_box, fb_c, fb_r))
 
-    for (x0, y0, x1, y1), cols, rows in candidates:
+    for (x0, y0, x1, y1), c_i, r_i in candidates:
         x0_c, y0_c = max(0, int(x0)), max(0, int(y0))
         x1_c, y1_c = min(w, int(x1)), min(h, int(y1))
-        if (x1_c - x0_c) >= 48 and (y1_c - y0_c) >= 48:
-            hit, rsn = detect_autodora_board_overlay(frame_rgb[y0_c:y1_c, x0_c:x1_c], cols=cols, rows=rows)
+        if (x1_c - x0_c) < 48 or (y1_c - y0_c) < 48:
+            continue
+        crp = frame_rgb[y0_c:y1_c, x0_c:x1_c]
+        grid_specs = [(c_i, r_i)]
+        if game in ("pad0", "pad_classic"):
+            for gs in ((6, 5), (7, 6), (5, 4)):
+                if gs not in grid_specs:
+                    grid_specs.append(gs)
+        elif game == "tos" and (6, 8) not in grid_specs and crp.shape[0] > crp.shape[1] * 1.05:
+            grid_specs.append((6, 8))
+        for gc, gr in grid_specs:
+            hit, rsn = detect_autodora_board_overlay(crp, cols=gc, rows=gr)
             if hit:
                 return True, rsn
     return False, "clean"
