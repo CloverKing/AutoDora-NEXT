@@ -703,13 +703,37 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     self.assertTrue(norm_s["boxes"][1]["is_hard_negative"])
                     self.assertEqual(norm_s["boxes"][1]["fine_skill_id"], "ENC_020_PCT_DEFENSE")
 
-                    # 8) Verify zero duplicate action controls & CSS Grid zoom containment
+                    # 8) Verify zero duplicate action controls, CSS Grid zoom containment, full terrain visual pills & disagreement auto-clear
                     repo_static = Path(__file__).resolve().parents[1] / "tools" / "v3_annotator" / "static"
                     html_txt = (repo_static / "index.html").read_text(encoding="utf-8")
                     css_txt = (repo_static / "styles.css").read_text(encoding="utf-8")
+                    js_txt = (repo_static / "app.js").read_text(encoding="utf-8")
                     for banned_dup in ("btnRawApprove", "btnRawReject", "chkRawClear", "chkValidBoard", "btnMarkCleanNeg", "inpQuickDigit", "selDigitOp", "selDigitUnit"):
                         self.assertNotIn(banned_dup, html_txt)
                     self.assertIn("minmax(0, 1fr)", css_txt)
+                    for req_js in ("OVL_SHORT", "MARK_SHORT", "dismissCellDisagreement", 'ovs.includes("SHATTERED")', 'ovs.includes("STORM")', 'ovs.includes("BLACK_HOLE")', 'ovs.includes("END_FORBIDDEN_BLOODBATH")'):
+                        self.assertIn(req_js, js_txt)
+
+                    # Saving a board as REVIEWED must clear AI prelabel `disagreement_indices`
+                    db.upsert_prelabeled_sample(
+                        sample_id="b_dis_clear",
+                        kind="BOARD_PAIR",
+                        video_id="vid_dis_clear",
+                        source_dataset="unit_test",
+                        dimension="board",
+                        title="Disagreement Clear Test",
+                        cols=6,
+                        rows=5,
+                        media_a_path=str(raw_img),
+                        media_b_path=str(raw_img),
+                        disagreement_indices=[7, 22],
+                        annotation=make_default_board_annotation(6, 5),
+                        game="tos",
+                        crop_verified=1,
+                    )
+                    self.assertEqual(db.get_sample("b_dis_clear")["disagreement_indices"], [7, 22])
+                    db.save_sample_annotation("b_dis_clear", make_default_board_annotation(6, 5), status="REVIEWED")
+                    self.assertEqual(db.get_sample("b_dis_clear")["disagreement_indices"], [])
                 finally:
                     srv.shutdown()
                     srv.server_close()

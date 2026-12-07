@@ -27,6 +27,26 @@
     ENHANCED: "+", MINUS: "-", LOCKED: "锁", BLIND: "暗", SUPER_BLIND: "超暗",
     CLOUD: "云", TAPE: "封", ROULETTE: "轮", NAIL: "钉", COMBO_DROP: "豆", UNMATCHABLE: "禁",
   };
+  const OVL_SHORT = {
+    PUZZLE: "拼",
+    STORM: "暴风",
+    SHATTERED: "碎裂",
+    BURNING_TILE: "燃",
+    SCORCHING_TILE: "灼",
+    END_FORBIDDEN_BLOODBATH: "血浴",
+    BLACK_HOLE: "黑洞",
+    TRAFFIC_LIGHT_MARKER: "漩涡",
+  };
+  const MARK_SHORT = {
+    NONE: "",
+    CHASE: "淡印",
+    GAZE: "净印",
+    SCORCH_MARK: "炎印",
+    WEATHER_OMEN: "雷印",
+    VOID_MARK: "虚印",
+    POWER_MARK: "力印",
+    UNCERTAIN: "印?",
+  };
 
   const V4_TERRAIN_SET = new Set([
     "STICKY_CORROSION", "MIASMA", "CHAR_ORB_TERRAIN", "LIGHT_PRISON",
@@ -1154,12 +1174,24 @@
     const cell = cells[cellIdx];
     const sumEl = document.getElementById("hoverCellSummary");
     if (sumEl && cell) {
+      const isDis = Array.isArray(currentSample.disagreement_indices) && currentSample.disagreement_indices.includes(cellIdx);
+      const disHint = isDis
+        ? `<br/><span style="color:#fda4af;">🔴 红虚线 = AI预标存疑提示 (不进训练集 · 点击标定或擦除即消隐)</span>`
+        : "";
       if (cell.ignore_cell) {
-        sumEl.innerHTML = `<b style="color:#fcd34d;">⊘ 整格跳过(免算)</b><br/>按住 <span class="kbd">V</span> 看全盘无遮挡原图`;
+        sumEl.innerHTML = `<b style="color:#fcd34d;">⊘ 整格跳过(免算)</b> · 按住 <span class="kbd">V</span> 看原图${disHint}`;
       } else {
         const hzTxt = cell.hazards_uncertain ? "态免算" : ((cell.hazards || []).map((h) => HAZ_SHORT[h] || h).join("+") || "无状态");
-        const ovTxt = cell.overlays_uncertain ? "地免算" : ((cell.overlays || []).join("+") || "无地形");
-        sumEl.innerHTML = `底色: <b>${ELEM_SHORT[cell.element] || cell.element}</b> · 变体: <b>${cell.variant}</b> · 种族: <b>${RACE_SHORT[cell.race] || "无"}</b><br/>状态: <b>${hzTxt}</b> · 地形: <b>${ovTxt}</b> (按住<span class="kbd">V</span>看原图)`;
+        const ovFmt = (cell.overlays || []).map((o) => {
+          if (o === "TRAFFIC_LIGHT_MARKER") {
+            const ts = cell.traffic_submode || "START_GO";
+            return ts === "END_STOP" ? "红终" : (ts === "BOTH" ? "起终" : "绿起");
+          }
+          return OVL_SHORT[o] || o;
+        });
+        const ovTxt = cell.overlays_uncertain ? "地免算" : (ovFmt.join("+") || "无地形");
+        const mkDisp = MARK_SHORT[cell.corner_mark || "NONE"] || "无";
+        sumEl.innerHTML = `底色: <b>${ELEM_SHORT[cell.element] || cell.element}</b> · 变体: <b>${cell.variant}</b> · 种族: <b>${RACE_SHORT[cell.race] || "无"}</b> · 印记: <b>${mkDisp}</b><br/>状态: <b>${hzTxt}</b> · 地形: <b>${ovTxt}</b>${disHint}`;
       }
     }
   }
@@ -1540,8 +1572,10 @@
           ctx.restore();
         }
 
-        // Cross-cell Overlay Borders (PUZZLE / BURNING / SHATTERED / STORM / TRAFFIC)
+        // Cross-cell & Terrain Overlay Borders (PUZZLE / SHATTERED / STORM / BLACK_HOLE / BLOODBATH / BURNING / SCORCHING / TRAFFIC / V4_TERRAIN)
         const ovs = cell.overlays || [];
+        const hzs = cell.hazards || [];
+        const hasV4Terrain = hzs.some((h) => V4_TERRAIN_SET.has(h));
         if (cell.overlays_uncertain) {
           ctx.strokeStyle = "rgba(245, 158, 11, 0.72)";
           ctx.lineWidth = 1.8;
@@ -1552,18 +1586,57 @@
             ctx.lineWidth = 2.8;
             ctx.strokeRect(x + 2.5, y + 2.5, cw - 5, ch - 5);
           }
-          if (ovs.includes("BURNING_TILE") || ovs.includes("SCORCHING_TILE")) {
+          if (ovs.includes("SHATTERED")) {
+            ctx.strokeStyle = "#e2e8f0";
+            ctx.lineWidth = 2.4;
+            ctx.strokeRect(x + 2.5, y + 2.5, cw - 5, ch - 5);
+            ctx.strokeStyle = "#38bdf8";
+            ctx.lineWidth = 1.4;
+            ctx.strokeRect(x + 5, y + 5, cw - 10, ch - 10);
+          }
+          if (ovs.includes("STORM")) {
+            ctx.strokeStyle = "#7dd3fc";
+            ctx.lineWidth = 2.4;
+            ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
+          }
+          if (ovs.includes("BLACK_HOLE")) {
+            ctx.strokeStyle = "#c084fc";
+            ctx.lineWidth = 2.4;
+            ctx.strokeRect(x + 3.5, y + 3.5, cw - 7, ch - 7);
+          }
+          if (ovs.includes("END_FORBIDDEN_BLOODBATH")) {
             ctx.strokeStyle = "#fb7185";
+            ctx.lineWidth = 2.4;
+            ctx.strokeRect(x + 3.5, y + 3.5, cw - 7, ch - 7);
+          }
+          if (ovs.includes("BURNING_TILE")) {
+            ctx.strokeStyle = "#fb923c";
             ctx.lineWidth = 2.4;
             ctx.strokeRect(x + 4.5, y + 4.5, cw - 9, ch - 9);
           }
-          if (ovs.includes("TRAFFIC_LIGHT_MARKER") && effectiveMode === "COMPACT") {
+          if (ovs.includes("SCORCHING_TILE")) {
+            ctx.strokeStyle = "#f43f5e";
+            ctx.lineWidth = 2.4;
+            ctx.strokeRect(x + 4.5, y + 4.5, cw - 9, ch - 9);
+          }
+          if (hasV4Terrain) {
+            ctx.strokeStyle = "#2dd4bf";
+            ctx.lineWidth = 2.1;
+            ctx.strokeRect(x + 3.5, y + 3.5, cw - 7, ch - 7);
+          }
+          if (ovs.includes("TRAFFIC_LIGHT_MARKER")) {
             const tSub = cell.traffic_submode || "START_GO";
-            ctx.fillStyle = tSub === "END_STOP" ? "rgba(239,68,68,0.82)" : (tSub === "BOTH" ? "rgba(168,85,247,0.85)" : "rgba(34,197,94,0.82)");
-            ctx.fillRect(x + cw - 26, y + ch - 13, 24, 11);
-            ctx.fillStyle = tSub === "BOTH" ? "#fff" : "#000";
-            ctx.font = "bold 8.5px Microsoft YaHei UI, sans-serif";
-            ctx.fillText(tSub === "END_STOP" ? "终" : (tSub === "BOTH" ? "起终" : "GO"), x + cw - 23, y + ch - 4.5);
+            const tCol = tSub === "END_STOP" ? "#ef4444" : (tSub === "BOTH" ? "#a855f7" : "#22c55e");
+            ctx.strokeStyle = tCol;
+            ctx.lineWidth = 2.2;
+            ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
+            if (effectiveMode === "COMPACT") {
+              ctx.fillStyle = tSub === "END_STOP" ? "rgba(239,68,68,0.86)" : (tSub === "BOTH" ? "rgba(168,85,247,0.88)" : "rgba(34,197,94,0.86)");
+              ctx.fillRect(x + cw - 26, y + ch - 13, 24, 11);
+              ctx.fillStyle = tSub === "BOTH" ? "#fff" : "#000";
+              ctx.font = "bold 8.5px Microsoft YaHei UI, sans-serif";
+              ctx.fillText(tSub === "END_STOP" ? "终" : (tSub === "BOTH" ? "起终" : "GO"), x + cw - 23, y + ch - 4.5);
+            }
           }
         }
 
@@ -1577,22 +1650,28 @@
         const topW = Math.min(cw * 0.52, topTxt.length * 8.2 + 5);
         ctx.fillStyle = "rgba(10, 14, 22, 0.56)";
         ctx.fillRect(x + 2, y + 2, topW, 13);
-        ctx.fillStyle = (el === "UNKNOWN" || el === "UNCERTAIN") ? "#fcd34d" : (ELEM_COLORS[el] || "#fff");
+        ctx.fillStyle = (el === "UNKNOWN" || el === "UNCERTAIN") ? "#fcd34d" : (el === "EMPTY" ? "#e2e8f0" : (ELEM_COLORS[el] || "#fff"));
         ctx.font = "bold 9.5px Microsoft YaHei UI, sans-serif";
         ctx.fillText(topTxt, x + 3.5, y + 11.8);
 
-        // Bottom-left ultra-slim translucent hazard/mark micro-pill
-        const hzs = cell.hazards || [];
-        const mkTxt = (cell.corner_mark && cell.corner_mark !== "NONE")
-          ? (cell.corner_mark === "UNCERTAIN" ? "印?" : "印")
-          : "";
-        let botTxt = "";
-        if (cell.hazards_uncertain) botTxt = "态?";
-        else if (hzs.length > 0) botTxt = hzs.map((h) => HAZ_SHORT[h] || h.slice(0, 1)).join("·");
-        if (mkTxt) botTxt = botTxt ? `${botTxt}·${mkTxt}` : mkTxt;
+        // Bottom-left ultra-slim translucent hazard/terrain/mark micro-pill
+        const ovLabels = cell.overlays_uncertain
+          ? ["地?"]
+          : ovs.filter((o) => o !== "TRAFFIC_LIGHT_MARKER").map((o) => OVL_SHORT[o] || o.slice(0, 2));
+        const hzLabels = cell.hazards_uncertain
+          ? ["态?"]
+          : hzs.map((h) => HAZ_SHORT[h] || h.slice(0, 1));
+        const mkTxt = MARK_SHORT[cell.corner_mark || "NONE"] || "";
+        const botParts = [...ovLabels, ...hzLabels];
+        if (mkTxt) botParts.push(mkTxt);
+        const botTxt = botParts.join("·");
         if (botTxt) {
           const botW = Math.min(cw - 4, botTxt.length * 9.5 + 6);
-          ctx.fillStyle = cell.hazards_uncertain ? "rgba(245, 158, 11, 0.62)" : "rgba(244, 63, 94, 0.60)";
+          const isUncPill = cell.hazards_uncertain || cell.overlays_uncertain;
+          const isPureTerrainPill = !isUncPill && hzLabels.length === 0 && !mkTxt && ovLabels.length > 0;
+          ctx.fillStyle = isUncPill
+            ? "rgba(245, 158, 11, 0.68)"
+            : (isPureTerrainPill ? "rgba(14, 116, 144, 0.82)" : "rgba(244, 63, 94, 0.66)");
           ctx.fillRect(x + 2, y + ch - 13, botW, 11.5);
           ctx.fillStyle = "#fff";
           ctx.font = "bold 9px Microsoft YaHei UI, sans-serif";
@@ -1726,7 +1805,13 @@
     }
   }
 
-  function applyBrushToCell(cell, isSingleCellClick = true) {
+  function dismissCellDisagreement(cellIdx) {
+    if (!currentSample || !Array.isArray(currentSample.disagreement_indices) || cellIdx < 0) return;
+    currentSample.disagreement_indices = currentSample.disagreement_indices.filter((i) => i !== cellIdx);
+  }
+
+  function applyBrushToCell(cell, isSingleCellClick = true, cellIdx = -1) {
+    dismissCellDisagreement(cellIdx);
     const { kind, value } = activeBrush;
     if (kind === "IGNORE_CELL") {
       cell.ignore_cell = isSingleCellClick ? !cell.ignore_cell : true;
@@ -1806,8 +1891,26 @@
       cell.overlays_uncertain = false;
       cell.overlays = cell.overlays || [];
       const i = cell.overlays.indexOf(value);
-      if (i >= 0 && isSingleCellClick) cell.overlays.splice(i, 1);
-      else if (i < 0) cell.overlays.push(value);
+      if (i >= 0 && isSingleCellClick) {
+        cell.overlays.splice(i, 1);
+        if (value === "SHATTERED" && cell.element === "EMPTY") {
+          cell.element = "UNKNOWN";
+        }
+      } else if (i < 0) {
+        cell.overlays.push(value);
+        if (value === "SHATTERED") {
+          // ToS #35 碎裂 shatters the runestone into an orb-less black cracked pit (`EMPTY`, `is_rune=0`);
+          // if an orb was later dragged into the pit, user can still click 1~6 afterwards to set its color!
+          cell.element = "EMPTY";
+          cell.variant = "NORMAL";
+          cell.race = "NONE";
+        } else if (value === "STORM") {
+          // ToS #36 暴风 opaque tornado mist hides any underlying cell color -> mask out element (`UNKNOWN`)
+          cell.element = "UNKNOWN";
+          cell.variant = "NORMAL";
+          cell.race = "NONE";
+        }
+      }
     } else if (kind === "MARK") {
       cell.corner_mark = value;
     } else if (kind === "ERASE_STATES") {
@@ -1926,11 +2029,19 @@
       const pos = getBoardCellFromEvent(ev);
       if (!pos) return;
       if (ev.button === 2) {
-        // Right-click: clear hazards/overlays on cell
+        // Right-click: clear hazards/overlays/pad_flags & AI disagreement hint on cell
         const cell = currentSample.annotation.cells[pos.idx];
+        dismissCellDisagreement(pos.idx);
         cell.hazards = [];
+        cell.pad_flags = [];
         cell.overlays = [];
+        cell.puzzle_submode = "NONE";
+        cell.traffic_submode = "NONE";
+        cell.hazards_uncertain = false;
+        cell.overlays_uncertain = false;
+        updateBoardRawCellPreview(pos.idx);
         renderMainCanvas();
+        setStatus(`🧹 已清除 (R${pos.r + 1}, C${pos.c + 1}) 的叠加状态与地形`);
         return;
       }
       isDraggingBoard = true;
@@ -2086,7 +2197,8 @@
       const isSingle = r0 === r1 && c0 === c1;
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
-          applyBrushToCell(currentSample.annotation.cells[r * cols + c], isSingle);
+          const ci = r * cols + c;
+          applyBrushToCell(currentSample.annotation.cells[ci], isSingle, ci);
         }
       }
       isDraggingBoard = false;
@@ -2094,6 +2206,13 @@
       dragCurrCell = null;
       updateBoardRawCellPreview(hoverBoardCellIdx);
       renderMainCanvas();
+      const paintedCell = currentSample.annotation.cells[r0 * cols + c0];
+      const coordLbl = isSingle ? `R${r0 + 1},C${c0 + 1}` : `R${r0 + 1}..${r1 + 1},C${c0 + 1}..${c1 + 1}`;
+      if (paintedCell) {
+        const ovsNow = (paintedCell.overlays || []).map((o) => OVL_SHORT[o] || o).join("+");
+        const hzsNow = (paintedCell.hazards || []).map((h) => HAZ_SHORT[h] || h).join("+");
+        setStatus(`✓ 已更新 (${coordLbl}) → 底色:${ELEM_SHORT[paintedCell.element] || paintedCell.element}${ovsNow ? " · 地形:" + ovsNow : ""}${hzsNow ? " · 状态:" + hzsNow : ""}`);
+      }
     } else if (currentMode === "STRIP" && stripDrag && currentSample) {
       if (stripDrag.mode === "NEW") {
         const x1 = Math.min(stripDrag.x0, stripDrag.x1);

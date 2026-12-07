@@ -416,6 +416,7 @@ class AnnotatorDB:
                     "label_verified": int(row["label_verified"]),
                     "annotation": json.loads(row["annotation_json"]),
                     "lint_warnings": json.loads(row["lint_warnings_json"] or "[]"),
+                    "disagreement": json.loads(row["disagreement_json"] or "[]"),
                 }
                 self._conn.execute(
                     "INSERT INTO history_stack (scope_key, stack_type, snapshot_json, created_at) VALUES (?, 'UNDO', ?, ?)",
@@ -440,11 +441,12 @@ class AnnotatorDB:
             new_rows = int(norm_ann.get("rows", row["rows"])) if kind in ("RAW_SCENE", "BOARD_PAIR") else int(row["rows"])
             new_game = str(norm_ann.get("game", row_game)) if kind in ("RAW_SCENE", "BOARD_PAIR") else row_game
 
+            new_disagreement_json = "[]" if status == "REVIEWED" else (row["disagreement_json"] or "[]")
             tags = self._extract_tags_from_annotation(kind, norm_ann)
             self._conn.execute(
                 """
                 UPDATE samples
-                SET annotation_json = ?, status = ?, lint_warnings_json = ?, mechanic_tags = ?,
+                SET annotation_json = ?, status = ?, lint_warnings_json = ?, disagreement_json = ?, mechanic_tags = ?,
                     cols = ?, rows = ?, game = ?, crop_verified = ?, label_verified = ?, updated_at = ?
                 WHERE sample_id = ?
                 """,
@@ -452,6 +454,7 @@ class AnnotatorDB:
                     json.dumps(norm_ann, ensure_ascii=False),
                     status,
                     json.dumps(warnings, ensure_ascii=False),
+                    new_disagreement_json,
                     ",".join(sorted(tags)),
                     new_cols,
                     new_rows,
