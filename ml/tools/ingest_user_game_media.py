@@ -150,6 +150,9 @@ def _classify_region_cleanliness(
     hud_a: np.ndarray,
     *,
     used_fallback_geom: bool = False,
+    cols: int = 6,
+    rows: int = 5,
+    board_b: np.ndarray | None = None,
 ) -> tuple[bool, bool, str, str]:
     """
     Independently evaluates whether `board_a` and `hud_a` are pure un-occluded game regions
@@ -214,12 +217,25 @@ def _classify_region_cleanliness(
     elif skill_modal:
         hud_clean, hud_reason = False, "skill_modal_overlay"
 
+    from ml.tools.smart_video_sampler import detect_autodora_board_overlay
+
+    ad_hit_a, ad_reason_a = detect_autodora_board_overlay(board_a, cols=cols, rows=rows)
+    ad_hit_b, ad_reason_b = (
+        detect_autodora_board_overlay(board_b, cols=cols, rows=rows)
+        if (board_b is not None and not ad_hit_a)
+        else (False, "clean")
+    )
+    ad_board_hit = ad_hit_a or ad_hit_b
+    ad_board_reason = ad_reason_a if ad_hit_a else ad_reason_b
+
     board_clean = True
     board_reason = "clean"
     if no_board_wallpaper:
         board_clean, board_reason = False, "no_game_board_detected"
     elif board_light_drawer:
         board_clean, board_reason = False, "autodora_light_drawer_overlay"
+    elif ad_board_hit:
+        board_clean, board_reason = False, ad_board_reason
     elif skill_modal:
         board_clean, board_reason = False, "skill_modal_overlay"
     elif combo_flash:
@@ -651,7 +667,12 @@ def ingest_user_game_media(
         # Classify cleanliness independently for board vs enemy HUD so occluded AutoDora UI
         # frames & non-battle wallpapers NEVER contaminate training staging (`boards/`, `enemy_huds/`, `CorpusRegistry`).
         board_clean, hud_clean, board_reason, hud_reason = _classify_region_cleanliness(
-            board_a, hud_a, used_fallback_geom=used_fallback
+            board_a,
+            hud_a,
+            used_fallback_geom=used_fallback,
+            cols=cols,
+            rows=rows,
+            board_b=board_b,
         )
 
         ba_p_str, bb_p_str, hd_p_str, ta_p_str, tb_p_str, audit_p_str = "", "", "", "", "", ""
@@ -808,7 +829,9 @@ def ingest_user_game_media(
             for sc in scenes:
                 if sc.get("board_reason") == "no_game_board_detected" and not sc.get("hud_clean"):
                     continue
-                enqueue_raw_frame_pair_into_db(
+                if str(sc.get("board_reason", "")).startswith("autodora_"):
+                    continue
+                sid_enq = enqueue_raw_frame_pair_into_db(
                     wb_db,
                     raw_a_path=Path(sc["raw_a_path"]),
                     raw_b_path=Path(sc["raw_b_path"]),
@@ -819,7 +842,8 @@ def ingest_user_game_media(
                     sample_id=f"raw__{game}__{eff_vid_wb}__s{sc['index']:03d}",
                     ts_s=float(sc["ts"]),
                 )
-                enqueued_wb_cnt += 1
+                if sid_enq:
+                    enqueued_wb_cnt += 1
             for pp in popups:
                 enqueue_raw_frame_pair_into_db(
                     wb_db,

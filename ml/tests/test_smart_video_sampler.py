@@ -19,6 +19,7 @@ from ml.tools.smart_video_sampler import (
     SamplingPlan,
     VideoStreamInfo,
     _select_plateau_timestamps,
+    detect_autodora_board_overlay,
     select_sampling_plan,
     smart_extract_video_pairs,
 )
@@ -157,6 +158,96 @@ class TestSmartVideoSampler(unittest.TestCase):
             self.assertFalse(any(2.05 <= t <= 2.75 for t in ts_list), ts_list)
             # Deduplicated: 3 distinct static plateaus -> 3 pairs (not 8 redundant copies!)
             self.assertLessEqual(len(pairs), 4)
+
+    def test_detect_and_reject_autodora_dots_and_paths_during_video_sampling(self) -> None:
+        rng = np.random.default_rng(99)
+        clean_board = rng.integers(38, 195, size=(320, 384, 3), dtype=np.uint8)
+        self.assertEqual(detect_autodora_board_overlay(clean_board, 6, 5), (False, "clean"))
+
+        # Monochrome / petrified gray board must NOT false-trigger!
+        gray_vals = rng.integers(85, 145, size=(320, 384, 1), dtype=np.uint8)
+        petrified_board = np.repeat(gray_vals, 3, axis=2)
+        self.assertEqual(detect_autodora_board_overlay(petrified_board, 6, 5), (False, "clean"))
+
+        # Paint AutoDora top-left chromatic orb-color dots (matching PathOverlayView.kt)
+        dot_palette = [(33, 150, 243), (244, 67, 54), (76, 175, 80), (255, 214, 0), (156, 39, 176), (236, 64, 122)]
+        im_dots = Image.fromarray(clean_board.copy())
+        dr_d = ImageDraw.Draw(im_dots)
+        for r in range(5):
+            for c in range(6):
+                cx, cy = c * 64 + 9, r * 64 + 9
+                dr_d.ellipse((cx - 8, cy - 8, cx + 8, cy + 8), fill=(8, 8, 10))
+                dr_d.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=dot_palette[(r * 6 + c) % len(dot_palette)])
+        dots_arr = np.asarray(im_dots, dtype=np.uint8)
+        hit_d, rsn_d = detect_autodora_board_overlay(dots_arr, 6, 5)
+        self.assertTrue(hit_d)
+        self.assertTrue(rsn_d.startswith("autodora_orb_color_dots"), rsn_d)
+
+        # Paint path-only ('起' green + '终' magenta with white rings, zero corner dots: showOrbBadges=False)
+        im_path = Image.fromarray(clean_board.copy())
+        dr_p = ImageDraw.Draw(im_path)
+        dr_p.line([(32, 32), (96, 32), (160, 96), (224, 160)], fill=(180, 40, 250), width=5)
+        dr_p.ellipse((32 - 14, 32 - 14, 32 + 14, 32 + 14), fill=(0, 200, 83), outline=(255, 255, 255), width=3)
+        dr_p.rectangle((29, 27, 35, 37), fill=(255, 255, 255))
+        dr_p.ellipse((224 - 12, 160 - 12, 224 + 12, 160 + 12), fill=(233, 30, 99), outline=(255, 255, 255), width=3)
+        dr_p.rectangle((221, 156, 227, 164), fill=(255, 255, 255))
+        path_arr = np.asarray(im_path, dtype=np.uint8)
+        hit_p, rsn_p = detect_autodora_board_overlay(path_arr, 6, 5)
+        self.assertTrue(hit_p)
+        self.assertEqual(rsn_p, "autodora_path_overlay")
+
+        # End-to-end MP4 extraction:
+        # - 0.0..1.6s: clean pre-calculation Turn 1 (MUST BE KEPT)
+        # - 1.6..3.4s: same Turn 1 with AutoDora dots + path lines (MUST BE SKIPPED)
+        # - 3.8..5.6s: Turn 2 where EVERY frame has AutoDora dots + path lines (MUST BE REJECTED, NOT EMITTED!)
+        ffmpeg = resolve_ffmpeg()
+        with tempfile.TemporaryDirectory(prefix="smart_vid_ad_filter_") as tmp:
+            root = Path(tmp)
+            fdir = root / "frames"
+            fdir.mkdir()
+            hud1 = rng.integers(50, 210, size=(240, 384, 3), dtype=np.uint8)
+            hud2 = rng.integers(50, 210, size=(240, 384, 3), dtype=np.uint8)
+            im_both = Image.fromarray(dots_arr.copy())
+            dr_b = ImageDraw.Draw(im_both)
+            dr_b.line([(32, 32), (160, 32), (288, 160)], fill=(0, 230, 180), width=5)
+            dr_b.ellipse((32 - 14, 32 - 14, 32 + 14, 32 + 14), fill=(0, 200, 83), outline=(255, 255, 255), width=3)
+            dr_b.rectangle((29, 27, 35, 37), fill=(255, 255, 255))
+            dr_b.ellipse((288 - 12, 160 - 12, 288 + 12, 160 + 12), fill=(233, 30, 99), outline=(255, 255, 255), width=3)
+            dr_b.rectangle((285, 156, 291, 164), fill=(255, 255, 255))
+            polluted_board = np.asarray(im_both, dtype=np.uint8)
+
+            # Use 384x682 (16:9 portrait) where ToS fallback board sits at y=[352..672]
+            for fi in range(56):
+                canvas = np.full((682, 384, 3), 26, dtype=np.uint8)
+                if fi < 16:
+                    canvas[40:280] = hud1
+                    canvas[352:672] = clean_board
+                elif fi < 34:
+                    canvas[40:280] = hud1
+                    canvas[352:672] = polluted_board
+                elif fi < 38:
+                    canvas[:, :] = rng.integers(0, 255, size=(682, 384, 3), dtype=np.uint8)
+                else:
+                    canvas[40:280] = hud2
+                    canvas[352:672] = polluted_board
+                Image.fromarray(canvas).save(fdir / f"f_{fi:04d}.png")
+
+            mp4_p = root / "ad_polluted.mp4"
+            subprocess.run(
+                [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-framerate", "10", "-i", str(fdir / "f_%04d.png"),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4_p),
+                ],
+                check=True,
+                timeout=30,
+            )
+            pairs, _ = smart_extract_video_pairs(mp4_p, ffmpeg, game="tos", origin="phone_pull")
+            self.assertGreaterEqual(len(pairs), 1)
+            for ts_extracted, fa, fb in pairs:
+                self.assertLess(ts_extracted, 1.6, f"Must extract clean pre-calc Turn 1, got t={ts_extracted}")
+                self.assertFalse(detect_autodora_board_overlay(fa[352:672], 6, 5)[0])
+                self.assertFalse(detect_autodora_board_overlay(fb[352:672], 6, 5)[0])
 
 
 if __name__ == "__main__":

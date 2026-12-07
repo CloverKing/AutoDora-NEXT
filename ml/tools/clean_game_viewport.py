@@ -111,9 +111,11 @@ def check_viewport_cleanliness(
     cell_px: float,
     min_cell_px: float = 42.0,
     min_sharpness: float = 45.0,
+    cols: int = 6,
+    rows: int = 5,
 ) -> tuple[bool, str, float]:
     """
-    Universal cleanliness gate rejecting low-res, blurry, blank-transition, or banner-occluded frames.
+    Universal cleanliness gate rejecting low-res, blurry, blank-transition, AutoDora-marked, or banner-occluded frames.
     Returns `(ok, reason, sharpness)`.
     """
     if cell_px < min_cell_px:
@@ -136,6 +138,13 @@ def check_viewport_cleanliness(
     bright_ui_frac = float(((b_luma > 205.0) & (b_chroma < 32.0)).mean())
     if bright_ui_frac > 0.22:
         return False, "white_banner_occlusion", 0.0
+
+    # Reject AutoDora's own top-left orb-color dots, path trajectory rings, and board drawers
+    from ml.tools.smart_video_sampler import detect_autodora_board_overlay
+
+    ad_hit, ad_reason = detect_autodora_board_overlay(board_rgb, cols=cols, rows=rows)
+    if ad_hit:
+        return False, ad_reason, 0.0
 
     # Reject near-grayscale menu/victory screens unless monochrome gameplay (monochrome still has high sharpness)
     sharp = compute_laplacian_sharpness(board_rgb)
@@ -532,7 +541,13 @@ def process_frame_sequence(
         bd_b = fb[by0:by1, bx0:bx1]
 
         ok, reason, sharp = check_viewport_cleanliness(
-            vp_a, bd_a, cell_px=geom.cell_px, min_cell_px=min_cell_px, min_sharpness=min_sharpness
+            vp_a,
+            bd_a,
+            cell_px=geom.cell_px,
+            min_cell_px=min_cell_px,
+            min_sharpness=min_sharpness,
+            cols=geom.cols,
+            rows=geom.rows,
         )
         if not ok:
             rejected += 1

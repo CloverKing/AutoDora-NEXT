@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from ml.tools import ingest_user_game_media as ing
 
@@ -154,6 +154,53 @@ class TestIngestUserGameMedia(unittest.TestCase):
             self.assertEqual(manifest["clean_enemy_huds"], 1)
             self.assertTrue(Path(manifest["scenes"][0]["board_a_path"]).is_file())
             self.assertTrue(Path(manifest["scenes"][0]["hud_path"]).is_file())
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            for d in created_dirs:
+                shutil.rmtree(d, ignore_errors=True)
+
+    def test_autodora_orb_dot_screenshot_is_filtered_before_workbench_enqueue(self) -> None:
+        rng = np.random.default_rng(31)
+        tmp_dir = Path(tempfile.mkdtemp(prefix="test_ingest_ad_dots_"))
+        created_dirs: list[Path] = []
+        try:
+            # 540x960 (16:9 portrait): ToS fallback board box is (0, 496, 540, 946) -> cell=90px
+            arr = rng.integers(45, 195, size=(960, 540, 3), dtype=np.uint8)
+            im = Image.fromarray(arr)
+            dr = ImageDraw.Draw(im)
+            palette = [(33, 150, 243), (244, 67, 54), (76, 175, 80), (255, 214, 0), (156, 39, 176), (236, 64, 122)]
+            for r in range(5):
+                for c in range(6):
+                    cx = c * 90 + 13
+                    cy = 496 + r * 90 + 13
+                    dr.ellipse((cx - 11, cy - 11, cx + 11, cy + 11), fill=(6, 6, 8))
+                    dr.ellipse((cx - 9, cy - 9, cx + 9, cy + 9), fill=palette[(r * 6 + c) % len(palette)])
+            img_path = tmp_dir / "polluted_tos_dots.png"
+            im.save(img_path)
+
+            orig_raw = ing.GAME_RAW_DIRS["tos"]
+            ing.GAME_RAW_DIRS["tos"] = tmp_dir / "raw_tos"
+            wb_db = tmp_dir / "wb_dots.sqlite"
+            try:
+                res = ing.ingest_user_game_media(
+                    input_path=img_path,
+                    game="tos",
+                    origin="chat_attachment",
+                    register_corpus=False,
+                    enqueue_workbench=True,
+                    workbench_db_path=wb_db,
+                )
+            finally:
+                ing.GAME_RAW_DIRS["tos"] = orig_raw
+
+            staging = Path(res["staging_dir"])
+            created_dirs.append(staging)
+            manifest = json.loads((staging / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["clean_boards"], 0)
+            self.assertEqual(manifest["enqueued_workbench_raw_scenes"], 0)
+            self.assertTrue(manifest["scenes"][0]["board_reason"].startswith("autodora_"))
+            self.assertEqual(manifest["scenes"][0]["board_a_path"], "")
+            self.assertTrue(Path(manifest["scenes"][0]["ui_audit_path"]).is_file())
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             for d in created_dirs:

@@ -1208,13 +1208,17 @@ def enqueue_raw_frame_pair_into_db(
     sample_id: str = "",
     ts_s: float = 0.0,
     sample_weight: float = 2.0,
+    skip_autodora_overlays: bool = True,
 ) -> str:
     """
     Computes initial Stage-1 crop box proposals (`board_box_norm`, `team_bar_box_norm`,
     `enemy_hud_box_norm`, `popup_box_norm`), sharpness, and dual-frame stability diff on a raw
     frame pair, and upserts a `RAW_SCENE` (`status='PENDING', crop_verified=0, label_verified=0`)!
+    Automatically skips AutoDora-marked frames (path lines, `起`/`终`, top-left orb-color dots,
+    or floating tuning drawer on board) when `skip_autodora_overlays=True`.
     """
     from ml.tools.clean_game_viewport import compute_laplacian_sharpness, locate_clean_viewport
+    from ml.tools.smart_video_sampler import frame_has_autodora_board_overlay
 
     pa = Path(raw_a_path).resolve()
     pb = Path(raw_b_path).resolve() if raw_b_path and Path(raw_b_path).is_file() else pa
@@ -1224,6 +1228,11 @@ def enqueue_raw_frame_pair_into_db(
 
     frame_diff = float(np.abs(fa.astype(np.float32) - fb.astype(np.float32)).mean() / 255.0)
     has_popup = bool(game == "tos" and _is_dark_modal_frame(fa))
+    if skip_autodora_overlays and not has_popup:
+        ad_a, _ = frame_has_autodora_board_overlay(fa, game)
+        ad_b, _ = frame_has_autodora_board_overlay(fb, game) if not ad_a else (True, "autodora")
+        if ad_a or ad_b:
+            return ""
     vp = locate_clean_viewport(game, [fa])
 
     if vp is not None:
@@ -1359,7 +1368,7 @@ def ingest_raw_videos_or_staging_to_workbench(
                 pb = out_sub / f"f_{idx:03d}_t{ts:.1f}s_b.jpg"
                 Image.fromarray(arr_a).save(pa, quality=92)
                 Image.fromarray(arr_b).save(pb, quality=92)
-                enqueue_raw_frame_pair_into_db(
+                sid_v = enqueue_raw_frame_pair_into_db(
                     db,
                     raw_a_path=pa,
                     raw_b_path=pb,
@@ -1370,10 +1379,11 @@ def ingest_raw_videos_or_staging_to_workbench(
                     sample_id=f"raw__{game}__{vid_id}__f{idx:03d}",
                     ts_s=float(ts),
                 )
-                enqueued_scenes += 1
+                if sid_v:
+                    enqueued_scenes += 1
             processed_files += 1
         elif ext in image_exts:
-            enqueue_raw_frame_pair_into_db(
+            sid_i = enqueue_raw_frame_pair_into_db(
                 db,
                 raw_a_path=fp,
                 raw_b_path=fp,
@@ -1384,7 +1394,8 @@ def ingest_raw_videos_or_staging_to_workbench(
                 sample_id=f"raw__{game}__{vid_id}__img",
                 ts_s=0.0,
             )
-            enqueued_scenes += 1
+            if sid_i:
+                enqueued_scenes += 1
             processed_files += 1
 
     db.commit()

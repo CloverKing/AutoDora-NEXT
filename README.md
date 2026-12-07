@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v1.0.0-2E7D32.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-69%20C%2B%2B%20%2B%20205%20JVM%20%2B%2054%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-69%20C%2B%2B%20%2B%20204%20JVM%20%2B%2056%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -97,7 +97,7 @@
 ### 4. 紧凑悬浮胶囊、统一彩色抽屉与 1:1 盘面编排（`app` + `core-data`）
 
 - **紧凑矢量悬浮栏（4 态布局 · 左右自动吸边 · 重启位置记忆）**：
-  - 圆形 App 图标手柄（支持拖动、点击折叠/展开）+ 常驻 8 个高辨识度矢量图标：`✦ 计算` · `▶ 执行` · `■ 急停` · `〰 路径` · `▤ 结果卡片`（顶部实时展示棋盘规格、首/总连击、步数、**`⚡x.xx秒` 计算耗时与 `👆x.xx秒` 预计实际转珠时长**，切换划动速度即时刷新，触发起动浮标/角色珠起手时同步回显 `⚓号位+属性`）· `▦ 校准网格` · `🎚 调参抽屉` · `✕ 关闭`（切换至「高速录屏采集」模式时自动增显 **`● 录屏`** 按钮，并可在设置中自由开关是否显示于悬浮栏）。
+  - 圆形 App 图标手柄（支持拖动、点击折叠/展开）+ 常驻 8 个高辨识度矢量图标：`✦ 计算` · `▶ 执行` · `■ 急停` · `〰 路径`（**按游戏独立持久化记忆开关状态，关闭后每次计算/执行绝不自动恢复显示路径线与左上角珠色点**，方便录制无遮挡纯净实机素材） · `▤ 结果卡片`（顶部实时展示棋盘规格、首/总连击、步数、**`⚡x.xx秒` 计算耗时与 `👆x.xx秒` 预计实际转珠时长**，切换划动速度即时刷新，触发起动浮标/角色珠起手时同步回显 `⚓号位+属性`）· `▦ 校准网格` · `🎚 调参抽屉` · `✕ 关闭`（切换至「高速录屏采集」模式时自动增显 **`● 录屏`** 按钮，并可在设置中自由开关是否显示于悬浮栏）。
   - 在启动页或悬浮抽屉「设置 → 外观、主题与语言」中可随时 1:1 同步热切 **排列方向（横排 / 竖排）** 与 **停靠侧（靠左 / 靠右）** 共 4 种形态：
     - **横排靠左**：App 图标居左贴边，主栏向右展开；**横排靠右**：App 图标居右贴边，主栏向左展开，折叠与展开单球均锁定右边缘不跳动。
     - **竖排靠左 / 靠右**：停靠左侧时次级面板向右侧并列展开，停靠右侧时向左侧并列展开并自动按剩余宽度缩放防裁切。
@@ -238,7 +238,7 @@ AutoDora-NEXT/
 powershell -ExecutionPolicy Bypass -File solver-core/run-tests.ps1
 ```
 
-### 3. Android 全模块 JVM 单测（203/203）与 APK 构建
+### 3. Android 全模块 JVM 单测（204/204）与 APK 构建
 
 ```powershell
 # 运行全部模块单元测试并构建 Debug APK
@@ -248,7 +248,7 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取与 ML 管线单测（54/54）
+### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取与 ML 管线单测（56/56）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v

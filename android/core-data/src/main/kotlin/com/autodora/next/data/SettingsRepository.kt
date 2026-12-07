@@ -81,6 +81,7 @@ data class AppSettings(
     val autoCaptureInBattleEnemyInfo: Boolean = true,  // Real-time OCR capture of in-battle long-press Enemy Skill popup
     val autoEnemyIconDetectEnabled: Boolean = true, // Stage 2B EnemyIconNetV1 collaborative battle icon verifier
     val trainingDataCollectionEnabled: Boolean = true, // Unlimited dual-track on-device capture (boards + enemy popups)
+    val showPathOverlay: Boolean = true,        // Persistent floating-bar '线' toggle (never auto-restored by solve!)
     val showOrbBadgesOnPath: Boolean = true,    // Show compact recognized orb badges so users verify board accuracy at a glance
     val lockCustomBoardOpsAcrossTurns: Boolean = false, // Persist custom board priority/reserve/checkpoint marks across turns
     val holdReplanEnabled: Boolean = false,     // Toggle mode: when ON, '行' executes Hold-and-Replan (按住重算)
@@ -121,6 +122,7 @@ data class AppSettings(
     val pad0ShowFloatingRecordButton: Boolean = true,
     val pad0MultiFrameCount: Int = 2,
     val pad0UseAiRecognizer: Boolean = true,
+    val pad0ShowPathOverlay: Boolean = true,
     val pad0ShowOrbBadgesOnPath: Boolean = true,
     val pad0TrainingDataCollectionEnabled: Boolean = true,
     val pad0LockCustomBoardOpsAcrossTurns: Boolean = false,
@@ -159,6 +161,7 @@ data class AppSettings(
     val padClassicShowFloatingRecordButton: Boolean = true,
     val padClassicMultiFrameCount: Int = 2,
     val padClassicUseAiRecognizer: Boolean = true,
+    val padClassicShowPathOverlay: Boolean = true,
     val padClassicShowOrbBadgesOnPath: Boolean = true,
     val padClassicTrainingDataCollectionEnabled: Boolean = true,
     val padClassicLockCustomBoardOpsAcrossTurns: Boolean = false,
@@ -296,6 +299,18 @@ data class AppSettings(
         GameProfile.TOS -> copy(useAiRecognizer = enabled)
         GameProfile.PAD0 -> copy(pad0UseAiRecognizer = enabled)
         GameProfile.PAD_CLASSIC -> copy(padClassicUseAiRecognizer = enabled)
+    }
+
+    fun showPathOverlayFor(profile: GameProfile): Boolean = when (profile) {
+        GameProfile.TOS -> showPathOverlay
+        GameProfile.PAD0 -> pad0ShowPathOverlay
+        GameProfile.PAD_CLASSIC -> padClassicShowPathOverlay
+    }
+
+    fun withShowPathOverlayFor(profile: GameProfile, enabled: Boolean): AppSettings = when (profile) {
+        GameProfile.TOS -> copy(showPathOverlay = enabled)
+        GameProfile.PAD0 -> copy(pad0ShowPathOverlay = enabled)
+        GameProfile.PAD_CLASSIC -> copy(padClassicShowPathOverlay = enabled)
     }
 
     fun showOrbBadgesOnPathFor(profile: GameProfile): Boolean = when (profile) {
@@ -648,6 +663,7 @@ class SettingsRepository(private val context: Context) {
         val AUTO_CAPTURE_IN_BATTLE_ENEMY = booleanPreferencesKey("vision_auto_capture_in_battle_enemy")
         val AUTO_ENEMY_ICON_DETECT_ENABLED = booleanPreferencesKey("vision_auto_enemy_icon_detect")
         val TRAINING_DATA_COLLECTION_ENABLED = booleanPreferencesKey("ml_training_data_collection_enabled")
+        val SHOW_PATH_OVERLAY = booleanPreferencesKey("ux_show_path_overlay")
         val SHOW_ORB_BADGES = booleanPreferencesKey("ux_show_orb_badges")
         val LOCK_CUSTOM_BOARD_OPS = booleanPreferencesKey("ux_lock_custom_board_ops")
 
@@ -681,6 +697,7 @@ class SettingsRepository(private val context: Context) {
         val PAD0_SHOW_FLOATING_RECORD_BUTTON = booleanPreferencesKey("pad0_show_floating_record_btn")
         val PAD0_MULTI_FRAME_COUNT = intPreferencesKey("pad0_multi_frames")
         val PAD0_USE_AI_RECOGNIZER = booleanPreferencesKey("pad0_use_ai_recognizer")
+        val PAD0_SHOW_PATH_OVERLAY = booleanPreferencesKey("pad0_show_path_overlay")
         val PAD0_SHOW_ORB_BADGES = booleanPreferencesKey("pad0_show_orb_badges")
         val PAD0_TRAINING_DATA_COLLECTION_ENABLED = booleanPreferencesKey("pad0_training_data_collection")
         val PAD0_LOCK_CUSTOM_BOARD_OPS = booleanPreferencesKey("pad0_lock_custom_board_ops")
@@ -715,6 +732,7 @@ class SettingsRepository(private val context: Context) {
         val PAD_CLASSIC_SHOW_FLOATING_RECORD_BUTTON = booleanPreferencesKey("pad_classic_show_floating_record_btn")
         val PAD_CLASSIC_MULTI_FRAME_COUNT = intPreferencesKey("pad_classic_multi_frames")
         val PAD_CLASSIC_USE_AI_RECOGNIZER = booleanPreferencesKey("pad_classic_use_ai_recognizer")
+        val PAD_CLASSIC_SHOW_PATH_OVERLAY = booleanPreferencesKey("pad_classic_show_path_overlay")
         val PAD_CLASSIC_SHOW_ORB_BADGES = booleanPreferencesKey("pad_classic_show_orb_badges")
         val PAD_CLASSIC_TRAINING_DATA_COLLECTION_ENABLED = booleanPreferencesKey("pad_classic_training_data_collection")
         val PAD_CLASSIC_LOCK_CUSTOM_BOARD_OPS = booleanPreferencesKey("pad_classic_lock_custom_board_ops")
@@ -767,6 +785,7 @@ class SettingsRepository(private val context: Context) {
         autoCaptureInBattleEnemyInfo = p[Keys.AUTO_CAPTURE_IN_BATTLE_ENEMY] ?: (p[Keys.AUTO_ENEMY_SKILL_OCR_ENABLED] ?: true),
         autoEnemyIconDetectEnabled = p[Keys.AUTO_ENEMY_ICON_DETECT_ENABLED] ?: true,
         trainingDataCollectionEnabled = p[Keys.TRAINING_DATA_COLLECTION_ENABLED] ?: true,
+        showPathOverlay = p[Keys.SHOW_PATH_OVERLAY] ?: true,
         showOrbBadgesOnPath = p[Keys.SHOW_ORB_BADGES] ?: true,
         lockCustomBoardOpsAcrossTurns = p[Keys.LOCK_CUSTOM_BOARD_OPS] ?: false,
         holdReplanEnabled = p[Keys.HOLD_REPLAN_ENABLED] ?: false,
@@ -805,6 +824,7 @@ class SettingsRepository(private val context: Context) {
         pad0ShowFloatingRecordButton = p[Keys.PAD0_SHOW_FLOATING_RECORD_BUTTON] ?: true,
         pad0MultiFrameCount = (p[Keys.PAD0_MULTI_FRAME_COUNT] ?: 2).coerceIn(1, 3),
         pad0UseAiRecognizer = p[Keys.PAD0_USE_AI_RECOGNIZER] ?: true,
+        pad0ShowPathOverlay = p[Keys.PAD0_SHOW_PATH_OVERLAY] ?: true,
         pad0ShowOrbBadgesOnPath = p[Keys.PAD0_SHOW_ORB_BADGES] ?: true,
         pad0TrainingDataCollectionEnabled = p[Keys.PAD0_TRAINING_DATA_COLLECTION_ENABLED] ?: true,
         pad0LockCustomBoardOpsAcrossTurns = p[Keys.PAD0_LOCK_CUSTOM_BOARD_OPS] ?: false,
@@ -843,6 +863,7 @@ class SettingsRepository(private val context: Context) {
         padClassicShowFloatingRecordButton = p[Keys.PAD_CLASSIC_SHOW_FLOATING_RECORD_BUTTON] ?: true,
         padClassicMultiFrameCount = (p[Keys.PAD_CLASSIC_MULTI_FRAME_COUNT] ?: 2).coerceIn(1, 3),
         padClassicUseAiRecognizer = p[Keys.PAD_CLASSIC_USE_AI_RECOGNIZER] ?: true,
+        padClassicShowPathOverlay = p[Keys.PAD_CLASSIC_SHOW_PATH_OVERLAY] ?: true,
         padClassicShowOrbBadgesOnPath = p[Keys.PAD_CLASSIC_SHOW_ORB_BADGES] ?: true,
         padClassicTrainingDataCollectionEnabled = p[Keys.PAD_CLASSIC_TRAINING_DATA_COLLECTION_ENABLED] ?: true,
         padClassicLockCustomBoardOpsAcrossTurns = p[Keys.PAD_CLASSIC_LOCK_CUSTOM_BOARD_OPS] ?: false,
@@ -903,6 +924,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.AUTO_ENEMY_SKILL_OCR_ENABLED] = next.autoEnemySkillOcrEnabled
             p[Keys.AUTO_ENEMY_ICON_DETECT_ENABLED] = next.autoEnemyIconDetectEnabled
             p[Keys.TRAINING_DATA_COLLECTION_ENABLED] = next.trainingDataCollectionEnabled
+            p[Keys.SHOW_PATH_OVERLAY] = next.showPathOverlay
             p[Keys.SHOW_ORB_BADGES] = next.showOrbBadgesOnPath
             p[Keys.LOCK_CUSTOM_BOARD_OPS] = next.lockCustomBoardOpsAcrossTurns
             p[Keys.HOLD_REPLAN_ENABLED] = next.holdReplanEnabled
@@ -933,6 +955,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.PAD0_SHOW_FLOATING_RECORD_BUTTON] = next.pad0ShowFloatingRecordButton
             p[Keys.PAD0_MULTI_FRAME_COUNT] = next.pad0MultiFrameCount.coerceIn(1, 3)
             p[Keys.PAD0_USE_AI_RECOGNIZER] = next.pad0UseAiRecognizer
+            p[Keys.PAD0_SHOW_PATH_OVERLAY] = next.pad0ShowPathOverlay
             p[Keys.PAD0_SHOW_ORB_BADGES] = next.pad0ShowOrbBadgesOnPath
             p[Keys.PAD0_TRAINING_DATA_COLLECTION_ENABLED] = next.pad0TrainingDataCollectionEnabled
             p[Keys.PAD0_LOCK_CUSTOM_BOARD_OPS] = next.pad0LockCustomBoardOpsAcrossTurns
@@ -965,6 +988,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.PAD_CLASSIC_SHOW_FLOATING_RECORD_BUTTON] = next.padClassicShowFloatingRecordButton
             p[Keys.PAD_CLASSIC_MULTI_FRAME_COUNT] = next.padClassicMultiFrameCount.coerceIn(1, 3)
             p[Keys.PAD_CLASSIC_USE_AI_RECOGNIZER] = next.padClassicUseAiRecognizer
+            p[Keys.PAD_CLASSIC_SHOW_PATH_OVERLAY] = next.padClassicShowPathOverlay
             p[Keys.PAD_CLASSIC_SHOW_ORB_BADGES] = next.padClassicShowOrbBadgesOnPath
             p[Keys.PAD_CLASSIC_TRAINING_DATA_COLLECTION_ENABLED] = next.padClassicTrainingDataCollectionEnabled
             p[Keys.PAD_CLASSIC_LOCK_CUSTOM_BOARD_OPS] = next.padClassicLockCustomBoardOpsAcrossTurns

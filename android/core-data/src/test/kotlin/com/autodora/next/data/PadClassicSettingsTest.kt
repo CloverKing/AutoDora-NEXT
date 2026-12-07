@@ -107,6 +107,9 @@ class PadClassicSettingsTest {
             .withUseAiRecognizerFor(GameProfile.TOS, true)
             .withUseAiRecognizerFor(GameProfile.PAD0, false)
             .withUseAiRecognizerFor(GameProfile.PAD_CLASSIC, true)
+            .withShowPathOverlayFor(GameProfile.TOS, false)
+            .withShowPathOverlayFor(GameProfile.PAD0, true)
+            .withShowPathOverlayFor(GameProfile.PAD_CLASSIC, false)
             .withShowOrbBadgesOnPathFor(GameProfile.TOS, false)
             .withShowOrbBadgesOnPathFor(GameProfile.PAD0, true)
             .withShowOrbBadgesOnPathFor(GameProfile.PAD_CLASSIC, false)
@@ -160,6 +163,10 @@ class PadClassicSettingsTest {
         assertTrue(s.useAiRecognizerFor(GameProfile.TOS))
         assertFalse(s.useAiRecognizerFor(GameProfile.PAD0))
         assertTrue(s.useAiRecognizerFor(GameProfile.PAD_CLASSIC))
+
+        assertFalse(s.showPathOverlayFor(GameProfile.TOS))
+        assertTrue(s.showPathOverlayFor(GameProfile.PAD0))
+        assertFalse(s.showPathOverlayFor(GameProfile.PAD_CLASSIC))
 
         assertEquals(CaptureMode.MEDIA_PROJECTION, s.captureModeFor(GameProfile.TOS))
         assertEquals(CaptureMode.ACCESSIBILITY, s.captureModeFor(GameProfile.PAD0))
@@ -220,5 +227,18 @@ class PadClassicSettingsTest {
         assertTrue(presets.any { it.baseConfig.padClassicDamageStyle == PadClassicDamageStyle.CONNECT_12_COMBO })
         assertTrue(presets.any { it.baseConfig.padClassicDamageStyle == PadClassicDamageStyle.ROW_6_COMBO })
         assertTrue(presets.any { it.baseConfig.padClassicDamageStyle == PadClassicDamageStyle.VDP_3X3_COMBO && it.baseConfig.padClassicRequireHeartL })
+    }
+
+    @Test
+    fun showPathOverlayDefaultsTrueAndPersistsPerGameIndependently() {
+        val defaults = AppSettings()
+        assertTrue(defaults.showPathOverlayFor(GameProfile.TOS))
+        assertTrue(defaults.showPathOverlayFor(GameProfile.PAD0))
+        assertTrue(defaults.showPathOverlayFor(GameProfile.PAD_CLASSIC))
+
+        val tosHidden = defaults.withShowPathOverlayFor(GameProfile.TOS, false)
+        assertFalse(tosHidden.showPathOverlayFor(GameProfile.TOS))
+        assertTrue(tosHidden.showPathOverlayFor(GameProfile.PAD0))
+        assertTrue(tosHidden.showPathOverlayFor(GameProfile.PAD_CLASSIC))
     }
 }

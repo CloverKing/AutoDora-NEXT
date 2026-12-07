@@ -40,6 +40,224 @@ import numpy as np
 from PIL import Image
 
 
+# Strictly CHROMATIC Material-UI orb badge palette from Android `PathOverlayView.elementColor()`
+# (excludes neutral gray JAMMER/UNKNOWN so gray petrified/monochrome stones never false-trigger!)
+_AD_CHROMATIC_DOT_COLORS = np.array(
+    [
+        [33, 150, 243],   # WATER
+        [244, 67, 54],    # FIRE
+        [76, 175, 80],    # WOOD
+        [255, 214, 0],    # LIGHT
+        [156, 39, 176],   # DARK
+        [236, 64, 122],   # HEART
+        [142, 36, 170],   # POISON
+    ],
+    dtype=np.float32,
+)
+_ALL_CHROMATIC_DOT_REFS = np.concatenate(
+    [
+        _AD_CHROMATIC_DOT_COLORS,
+        _AD_CHROMATIC_DOT_COLORS * 0.82 + 6.0,
+        _AD_CHROMATIC_DOT_COLORS * 0.62 + 8.0,
+    ],
+    axis=0,
+)
+
+
+def detect_autodora_board_overlay(
+    board_rgb: np.ndarray,
+    cols: int = 6,
+    rows: int = 5,
+) -> tuple[bool, str]:
+    """
+    Resolution-invariant detector for AutoDora's own visual markings on a game board crop:
+      1) `autodora_light_drawer_on_board`: light-theme floating drawer / white card overlapping >= 14% of board;
+      2) `autodora_orb_color_dots`: top-left Material-UI solid colored orb circles (`PathOverlayView` `showOrbBadges`);
+      3) `autodora_path_overlay`: vivid Material-Green `起` (`RGB(0,200,83)`) or Material-Pink `终` (`RGB(233,30,99)`)
+         circular markers with 360-degree white rings (catches path-only frames even when `showOrbBadges=False`).
+    Verified at 0.00% false-positive rate (0 / 1,877) across pure YouTube gameplay boards.
+    """
+    if board_rgb is None or board_rgb.ndim != 3 or board_rgb.shape[0] < 32 or board_rgb.shape[1] < 32:
+        return False, "clean"
+    cols = max(3, int(cols))
+    rows = max(3, int(rows))
+    tw, th = cols * 64, rows * 64
+    if board_rgb.shape[1] != tw or board_rgb.shape[0] != th:
+        arr = np.asarray(Image.fromarray(board_rgb).resize((tw, th), Image.Resampling.BILINEAR), dtype=np.float32)
+    else:
+        arr = board_rgb.astype(np.float32)
+
+    # 1) Light-theme AutoDora tuning drawer overlapping >= 14% of board rows
+    b_min = arr.min(axis=-1)
+    b_max = arr.max(axis=-1)
+    white_flat_rows = float((((b_min >= 198.0) & ((b_max - b_min) <= 24.0)).mean(axis=1) >= 0.58).mean())
+    if white_flat_rows >= 0.14:
+        return True, "autodora_light_drawer_on_board"
+
+    cells = arr.reshape(rows, 64, cols, 64, 3).transpose(0, 2, 1, 3, 4).reshape(rows * cols, 64, 64, 3)
+    n_cells = rows * cols
+
+    # 2) AutoDora top-left chromatic orb-color dots (showOrbBadges == True)
+    # Uses 3D RGB Euclidean contrast against `(0:2, 0:2)` cell corner so BOTH dark-brown ToS / Classic P&D
+    # grid frames AND light-beige P&D 0 grid frames detect top-left Material-UI colored dots identically!
+    corner_rgb = cells[:, 0:2, 0:2, :].mean(axis=(1, 2))
+    dot_hit = np.zeros((n_cells,), dtype=bool)
+    best_color_idx = np.full((n_cells,), -1, dtype=np.int32)
+    n_base = _AD_CHROMATIC_DOT_COLORS.shape[0]
+    for py in (4, 6, 8, 10):
+        for px in (4, 6, 8, 10):
+            patch = cells[:, py : py + 4, px : px + 4, :]
+            p_mean = patch.mean(axis=(1, 2))
+            p_chroma = p_mean.max(axis=-1) - p_mean.min(axis=-1)
+            p_std = patch.std(axis=(1, 2)).mean(axis=-1)
+            d_mat = np.linalg.norm(p_mean[:, None, :] - _ALL_CHROMATIC_DOT_REFS[None, :, :], axis=-1)
+            min_idx = d_mat.argmin(axis=-1)
+            dists = d_mat[np.arange(n_cells), min_idx]
+            corner_dist = np.linalg.norm(p_mean - corner_rgb, axis=-1)
+            ok = (p_chroma >= 42.0) & (p_std <= 17.5) & (dists <= 30.0) & (corner_dist >= 38.0)
+            newly = ok & (~dot_hit)
+            best_color_idx[newly] = min_idx[newly] % n_base
+            dot_hit |= ok
+
+    dot_ratio = float(dot_hit.mean())
+    distinct_colors = int(len(set(best_color_idx[dot_hit].tolist())))
+    if (dot_ratio >= 0.42 and distinct_colors >= 2) or dot_ratio >= 0.52:
+        return True, f"autodora_orb_color_dots({dot_ratio:.2f})"
+
+    # 3) Bounded circular Start ('起' RGB(0,200,83)) & End ('终' RGB(233,30,99)) markers at cell center (32, 32)
+    ctr = cells[:, 10:54, 10:54, :]
+    yy, xx = np.ogrid[:44, :44]
+    rr = np.sqrt((yy - 21.5) ** 2 + (xx - 21.5) ** 2)
+    white_px = (ctr.min(axis=-1) >= 195.0) & ((ctr.max(axis=-1) - ctr.min(axis=-1)) <= 42.0)
+    green_px = (
+        (ctr[..., 0] <= 58.0)
+        & (ctr[..., 1] >= 155.0)
+        & (ctr[..., 1] <= 232.0)
+        & (ctr[..., 2] >= 48.0)
+        & (ctr[..., 2] <= 130.0)
+        & ((ctr[..., 1] - ctr[..., 0]) >= 115.0)
+        & ((ctr[..., 1] - ctr[..., 2]) >= 55.0)
+    )
+    pink_px = (
+        (ctr[..., 0] >= 175.0)
+        & (ctr[..., 1] <= 78.0)
+        & (ctr[..., 2] >= 62.0)
+        & (ctr[..., 2] <= 148.0)
+        & ((ctr[..., 0] - ctr[..., 1]) >= 125.0)
+        & ((ctr[..., 0] - ctr[..., 2]) >= 65.0)
+    )
+
+    for r_in, r_g0, r_g1, r_out, min_g, min_p, min_q, require_both in (
+        (11.0, 10.8, 16.5, 18.5, 52, 34, 4, False),
+        (8.5, 7.2, 12.8, 15.5, 28, 20, 3, True),
+    ):
+        inner_mask = rr <= r_in
+        ring_mask = (rr >= r_g0) & (rr <= r_g1)
+        outer_mask = rr >= r_out
+        inner_area = float(inner_mask.sum())
+        outer_area = float(outer_mask.sum())
+        ring_q1 = (white_px[:, :22, :22] & ring_mask[None, :22, :22]).sum(axis=(1, 2))
+        ring_q2 = (white_px[:, :22, 22:] & ring_mask[None, :22, 22:]).sum(axis=(1, 2))
+        ring_q3 = (white_px[:, 22:, :22] & ring_mask[None, 22:, :22]).sum(axis=(1, 2))
+        ring_q4 = (white_px[:, 22:, 22:] & ring_mask[None, 22:, 22:]).sum(axis=(1, 2))
+        has_4quad_ring = (ring_q1 >= min_q) & (ring_q2 >= min_q) & (ring_q3 >= min_q) & (ring_q4 >= min_q)
+        inner_white = (white_px & inner_mask[None, :, :]).sum(axis=(1, 2))
+        inner_green = (green_px & inner_mask[None, :, :]).sum(axis=(1, 2))
+        outer_green = (green_px & outer_mask[None, :, :]).sum(axis=(1, 2))
+        start_cell = (
+            has_4quad_ring
+            & (inner_green >= min_g)
+            & (inner_white >= 6)
+            & (((inner_green + inner_white) / inner_area) >= 0.48)
+            & ((outer_green / outer_area) <= 0.14)
+        )
+        inner_pink = (pink_px & inner_mask[None, :, :]).sum(axis=(1, 2))
+        outer_pink = (pink_px & outer_mask[None, :, :]).sum(axis=(1, 2))
+        end_cell = (
+            has_4quad_ring
+            & (inner_pink >= min_p)
+            & (inner_white >= 5)
+            & (((inner_pink + inner_white) / inner_area) >= 0.36)
+            & ((outer_pink / outer_area) <= 0.14)
+        )
+        has_s = bool(np.any(start_cell))
+        has_e = bool(np.any(end_cell))
+        if (has_s and has_e) or ((not require_both) and (has_s or has_e)):
+            return True, "autodora_path_overlay"
+
+    return False, "clean"
+
+
+def _is_fullres_tos_popup(rgb: np.ndarray) -> bool:
+    h, w, _ = rgb.shape
+    if w > int(h * 1.15):
+        return False
+    c_roi = rgb[int(h * 0.30) : int(h * 0.68), int(w * 0.10) : int(w * 0.90)].astype(np.float32)
+    c_gray = 0.299 * c_roi[..., 0] + 0.587 * c_roi[..., 1] + 0.114 * c_roi[..., 2]
+    dark_f = float((c_gray < 54.0).mean())
+    txt_f = float((c_gray > 180.0).mean())
+    bot_v = float(rgb[int(h * 0.70) : int(h * 0.94), int(w * 0.08) : int(w * 0.92)].max(axis=-1).mean())
+    return bool(dark_f >= 0.46 and 0.006 <= txt_f <= 0.22 and bot_v < 98.0)
+
+
+def _canonical_phone_board_box(rgb: np.ndarray, game: str) -> tuple[tuple[int, int, int, int], int, int]:
+    h, w, _ = rgb.shape
+    if game == "pad0" and w > int(h * 1.2):
+        bx0, bx1 = int(round(w * 0.535)), int(round(w * 0.945))
+        by1 = int(round(h * 0.880))
+        bh = int(round((bx1 - bx0) * 5.0 / 6.0))
+        return (bx0, max(0, by1 - bh), bx1, by1), 6, 5
+    if game == "pad0":
+        bx0, bx1 = int(round(w * 0.017)), int(round(w * 0.983))
+        by1 = int(round(h * 0.994))
+        bh = int(round((bx1 - bx0) * 5.0 / 6.0))
+        return (bx0, max(0, by1 - bh), bx1, by1), 6, 5
+    if game == "pad_classic":
+        bx0, bx1 = int(round(w * 0.008)), int(round(w * 0.992))
+        by1 = int(round(h * 0.953))
+        bh = int(round((bx1 - bx0) * 5.0 / 6.0))
+        return (bx0, max(0, by1 - bh), bx1, by1), 6, 5
+    aspect = h / float(max(1, w))
+    by1 = int(round(h * (0.935 if aspect >= 2.05 else 0.985)))
+    bh = int(round(w * 5.0 / 6.0))
+    return (0, max(0, by1 - bh), w, by1), 6, 5
+
+
+def frame_has_autodora_board_overlay(frame_rgb: np.ndarray, game: str = "tos") -> tuple[bool, str]:
+    """
+    Checks a full raw frame (screenshot or decoded video frame) for AutoDora markings on the board.
+    Preserves ToS long-press enemy skill popups (`False, 'popup'`) while catching AutoDora top-left
+    orb-color dots, trajectory path markers, and floating tuning drawers overlapping the board.
+    """
+    if frame_rgb is None or frame_rgb.ndim != 3 or frame_rgb.shape[0] < 64 or frame_rgb.shape[1] < 64:
+        return False, "clean"
+    if game == "tos" and _is_fullres_tos_popup(frame_rgb):
+        return False, "popup"
+
+    from ml.tools.clean_game_viewport import locate_clean_viewport
+
+    candidates: list[tuple[tuple[int, int, int, int], int, int]] = []
+    vp = locate_clean_viewport(game, [frame_rgb])
+    if vp is not None:
+        candidates.append((vp.board_box, int(vp.cols), int(vp.rows)))
+
+    h, w, _ = frame_rgb.shape
+    is_portrait_phone = w <= int(h * 0.85) or (game == "pad0" and w > int(h * 1.2))
+    if is_portrait_phone:
+        fb_box, fb_c, fb_r = _canonical_phone_board_box(frame_rgb, game)
+        if not candidates or abs(candidates[0][0][3] - fb_box[3]) > int(0.06 * h):
+            candidates.append((fb_box, fb_c, fb_r))
+
+    for (x0, y0, x1, y1), cols, rows in candidates:
+        x0_c, y0_c = max(0, int(x0)), max(0, int(y0))
+        x1_c, y1_c = min(w, int(x1)), min(h, int(y1))
+        if (x1_c - x0_c) >= 48 and (y1_c - y0_c) >= 48:
+            hit, rsn = detect_autodora_board_overlay(frame_rgb[y0_c:y1_c, x0_c:x1_c], cols=cols, rows=rows)
+            if hit:
+                return True, rsn
+    return False, "clean"
+
+
 @dataclass(frozen=True)
 class VideoStreamInfo:
     duration_s: float
@@ -309,6 +527,35 @@ def _select_plateau_timestamps(
     b_flat = (np.abs(bf[:, :, 1:, :] - bf[:, :, :-1, :]).mean(axis=-1) < 2.8).mean(axis=(1, 2)) if bf.shape[2] > 2 else np.zeros((n,), dtype=np.float32)
     is_ui_occluded = (h_flat > 0.68) | (b_flat > 0.62)
 
+    # 2b) Low-res AutoDora path / summary-card hint so Pass 1 NEVER merges clean pre-calculation turns
+    # with post-calculation AutoDora-marked turns or picks the post-calculation plateau over the clean one!
+    ad_green_frac = (
+        (bf[..., 0] <= 62.0)
+        & (bf[..., 1] >= 150.0)
+        & (bf[..., 1] <= 235.0)
+        & (bf[..., 2] >= 45.0)
+        & (bf[..., 2] <= 135.0)
+        & ((bf[..., 1] - bf[..., 0]) >= 105.0)
+        & ((bf[..., 1] - bf[..., 2]) >= 48.0)
+    ).mean(axis=(1, 2))
+    ad_pink_frac = (
+        (bf[..., 0] >= 170.0)
+        & (bf[..., 1] <= 82.0)
+        & (bf[..., 2] >= 58.0)
+        & (bf[..., 2] <= 152.0)
+        & ((bf[..., 0] - bf[..., 1]) >= 110.0)
+        & ((bf[..., 0] - bf[..., 2]) >= 55.0)
+    ).mean(axis=(1, 2))
+    hud_white_card = ((hf.min(axis=-1) >= 205.0) & ((hf.max(axis=-1) - hf.min(axis=-1)) <= 22.0)).mean(axis=(1, 2))
+    board_white_card = ((bf.min(axis=-1) >= 205.0) & ((bf.max(axis=-1) - bf.min(axis=-1)) <= 22.0)).mean(axis=(1, 2))
+    px_area = max(1.0, float(bf.shape[1] * bf.shape[2]))
+    min_disc_frac = 1.8 / px_area
+    is_autodora_hint = (
+        ((ad_green_frac >= min_disc_frac) & (ad_green_frac <= 0.06) & (ad_pink_frac >= min_disc_frac) & (ad_pink_frac <= 0.06))
+        | (board_white_card >= 0.16)
+        | ((hud_white_card >= 0.22) & ((ad_green_frac >= min_disc_frac) | (ad_pink_frac >= min_disc_frac)))
+    )
+
     # 3) ToS dark centered enemy skill popup detector on low-res viewport (computed BEFORE blank gate!)
     is_popup = np.zeros((n,), dtype=bool)
     if game == "tos" and not is_pad0_landscape:
@@ -344,7 +591,12 @@ def _select_plateau_timestamps(
             i += 1
             continue
         j = i + 1
-        while j < n and static_ok[j] and (bool(is_popup[j]) == bool(is_popup[i])):
+        while (
+            j < n
+            and static_ok[j]
+            and (bool(is_popup[j]) == bool(is_popup[i]))
+            and (bool(is_autodora_hint[j]) == bool(is_autodora_hint[i]))
+        ):
             if bool(is_popup[i]):
                 if _hamming64(dh_hud[j], dh_hud[i]) > 10:
                     break
@@ -385,6 +637,7 @@ def _select_plateau_timestamps(
             "duration_s": round(float(span_len) / float(plan.scan_fps), 2),
             "is_popup": bool(is_popup[best_k]),
             "is_occluded": bool(is_ui_occluded[best_k]),
+            "is_autodora_hint": bool(is_autodora_hint[best_k]) and not bool(is_popup[best_k]),
             "texture": float(texture_score[best_k]),
             "motion": float(motion_board[best_k]),
             "dh_board": dh_board[best_k],
@@ -427,9 +680,10 @@ def _select_plateau_timestamps(
         if filtered:
             plateaus = filtered
 
-    # 7) Global perceptual deduplication across the entire video (eliminates repeated identical turns)
+    # 7) Global perceptual deduplication across the entire video (eliminates repeated identical turns;
+    # strictly prefers clean pre-calculation plateaus over post-calculation AutoDora-marked plateaus!)
     unique_plateaus: list[dict[str, Any]] = []
-    for cand in sorted(plateaus, key=lambda p: (p["is_occluded"], p["motion"], -p["texture"])):
+    for cand in sorted(plateaus, key=lambda p: (p["is_autodora_hint"], p["is_occluded"], p["motion"], -p["texture"])):
         is_dup = False
         for kept in unique_plateaus:
             if cand["is_popup"] != kept["is_popup"]:
@@ -470,7 +724,7 @@ def _select_plateau_timestamps(
 
         # Pass B: Guarantee at least 1 clean turn from EVERY distinct Enemy Wave (`dh_hud` distance > 10)!
         selected_huds = np.array([p["dh_hud"] for p in selected if not p["is_popup"]], dtype=np.uint64)
-        for p in sorted([r for r in remaining if not r["is_popup"]], key=lambda x: (x["is_occluded"], x["motion"], -x["texture"])):
+        for p in sorted([r for r in remaining if not r["is_popup"]], key=lambda x: (x["is_autodora_hint"], x["is_occluded"], x["motion"], -x["texture"])):
             if len(selected) >= plan.max_pairs:
                 break
             if selected_huds.size == 0 or int(_hamming64_vec(selected_huds, p["dh_hud"]).min()) > 10:
@@ -488,7 +742,7 @@ def _select_plateau_timestamps(
                 b_nov = float(_hamming64_vec(selected_boards, r["dh_board"]).min()) if selected_boards.size > 0 else 32.0
                 t_gap = float(np.abs(selected_ts - r["ts"]).min()) if selected_ts.size > 0 else 30.0
                 t_bonus = min(8.0, t_gap * 0.15)
-                occ_pen = -14.0 if r["is_occluded"] else 0.0
+                occ_pen = (-14.0 if r["is_occluded"] else 0.0) + (-28.0 if r["is_autodora_hint"] else 0.0)
                 sc = b_nov * 1.4 + t_bonus + min(10.0, r["texture"] * 0.2) - r["motion"] * 40.0 + occ_pen
                 if sc > best_sc:
                     best_sc = sc
@@ -526,10 +780,15 @@ def smart_extract_video_pairs(
     game: str = "tos",
     origin: str = "phone_pull",
     max_pairs: int | None = None,
+    filter_autodora_overlays: bool = True,
 ) -> tuple[list[tuple[float, np.ndarray, np.ndarray]], dict[str, Any]]:
     """
     Adaptive two-pass extractor returning `(pairs, sampling_report)` where each element of `pairs`
     is `(timestamp_s, frame_a_rgb_u8, frame_b_rgb_u8)` spaced by `0.33s`.
+    When `filter_autodora_overlays=True` (default), any decoded pair containing AutoDora's own
+    trajectory path lines, `起`/`终` rings, top-left orb-color dots, or floating drawer on the board
+    first attempts an earlier pre-calculation rewind (`-1.1s` / `-2.1s`) to rescue the clean turn,
+    and otherwise drops the polluted pair at extraction time so it never enters staging or Workbench.
     """
     info = probe_video_stream_info(video_path, ffmpeg)
     plan = select_sampling_plan(info.duration_s, origin=origin, max_pairs_override=max_pairs)
@@ -538,13 +797,14 @@ def smart_extract_video_pairs(
     report["plan"] = asdict(plan)
 
     pairs: list[tuple[float, np.ndarray, np.ndarray]] = []
+    rejected_autodora = 0
+    rescued_precalc = 0
     with tempfile.TemporaryDirectory(prefix="ad_smart_pairs_") as tmp:
         tmp_p = Path(tmp)
 
-        def _grab_pair(idx_ts: tuple[int, float]) -> tuple[int, float, np.ndarray, np.ndarray] | None:
-            idx, ts_a = idx_ts
-            pa = tmp_p / f"f_{idx:03d}_a.jpg"
-            pb = tmp_p / f"f_{idx:03d}_b.jpg"
+        def _decode_at(tag: str, ts_a: float) -> tuple[np.ndarray, np.ndarray] | None:
+            pa = tmp_p / f"{tag}_a.jpg"
+            pb = tmp_p / f"{tag}_b.jpg"
             ts_b = min(max(0.0, info.duration_s - 0.05), ts_a + plan.pair_gap_s)
             subprocess.run(
                 [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{ts_a:.2f}", "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(pa)],
@@ -560,14 +820,57 @@ def smart_extract_video_pairs(
             if pa.is_file():
                 arr_a = np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8)
                 arr_b = np.asarray(Image.open(pb).convert("RGB"), dtype=np.uint8) if pb.is_file() else arr_a.copy()
-                return (idx, round(ts_a, 2), arr_a, arr_b)
+                return arr_a, arr_b
             return None
+
+        def _grab_pair(idx_ts: tuple[int, float]) -> tuple[int, float, np.ndarray, np.ndarray, str] | None:
+            idx, ts_a = idx_ts
+            dec = _decode_at(f"f_{idx:03d}", ts_a)
+            if dec is None:
+                return None
+            arr_a, arr_b = dec
+            if not filter_autodora_overlays:
+                return (idx, round(ts_a, 2), arr_a, arr_b, "clean")
+
+            hit_a, _ = frame_has_autodora_board_overlay(arr_a, game)
+            hit_b, _ = frame_has_autodora_board_overlay(arr_b, game)
+            if not (hit_a or hit_b):
+                return (idx, round(ts_a, 2), arr_a, arr_b, "clean")
+
+            # Post-calculation AutoDora overlay hit: try rewinding 1.1s / 2.1s to rescue clean pre-calc board!
+            for r_idx, dt in enumerate((1.1, 2.1)):
+                ts_pre = round(ts_a - dt, 2)
+                if ts_pre < 0.08 or any(abs(ts_pre - ot) < 0.55 for ot in chosen_ts if ot != ts_a):
+                    continue
+                pre_dec = _decode_at(f"f_{idx:03d}_pre{r_idx}", ts_pre)
+                if pre_dec is None:
+                    continue
+                pre_a, pre_b = pre_dec
+                if float(pre_a.mean()) < 16.0 or float(pre_a.std()) < 14.0:
+                    continue
+                p_diff = float(np.abs(pre_a.astype(np.float32) - pre_b.astype(np.float32)).mean() / 255.0)
+                if p_diff > 0.055:
+                    continue
+                ph_a, _ = frame_has_autodora_board_overlay(pre_a, game)
+                ph_b, _ = frame_has_autodora_board_overlay(pre_b, game)
+                if not (ph_a or ph_b):
+                    return (idx, ts_pre, pre_a, pre_b, "rescued_precalc")
+
+            return (idx, round(ts_a, 2), arr_a, arr_b, "rejected_autodora")
 
         with ThreadPoolExecutor(max_workers=min(6, max(1, len(chosen_ts)))) as ex:
             results = [r for r in ex.map(_grab_pair, list(enumerate(chosen_ts))) if r is not None]
         results.sort(key=lambda r: r[0])
-        for _, ts_r, arr_a, arr_b in results:
+        for _, ts_r, arr_a, arr_b, status_tag in results:
+            if status_tag == "rejected_autodora":
+                rejected_autodora += 1
+                continue
+            if status_tag == "rescued_precalc":
+                rescued_precalc += 1
             pairs.append((ts_r, arr_a, arr_b))
 
+    pairs.sort(key=lambda item: item[0])
+    report["rescued_precalc_pairs"] = rescued_precalc
+    report["rejected_autodora_overlay_pairs"] = rejected_autodora
     report["extracted_highres_pairs"] = len(pairs)
     return pairs, report

@@ -288,7 +288,9 @@ class OverlayControllerService : Service() {
     private var boardEditorMode = false
     private var showResultCard = true
     private var summaryPillsExpanded = true
-    private var showPath = true
+    private var hasActivePathPreview = false
+    private val isEffectivePathVisible: Boolean
+        get() = settings.showPathOverlayFor(settings.activeGameProfile) && hasActivePathPreview
     private var calibrationMode = false
     private var enemyPopupCoveringBoard = false
     private var lastPresetConfigHash: Int = 0
@@ -460,6 +462,7 @@ class OverlayControllerService : Service() {
                 }
                 stopIconBtn.visibility = if (latest.showEmergencyStopFor(nextProfile)) View.VISIBLE else View.GONE
                 applyOverlayTheme()
+                refreshPathCanvas()
                 when {
                     isFirstEmission -> {
                         hasRestoredPosition = true
@@ -1054,9 +1057,17 @@ class OverlayControllerService : Service() {
         toolbarButtons.add(stopIconBtn)
         toolbarContainer.addView(stopIconBtn)
 
-        // Trajectory path overlay toggle ('线')
+        // Trajectory path overlay toggle ('线') — persistent per-game preference; never auto-restored by solve!
         pathIconBtn = makeIconBtn(R.drawable.ic_ov_path) {
-            showPath = !showPath
+            val prof = settings.activeGameProfile
+            val next = !settings.showPathOverlayFor(prof)
+            settings = settings.withShowPathOverlayFor(prof, next)
+            serviceScope.launch {
+                settingsRepository.update { it.withShowPathOverlayFor(prof, next) }
+            }
+            if (next && (lastSolveOutput != null || savedEditedBoard != null)) {
+                hasActivePathPreview = true
+            }
             refreshMainToggleChips()
             refreshPathCanvas()
         }
@@ -1318,7 +1329,7 @@ class OverlayControllerService : Service() {
                 boardEditor.setSavedState(true)
                 setBoardEditorMode(false)
                 invalidateLastSolution()
-                showPath = true
+                hasActivePathPreview = true
                 refreshMainToggleChips()
                 refreshActiveShieldStrip()
                 syncDrawerData()
@@ -1978,7 +1989,7 @@ class OverlayControllerService : Service() {
 
                 lastSolveOutput = solveOut
                 selectedSolutionIdx = 0
-                showPath = true
+                hasActivePathPreview = true
                 pathOverlayView.visibility = View.VISIBLE
                 refreshMainToggleChips()
                 updateSummaryStrip()
@@ -2042,14 +2053,14 @@ class OverlayControllerService : Service() {
                 val bestSol = solveOut.solutions.firstOrNull()
                 if (bestSol == null || (bestSol.totalCombo == 0 && bestSol.stepCount == 0)) {
                     invalidateLastSolution()
-                    showPath = true
+                    hasActivePathPreview = true
                     refreshPathCanvas()
                     toast(lctx.getString(R.string.ov_toast_edited_no_solution))
                 } else {
                     currentGeometry = geom
                     lastSolveOutput = solveOut
                     selectedSolutionIdx = 0
-                    showPath = true
+                    hasActivePathPreview = true
                     pathOverlayView.visibility = View.VISIBLE
                     refreshMainToggleChips()
                     updateSummaryStrip()
@@ -2396,7 +2407,7 @@ class OverlayControllerService : Service() {
                     serviceScope.launch(Dispatchers.Main) {
                         pathOverlayView.visibility = View.VISIBLE
                         if (currentPhase == OverlayPhase.MOVING) {
-                            showPath = true
+                            hasActivePathPreview = true
                             refreshMainToggleChips()
                             updateSummaryStrip()
                             refreshPathCanvas()
@@ -2723,7 +2734,7 @@ class OverlayControllerService : Service() {
                         )
                         lastSolveOutput = sweepOut
                         selectedSolutionIdx = 0
-                        showPath = true
+                        hasActivePathPreview = true
                         updateSummaryStrip()
                         refreshPathCanvas()
                         setPhase(OverlayPhase.IDLE)
@@ -2761,7 +2772,7 @@ class OverlayControllerService : Service() {
                 )
                 lastSolveOutput = solveOut
                 selectedSolutionIdx = 0
-                showPath = true
+                hasActivePathPreview = true
                 updateSummaryStrip()
                 refreshPathCanvas()
                 setPhase(OverlayPhase.IDLE)
@@ -2964,7 +2975,7 @@ class OverlayControllerService : Service() {
         lastPuzzleMaskMissing = false
         lastTrafficLightMissing = false
         selectedSolutionIdx = 0
-        showPath = false
+        hasActivePathPreview = false
         if (::summaryStrip.isInitialized) {
             updateSummaryStrip()
             refreshMainToggleChips()
@@ -2988,7 +2999,7 @@ class OverlayControllerService : Service() {
     }
 
     private fun hidePathOverlay() {
-        showPath = false
+        hasActivePathPreview = false
         refreshMainToggleChips()
         refreshPathCanvas(countdown = null)
     }
@@ -3509,10 +3520,10 @@ class OverlayControllerService : Service() {
                                         prev.blackWhiteOrbsDetected
                                 } ?: 0
                                 val hasActiveBuoyPreview = lastSolveOutput != null &&
-                                    showPath &&
+                                    isEffectivePathVisible &&
                                     ((lastRecognition?.startingBuoyCol ?: -1) >= 0 || currentSolution()?.usedCharacterOrb == true)
                                 val hasActiveDarkBoardPreview = lastSolveOutput != null &&
-                                    showPath &&
+                                    isEffectivePathVisible &&
                                     prevSpecialDarkCount >= 10
                                 if (r.startingBuoyCol < 0 &&
                                     !hasActiveBuoyPreview &&
@@ -3535,7 +3546,7 @@ class OverlayControllerService : Service() {
                             consecutiveMassQuestionTicks = 0
                             resetIdleBoardStabilityCache()
                             consecutiveEnemyModalTicks++
-                            val justHidPathOverlay = !enemyPopupCoveringBoard && (showPath || lastSolveOutput != null)
+                            val justHidPathOverlay = !enemyPopupCoveringBoard && isEffectivePathVisible
                             if (!enemyPopupCoveringBoard) {
                                 enemyPopupCoveringBoard = true
                                 refreshPathCanvas()
@@ -3813,7 +3824,7 @@ class OverlayControllerService : Service() {
                                 }
                                 val hadOverlay = flashMemoryTracker.currentLockedSnapshot() != null ||
                                     usedMemorizedSnapshot ||
-                                    (savedEditedBoard == null && (lastSolveOutput != null || showPath || lastRecognition != null))
+                                    (savedEditedBoard == null && (lastSolveOutput != null || hasActivePathPreview || lastRecognition != null))
                                 flashMemoryTracker.resetAll()
                                 usedMemorizedSnapshot = false
                                 enemyPopupCoveringBoard = false
@@ -3976,7 +3987,7 @@ class OverlayControllerService : Service() {
                                         refreshActiveShieldStrip()
                                     }
                                 }
-                                if (!showPath &&
+                                if (!isEffectivePathVisible &&
                                     !boardEditorMode &&
                                     !calibrationMode &&
                                     !usedMemorizedSnapshot &&
@@ -4013,7 +4024,7 @@ class OverlayControllerService : Service() {
                                             StabilityDecision.ALREADY_CAPTURED_THIS_TURN -> Unit
                                         }
                                     }
-                                } else if (showPath || boardEditorMode || calibrationMode || usedMemorizedSnapshot || lastSolveOutput != null) {
+                                } else if (isEffectivePathVisible || boardEditorMode || calibrationMode || usedMemorizedSnapshot || lastSolveOutput != null) {
                                     pendingStaticBoardFrame?.let { if (!it.isRecycled) it.recycle() }
                                     pendingStaticBoardFrame = null
                                     boardTurnStabilityTracker.reset()
@@ -4348,9 +4359,15 @@ class OverlayControllerService : Service() {
             styleIconBtn(executeIconBtn, bgColor = p.primaryContainer, iconTint = p.onPrimaryContainer, strokeColor = p.primary, enabled = true)
         }
 
-        // Trajectory line toggle ('线')
-        if (showPath) {
-            styleIconBtn(pathIconBtn, bgColor = p.primary, iconTint = p.onPrimary, strokeColor = null)
+        // Trajectory line toggle ('线') — reflects persistent per-game user switch (never auto-turns ON after solve!)
+        val pathToggleOn = settings.showPathOverlayFor(activeProf)
+        if (pathToggleOn) {
+            styleIconBtn(
+                pathIconBtn,
+                bgColor = if (hasActivePathPreview && hasSol) p.primary else p.primaryContainer,
+                iconTint = if (hasActivePathPreview && hasSol) p.onPrimary else p.onPrimaryContainer,
+                strokeColor = if (hasActivePathPreview && hasSol) null else p.primary
+            )
         } else {
             styleIconBtn(pathIconBtn, bgColor = p.chipOffBg, iconTint = p.chipOffText, strokeColor = p.chipOffStroke)
         }
@@ -5082,13 +5099,14 @@ class OverlayControllerService : Service() {
         } else {
             rawDisplayBoard
         }
+        val effectiveShowPath = isEffectivePathVisible
         pathOverlayView.updateState(
             geometry = currentGeometry,
             board = displayBoard,
             lowConfidence = if (usedMemorizedSnapshot || boardEditorMode || savedEditedBoard != null) emptyList() else (lastRecognition?.lowConfidenceIndices ?: emptyList()),
             solution = currentSolution(),
-            showPath = showPath,
-            showOrbBadges = settings.showOrbBadgesOnPathFor(settings.activeGameProfile),
+            showPath = effectiveShowPath,
+            showOrbBadges = effectiveShowPath && settings.showOrbBadgesOnPathFor(settings.activeGameProfile),
             calibrationMode = calibrationMode,
             countdownText = countdown,
             memorizedOverlayBoard = memBoard,
