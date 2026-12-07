@@ -622,6 +622,64 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ref_icon?group={grp}&id={iid}") as ric:
                             self.assertEqual(ric.status, 200)
                             self.assertGreater(len(ric.read()), 180)
+
+                    # 7) Verify complete 119-item categorized enemy skill catalog, race shield & non-board negative roundtrip
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/schema") as r_sc2:
+                        sc2 = json.loads(r_sc2.read().decode("utf-8"))
+                        self.assertEqual(len(sc2["enemy_icon_categories"]), 8)
+                        self.assertEqual(len(sc2["enemy_icons_ui"]), 119)
+                        ui_ids = {it["ui_id"] for it in sc2["enemy_icons_ui"]}
+                        for must_id in (
+                            "ENC_020_PCT_DEFENSE",
+                            "ENC_075_IMMUNE",
+                            "ENC_062_RECOVERY_REVERSAL",
+                            "RACE_SHIELD_GOD",
+                            "RACE_SHIELD_MACHINA",
+                            "ENC_019_POWER_MARK",
+                            "ENC_068_YIN_QI",
+                            "ENC_072_THUNDER_QI",
+                            "ENC_044_BARRIER",
+                            "ENC_080_MUD_SWAMP",
+                        ):
+                            self.assertIn(must_id, ui_ids)
+                        for it in sc2["enemy_icons_ui"]:
+                            with urllib.request.urlopen(
+                                f"http://127.0.0.1:{port}/api/ref_icon?group=ICON&id={it['ui_id']}"
+                            ) as ric_e:
+                                self.assertEqual(ric_e.status, 200)
+                                self.assertGreater(len(ric_e.read()), 180)
+
+                    norm_s, s_err, _ = lint_and_normalize_strip({
+                        "is_exhaustive": True,
+                        "boxes": [
+                            {
+                                "class_id": "ICON_RACE_SHIELD",
+                                "ui_id": "RACE_SHIELD_GOD",
+                                "race_shield": "GOD",
+                                "bbox_norm": [0.10, 0.15, 0.18, 0.28],
+                            },
+                            {
+                                "class_id": "HARD_NEG_MONSTER_PART",
+                                "ui_id": "ENC_020_PCT_DEFENSE",
+                                "is_hard_negative": True,
+                                "bbox_norm": [0.22, 0.15, 0.30, 0.28],
+                            },
+                        ],
+                    })
+                    self.assertEqual(s_err, [])
+                    self.assertEqual(norm_s["boxes"][0]["race_shield"], "GOD")
+                    self.assertEqual(norm_s["boxes"][0]["race_idx"], 1)
+                    self.assertEqual(norm_s["boxes"][0]["fine_skill_id"], "RACE_SHIELD_GOD")
+                    self.assertTrue(norm_s["boxes"][1]["is_hard_negative"])
+                    self.assertEqual(norm_s["boxes"][1]["fine_skill_id"], "ENC_020_PCT_DEFENSE")
+
+                    # 8) Verify zero duplicate action controls & CSS Grid zoom containment
+                    repo_static = Path(__file__).resolve().parents[1] / "tools" / "v3_annotator" / "static"
+                    html_txt = (repo_static / "index.html").read_text(encoding="utf-8")
+                    css_txt = (repo_static / "styles.css").read_text(encoding="utf-8")
+                    for banned_dup in ("btnRawApprove", "btnRawReject", "chkRawClear", "inpQuickDigit", "selDigitOp", "selDigitUnit"):
+                        self.assertNotIn(banned_dup, html_txt)
+                    self.assertIn("minmax(0, 1fr)", css_txt)
                 finally:
                     srv.shutdown()
                     srv.server_close()

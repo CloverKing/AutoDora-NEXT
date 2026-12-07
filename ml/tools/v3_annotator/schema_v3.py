@@ -275,6 +275,196 @@ ENEMY_ICON_V4_CATALOG: list[dict[str, Any]] = [
 ENEMY_ICON_V4_CLASSES = [item["id"] for item in ENEMY_ICON_V4_CATALOG]
 assert len(ENEMY_ICON_V4_CLASSES) == 43
 
+ENEMY_ICON_UI_CATEGORIES: list[dict[str, str]] = [
+    {"id": "HOT", "zh": "★高频常用"},
+    {"id": "ALL", "zh": "全部(119)"},
+    {"id": "COMBO_ELEM", "zh": "连击·粒数·多属"},
+    {"id": "SHAPE_PUZZLE", "zh": "拼图·形状·直排"},
+    {"id": "PROT_RACE_FORBID", "zh": "强化·加护·7族·禁消"},
+    {"id": "TERRAIN_STEP", "zh": "地形·起结·步数·浮标"},
+    {"id": "ORB_MARK", "zh": "特殊珠·视觉·6印记"},
+    {"id": "NON_BOARD", "zh": "非转珠敌技(负样本)"},
+]
+
+
+def _ic(
+    ui_id: str,
+    class_id: str,
+    cat: str,
+    zh: str,
+    py: str,
+    *,
+    enc: str = "",
+    hot: bool = False,
+    elem: bool = False,
+    digit: bool = False,
+    preset_elem: list[int] | None = None,
+    preset_race: str = "NONE",
+    preset_strict: bool = False,
+    preset_ench: bool = False,
+    preset_op: str = "NONE",
+    preset_unit: str = "NONE",
+    preset_val: int | None = None,
+    is_non_board_neg: bool = False,
+) -> dict[str, Any]:
+    return {
+        "ui_id": ui_id,
+        "id": ui_id,
+        "class_id": class_id,
+        "cat": cat,
+        "zh": zh,
+        "enc": enc,
+        "py": py,
+        "hot": hot,
+        "elem": elem,
+        "digit": digit,
+        "preset_elem": preset_elem or [0, 0, 0, 0, 0, 0],
+        "preset_race": preset_race,
+        "preset_strict": preset_strict,
+        "preset_ench": preset_ench,
+        "preset_op": preset_op,
+        "preset_unit": preset_unit,
+        "preset_val": preset_val,
+        "is_non_board_neg": is_non_board_neg,
+    }
+
+
+# Complete 114-item Official ToS Enemy Skill Visual Catalog (100% of Encyclopedia #01~#98 + 7 Race Shields + all Special Orbs/Marks!)
+ENEMY_ICON_UI_CATALOG: list[dict[str, Any]] = [
+    # --- Category 1: SHAPE_PUZZLE (拼图 · 形状 · 直排) ---
+    _ic("ICON_PUZZLE", "ICON_PUZZLE", "SHAPE_PUZZLE", "指定形状拼图盾", "ptd pingtu xingzhuang 01", enc="#01", hot=True, elem=True),
+    _ic("UI_PUZZLE_STRICT", "ICON_PUZZLE", "SHAPE_PUZZLE", "严格拼图盾(限框内)", "ygpt buwai strict puzzle 01", enc="#01严", hot=True, elem=True, preset_strict=True),
+    _ic("ICON_CROSS_SHIELD", "ICON_CROSS_SHIELD", "SHAPE_PUZZLE", "十字限盾(5珠+)", "szd shizi cross 14", enc="#14", hot=True, elem=True, digit=True, preset_strict=True),
+    _ic("ICON_FORBID_CROSS", "ICON_FORBID_CROSS", "SHAPE_PUZZLE", "十之诅咒(禁消十字)", "szzz jsz forbidcross", hot=False, elem=True),
+    _ic("ICON_T_SHAPE", "ICON_T_SHAPE", "SHAPE_PUZZLE", "T字限盾(5珠)", "tzx tzi tshape 15", enc="#15", hot=True, elem=True, preset_strict=True),
+    _ic("ICON_L_SHAPE", "ICON_L_SHAPE", "SHAPE_PUZZLE", "L字限盾(5珠)", "lzx lzi lshape 16", enc="#16", hot=True, elem=True, preset_strict=True),
+    _ic("ICON_SQUARE_2X2", "ICON_SQUARE_2X2", "SHAPE_PUZZLE", "田字 2×2 盾(4珠)", "tz tianzi 2x2 square", hot=False, elem=True),
+    _ic("ICON_SQUARE_3X3", "ICON_SQUARE_3X3", "SHAPE_PUZZLE", "正方 3×3 盾(9珠)", "zf zhengfang 3x3 9zhu", hot=False, elem=True),
+    _ic("ICON_COLUMN_CLEAR", "ICON_COLUMN_CLEAR", "SHAPE_PUZZLE", "直排/横排消除盾", "zpxc hpxc column row", hot=False, elem=True, digit=True),
+
+    # --- Category 2: COMBO_ELEM (连击 · 粒数 · 多属) ---
+    _ic("ICON_MIN_COMBO", "ICON_MIN_COMBO", "COMBO_ELEM", "最低连击盾(≥N COM)", "zdlj combo min", hot=True, digit=True, preset_op=">=", preset_unit="COM"),
+    _ic("ICON_EXACT_COMBO", "ICON_EXACT_COMBO", "COMBO_ELEM", "固定连击盾(=N COM)", "gdlj exact combo 08", enc="#08", hot=True, digit=True, preset_op="=", preset_unit="COM"),
+    _ic("ICON_MAX_COMBO", "ICON_MAX_COMBO", "COMBO_ELEM", "连击上限盾(≤N COM)", "ljsx max combo", hot=True, digit=True, preset_op="<=", preset_unit="COM"),
+    _ic("ENC_021_COMBO_SEAL", "ICON_EXACT_COMBO", "COMBO_ELEM", "指定连击法印", "zdljfy fayin seal 21", enc="#21", digit=True, preset_op="=", preset_unit="COM"),
+    _ic("ICON_ODD_EVEN_COMBO", "ICON_ODD_EVEN_COMBO", "COMBO_ELEM", "奇数/偶数连击盾", "js os jiou oddeven", digit=False),
+    _ic("ENC_018_FIRST_ELEM_COMBO", "ICON_MIN_COMBO", "COMBO_ELEM", "首消属性组数盾(不含心)", "sxsz shuxingzushu 18", enc="#18", digit=True, preset_op=">=", preset_unit="COM"),
+    _ic("ICON_EQUAL_COMBO", "ICON_EQUAL_COMBO", "COMBO_ELEM", "连击相等盾(同组数)", "ljxd equal combo 09", enc="#09", elem=True),
+    _ic("ICON_WAVE1_KIND", "ICON_WAVE1_KIND", "COMBO_ELEM", "首消相同种类盾", "sxxtzl samekind 57", enc="#57", digit=True, preset_op="=", preset_unit="COM"),
+    _ic("ENC_058_DISTINCT_KIND", "ICON_WAVE1_KIND", "COMBO_ELEM", "首消不同种类盾", "sxbtzl distinctkind 58", enc="#58", digit=True, preset_op="=", preset_unit="COM"),
+    _ic("ENC_088_WAVE2_COMBO", "ICON_MIN_COMBO", "COMBO_ELEM", "次批消除盾(天降连击)", "cpxc tianjiang wave2 88", enc="#88", digit=True, preset_op=">=", preset_unit="COM"),
+    _ic("ICON_NO_CASCADE", "ICON_NO_CASCADE", "COMBO_ELEM", "只能消除首批(禁天降)", "znxcsp jtj nocascade 66", enc="#66", hot=True),
+    _ic("ENC_081_COLD_QI", "ICON_NO_CASCADE", "COMBO_ELEM", "寒之气(禁天降)", "hzq hanzhiqi coldqi 81", enc="#81"),
+    _ic("ENC_004_TWO_ELEM", "ICON_THREE_ELEMENTS", "COMBO_ELEM", "二属同消盾", "esd ershu 04", enc="#04", elem=True, digit=True, preset_val=2),
+    _ic("ICON_THREE_ELEMENTS", "ICON_THREE_ELEMENTS", "COMBO_ELEM", "三属同消盾", "ssd sanshu threeelem 05", enc="#05", elem=True, digit=True, preset_val=3),
+    _ic("ENC_006_FOUR_ELEM", "ICON_THREE_ELEMENTS", "COMBO_ELEM", "四属同消盾", "ssd sishu fourelem 06", enc="#06", elem=True, digit=True, preset_val=4),
+    _ic("ICON_FIVE_ELEMENTS", "ICON_FIVE_ELEMENTS", "COMBO_ELEM", "五属/六色同消盾", "wsd ls wushu fiveelem 07", enc="#07", hot=True),
+    _ic("ICON_FULL_BOARD_CLEAR", "ICON_FULL_BOARD_CLEAR", "COMBO_ELEM", "全版消除盾(30珠全清)", "qbxc all fullboard 11", enc="#11", hot=True),
+    _ic("ICON_CLEAR_ALL_ELEMENT", "ICON_CLEAR_ALL_ELEMENT", "COMBO_ELEM", "全消盾(首消全某属)", "qxd sxq clearall 12", enc="#12", hot=True, elem=True),
+    _ic("ICON_DIGITAL_COUNT", "ICON_DIGITAL_COUNT", "COMBO_ELEM", "首消粒数盾(NUM)", "sxls num digital 13", enc="#13", hot=True, elem=True, digit=True, preset_op="=", preset_unit="NUM"),
+    _ic("ICON_MAX_ELEM_ORBS", "ICON_MAX_ELEM_ORBS", "COMBO_ELEM", "单属消珠上限(≤N粒)", "dsxz maxorbs", elem=True, digit=True, preset_op="<=", preset_unit="NUM"),
+    _ic("ICON_ORB_GROUP_SIZE", "ICON_ORB_GROUP_SIZE", "COMBO_ELEM", "连珠粒数盾(仅限N消)", "lzls groupsize", elem=True, digit=True, preset_op="=", preset_unit="NUM"),
+    _ic("ICON_ELEM_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "累积符石盾/暴劫计", "ljfs ysbj burst 67", enc="#67", elem=True, digit=True, preset_unit="NUM"),
+    _ic("ENC_064_COND_DRAIN", "ICON_ELEM_BURST", "COMBO_ELEM", "凝护(指定消珠扣血)", "nh ninghu 64", enc="#64", elem=True),
+    _ic("ENC_079_TEMP_CRITICAL", "ICON_DIGITAL_COUNT", "COMBO_ELEM", "温律临界(温差盾)", "wllj wenlv 79", enc="#79", elem=True, digit=True),
+    _ic("ENC_089_ICE_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "冰魄暴劫(消木避水)", "bpbj bingpo 89", enc="#89", elem=True, preset_elem=[0, 0, 1, 0, 0, 0]),
+    _ic("ENC_090_FLAME_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "熔焰焚爆(消水避火)", "ryfb rongyan 90", enc="#90", elem=True, preset_elem=[1, 0, 0, 0, 0, 0]),
+    _ic("ENC_091_WIND_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "风刃蔓藤(消火避木)", "frmt fengren 91", enc="#91", elem=True, preset_elem=[0, 1, 0, 0, 0, 0]),
+    _ic("ENC_092_HOLY_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "圣剑裁决(消暗避光)", "sjcj shengjian 92", enc="#92", elem=True, preset_elem=[0, 0, 0, 0, 1, 0]),
+    _ic("ENC_093_ABYSS_BURST", "ICON_ELEM_BURST", "COMBO_ELEM", "深渊灭袭(消光避暗)", "symx shenyuan 93", enc="#93", elem=True, preset_elem=[0, 0, 0, 1, 0, 0]),
+
+    # --- Category 3: PROT_RACE_FORBID (强化 · 加护 · 7大种族 · 禁消) ---
+    _ic("ICON_ENCHANTED_BREAKTHROUGH", "ICON_ENCHANTED_BREAKTHROUGH", "PROT_RACE_FORBID", "强化突破盾(+)", "qhtp qianghua enchanted 03", enc="#03", hot=True, elem=True, preset_ench=True),
+    _ic("ICON_ORB_PROTECTION", "ICON_ORB_PROTECTION", "PROT_RACE_FORBID", "符石加护(留底≥1)", "fsjh jiahu protection", hot=True, elem=True),
+    _ic("ICON_ANTI_FIRST_WAVE", "ICON_ANTI_FIRST_WAVE", "PROT_RACE_FORBID", "反首消符石盾", "fsx fanshouxiao antifirst 10", enc="#10", hot=True, elem=True),
+    _ic("ENC_046_COMBO_NULLIFY", "ICON_ANTI_FIRST_WAVE", "PROT_RACE_FORBID", "符石连击零化", "fsljlh linghua 46", enc="#46", elem=True),
+    _ic("ICON_FORBID_ALL", "ICON_FORBID_ALL", "PROT_RACE_FORBID", "绝对禁消属性盾", "jdjx jinxiao forbid", hot=True, elem=True),
+    _ic("ENC_062_RECOVERY_REVERSAL", "ICON_FORBID_ALL", "PROT_RACE_FORBID", "回复颠倒(消心反伤)", "hfdd huifudiandao heart 62", enc="#62", hot=True, elem=True, preset_elem=[0, 0, 0, 0, 0, 1]),
+    _ic("ICON_UNMATCHABLE", "ICON_UNMATCHABLE", "PROT_RACE_FORBID", "符石禁咒(无法消除)", "fsjz jinzhou unmatchable 23", enc="#23", elem=True),
+    _ic("ICON_WEAKENED_FORBID", "ICON_WEAKENED_FORBID", "PROT_RACE_FORBID", "弱化追击/禁消弱化", "rhzj ruohua weakened"),
+    _ic("RACE_SHIELD_GOD", "ICON_RACE_SHIELD", "PROT_RACE_FORBID", "神族符石盾", "szfsd shenzu god race", hot=True, preset_race="GOD"),
+    _ic("RACE_SHIELD_DEMON", "ICON_RACE_SHIELD", "PROT_RACE_FORBID", "魔族符石盾", "mzfsd mozu demon race", preset_race="DEMON"),
+    _ic("RACE_SHIELD_HUMAN", "ICON_RACE_SHIELD", "PROT_RACE_FORBID", "人类符石盾", "rlfsd renlei human race", preset_race="HUMAN"),
+    _ic("RACE_SHIELD_BEAST", "ICON_RACE_SHIELD", "PROT_RACE_FORBID", "兽族符石盾", "szfsd shouzu beast race", preset_race="BEAST"),
+    _ic("RACE_SHIELD_DRAGON", "ICON_RACE_SHIELD", "PROT_RACE_FORBID", "龙族符石盾", "lzfsd longzu dragon race", preset_race="DRAGON"),
+    _ic("RACE_SHIELD_ELF", "ICON_RACE_SHIELD", "PROT_RACE_FORBID", "妖精符石盾", "yjfsd yaojing elf race", preset_race="ELF"),
+    _ic("RACE_SHIELD_MACHINA", "ICON_RACE_SHIELD", "PROT_RACE_FORBID", "机械族符石盾", "jxfsd jixie machina race", preset_race="MACHINA"),
+    _ic("ICON_RACE_SHIELD", "ICON_RACE_SHIELD", "PROT_RACE_FORBID", "通用种族盾(未指明)", "zzd race"),
+
+    # --- Category 4: TERRAIN_STEP (地形 · 起结 · 步数 · 浮标) ---
+    _ic("ICON_TRAFFIC_LIGHT", "ICON_TRAFFIC_LIGHT", "TERRAIN_STEP", "起结有序(红绿灯)", "qjyx hld traffic 30", enc="#30", hot=True),
+    _ic("ENC_029_FLAME_END", "ICON_TRAFFIC_LIGHT", "TERRAIN_STEP", "火焰地形(指定终点)", "hydx huoyan flame 29", enc="#29"),
+    _ic("ICON_STARTING_BUOY", "ICON_STARTING_BUOY", "TERRAIN_STEP", "起动浮标盾", "qdfb fubiao buoy 87", enc="#87", hot=True, elem=True),
+    _ic("ICON_CHAR_ORB_TERRAIN", "ICON_CHAR_ORB_TERRAIN", "TERRAIN_STEP", "角色符石地形盾(停入)", "jszdx charorb 54", enc="#54"),
+    _ic("ENC_078_CHAR_ORB_PASS", "ICON_CHAR_ORB_TERRAIN", "TERRAIN_STEP", "角色符石通行地形", "jsztx pass 78", enc="#78"),
+    _ic("ICON_STEP_LIMIT", "ICON_STEP_LIMIT", "TERRAIN_STEP", "步数限制(≤N步)", "bsxz bushu step 61", enc="#61", hot=True, digit=True, preset_op="<=", preset_unit="STEP"),
+    _ic("ENC_060_STEP_RANGE", "ICON_STEP_LIMIT", "TERRAIN_STEP", "步数盾(指定/区间步)", "bsd qujian step 60", enc="#60", digit=True, preset_op="=", preset_unit="STEP"),
+    _ic("ENC_052_STEP_HURT", "ICON_STEP_LIMIT", "TERRAIN_STEP", "一步一伤(每步扣血)", "ybys yibuyishang 52", enc="#52"),
+    _ic("ICON_BURNING_TRAIL", "ICON_BURNING_TRAIL", "TERRAIN_STEP", "燃烧轨迹/地形(碰伤)", "rsgj ranshao burning 25", enc="#25"),
+    _ic("ICON_CORROSION_TRAIL", "ICON_CORROSION_TRAIL", "TERRAIN_STEP", "黏腐/轨迹腐蚀(碰停)", "nfgj fushi corrosion 26", enc="#26"),
+    _ic("ENC_027_MIASMA", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "瘴气地形", "zqdx zhangqi miasma 27", enc="#27"),
+    _ic("ENC_028_SCORCHING", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "灼热地形(格内消伤)", "zrdx zhuore scorching 28 96", enc="#28"),
+    _ic("ENC_031_BLOODBATH", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "血浴地形(禁停手)", "xydx xueyu bloodbath 31", enc="#31"),
+    _ic("ENC_032_BLACK_HOLE", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "黑洞地形(禁停手)", "hddx heidong blackhole 32", enc="#32"),
+    _ic("ENC_035_SHATTERED", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "碎裂地形(格内禁消)", "sldx suilie shattered 35", enc="#35"),
+    _ic("ENC_036_STORM", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "暴风地形(硬墙禁入)", "bfdx baofeng storm 36", enc="#36"),
+    _ic("ENC_041_LIGHT_PRISON", "ICON_CORROSION_TRAIL", "TERRAIN_STEP", "连环光牢(触碰即停)", "lhgl guanglao prison 41", enc="#41"),
+    _ic("ENC_044_BARRIER", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "结界地形(仅首消)", "jjdx jiejie barrier 44", enc="#44"),
+    _ic("ENC_053_TIME_REDUCE", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "缩时地形(碰减时间)", "ssdx suoshi timereduce 53", enc="#53"),
+    _ic("ENC_059_PURGATORY", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "炼狱之火(即死硬墙)", "lyzh lianyu purgatory 59", enc="#59"),
+    _ic("ENC_080_MUD_SWAMP", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "泥沼地形(封攻减时)", "nzdx nizhao mud 80", enc="#80"),
+    _ic("ICON_TERRAIN_HAZARD_HINT", "ICON_TERRAIN_HAZARD_HINT", "TERRAIN_STEP", "复合地形先兆(通用)", "fhdx terrainhint"),
+
+    # --- Category 5: ORB_MARK (特殊珠 · 视觉遮蔽 · 6大印记/四气) ---
+    _ic("ICON_VOID_MARK", "ICON_VOID_MARK", "ORB_MARK", "虚之印记(10重即死)", "xzyj voidmark yinji", hot=True, elem=True, digit=True),
+    _ic("ENC_019_POWER_MARK", "ICON_VOID_MARK", "ORB_MARK", "力的印记", "ldyj lideyinji powermark 19", enc="#19"),
+    _ic("ENC_068_YIN_QI", "ICON_VOID_MARK", "ORB_MARK", "阴之气(净化印记)", "yzq yinzhiqi jinghua 68", enc="#68"),
+    _ic("ENC_069_YANG_QI", "ICON_VOID_MARK", "ORB_MARK", "阳之气(淡化印记)", "yzq yangzhiqi danhua 69", enc="#69"),
+    _ic("ENC_072_THUNDER_QI", "ICON_VOID_MARK", "ORB_MARK", "雷之气(除雷印记)", "lzq leizhiqi chulei 72", enc="#72"),
+    _ic("ENC_073_FLAME_QI", "ICON_VOID_MARK", "ORB_MARK", "炎之气(消炎印记)", "yzq yanzhiqi xiaoyan 73", enc="#73"),
+    _ic("ICON_MONOCHROME_DISGUISE", "ICON_MONOCHROME_DISGUISE", "ORB_MARK", "幽闭空间(黑白灰度)", "ybkj heibai monochrome 48", enc="#48"),
+    _ic("ENC_049_DISGUISE", "ICON_MONOCHROME_DISGUISE", "ORB_MARK", "移形换影(伪装骗色)", "yxhy yixing disguise 49", enc="#49"),
+    _ic("ENC_038_SPOTLIGHT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "漆黑照明/结聚(问号暗屏)", "qhzm qhjj darkness 38 42", enc="#38"),
+    _ic("ICON_ELECTRIFIED_HINT", "ICON_ELECTRIFIED_HINT", "ORB_MARK", "电击符石先兆", "dj dianji elec"),
+    _ic("UI_FROZEN_HINT", "ICON_FROZEN_PETRIFIED_HINT", "ORB_MARK", "冻结/冰封符石先兆", "dj bf dongjie bingfeng frozen"),
+    _ic("ICON_FROZEN_PETRIFIED_HINT", "ICON_FROZEN_PETRIFIED_HINT", "ORB_MARK", "石化符石先兆", "sh shihua petrified"),
+    _ic("UI_COAGULATED_HINT", "ICON_FROZEN_PETRIFIED_HINT", "ORB_MARK", "凝结符石先兆", "nj ningjie coagulated"),
+    _ic("ICON_WEATHERED_BOMB_HINT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "风化符石先兆", "fh fenghua weathered"),
+    _ic("UI_BOMB_HINT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "爆破炸弹符石先兆", "zd zhadan bomb"),
+    _ic("UI_THORN_HINT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "荆棘/化血锁符石先兆", "jj hxs jingji thorn"),
+    _ic("ICON_LUMINOUS", "ICON_LUMINOUS", "ORB_MARK", "流光符石盾", "lg liuguang luminous"),
+    _ic("UI_MUSIC_ORB_HINT", "ICON_LUMINOUS", "ORB_MARK", "音乐符石先兆", "yyfs yinyue music"),
+    _ic("UI_FOAM_ORB_HINT", "ICON_WEAKENED_FORBID", "ORB_MARK", "泡沫符石先兆", "pmfs paomo foam"),
+    _ic("UI_EVIL_ORB_HINT", "ICON_WEAKENED_FORBID", "ORB_MARK", "邪恶能量符石先兆", "xenl xiee evil"),
+    _ic("UI_MAGIC_ORB_HINT", "ICON_LUMINOUS", "ORB_MARK", "魔力符石(+3C)", "mlfs moli magic"),
+    _ic("UI_BLOOD_THORN_HINT", "ICON_WEAKENED_FORBID", "ORB_MARK", "刺血符石先兆", "cxfs cixue bloodthorn"),
+
+    # --- Category 6: NON_BOARD (非盘面转珠敌技 · 自动标为负样本框防误报!) ---
+    _ic("ENC_020_PCT_DEFENSE", "HARD_NEG_MONSTER_PART", "NON_BOARD", "% 防御盾(蓝盾·非转珠)", "fyd fangyu lansedun 20", enc="#20", hot=True, is_non_board_neg=True),
+    _ic("ENC_075_IMMUNE", "HARD_NEG_MONSTER_PART", "NON_BOARD", "无法控制(免疫·非转珠)", "wfkz mianyi stat 75", enc="#75", hot=True, is_non_board_neg=True),
+    _ic("ENC_002_PRE_ATTACK", "HARD_NEG_MONSTER_PART", "NON_BOARD", "攻前盾(铜盾·非转珠)", "gqd gongqian 02", enc="#02", is_non_board_neg=True),
+    _ic("ENC_045_DMG_REDUCE", "HARD_NEG_MONSTER_PART", "NON_BOARD", "减伤状态(绿箭盾·非转珠)", "jszt jianshang 45", enc="#45", is_non_board_neg=True),
+    _ic("ENC_022_RESIST_GAUGE", "HARD_NEG_MONSTER_PART", "NON_BOARD", "指定减伤抗性(50%盾)", "zdjskx kangxing 22", enc="#22", is_non_board_neg=True),
+    _ic("ENC_037_HIT_SHIELD", "HARD_NEG_MONSTER_PART", "NON_BOARD", "连击护盾(HIT!·非转珠)", "ljhd hit 37", enc="#37", is_non_board_neg=True),
+    _ic("ENC_034_COUNTER", "HARD_NEG_MONSTER_PART", "NON_BOARD", "敌人反击伤害(反伤盾)", "drfj fanji counter 34", enc="#34", is_non_board_neg=True),
+    _ic("ENC_047_RECOIL", "HARD_NEG_MONSTER_PART", "NON_BOARD", "反馈伤害(非转珠)", "fk fankui recoil 47", enc="#47", is_non_board_neg=True),
+    _ic("ENC_033_POISON", "HARD_NEG_MONSTER_PART", "NON_BOARD", "中毒(绿珠斜杠·非转珠)", "zd zhongdu poison 33", enc="#33", is_non_board_neg=True),
+    _ic("ENC_056_STEALTH", "HARD_NEG_MONSTER_PART", "NON_BOARD", "隐身(非转珠)", "ys yinshen stealth 56", enc="#56", is_non_board_neg=True),
+    _ic("ENC_063_COUNTDOWN", "HARD_NEG_MONSTER_PART", "NON_BOARD", "终结倒数(骷髅·非转珠)", "zjds kulou countdown 63", enc="#63", is_non_board_neg=True),
+    _ic("ENC_085_IMMORTAL", "HARD_NEG_MONSTER_PART", "NON_BOARD", "即效永生/复活(十字架)", "jxys fuhuo 85", enc="#85", is_non_board_neg=True),
+    _ic("ENC_095_DISPEL", "HARD_NEG_MONSTER_PART", "NON_BOARD", "附加消除/重置状态", "fjxc xiaochu dispel 95", enc="#95", is_non_board_neg=True),
+    _ic("ENC_017_KILL_ORDER", "HARD_NEG_MONSTER_PART", "NON_BOARD", "首杀盾(红盾1·非转珠)", "ssd shousha 17", enc="#17", is_non_board_neg=True),
+    _ic("ENC_051_SKILL_RESET", "HARD_NEG_MONSTER_PART", "NON_BOARD", "技能重置/加CD/扣EP", "jncz act ep cd 51 76 77", enc="#51/#76", is_non_board_neg=True),
+    _ic("ENC_024_HP_COST", "HARD_NEG_MONSTER_PART", "NON_BOARD", "开技扣血/能力/EP代价", "kjkx daijia 24 50 74 94", enc="#24/#94", is_non_board_neg=True),
+    _ic("ENC_039_CHAOS_GAUGE", "HARD_NEG_MONSTER_PART", "NON_BOARD", "混沌/崩坏/腐化/锈化值", "hdz bhz chaos 39 40 43 70", enc="#39/#40", is_non_board_neg=True),
+    _ic("ENC_055_DEATH_BLAST", "HARD_NEG_MONSTER_PART", "NON_BOARD", "亡命爆击(炸药桶)", "wmbj zhayao 55", enc="#55", is_non_board_neg=True),
+    _ic("ENC_065_HP_CAP", "HARD_NEG_MONSTER_PART", "NON_BOARD", "囚锢生命上限(红心框)", "qgsm hpcap 65", enc="#65", is_non_board_neg=True),
+    _ic("ENC_071_STONE_JAIL", "HARD_NEG_MONSTER_PART", "NON_BOARD", "石牢(封角色珠)", "sl shilao 71", enc="#71", is_non_board_neg=True),
+    _ic("ENC_082_SPIRIT_SHIELD", "HARD_NEG_MONSTER_PART", "NON_BOARD", "灵罩/脉流/状态弱攻/佑律", "lz ml sts 82 83 84 86 97 98", enc="#82~#86", is_non_board_neg=True),
+]
+ENEMY_ICON_UI_BY_ID: dict[str, dict[str, Any]] = {it["ui_id"]: it for it in ENEMY_ICON_UI_CATALOG}
+
+
 DIGIT_OPS = ["NONE", ">=", "=", "<="]
 DIGIT_UNITS = ["NONE", "COM", "NUM", "STEP", "PCT", "CD_IGNORE"]
 
@@ -910,13 +1100,34 @@ def lint_and_normalize_strip(ann: dict[str, Any]) -> tuple[dict[str, Any], list[
         if unit not in DIGIT_UNITS:
             unit = "NONE"
 
+        race_sh = str(b.get("race_shield", "NONE") or "NONE").upper()
+        if race_sh not in RACE_TO_IDX:
+            r_i_raw = int(b.get("race_idx", 0) or 0)
+            race_sh = RACE_NAMES[r_i_raw] if 0 <= r_i_raw < len(RACE_NAMES) else "NONE"
+        race_idx = RACE_TO_IDX.get(race_sh, 0) if cls_id == "ICON_RACE_SHIELD" else 0
+        if cls_id != "ICON_RACE_SHIELD":
+            race_sh = "NONE"
+
+        ui_id = str(b.get("ui_id") or b.get("fine_skill_id") or "").strip()
+        if ui_id not in ENEMY_ICON_UI_BY_ID:
+            if cls_id == "ICON_RACE_SHIELD" and race_sh != "NONE":
+                ui_id = f"RACE_SHIELD_{race_sh}"
+            elif cls_id in ENEMY_ICON_UI_BY_ID:
+                ui_id = cls_id
+            else:
+                ui_id = ""
+
         norm_boxes.append({
             "class_id": cls_id,
+            "ui_id": ui_id,
+            "fine_skill_id": ui_id or cls_id,
             "is_hard_negative": is_neg,
             "is_ignore_region": is_ignore,
             "bbox_norm": [round(x1, 5), round(y1, 5), round(x2, 5), round(y2, 5)],
             "elem_mask": elem_mask,
             "elem_uncertain": bool(b.get("elem_uncertain", False)),
+            "race_shield": race_sh,
+            "race_idx": race_idx,
             "is_strict": bool(b.get("is_strict", False)),
             "is_enchanted": bool(b.get("is_enchanted", False)),
             "has_digit": has_digit,
@@ -1029,10 +1240,10 @@ def get_ui_schema_bundle() -> dict[str, Any]:
                 {
                     "step_no": "②",
                     "mode": "STRIP",
-                    "title": "② 敌技顶栏框标 (43类)",
+                    "title": "② 敌技顶栏框标 (全百科114项)",
                     "prereq": "strip_unlocked",
                     "prereq_msg": "请先在「⓪ 原始抽帧与四区质检」中放行至少 1 张含『敌人与敌技区』的纯净帧（未过 ⓪ 的脏数据严禁流入 ②）！",
-                    "desc": "训练 #3 EnemyIconUnifiedV4：在已过 ⓪ 的 768×448 纯净顶栏上框定 43 类敌技图标、6 属性掩码、严格/强化位、0..99 数字及硬负样本。",
+                    "desc": "训练 #3 EnemyIconUnifiedV4：完整覆盖百科 98 项敌技 + 7 大种族盾 + 全部特殊珠/印记及非转珠负样本图标，支持分类秒选与画布原位快选。",
                 },
             ],
             "special_tabs": [
@@ -1162,6 +1373,8 @@ def get_ui_schema_bundle() -> dict[str, Any]:
         "corner_marks": [{"id": k, "zh": CORNER_MARK_LABELS_ZH[k], "key": ""} for k in CORNER_MARK_NAMES],
         "enemy_icons_v3": ENEMY_ICON_V4_CATALOG,
         "enemy_icons_v4": ENEMY_ICON_V4_CATALOG,
+        "enemy_icon_categories": ENEMY_ICON_UI_CATEGORIES,
+        "enemy_icons_ui": ENEMY_ICON_UI_CATALOG,
         "digit_ops": DIGIT_OPS,
         "digit_units": DIGIT_UNITS,
         "visual_tips": get_visual_tips_bundle(),

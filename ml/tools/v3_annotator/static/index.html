@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AutoDora V4 三游戏物理隔离 · 顺序有条件两阶段标定工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=19" />
+  <link rel="stylesheet" href="/static/styles.css?v=20" />
 </head>
 <body>
   <!-- Level-1 Topbar: Strict 3-Game Physical Switcher (Zero Mixed Queue) -->
@@ -96,24 +96,29 @@
         </div>
       </div>
 
-      <!-- Toolbar for Sequential Steps & Special Popup Studio -->
+      <!-- SINGLE Unified Primary Action Toolbar (Zero Duplicate Bottom-Right Action Buttons!) -->
       <div class="canvas-toolbar" id="standardToolbar">
         <div class="toolbar-group">
           <button class="btn" id="btnPrev">← 上一张</button>
           <button class="btn" id="btnNext">下一张 →</button>
-          <button class="btn active" id="btnFrameA">帧 A</button>
-          <button class="btn" id="btnFrameB">帧 B (Space 闪烁)</button>
-          <button class="btn" id="btnDiffHeat">D: 闪烁热力图</button>
-          <button class="btn" id="btnOverlayMode" title="按 T 切换『精简不挡图 / 仅细框 / 纯原图』；按住 V 键瞬时透视无遮挡原图！">👁 标记: 精简 (按住V看原图)</button>
-          <button class="btn" id="btnZoomOut">-</button>
-          <span class="stat-pill" id="zoomLabel">1.5×</span>
-          <button class="btn" id="btnZoomIn">+</button>
+          <span class="toolbar-dual-only" id="dualFrameGroup">
+            <button class="btn active" id="btnFrameA">帧 A</button>
+            <button class="btn" id="btnFrameB">帧 B (Space)</button>
+            <button class="btn" id="btnDiffHeat">D: 热力图</button>
+          </span>
+          <button class="btn" id="btnOverlayMode" title="按 T 切换『精简不挡图 / 仅细框 / 纯原图』；按住 V 键瞬时透视无遮挡原图！">👁 标记: 精简 (按住V原图)</button>
+          <button class="btn" id="btnZoomOut" title="缩小画布">-</button>
+          <span class="stat-pill" id="zoomLabel" title="滚轮缩放 · 按住 Alt+左键 或 鼠标中键 拖拽平移画布" style="padding:3px 8px;">1.0×</span>
+          <button class="btn" id="btnZoomIn" title="放大画布 (不撑破页面，支持 Alt+拖拽平移)">+</button>
+          <button class="btn" id="btnZoomFit" title="一键恢复最适窗口比例">适应窗口</button>
         </div>
         <div class="toolbar-group">
-          <button class="btn" id="btnUndo">↶ 撤销 (Ctrl+Z)</button>
-          <button class="btn" id="btnRedo">↷ 重做 (Ctrl+Y)</button>
+          <span class="toolbar- dual-history" id="historyBtnGroup">
+            <button class="btn" id="btnUndo">↶ 撤销 (Ctrl+Z)</button>
+            <button class="btn" id="btnRedo">↷ 重做 (Ctrl+Y)</button>
+          </span>
           <button class="btn btn-danger" id="btnReject">✕ 废帧剔除 (X)</button>
-          <button class="btn btn-primary" id="btnSaveNext">✓ 保存并下一张 (Enter)</button>
+          <button class="btn btn-success" id="btnSaveNext">✓ 裁切放行并下一张 (Enter)</button>
         </div>
       </div>
 
@@ -140,7 +145,7 @@
 
       <!-- Special Popup AI OCR & Rule Verification Split Viewport -->
       <div class="popup-split hidden" id="popupSplitViewport">
-        <div class="canvas-viewport" style="padding:4px;">
+        <div class="canvas-viewport" id="popupCanvasViewport" style="padding:8px;">
           <canvas id="popupCanvas" width="460" height="720"></canvas>
         </div>
         <div class="ocr-lines-panel">
@@ -167,15 +172,15 @@
 
     <!-- Right Inspector / Game-Dedicated Palette Panel -->
     <aside class="panel panel-right" id="rightInspector">
-      <!-- Mode RAW (⓪): Stage-1 Raw Frame & Per-Game Region Crop QA Inspector -->
+      <!-- Mode RAW (⓪): Stage-1 Raw Frame & Per-Game Region Crop QA Inspector (Zero Duplicate Action Buttons!) -->
       <div id="rawInspectorPane" style="display:flex;flex-direction:column;gap:9px;">
         <div class="card" style="border-color:rgba(56,189,248,0.55);background:rgba(15,23,42,0.78);">
           <div class="card-title">
             <span id="lblRawStageTitle">⓪ 第一阶段：抽帧清晰稳定与分区裁切质检</span>
-            <span id="rawStabilityBadge" class="badge badge-AMBER">待检</span>
+            <span id="rawStabilityBadge" class="badge badge-AMBER">AI初筛: 待检</span>
           </div>
-          <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45;" id="lblRawStageGuide">
-            按 <span class="kbd">Space</span> 闪烁对比 <b>帧A ↔ 帧B</b> 检查无残影/无悬浮窗遮挡；在画布拖动或拉四角校准各区域框，按 <span class="kbd">Enter</span> 放行解锁后续标定步骤！
+          <div style="font-size:11.5px;color:var(--text-muted);line-height:1.48;" id="lblRawStageGuide">
+            按 <span class="kbd">Space</span> 闪烁对比 <b>帧A ↔ 帧B</b>；在画布拖动或拉四角校准区域框。确认清晰无遮挡后点上方唯一主按钮 <b style="color:#6ee7b7;">✓ 裁切放行并下一张 (Enter)</b>，若模糊/非战斗则点 <b style="color:#fda4af;">✕ 废帧剔除 (X)</b>。
           </div>
           <div class="filter-row" id="rawTelemetryRow" style="font-size:11.5px;color:#cbd5e1;justify-content:space-between;padding-top:2px;">
             <span id="lblRawSharpness">清晰度: -</span>
@@ -186,13 +191,21 @@
 
         <div class="card">
           <div class="card-title">
-            <span>区域放行开关 & 专属棋盘规格</span>
+            <span>子区域导出开关 & 专属棋盘规格</span>
             <span class="badge badge-GREEN" id="lblRawLockedGameBadge">TOS</span>
           </div>
-          <label class="toggle-row"><span>画面清晰稳定 (取消则作为废帧剔除)</span><input type="checkbox" id="chkRawClear" checked /></label>
-          <label class="toggle-row"><span style="color:#7dd3fc;">☑ 放行『版面网格区』(青框 → 解锁 ① 版面台)</span><input type="checkbox" id="chkRawHasBoard" checked /></label>
-          <label class="toggle-row" id="rowRawHasHud"><span style="color:#fcd34d;" id="lblRawHasHudTxt">☑ 放行『敌人与敌技区』(琥珀框 → 解锁 ② 敌技台)</span><input type="checkbox" id="chkRawHasHud" checked /></label>
-          <label class="toggle-row" id="rowRawHasPopup"><span style="color:#f472b6;">☑ 放行『长按敌技弹窗』(粉框 → 解锁专项B弹窗台)</span><input type="checkbox" id="chkRawHasPopup" /></label>
+          <label class="toggle-row">
+            <span style="color:#7dd3fc;">放行『版面网格区』(青框 → 解锁 ① 版面台)</span>
+            <input type="checkbox" id="chkRawHasBoard" checked />
+          </label>
+          <label class="toggle-row" id="rowRawHasHud">
+            <span style="color:#fcd34d;" id="lblRawHasHudTxt">放行『敌人与敌技区』(琥珀框 → 解锁 ② 敌技台)</span>
+            <input type="checkbox" id="chkRawHasHud" checked />
+          </label>
+          <label class="toggle-row" id="rowRawHasPopup">
+            <span style="color:#f472b6;">放行『长按敌技弹窗』(粉框 → 解锁专项B弹窗台)</span>
+            <input type="checkbox" id="chkRawHasPopup" />
+          </label>
           <div class="filter-row" style="margin-top:4px;align-items:center;">
             <span style="font-size:12px;color:var(--text-muted);white-space:nowrap;">棋盘网格规格:</span>
             <select id="selRawGridSpec"></select>
@@ -218,11 +231,6 @@
           <div class="card-title"><span>🔍 版面网格对齐预览 (青框 · 虚线须贴合珠缝)</span></div>
           <canvas id="rawPreviewBoard" width="352" height="260" style="width:100%;height:auto;border-radius:6px;"></canvas>
         </div>
-
-        <div class="filter-row">
-          <button class="btn btn-danger" id="btnRawReject" style="flex:1;">✕ 模糊/非战斗废帧剔除 (X)</button>
-          <button class="btn btn-success" id="btnRawApprove" style="flex:1.6;">✓ 清晰稳定·裁切放行 (Enter)</button>
-        </div>
       </div>
 
       <!-- Mode BOARD (①): Game-Dedicated Board & Team Buoy Brushes -->
@@ -243,27 +251,10 @@
         <div class="card" id="cardTeamBuoy" style="border-color:rgba(168,85,247,0.55);background:rgba(88,28,135,0.12);">
           <div class="card-title" style="color:#e9d5ff;">
             <span>👥 队伍头像栏与成员起动浮标 (#87)</span>
-            <span id="buoyStatusBadge" class="badge badge-AMBER">无浮标</span>
+            <span id="buoyStatusBadge" class="badge badge-AMBER">无起动浮标</span>
           </div>
-          <canvas id="teamBarCanvas" width="368" height="62" title="直接点击 1~6 号成员头像槽标定/取消 #87 起动浮标" style="width:100%;height:62px;border-radius:6px;cursor:pointer;"></canvas>
-          <div class="visual-grid cols-4" id="buoyQuickCards">
-            <button class="brush-btn visual-card" id="btnBuoyNone" data-ref-group="SPECIAL" data-ref-id="BUOY_NONE" data-ref-zh="当前回合无成员起动浮标">
-              <div class="vc-thumb-wrap" style="width:38px;height:38px;"><img src="/api/ref_icon?group=SPECIAL&id=BUOY_NONE&v=14" alt="" /></div>
-              <span class="vc-label">无浮标</span>
-            </button>
-            <button class="brush-btn visual-card" id="btnBuoyHint" data-ref-group="SPECIAL" data-ref-id="TEAM_BUOY" data-ref-zh="直接点击上方第 1~6 号成员头像槽即可标定发光起动浮标 (#87)">
-              <div class="vc-thumb-wrap" style="width:38px;height:38px;"><img src="/api/ref_icon?group=SPECIAL&id=TEAM_BUOY&v=14" alt="" /></div>
-              <span class="vc-label" id="lblActiveBuoySlot">点头像1~6</span>
-            </button>
-            <button class="brush-btn visual-card" id="btnBuoyUncertain" data-ref-group="SPECIAL" data-ref-id="BUOY_UNCERTAIN" data-ref-zh="⊘ 头像栏被遮挡看不清(免算浮标误差)">
-              <div class="vc-thumb-wrap" style="width:38px;height:38px;"><img src="/api/ref_icon?group=SPECIAL&id=BUOY_UNCERTAIN&v=14" alt="" /></div>
-              <span class="vc-label">浮标免算</span>
-            </button>
-            <button class="brush-btn visual-card" id="btnPropagateRace" title="将当前选中种族一键传播至同视频其余已过⓪盘面">
-              <div class="vc-thumb-wrap" style="width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-size:18px;color:#7dd3fc;">⚡</div>
-              <span class="vc-label">同视频传族</span>
-            </button>
-          </div>
+          <canvas id="teamBarCanvas" width="368" height="60" title="直接点击头像槽或下方 #1~#6 按钮标定 #87 起动浮标" style="width:100%;height:60px;border-radius:6px;cursor:pointer;"></canvas>
+          <div class="buoy-slot-pills" id="buoyDirectSlotPills"></div>
           <div style="font-size:10.5px;color:var(--text-muted);">6槽角色头像属性 (点击循环切换：未标? / 水 / 火 / 木 / 光 / 暗 / 空)：</div>
           <div class="team-slot-attr-row" id="teamSlotAttrRow"></div>
         </div>
@@ -271,10 +262,13 @@
         <!-- Global Board Environment Flags -->
         <div class="card">
           <div class="card-title">全局盘面环境属性</div>
-          <label class="toggle-row"><span>有效战斗盘面 (取消则为非盘面负样本)</span><input type="checkbox" id="chkValidBoard" checked /></label>
           <label class="toggle-row" id="rowMonoBoard"><span>幽闭黑白灰度空间 (#48 · 请标真实底色!)</span><input type="checkbox" id="chkMonoBoard" /></label>
           <label class="toggle-row"><span>全盘暗化环境</span><input type="checkbox" id="chkDimmedBoard" /></label>
           <label class="toggle-row" id="rowDisguisedBoard"><span style="color:#fcd34d;">⚠ 移形换影骗色局 (#49 · 自动保护免算底色)</span><input type="checkbox" id="chkDisguisedBoard" /></label>
+          <details class="rare-drawer">
+            <summary>▸ 高级：将此图作为「非盘面背景负样本」入库</summary>
+            <label class="toggle-row" style="margin-top:4px;"><span>有效战斗盘面 (取消勾选则作为纯背景负样本)</span><input type="checkbox" id="chkValidBoard" checked /></label>
+          </details>
         </div>
 
         <!-- Unified Uncertain & Eraser Cards (4 uniform visual cards) -->
@@ -285,19 +279,19 @@
           </div>
           <div class="visual-grid cols-4" id="paletteUncertainTools">
             <button class="brush-btn visual-card" id="btnBrushIgnoreCell" data-ref-group="SPECIAL" data-ref-id="IGNORE_CELL" data-ref-zh="⊘ 整格看不清·跳过此珠 (键 I)">
-              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=IGNORE_CELL&v=14" alt="" /><span class="vc-kbd">I</span></div>
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=IGNORE_CELL&v=20" alt="" /><span class="vc-kbd">I</span></div>
               <span class="vc-label">整格跳过</span>
             </button>
             <button class="brush-btn visual-card" id="btnBrushHazUncertain" data-ref-group="SPECIAL" data-ref-id="HAZ_UNCERTAIN" data-ref-zh="⊘ 珠体状态看不清(免算)">
-              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=HAZ_UNCERTAIN&v=14" alt="" /></div>
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=HAZ_UNCERTAIN&v=20" alt="" /></div>
               <span class="vc-label">状态免算</span>
             </button>
             <button class="brush-btn visual-card" id="btnBrushOvlUncertain" data-ref-group="SPECIAL" data-ref-id="OVL_UNCERTAIN" data-ref-zh="⊘ 地形看不清(免算全部地形位)">
-              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=OVL_UNCERTAIN&v=14" alt="" /></div>
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=OVL_UNCERTAIN&v=20" alt="" /></div>
               <span class="vc-label">地形免算</span>
             </button>
             <button class="brush-btn visual-card" id="btnClearCellStates" data-ref-group="SPECIAL" data-ref-id="ERASE_STATES" data-ref-zh="橡皮擦：一键清除单元格叠加状态/地形/种族/印记">
-              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=ERASE_STATES&v=14" alt="" /></div>
+              <div class="vc-thumb-wrap"><img src="/api/ref_icon?group=SPECIAL&id=ERASE_STATES&v=20" alt="" /></div>
               <span class="vc-label">橡皮擦</span>
             </button>
           </div>
@@ -314,7 +308,10 @@
         </div>
 
         <div class="card" id="cardRaces">
-          <div class="card-title">③ 7大官方种族圆章 (9项 · 键 G/M/H/B/L/F/J)</div>
+          <div class="card-title">
+            <span>③ 7大官方种族圆章 (键 G/M/H/B/L/F/J)</span>
+            <button class="btn" id="btnPropagateRace" style="padding:2px 7px;font-size:11px;" title="将当前选中种族一键传播至同视频其余已过⓪盘面">⚡ 同视频传族</button>
+          </div>
           <div class="visual-grid cols-5" id="paletteRaces"></div>
         </div>
 
@@ -340,76 +337,89 @@
         </div>
       </div>
 
-      <!-- Mode STRIP (② ToS): Enemy Skill Icon Box Inspector -->
-      <div id="stripInspectorPane" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+      <!-- Mode STRIP (② ToS): Complete 119-Item Enemy Skill Icon Inspector -->
+      <div id="stripInspectorPane" class="hidden" style="display:flex;flex-direction:column;gap:9px;">
         <div class="card raw-peek-card">
           <div class="card-title">
-            <span>🔍 选中框无遮挡原图特写 & 框列表</span>
-            <span id="selBoxLabel" class="badge badge-AMBER">未选中</span>
+            <span>🔍 当前框特写 & 框切换 (可先选图标再拉框，或选中框秒改)</span>
+            <span id="selBoxLabel" class="badge badge-AMBER">未选中框</span>
           </div>
           <div class="raw-peek-row">
-            <canvas id="stripRawCropCanvas" width="136" height="86"></canvas>
-            <div style="flex:1;display:flex;flex-direction:column;gap:5px;">
+            <canvas id="stripRawCropCanvas" width="124" height="78"></canvas>
+            <div style="flex:1;display:flex;flex-direction:column;gap:5px;min-width:0;">
               <div class="chip-grid" id="stripBoxPills"></div>
-              <div class="raw-peek-note">支持<b>拖动框体平移</b>、<b>拖四角微调大小</b>；按住 <span class="kbd">V</span> 看原图；<b>Shift+拖拽</b> 在重叠处新建框。</div>
+              <div class="raw-peek-note">左键拖框平移/拉四角缩放 · <b>右键框体速删</b> · <b>双击框体弹出原位快选窗</b> · <b>Shift+拖拽</b>重叠处新建框。</div>
             </div>
           </div>
-          <label class="toggle-row" style="padding:2px 0;">
-            <span>☑ 本帧全部敌技图标已标完备 (is_exhaustive)</span>
-            <input type="checkbox" id="chkStripExhaustive" checked />
-          </label>
-          <button class="btn" id="btnMarkCleanNeg">✓ 标为「无敌技图标纯净负样本」并下一张</button>
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>切换图标类别 (43 类官方敌技图标 + 名称)</span></div>
-          <input type="text" id="inpIconFilter" placeholder="输入拼音/关键字秒搜 43 类图标 (如 pt / qx / xzyj)" />
-          <div class="visual-grid cols-2" id="iconClassList" style="max-height:250px;overflow-y:auto;padding-right:2px;"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">6位元素多选掩码 (键 1~6 切换) & 修饰位</div>
-          <div class="visual-grid cols-6" id="stripElemButtons"></div>
-          <div class="filter-row" style="margin-top:4px;">
-            <button class="btn" id="btnToggleStrict" style="flex:1;">严格限形 (S)</button>
-            <button class="btn" id="btnToggleEnch" style="flex:1;">强化限定 (E)</button>
-            <button class="btn" id="btnToggleIgnoreBox" style="flex:1;border-color:var(--amber);color:#fcd34d;">⊘模糊免算框 (U)</button>
-            <button class="btn btn-danger" id="btnToggleHardNeg" style="flex:1;">硬负样本 (N)</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+            <label class="toggle-row" style="gap:6px;">
+              <span>本帧敌技图标已全部标完 (is_exhaustive)</span>
+              <input type="checkbox" id="chkStripExhaustive" checked />
+            </label>
+            <button class="btn" id="btnMarkCleanNeg" style="padding:4px 8px;font-size:11px;">✓ 整图无敌技图标(纯负样本)</button>
           </div>
         </div>
 
+        <!-- Complete 8-Category 119-Item Visual Enemy Skill Picker (Zero Tiny Scroll Trap!) -->
         <div class="card">
           <div class="card-title">
-            <span>数字角标速填 (自动裁切 48×64 读数切片!)</span>
-            <label style="font-weight:400;color:#fcd34d;display:flex;align-items:center;gap:4px;">
-              <input type="checkbox" id="chkDigitUncertain" /> ⊘数字看不清(免算)
+            <span>① 选择敌技图标 (全百科 98 项 + 7族 + 特殊珠/非转珠 共 119 项)</span>
+            <span class="badge badge-GREEN" id="stripPresetBrushBadge" title="未选中框时点击图标可预设下一次拉框的默认类别">画笔: 最低连击</span>
+          </div>
+          <div class="filter-row">
+            <input type="text" id="inpIconFilter" placeholder="秒搜中文 / 拼音缩写 / #百科号 (如 20 / 防御 / hfdd / lzx / 免疫)" />
+            <button class="btn" id="btnClearIconFilter" style="padding:4px 8px;white-space:nowrap;">清空</button>
+          </div>
+          <div class="cat-tabs" id="stripCategoryTabs"></div>
+          <div class="visual-grid cols-3" id="iconClassList"></div>
+        </div>
+
+        <!-- Element Mask, 7-Race Shield Subtype & Modifiers -->
+        <div class="card">
+          <div class="card-title">② 属性掩码 (键 1~6) · 7大种族盾子项 · 严格/强化/免算</div>
+          <div class="visual-grid cols-6" id="stripElemButtons"></div>
+          <div class="race-pill-row" id="stripRaceRow"></div>
+          <div class="filter-row" style="margin-top:2px;">
+            <button class="btn" id="btnToggleStrict" style="flex:1;">严格限形 (S)</button>
+            <button class="btn" id="btnToggleEnch" style="flex:1;">强化限定 (E)</button>
+            <button class="btn" id="btnToggleIgnoreBox" style="flex:1;border-color:var(--amber);color:#fcd34d;">⊘模糊免算 (U)</button>
+            <button class="btn btn-danger" id="btnToggleHardNeg" style="flex:1;">非转珠负样本 (N)</button>
+          </div>
+        </div>
+
+        <!-- Unified Single-Source 1-Click Digit Chips (Zero Duplicate Input Rows, Zero Lost Input!) -->
+        <div class="card">
+          <div class="card-title">
+            <span>③ 数字角标一键点选 (自动同步保存 · 无需点解析)</span>
+            <label style="font-weight:400;color:#fcd34d;display:flex;align-items:center;gap:4px;cursor:pointer;">
+              <input type="checkbox" id="chkDigitUncertain" /> ⊘数字模糊免算
             </label>
           </div>
-          <div class="filter-row">
-            <input type="text" id="inpQuickDigit" placeholder="速填如 >=7 / =5 / <=6 / 17" />
-            <button class="btn btn-primary" id="btnApplyQuickDigit">解析填入</button>
-          </div>
-          <div class="filter-row">
-            <select id="selDigitOp">
-              <option value="NONE">无比较符</option>
-              <option value=">=">&gt;= (以上)</option>
-              <option value="=">= (指定/恰好)</option>
-              <option value="<=">&lt;= (上限)</option>
-            </select>
-            <input type="number" id="inpDigitVal" min="0" max="99" placeholder="数值 0..99" />
-            <select id="selDigitUnit">
-              <option value="NONE">无单位</option>
-              <option value="COM">COM (连击)</option>
-              <option value="NUM">NUM (珠数)</option>
-              <option value="STEP">STEP (步数)</option>
-              <option value="PCT">% (百分比)</option>
-              <option value="CD_IGNORE">CD倒计时(忽略)</option>
-            </select>
+          <div class="digit-chip-section">
+            <div class="digit-chip-row" id="digitOpPills"></div>
+            <div class="digit-chip-row" id="digitQuickNumPills"></div>
+            <div class="filter-row" style="align-items:center;">
+              <span style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;">精确数值:</span>
+              <input type="number" id="inpDigitVal" min="0" max="99" placeholder="无数字 (输入 0..99 即时生效)" style="max-width:165px;" />
+              <button class="btn" id="btnClearDigit" style="white-space:nowrap;padding:4px 9px;">🧹 无数字角标</button>
+            </div>
+            <div class="digit-chip-row" id="digitUnitPills"></div>
           </div>
         </div>
       </div>
     </aside>
   </main>
+
+  <!-- On-Canvas Floating Quick Icon Picker (Appears right beside box on double-click or new-box quick switch!) -->
+  <div class="strip-quick-popover hidden" id="stripQuickPopover">
+    <div class="card-title">
+      <span id="sqpTitle">⚡ 快速指定框类别</span>
+      <button class="btn" id="btnCloseSqp" style="padding:2px 7px;font-size:11px;">✕</button>
+    </div>
+    <input type="text" id="inpSqpSearch" placeholder="输入关键字 / 拼音 / #编号 (回车选第1项)..." />
+    <div class="cat-tabs" id="sqpCatTabs"></div>
+    <div class="visual-grid cols-4" id="sqpGrid" style="max-height:290px;overflow-y:auto;padding-right:2px;"></div>
+  </div>
 
   <!-- Help & Export Modal -->
   <div class="modal-backdrop" id="infoModal">
@@ -438,6 +448,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js?v=19"></script>
+  <script src="/static/app.js?v=20"></script>
 </body>
 </html>

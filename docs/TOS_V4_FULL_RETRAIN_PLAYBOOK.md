@@ -74,7 +74,7 @@ $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $e
 powershell -ExecutionPolicy Bypass -File ml\start-annotator.ps1 -OpenBrowser
 # 1) 顶栏选择目标游戏（神魔之塔 tos / 智龙迷城 0 pad0 / 经典智龙迷城 pad_classic，三游戏完全隔离）
 # 2) 必须先在「⓪ 原始抽帧质检」确认双帧清晰稳定、校准分区框后按 Enter 放行 (crop_verified=1)，方可解锁后续步骤（未过 ⓪ 的历史脏数据 100% 屏蔽）
-# 3) 在神魔「① 版面与队伍浮标精标」（含独立 6 槽队伍头像与 #87 起动浮标卡、无重复 7 大纯实图分区卡、零下拉框）与「② 敌技顶栏框标 (43类)」确认后按 Enter 保存 (label_verified=1)；可选使用「🧩 专项标定区」（已过⓪单格聚类速刷 / PP-OCRv5 全自动零手打敌技弹窗核验）
+# 3) 在神魔「① 版面与队伍浮标精标」（含独立 6 槽队伍头像与 #87 起动浮标卡、无重复 7 大纯实图分区卡、零下拉框）与「② 敌技顶栏框标 (全百科119项·8分类+原位浮窗)」确认后按 Enter 保存 (label_verified=1)；可选使用「🧩 专项标定区」（已过⓪单格聚类速刷 / PP-OCRv5 全自动零手打敌技弹窗核验）
 ```
 
 ### Step 3：一键导出双锁认证纯净训练集（`verified_export_certificate.json`）

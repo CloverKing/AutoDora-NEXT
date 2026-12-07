@@ -73,9 +73,13 @@
   let dragStartCell = null;
   let dragCurrCell = null;
 
-  // Mode 3 Strip Box State
+  // Mode 3 Strip Box & Complete 119-Icon Picker State
   let selectedBoxIdx = -1;
   let stripDrag = null; // { mode: 'NEW'|'MOVE'|'RESIZE', corner?, x0, y0, x1, y1, origBbox }
+  let activeStripCat = "HOT";
+  let activeStripPresetUiId = "ICON_MIN_COMBO";
+  let sqpActiveCat = "HOT";
+  let panState = null; // { vp, x0, y0, sl0, st0 }
 
   // Mode 2 Cluster Wall State
   let clusterItems = [];
@@ -199,7 +203,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "19";
+  const REF_VER = "20";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -296,7 +300,7 @@
       card.style.top = `${Math.min(window.innerHeight - cardH - 12, r.bottom + 8)}px`;
     } else {
       card.style.left = "auto";
-      card.style.right = "412px";
+      card.style.right = "454px";
       const idealTop = Math.max(58, Math.min(window.innerHeight - cardH - 12, r.top - 30));
       card.style.top = `${idealTop}px`;
     }
@@ -340,8 +344,8 @@
     const lblHudTxt = document.getElementById("lblRawHasHudTxt");
     if (lblHudTxt) {
       lblHudTxt.textContent = isPad
-        ? "☑ 归档『怪物顶栏参考区』(琥珀框 · 仅留档备查)"
-        : "☑ 放行『敌人与敌技区』(琥珀框 → 解锁 ② 敌技台)";
+        ? "归档『怪物顶栏参考区』(琥珀框 · 仅留档备查)"
+        : "放行『敌人与敌技区』(琥珀框 → 解锁 ② 敌技台)";
     }
 
     // Sync Special Cluster Group options per game
@@ -445,41 +449,362 @@
       b.onclick = () => toggleSelectedBoxElem(i);
       se.appendChild(b);
     });
+    buildStripControls();
     renderIconClassList("");
     selectBrush("ELEMENT", "WATER", "水", "WATER");
   }
 
+  function getEnemyCatalogList() {
+    return (schema && (schema.enemy_icons_ui || schema.enemy_icons_v4 || schema.enemy_icons_v3)) || [];
+  }
+
+  function findEnemyIconSpec(uiOrClassId, boxObj = null) {
+    const list = getEnemyCatalogList();
+    if (!list.length) return null;
+    if (boxObj) {
+      const uid = boxObj.ui_id || boxObj.fine_skill_id || "";
+      if (uid) {
+        const hitU = list.find((x) => x.ui_id === uid || x.id === uid);
+        if (hitU) return hitU;
+      }
+      if (boxObj.class_id === "ICON_RACE_SHIELD" && boxObj.race_shield && boxObj.race_shield !== "NONE") {
+        const hitR = list.find((x) => x.ui_id === `RACE_SHIELD_${boxObj.race_shield}`);
+        if (hitR) return hitR;
+      }
+    }
+    return list.find((x) => x.ui_id === uiOrClassId || x.id === uiOrClassId || x.class_id === uiOrClassId) || null;
+  }
+
+  function applyEnemyIconSpecToBox(bx, spec) {
+    if (!bx || !spec) return;
+    const prevUi = bx.ui_id || bx.class_id;
+    bx.ui_id = spec.ui_id || spec.id;
+    bx.fine_skill_id = bx.ui_id;
+    bx.class_id = spec.class_id;
+    bx.is_ignore_region = false;
+
+    if (spec.is_non_board_neg || spec.class_id === "HARD_NEG_MONSTER_PART") {
+      bx.is_hard_negative = true;
+      bx.class_id = "HARD_NEG_MONSTER_PART";
+      bx.elem_mask = [0, 0, 0, 0, 0, 0];
+      bx.race_shield = "NONE";
+      bx.race_idx = 0;
+      bx.is_strict = false;
+      bx.is_enchanted = false;
+      bx.has_digit = false;
+      bx.digit_uncertain = false;
+      bx.digit_op = "NONE";
+      bx.digit_value = null;
+      bx.digit_unit = "NONE";
+      return;
+    }
+
+    bx.is_hard_negative = false;
+    const raceOrder = ["NONE", "GOD", "DEMON", "HUMAN", "BEAST", "DRAGON", "ELF", "MACHINA"];
+    if (spec.class_id === "ICON_RACE_SHIELD") {
+      const rName = spec.preset_race && spec.preset_race !== "NONE" ? spec.preset_race : (bx.race_shield || "NONE");
+      bx.race_shield = rName;
+      bx.race_idx = Math.max(0, raceOrder.indexOf(rName));
+    } else {
+      bx.race_shield = "NONE";
+      bx.race_idx = 0;
+    }
+
+    if (Array.isArray(spec.preset_elem) && spec.preset_elem.some((v) => v > 0)) {
+      bx.elem_mask = [...spec.preset_elem];
+    } else if (!Array.isArray(bx.elem_mask) || bx.elem_mask.length !== 6) {
+      bx.elem_mask = [0, 0, 0, 0, 0, 0];
+    }
+
+    bx.is_strict = !!spec.preset_strict;
+    bx.is_enchanted = !!spec.preset_ench;
+
+    if (spec.digit) {
+      bx.has_digit = true;
+      if (spec.preset_op && spec.preset_op !== "NONE") bx.digit_op = spec.preset_op;
+      else if (!bx.digit_op) bx.digit_op = "NONE";
+      if (spec.preset_unit && spec.preset_unit !== "NONE") bx.digit_unit = spec.preset_unit;
+      else if (!bx.digit_unit) bx.digit_unit = "NONE";
+      if (spec.preset_val !== null && spec.preset_val !== undefined) {
+        bx.digit_value = spec.preset_val;
+        bx.digit_uncertain = false;
+      } else if (prevUi !== bx.ui_id && bx.digit_value === null) {
+        bx.digit_value = null;
+      }
+    } else {
+      // Crucial fix: switching to a non-digit icon (e.g. 符石加护 / 拼图盾) cleanly clears any stale digit!
+      bx.has_digit = false;
+      bx.digit_uncertain = false;
+      bx.digit_op = "NONE";
+      bx.digit_value = null;
+      bx.digit_unit = "NONE";
+    }
+  }
+
+  function makeBoxFromPresetSpec(x1, y1, x2, y2, spec) {
+    const bx = {
+      class_id: "ICON_MIN_COMBO",
+      ui_id: "ICON_MIN_COMBO",
+      fine_skill_id: "ICON_MIN_COMBO",
+      is_hard_negative: false,
+      is_ignore_region: false,
+      bbox_norm: [x1, y1, x2, y2],
+      elem_mask: [0, 0, 0, 0, 0, 0],
+      race_shield: "NONE",
+      race_idx: 0,
+      is_strict: false,
+      is_enchanted: false,
+      has_digit: false,
+      digit_uncertain: false,
+      digit_op: "NONE",
+      digit_value: null,
+      digit_unit: "NONE",
+    };
+    const effSpec = spec || findEnemyIconSpec(activeStripPresetUiId) || getEnemyCatalogList()[0];
+    if (effSpec) applyEnemyIconSpecToBox(bx, effSpec);
+    return bx;
+  }
+
+  function buildStripControls() {
+    // 1) 8-Category Filter Tabs (Main Panel + Quick Popover)
+    const cats = (schema && schema.enemy_icon_categories) || [
+      { id: "HOT", zh: "★高频常用" }, { id: "ALL", zh: "全部" },
+    ];
+    const renderCatRow = (wrapId, getCur, onPick) => {
+      const w = document.getElementById(wrapId);
+      if (!w) return;
+      w.innerHTML = "";
+      cats.forEach((c) => {
+        const b = document.createElement("button");
+        b.className = "cat-tab" + (c.id === "NON_BOARD" ? " neg-cat" : "") + (getCur() === c.id ? " active" : "");
+        b.textContent = c.zh;
+        b.onclick = () => onPick(c.id);
+        w.appendChild(b);
+      });
+    };
+    renderCatRow("stripCategoryTabs", () => activeStripCat, (cid) => {
+      activeStripCat = cid;
+      buildStripControls();
+      renderIconClassList(document.getElementById("inpIconFilter").value);
+    });
+    renderCatRow("sqpCatTabs", () => sqpActiveCat, (cid) => {
+      sqpActiveCat = cid;
+      buildStripControls();
+      renderSqpGrid(document.getElementById("inpSqpSearch").value);
+    });
+
+    // 2) 7-Race Shield Quick Row
+    const raceRow = document.getElementById("stripRaceRow");
+    if (raceRow) {
+      raceRow.innerHTML = `<span style="font-size:11px;color:var(--text-muted);align-self:center;margin-right:2px;">种族盾:</span>`;
+      const races = [
+        ["NONE", "非种族"], ["GOD", "神"], ["DEMON", "魔"], ["HUMAN", "人"],
+        ["BEAST", "兽"], ["DRAGON", "龙"], ["ELF", "妖"], ["MACHINA", "机"],
+      ];
+      races.forEach(([rid, rzh], rIdx) => {
+        const b = document.createElement("button");
+        b.className = "mini-pill-btn";
+        b.dataset.race = rid;
+        b.textContent = rzh;
+        b.onclick = () => {
+          if (!currentSample || currentMode !== "STRIP" || selectedBoxIdx < 0) return;
+          const bx = currentSample.annotation.boxes[selectedBoxIdx];
+          if (rid === "NONE") {
+            bx.race_shield = "NONE";
+            bx.race_idx = 0;
+          } else {
+            bx.class_id = "ICON_RACE_SHIELD";
+            bx.ui_id = `RACE_SHIELD_${rid}`;
+            bx.fine_skill_id = bx.ui_id;
+            bx.is_hard_negative = false;
+            bx.is_ignore_region = false;
+            bx.race_shield = rid;
+            bx.race_idx = rIdx;
+            bx.has_digit = false;
+            bx.digit_value = null;
+          }
+          syncStripInspector();
+          renderMainCanvas();
+        };
+        raceRow.appendChild(b);
+      });
+    }
+
+    // 3) Single-Source 1-Click Digit Chips (Operators + Common Numbers + Units)
+    const opWrap = document.getElementById("digitOpPills");
+    if (opWrap) {
+      opWrap.innerHTML = `<span style="font-size:11px;color:var(--text-muted);align-self:center;width:40px;">算符:</span>`;
+      [["NONE", "无"], [">=", "≥ 以上"], ["=", "= 恰好"], ["<=", "≤ 上限"]].forEach(([op, lbl]) => {
+        const b = document.createElement("button");
+        b.className = "mini-pill-btn";
+        b.dataset.dop = op;
+        b.textContent = lbl;
+        b.onclick = () => {
+          if (!currentSample || currentMode !== "STRIP" || selectedBoxIdx < 0) return;
+          const bx = currentSample.annotation.boxes[selectedBoxIdx];
+          bx.digit_op = op;
+          if (op !== "NONE") bx.has_digit = true;
+          syncStripInspector();
+          renderMainCanvas();
+        };
+        opWrap.appendChild(b);
+      });
+    }
+
+    const numWrap = document.getElementById("digitQuickNumPills");
+    if (numWrap) {
+      numWrap.innerHTML = `<span style="font-size:11px;color:var(--text-muted);align-self:center;width:40px;">常值:</span>`;
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30].forEach((n) => {
+        const b = document.createElement("button");
+        b.className = "mini-pill-btn";
+        b.dataset.dnum = String(n);
+        b.textContent = String(n);
+        b.onclick = () => {
+          if (!currentSample || currentMode !== "STRIP" || selectedBoxIdx < 0) return;
+          const bx = currentSample.annotation.boxes[selectedBoxIdx];
+          bx.has_digit = true;
+          bx.digit_uncertain = false;
+          bx.digit_value = n;
+          syncStripInspector();
+          renderMainCanvas();
+        };
+        numWrap.appendChild(b);
+      });
+    }
+
+    const unitWrap = document.getElementById("digitUnitPills");
+    if (unitWrap) {
+      unitWrap.innerHTML = `<span style="font-size:11px;color:var(--text-muted);align-self:center;width:40px;">单位:</span>`;
+      [
+        ["NONE", "无单位"], ["COM", "COM(连击)"], ["NUM", "NUM(粒数)"],
+        ["STEP", "STEP(步数)"], ["PCT", "%(比例)"], ["CD_IGNORE", "CD(忽略)"],
+      ].forEach(([u, lbl]) => {
+        const b = document.createElement("button");
+        b.className = "mini-pill-btn";
+        b.dataset.dunit = u;
+        b.textContent = lbl;
+        b.onclick = () => {
+          if (!currentSample || currentMode !== "STRIP" || selectedBoxIdx < 0) return;
+          const bx = currentSample.annotation.boxes[selectedBoxIdx];
+          bx.digit_unit = u;
+          if (u !== "NONE") bx.has_digit = true;
+          syncStripInspector();
+          renderMainCanvas();
+        };
+        unitWrap.appendChild(b);
+      });
+    }
+  }
+
+  function filterEnemyIcons(filterStr, catId) {
+    const q = (filterStr || "").trim().toLowerCase();
+    const list = getEnemyCatalogList();
+    return list.filter((ic) => {
+      if (q) {
+        const hay = `${ic.zh} ${ic.py || ""} ${ic.enc || ""} ${ic.ui_id || ""} ${ic.class_id || ""}`.toLowerCase();
+        return hay.includes(q);
+      }
+      if (catId === "ALL") return true;
+      if (catId === "HOT") return !!ic.hot;
+      return ic.cat === catId;
+    });
+  }
+
+  function handlePickEnemyIconSpec(ic, closePopover = false) {
+    activeStripPresetUiId = ic.ui_id || ic.id;
+    const presetBadge = document.getElementById("stripPresetBrushBadge");
+    if (presetBadge) presetBadge.textContent = `画笔: ${ic.zh.split("(")[0]}`;
+
+    if (currentSample && currentMode === "STRIP" && selectedBoxIdx >= 0 && currentSample.annotation.boxes[selectedBoxIdx]) {
+      const bx = currentSample.annotation.boxes[selectedBoxIdx];
+      applyEnemyIconSpecToBox(bx, ic);
+      syncStripInspector();
+      renderMainCanvas();
+      setStatus(`✓ 已将框 #${selectedBoxIdx + 1} 设为「${ic.zh}」${ic.is_non_board_neg ? "（自动归为非转珠负样本框，防误报！）" : ""}`);
+    } else {
+      renderIconClassList(document.getElementById("inpIconFilter").value);
+      setStatus(`✦ 已选定默认画笔「${ic.zh}」：现在直接在左侧敌人画面拖拽拉框即可一键生成！`);
+    }
+    if (closePopover) hideStripQuickPopover();
+  }
+
   function renderIconClassList(filterStr) {
     const wrap = document.getElementById("iconClassList");
+    if (!wrap) return;
     wrap.innerHTML = "";
-    const q = (filterStr || "").trim().toLowerCase();
-    schema.enemy_icons_v3.forEach((ic) => {
-      if (q && !ic.zh.toLowerCase().includes(q) && !ic.py.includes(q) && !ic.id.toLowerCase().includes(q)) {
-        return;
-      }
+    const filtered = filterEnemyIcons(filterStr, activeStripCat);
+    const activeBox = (currentSample && currentMode === "STRIP" && selectedBoxIdx >= 0)
+      ? (currentSample.annotation.boxes || [])[selectedBoxIdx]
+      : null;
+    const activeBoxSpec = activeBox ? findEnemyIconSpec(activeBox.ui_id || activeBox.class_id, activeBox) : null;
+
+    filtered.forEach((ic) => {
+      const uid = ic.ui_id || ic.id;
       const b = document.createElement("button");
-      b.className = "brush-btn visual-row-card";
-      if (currentSample && currentMode === "STRIP" && selectedBoxIdx >= 0) {
-        const bx = currentSample.annotation.boxes[selectedBoxIdx];
-        if (bx && bx.class_id === ic.id) b.classList.add("active");
+      b.className = "brush-btn enemy-icon-card" + (ic.is_non_board_neg ? " non-board-card" : "");
+      if (activeBoxSpec && (activeBoxSpec.ui_id || activeBoxSpec.id) === uid) {
+        b.classList.add("active");
+      } else if (!activeBox && activeStripPresetUiId === uid) {
+        b.classList.add("preset-brush");
       }
       b.dataset.refGroup = "ICON";
-      b.dataset.refId = ic.id;
-      b.dataset.refZh = `${ic.zh} (${ic.id})`;
+      b.dataset.refId = uid;
+      b.dataset.refZh = `${ic.enc ? ic.enc + " " : ""}${ic.zh}`;
+      const encHtml = ic.enc ? `<span class="eic-enc">${ic.enc}</span>` : "";
       b.innerHTML = `
-        <img src="/api/ref_icon?group=ICON&id=${encodeURIComponent(ic.id)}&v=${REF_VER}" alt="" loading="lazy" />
-        <span class="vc-row-txt">${ic.zh}</span>
+        <div class="eic-thumb">
+          <img src="/api/ref_icon?group=ICON&id=${encodeURIComponent(uid)}&v=${REF_VER}" alt="" loading="lazy" />
+          ${encHtml}
+        </div>
+        <span class="eic-txt">${ic.zh}</span>
       `;
-      b.onclick = () => {
-        if (!currentSample || selectedBoxIdx < 0) return;
-        const bx = currentSample.annotation.boxes[selectedBoxIdx];
-        bx.class_id = ic.id;
-        bx.is_hard_negative = false;
-        bx.is_ignore_region = false;
-        if (ic.digit && !bx.has_digit) bx.has_digit = true;
-        syncStripInspector();
-        renderMainCanvas();
-      };
+      b.onclick = () => handlePickEnemyIconSpec(ic, false);
+      wrap.appendChild(b);
+    });
+  }
+
+  function openStripQuickPopover(anchorClientX, anchorClientY) {
+    const pop = document.getElementById("stripQuickPopover");
+    if (!pop || currentMode !== "STRIP" || selectedBoxIdx < 0) return;
+    document.getElementById("sqpTitle").textContent = `⚡ 快速设定框 #${selectedBoxIdx + 1} 敌技类别`;
+    const inp = document.getElementById("inpSqpSearch");
+    inp.value = "";
+    renderSqpGrid("");
+    pop.classList.remove("hidden");
+    const pw = 392, ph = 380;
+    const left = Math.max(16, Math.min(window.innerWidth - pw - 460, anchorClientX + 18));
+    const top = Math.max(64, Math.min(window.innerHeight - ph - 16, anchorClientY - 40));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    setTimeout(() => inp.focus(), 20);
+  }
+
+  function hideStripQuickPopover() {
+    const pop = document.getElementById("stripQuickPopover");
+    if (pop) pop.classList.add("hidden");
+  }
+
+  function renderSqpGrid(filterStr) {
+    const wrap = document.getElementById("sqpGrid");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    const filtered = filterEnemyIcons(filterStr, sqpActiveCat);
+    const activeBox = (currentSample && selectedBoxIdx >= 0) ? (currentSample.annotation.boxes || [])[selectedBoxIdx] : null;
+    const activeSpec = activeBox ? findEnemyIconSpec(activeBox.ui_id || activeBox.class_id, activeBox) : null;
+    filtered.forEach((ic) => {
+      const uid = ic.ui_id || ic.id;
+      const b = document.createElement("button");
+      b.className = "brush-btn enemy-icon-card" + (ic.is_non_board_neg ? " non-board-card" : "");
+      if (activeSpec && (activeSpec.ui_id || activeSpec.id) === uid) b.classList.add("active");
+      const encHtml = ic.enc ? `<span class="eic-enc">${ic.enc}</span>` : "";
+      b.innerHTML = `
+        <div class="eic-thumb">
+          <img src="/api/ref_icon?group=ICON&id=${encodeURIComponent(uid)}&v=${REF_VER}" alt="" loading="lazy" />
+          ${encHtml}
+        </div>
+        <span class="eic-txt">${ic.zh}</span>
+      `;
+      b.onclick = () => handlePickEnemyIconSpec(ic, true);
       wrap.appendChild(b);
     });
   }
@@ -604,15 +929,55 @@
       stripPane.classList.toggle("hidden", mode !== "STRIP");
     }
 
-    if (mode === "RAW") zoom = 1.0;
-    if (mode === "BOARD") zoom = 1.5;
-    if (mode === "STRIP") zoom = 1.2;
-    document.getElementById("zoomLabel").textContent = `${zoom.toFixed(1)}×`;
+    hideStripQuickPopover();
+    setZoom(defaultZoomForMode(mode), false);
+    syncToolbarForMode();
 
     if (mode === "CLUSTER") {
       await loadClusterMode();
     } else {
       await loadSampleQueue();
+    }
+  }
+
+  function defaultZoomForMode(mode = currentMode) {
+    if (mode === "RAW") return 1.0;
+    if (mode === "BOARD") return 1.4;
+    if (mode === "STRIP") return 1.15;
+    if (mode === "POPUP") return 1.0;
+    return 1.0;
+  }
+
+  function setZoom(val, rerender = true) {
+    zoom = Math.max(0.5, Math.min(5.0, Math.round(val * 20) / 20));
+    const lbl = document.getElementById("zoomLabel");
+    if (lbl) lbl.textContent = `${zoom.toFixed(2).replace(/\.00$/, ".0").replace(/(\.\d)0$/, "$1")}×`;
+    if (rerender) {
+      if (currentMode === "POPUP") renderPopupStudio();
+      else renderMainCanvas();
+    }
+  }
+
+  function syncToolbarForMode() {
+    const dualGrp = document.getElementById("dualFrameGroup");
+    const histGrp = document.getElementById("historyBtnGroup");
+    const btnSave = document.getElementById("btnSaveNext");
+    const btnRej = document.getElementById("btnReject");
+    const hasDual = (currentMode === "RAW" || currentMode === "BOARD") && (!currentSample || !!imgB);
+    if (dualGrp) dualGrp.classList.toggle("hidden", !hasDual);
+    if (histGrp) histGrp.classList.toggle("hidden", currentMode === "RAW");
+    if (btnSave) {
+      btnSave.className = currentMode === "RAW" ? "btn btn-success" : "btn btn-primary";
+      const lblMap = {
+        RAW: "✓ 裁切放行并下一张 (Enter)",
+        BOARD: "✓ 确认整盘并下一张 (Enter)",
+        STRIP: "✓ 确认敌技并下一张 (Enter)",
+        POPUP: "✓ 确认识字并下一张 (Enter)",
+      };
+      btnSave.textContent = lblMap[currentMode] || "✓ 保存并下一张 (Enter)";
+    }
+    if (btnRej) {
+      btnRej.textContent = currentMode === "RAW" ? "✕ 废帧剔除 (X)" : "✕ 剔除此样本 (X)";
     }
   }
 
@@ -684,6 +1049,8 @@
           : `/api/team_bar_crop?sample_id=${encodeURIComponent(sid)}`)
       : null;
     [imgA, imgB, imgTeamA] = await Promise.all([loadImage(urlA), loadImage(urlB), loadImage(urlTeam)]);
+    hideStripQuickPopover();
+    syncToolbarForMode();
 
     document.getElementById("sampleMetaInfo").textContent =
       `[${idx + 1}/${sampleList.length}] [${(currentSample.game || activeGame).toUpperCase()}] ${currentSample.video_id} (${currentSample.cols}×${currentSample.rows})`;
@@ -805,10 +1172,13 @@
     return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
   }
 
-  function iconZhShort(classId) {
-    if (!schema || !schema.enemy_icons_v3) return classId.replace("ICON_", "");
-    const found = schema.enemy_icons_v3.find((x) => x.id === classId);
-    return found ? found.zh.split(" ")[0] : classId.replace("ICON_", "");
+  function iconZhShort(classId, boxObj = null) {
+    const spec = findEnemyIconSpec(classId, boxObj);
+    if (spec) {
+      const base = spec.zh.split("(")[0];
+      return spec.is_non_board_neg ? `[负]${base}` : base;
+    }
+    return String(classId || "").replace("ICON_", "");
   }
 
   function syncBoardGlobals() {
@@ -889,25 +1259,36 @@
     }
 
     const badge = document.getElementById("buoyStatusBadge");
-    const lblSlot = document.getElementById("lblActiveBuoySlot");
-    const btnNone = document.getElementById("btnBuoyNone");
-    const btnHint = document.getElementById("btnBuoyHint");
-    const btnUnc = document.getElementById("btnBuoyUncertain");
     if (badge) {
       if (buoyUnc) { badge.className = "badge badge-AMBER"; badge.textContent = "⊘浮标免算"; }
       else if (buoyCol > 0) { badge.className = "badge badge-GREEN"; badge.textContent = `★ #${buoyCol}号位浮标`; }
       else { badge.className = "badge badge-AMBER"; badge.textContent = "无起动浮标"; }
     }
-    if (lblSlot) lblSlot.textContent = buoyCol > 0 ? `#${buoyCol}号浮标` : "点头像1~6";
-    if (btnNone) btnNone.classList.toggle("active", !buoyUnc && buoyCol === 0);
-    if (btnHint) btnHint.classList.toggle("active", !buoyUnc && buoyCol > 0);
-    if (btnUnc) btnUnc.classList.toggle("active", buoyUnc);
+    const pillsWrap = document.getElementById("buoyDirectSlotPills");
+    if (pillsWrap) {
+      pillsWrap.innerHTML = "";
+      const opts = [
+        { label: "无浮标", act: !buoyUnc && buoyCol === 0, fn: () => { a.buoy_uncertain = false; a.starting_buoy_col = 0; renderTeamBarCanvas(); } },
+        ...[1, 2, 3, 4, 5, 6].map((s) => ({
+          label: `#${s}`,
+          act: !buoyUnc && buoyCol === s,
+          fn: () => { a.buoy_uncertain = false; a.starting_buoy_col = (buoyCol === s && !buoyUnc) ? 0 : s; renderTeamBarCanvas(); },
+        })),
+        { label: "⊘浮标免算", amber: true, act: buoyUnc, fn: () => { a.buoy_uncertain = !buoyUnc; if (a.buoy_uncertain) a.starting_buoy_col = 0; renderTeamBarCanvas(); } },
+      ];
+      opts.forEach((op) => {
+        const b = document.createElement("button");
+        b.className = "mini-pill-btn" + (op.amber ? " amber" : "") + (op.act ? " active" : "");
+        b.textContent = op.label;
+        b.onclick = op.fn;
+        pillsWrap.appendChild(b);
+      });
+    }
   }
 
   function syncRawInspector() {
     if (!currentSample || currentMode !== "RAW") return;
     const a = currentSample.annotation;
-    document.getElementById("chkRawClear").checked = a.is_clear_and_stable !== false;
     document.getElementById("chkRawHasBoard").checked = a.has_board !== false;
     document.getElementById("chkRawHasHud").checked = a.has_enemy_hud !== false;
     document.getElementById("chkRawHasPopup").checked = !!a.has_popup;
@@ -921,10 +1302,10 @@
     const badge = document.getElementById("rawStabilityBadge");
     if (a.is_clear_and_stable === false) {
       badge.className = "badge badge-RED";
-      badge.textContent = "疑似模糊/非战斗帧";
+      badge.textContent = "AI初筛: 疑似模糊/遮挡(请核实)";
     } else {
       badge.className = "badge badge-GREEN";
-      badge.textContent = "清晰稳定待放行";
+      badge.textContent = "AI初筛: 清晰稳定";
     }
     document.getElementById("rawTeamPreviewTitle").classList.toggle("hidden", g !== "tos");
     document.getElementById("rawPreviewTeam").classList.toggle("hidden", g !== "tos");
@@ -1280,7 +1661,7 @@
           const mTxt = `${b.is_strict ? "·严" : ""}${b.is_enchanted ? "·强" : ""}`;
           const tag = b.is_ignore_region
             ? `#${i + 1} 模糊免算`
-            : (b.is_hard_negative ? `#${i + 1} 硬负样本` : `#${i + 1} ${iconZhShort(b.class_id)}${mTxt}${dTxt}`);
+            : (b.is_hard_negative && !b.ui_id ? `#${i + 1} 硬负样本` : `#${i + 1} ${iconZhShort(b.class_id, b)}${mTxt}${dTxt}`);
           const pw = Math.min(240, ctx.measureText(tag).width + 12);
           const ph = 18;
 
@@ -1445,8 +1826,54 @@
   }
 
   mainCanvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  popupCanvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // Smooth viewport panning with Middle-Mouse or Alt + Left-Drag when zoomed in
+  function tryStartViewportPan(ev) {
+    const vp = ev.target.closest(".canvas-viewport");
+    if (!vp) return false;
+    if (ev.button === 1 || (ev.button === 0 && ev.altKey)) {
+      ev.preventDefault();
+      panState = { vp, x0: ev.clientX, y0: ev.clientY, sl0: vp.scrollLeft, st0: vp.scrollTop };
+      vp.classList.add("panning");
+      return true;
+    }
+    return false;
+  }
+
+  document.getElementById("canvasViewport").addEventListener("mousedown", (ev) => {
+    tryStartViewportPan(ev);
+  }, true);
+  const popVpEl = document.getElementById("popupCanvasViewport");
+  if (popVpEl) {
+    popVpEl.addEventListener("mousedown", (ev) => { tryStartViewportPan(ev); }, true);
+  }
+
+  mainCanvas.addEventListener("dblclick", (ev) => {
+    if (currentMode !== "STRIP" || !currentSample) return;
+    const rect = mainCanvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+    const boxes = currentSample.annotation.boxes || [];
+    let hitIdx = -1;
+    let bestArea = 1e9;
+    boxes.forEach((b, idx) => {
+      const [bx1, by1, bx2, by2] = b.bbox_norm;
+      if (nx >= bx1 && nx <= bx2 && ny >= by1 && ny <= by2) {
+        const area = (bx2 - bx1) * (by2 - by1);
+        if (area < bestArea) { bestArea = area; hitIdx = idx; }
+      }
+    });
+    if (hitIdx >= 0) {
+      selectedBoxIdx = hitIdx;
+      syncStripInspector();
+      renderMainCanvas();
+      openStripQuickPopover(ev.clientX, ev.clientY);
+    }
+  });
 
   mainCanvas.addEventListener("mousedown", (ev) => {
+    if (panState || ev.button === 1 || ev.altKey) return;
     if (!currentSample) return;
     if (currentMode === "RAW") {
       const rect = mainCanvas.getBoundingClientRect();
@@ -1559,6 +1986,11 @@
   });
 
   window.addEventListener("mousemove", (ev) => {
+    if (panState) {
+      panState.vp.scrollLeft = panState.sl0 - (ev.clientX - panState.x0);
+      panState.vp.scrollTop = panState.st0 - (ev.clientY - panState.y0);
+      return;
+    }
     if (currentMode === "RAW" && rawDrag && currentSample) {
       const rect = mainCanvas.getBoundingClientRect();
       const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
@@ -1625,7 +2057,12 @@
     }
   });
 
-  window.addEventListener("mouseup", () => {
+  window.addEventListener("mouseup", (ev) => {
+    if (panState) {
+      panState.vp.classList.remove("panning");
+      panState = null;
+      return;
+    }
     if (currentMode === "RAW" && rawDrag) {
       rawDrag = null;
       return;
@@ -1657,20 +2094,15 @@
         if (x2 - x1 >= 0.015 && y2 - y1 >= 0.02) {
           currentSample.annotation.is_clean_negative = false;
           currentSample.annotation.boxes = currentSample.annotation.boxes || [];
-          currentSample.annotation.boxes.push({
-            class_id: "ICON_MIN_COMBO",
-            is_hard_negative: false,
-            bbox_norm: [x1, y1, x2, y2],
-            elem_mask: [0, 0, 0, 0, 0, 0],
-            is_strict: false,
-            is_enchanted: false,
-            has_digit: true,
-            digit_op: ">=",
-            digit_value: 5,
-            digit_unit: "COM",
-          });
+          const newBx = makeBoxFromPresetSpec(x1, y1, x2, y2, findEnemyIconSpec(activeStripPresetUiId));
+          currentSample.annotation.boxes.push(newBx);
           selectedBoxIdx = currentSample.annotation.boxes.length - 1;
           syncStripInspector();
+          renderMainCanvas();
+          if (ev && typeof ev.clientX === "number") {
+            openStripQuickPopover(ev.clientX, ev.clientY);
+          }
+          return;
         }
       } else {
         stripDrag = null;
@@ -1682,16 +2114,20 @@
 
   mainCanvas.addEventListener("wheel", (ev) => {
     ev.preventDefault();
-    zoom = Math.max(0.8, Math.min(5.0, zoom + (ev.deltaY < 0 ? 0.2 : -0.2)));
-    document.getElementById("zoomLabel").textContent = `${zoom.toFixed(1)}×`;
-    renderMainCanvas();
+    setZoom(zoom + (ev.deltaY < 0 ? 0.2 : -0.2));
+  }, { passive: false });
+  popupCanvas.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    setZoom(zoom + (ev.deltaY < 0 ? 0.2 : -0.2));
   }, { passive: false });
 
   function syncStripInspector() {
     if (!currentSample || currentMode !== "STRIP") return;
     const boxes = currentSample.annotation.boxes || [];
     const bx = selectedBoxIdx >= 0 && selectedBoxIdx < boxes.length ? boxes[selectedBoxIdx] : null;
-    document.getElementById("selBoxLabel").textContent = bx ? `框 #${selectedBoxIdx + 1}: ${iconZhShort(bx.class_id)}` : "未选中框";
+    document.getElementById("selBoxLabel").textContent = bx
+      ? `框 #${selectedBoxIdx + 1}: ${iconZhShort(bx.class_id, bx)}`
+      : "未选中框 (点图标预设画笔)";
 
     // Render 1-click box switcher & delete pills
     const pillsWrap = document.getElementById("stripBoxPills");
@@ -1702,7 +2138,7 @@
         p.className = "brush-btn" + (idx === selectedBoxIdx ? " active" : "");
         p.style.fontSize = "11px";
         p.style.padding = "2px 6px";
-        p.innerHTML = `#${idx + 1} ${iconZhShort(item.class_id)} <span data-del="${idx}" style="color:#fda4af;margin-left:3px;">×</span>`;
+        p.innerHTML = `#${idx + 1} ${iconZhShort(item.class_id, item)} <span data-del="${idx}" style="color:#fda4af;margin-left:3px;">×</span>`;
         p.onclick = (ev) => {
           if (ev.target && ev.target.dataset && ev.target.dataset.del !== undefined) {
             boxes.splice(idx, 1);
@@ -1722,15 +2158,30 @@
     document.querySelectorAll("#stripElemButtons .brush-btn").forEach((btn, idx) => {
       btn.classList.toggle("active", !!(bx && bx.elem_mask && bx.elem_mask[idx]));
     });
+    const curRace = bx && bx.class_id === "ICON_RACE_SHIELD" ? (bx.race_shield || "NONE") : "NONE";
+    document.querySelectorAll("#stripRaceRow .mini-pill-btn").forEach((btn) => {
+      btn.classList.toggle("active", !!(bx && btn.dataset.race === curRace));
+    });
     document.getElementById("btnToggleStrict").classList.toggle("active", !!(bx && bx.is_strict));
     document.getElementById("btnToggleEnch").classList.toggle("active", !!(bx && bx.is_enchanted));
     document.getElementById("btnToggleIgnoreBox").classList.toggle("active", !!(bx && bx.is_ignore_region));
     document.getElementById("btnToggleHardNeg").classList.toggle("active", !!(bx && bx.is_hard_negative));
     document.getElementById("chkDigitUncertain").checked = !!(bx && bx.digit_uncertain);
     document.getElementById("chkStripExhaustive").checked = currentSample.annotation.is_exhaustive !== false;
-    document.getElementById("selDigitOp").value = bx ? (bx.digit_op || "NONE") : "NONE";
-    document.getElementById("inpDigitVal").value = (bx && bx.digit_value !== null && bx.digit_value !== undefined) ? bx.digit_value : "";
-    document.getElementById("selDigitUnit").value = bx ? (bx.digit_unit || "NONE") : "NONE";
+
+    const curOp = bx ? (bx.digit_op || "NONE") : "NONE";
+    const curVal = (bx && bx.digit_value !== null && bx.digit_value !== undefined) ? bx.digit_value : null;
+    const curUnit = bx ? (bx.digit_unit || "NONE") : "NONE";
+    document.querySelectorAll("#digitOpPills .mini-pill-btn").forEach((btn) => {
+      btn.classList.toggle("active", !!(bx && btn.dataset.dop === curOp));
+    });
+    document.querySelectorAll("#digitQuickNumPills .mini-pill-btn").forEach((btn) => {
+      btn.classList.toggle("active", !!(bx && curVal !== null && btn.dataset.dnum === String(curVal)));
+    });
+    document.querySelectorAll("#digitUnitPills .mini-pill-btn").forEach((btn) => {
+      btn.classList.toggle("active", !!(bx && btn.dataset.dunit === curUnit));
+    });
+    document.getElementById("inpDigitVal").value = curVal !== null ? curVal : "";
   }
 
   function toggleSelectedBoxElem(eidx) {
@@ -1741,10 +2192,10 @@
     renderMainCanvas();
   }
 
-  async function approveCurrentRawScene(isClearOverride = null) {
+  async function approveCurrentRawScene(isClearApproved = true) {
     if (!currentSample || currentMode !== "RAW") return;
     const a = currentSample.annotation;
-    a.is_clear_and_stable = isClearOverride !== null ? isClearOverride : document.getElementById("chkRawClear").checked;
+    a.is_clear_and_stable = Boolean(isClearApproved);
     a.has_board = document.getElementById("chkRawHasBoard").checked;
     a.has_enemy_hud = document.getElementById("chkRawHasHud").checked;
     a.has_popup = document.getElementById("chkRawHasPopup").checked;
@@ -1783,7 +2234,8 @@
   async function saveCurrentSample(advanceNext = false, overrideStatus = "REVIEWED") {
     if (!currentSample) return;
     if (currentMode === "RAW") {
-      return approveCurrentRawScene(overrideStatus === "REJECTED" ? false : null);
+      // Deterministic: Save/Enter ALWAYS approves & crops; Reject/X ALWAYS rejects!
+      return approveCurrentRawScene(overrideStatus !== "REJECTED");
     }
     if (currentMode === "BOARD") {
       currentSample.annotation.is_valid_board = document.getElementById("chkValidBoard").checked;
@@ -2001,8 +2453,8 @@
 
   function renderPopupStudio() {
     if (!currentSample || !imgA) return;
-    const maxH = 660;
-    const sc = Math.min(1.0, maxH / imgA.height);
+    const maxH = 640;
+    const sc = Math.min(1.0, maxH / Math.max(1, imgA.height)) * zoom;
     popupCanvas.width = Math.round(imgA.width * sc);
     popupCanvas.height = Math.round(imgA.height * sc);
     pctx.drawImage(imgA, 0, 0, popupCanvas.width, popupCanvas.height);
@@ -2111,11 +2563,10 @@
     document.getElementById("selTriage").onchange = () => loadSampleQueue();
     document.getElementById("selStatus").onchange = () => loadSampleQueue();
 
-    // Stage-1 Raw Inspector bindings
-    ["chkRawClear", "chkRawHasBoard", "chkRawHasHud", "chkRawHasPopup"].forEach((cid) => {
+    // Stage-1 Raw Inspector bindings (Single action bar at top; zero duplicate checkboxes/buttons!)
+    ["chkRawHasBoard", "chkRawHasHud", "chkRawHasPopup"].forEach((cid) => {
       document.getElementById(cid).onchange = () => {
         if (!currentSample || currentMode !== "RAW") return;
-        currentSample.annotation.is_clear_and_stable = document.getElementById("chkRawClear").checked;
         currentSample.annotation.has_board = document.getElementById("chkRawHasBoard").checked;
         currentSample.annotation.has_enemy_hud = document.getElementById("chkRawHasHud").checked;
         currentSample.annotation.has_popup = document.getElementById("chkRawHasPopup").checked;
@@ -2147,10 +2598,8 @@
       updateRawCropPreviews();
       renderMainCanvas();
     };
-    document.getElementById("btnRawApprove").onclick = () => approveCurrentRawScene(true);
-    document.getElementById("btnRawReject").onclick = () => approveCurrentRawScene(false);
 
-    // TeamBar 6-slot clicker & Dedicated Buoy Quick Cards
+    // TeamBar 6-slot clicker (synced 1:1 with #buoyDirectSlotPills)
     const tbCv = document.getElementById("teamBarCanvas");
     if (tbCv) {
       tbCv.onclick = (ev) => {
@@ -2158,36 +2607,9 @@
         const r = tbCv.getBoundingClientRect();
         const slot = Math.min(6, Math.max(1, Math.floor(((ev.clientX - r.left) / Math.max(1, r.width)) * 6) + 1));
         const cur = parseInt(currentSample.annotation.starting_buoy_col || 0, 10);
+        const wasUnc = !!currentSample.annotation.buoy_uncertain;
         currentSample.annotation.buoy_uncertain = false;
-        currentSample.annotation.starting_buoy_col = (!currentSample.annotation.buoy_uncertain && cur === slot) ? 0 : slot;
-        renderTeamBarCanvas();
-      };
-    }
-    const btnBuoyNone = document.getElementById("btnBuoyNone");
-    if (btnBuoyNone) {
-      btnBuoyNone.onclick = () => {
-        if (!currentSample || currentMode !== "BOARD") return;
-        currentSample.annotation.buoy_uncertain = false;
-        currentSample.annotation.starting_buoy_col = 0;
-        renderTeamBarCanvas();
-      };
-    }
-    const btnBuoyHint = document.getElementById("btnBuoyHint");
-    if (btnBuoyHint) {
-      btnBuoyHint.onclick = () => {
-        if (!currentSample || currentMode !== "BOARD") return;
-        currentSample.annotation.buoy_uncertain = false;
-        const cur = parseInt(currentSample.annotation.starting_buoy_col || 0, 10);
-        currentSample.annotation.starting_buoy_col = (cur % 6) + 1;
-        renderTeamBarCanvas();
-      };
-    }
-    const btnBuoyUnc = document.getElementById("btnBuoyUncertain");
-    if (btnBuoyUnc) {
-      btnBuoyUnc.onclick = () => {
-        if (!currentSample || currentMode !== "BOARD") return;
-        currentSample.annotation.buoy_uncertain = !currentSample.annotation.buoy_uncertain;
-        if (currentSample.annotation.buoy_uncertain) currentSample.annotation.starting_buoy_col = 0;
+        currentSample.annotation.starting_buoy_col = (!wasUnc && cur === slot) ? 0 : slot;
         renderTeamBarCanvas();
       };
     }
@@ -2216,8 +2638,13 @@
     };
     document.getElementById("btnOverlayMode").onclick = () => cycleOverlayMode();
     updateOverlayBtnLabel();
-    document.getElementById("btnZoomIn").onclick = () => { zoom = Math.min(5.0, zoom + 0.25); document.getElementById("zoomLabel").textContent = `${zoom.toFixed(1)}×`; renderMainCanvas(); };
-    document.getElementById("btnZoomOut").onclick = () => { zoom = Math.max(0.8, zoom - 0.25); document.getElementById("zoomLabel").textContent = `${zoom.toFixed(1)}×`; renderMainCanvas(); };
+    document.getElementById("btnZoomIn").onclick = () => setZoom(zoom + 0.25);
+    document.getElementById("btnZoomOut").onclick = () => setZoom(zoom - 0.25);
+    document.getElementById("btnZoomFit").onclick = () => {
+      setZoom(defaultZoomForMode(currentMode));
+      const vp = document.getElementById(currentMode === "POPUP" ? "popupCanvasViewport" : "canvasViewport");
+      if (vp) { vp.scrollLeft = 0; vp.scrollTop = 0; }
+    };
 
     document.getElementById("btnSaveNext").onclick = () => saveCurrentSample(true, "REVIEWED");
     document.getElementById("btnReject").onclick = () => saveCurrentSample(true, "REJECTED");
@@ -2242,8 +2669,31 @@
       syncThumbSelectionVisuals();
     };
 
-    // Strip Inspector controls
+    // Strip Inspector controls (Categorized 119-Icon Picker + Floating Popover + Single-Source Digit Chips)
     document.getElementById("inpIconFilter").oninput = (e) => renderIconClassList(e.target.value);
+    document.getElementById("btnClearIconFilter").onclick = () => {
+      const inp = document.getElementById("inpIconFilter");
+      inp.value = "";
+      renderIconClassList("");
+    };
+    document.getElementById("btnCloseSqp").onclick = hideStripQuickPopover;
+    document.getElementById("inpSqpSearch").oninput = (e) => renderSqpGrid(e.target.value);
+    document.getElementById("inpSqpSearch").onkeydown = (ev) => {
+      if (ev.key === "Escape") { ev.stopPropagation(); hideStripQuickPopover(); return; }
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const hits = filterEnemyIcons(ev.target.value, sqpActiveCat);
+        if (hits.length > 0) handlePickEnemyIconSpec(hits[0], true);
+      }
+    };
+    document.addEventListener("mousedown", (ev) => {
+      const pop = document.getElementById("stripQuickPopover");
+      if (pop && !pop.classList.contains("hidden") && !pop.contains(ev.target) && ev.target !== mainCanvas) {
+        hideStripQuickPopover();
+      }
+    });
+
     document.getElementById("btnMarkCleanNeg").onclick = () => {
       if (!currentSample) return;
       currentSample.annotation.is_clean_negative = true;
@@ -2264,7 +2714,7 @@
       if (!currentSample || selectedBoxIdx < 0) return;
       const bx = currentSample.annotation.boxes[selectedBoxIdx];
       bx.is_ignore_region = !bx.is_ignore_region;
-      if (bx.is_ignore_region) { bx.is_hard_negative = false; bx.class_id = "IGNORE_UNCERTAIN_ICON"; }
+      if (bx.is_ignore_region) { bx.is_hard_negative = false; bx.class_id = "IGNORE_UNCERTAIN_ICON"; bx.ui_id = ""; }
       syncStripInspector(); renderMainCanvas();
     };
     document.getElementById("btnToggleHardNeg").onclick = () => {
@@ -2281,30 +2731,35 @@
       if (bx.digit_uncertain) { bx.has_digit = true; bx.digit_value = null; }
       syncStripInspector(); renderMainCanvas();
     };
-    document.getElementById("btnApplyQuickDigit").onclick = () => {
+    document.getElementById("inpDigitVal").oninput = (e) => {
       if (!currentSample || selectedBoxIdx < 0) return;
-      const raw = document.getElementById("inpQuickDigit").value.trim();
-      const m = raw.match(/^(>=|<=|=)?\s*(\d{1,2})\s*(com|num|step|%)?$/i);
-      if (!m) return setStatus("速填格式示例: >=7 或 =5 或 <=6 或 17");
       const bx = currentSample.annotation.boxes[selectedBoxIdx];
-      bx.has_digit = true;
-      bx.digit_op = m[1] || bx.digit_op || "NONE";
-      bx.digit_value = parseInt(m[2], 10);
-      if (m[3]) bx.digit_unit = m[3] === "%" ? "PCT" : m[3].toUpperCase();
-      syncStripInspector(); renderMainCanvas();
+      const v = String(e.target.value || "").trim();
+      if (v === "") {
+        bx.digit_value = null;
+        if (!bx.digit_uncertain) bx.has_digit = false;
+      } else {
+        const parsed = Math.max(0, Math.min(99, parseInt(v, 10)));
+        if (!Number.isNaN(parsed)) {
+          bx.digit_value = parsed;
+          bx.has_digit = true;
+          bx.digit_uncertain = false;
+        }
+      }
+      syncStripInspector();
+      renderMainCanvas();
     };
-    ["selDigitOp", "inpDigitVal", "selDigitUnit"].forEach((id) => {
-      document.getElementById(id).onchange = () => {
-        if (!currentSample || selectedBoxIdx < 0) return;
-        const bx = currentSample.annotation.boxes[selectedBoxIdx];
-        bx.digit_op = document.getElementById("selDigitOp").value;
-        const v = document.getElementById("inpDigitVal").value;
-        bx.digit_value = v === "" ? null : parseInt(v, 10);
-        bx.has_digit = bx.digit_value !== null;
-        bx.digit_unit = document.getElementById("selDigitUnit").value;
-        renderMainCanvas();
-      };
-    });
+    document.getElementById("btnClearDigit").onclick = () => {
+      if (!currentSample || selectedBoxIdx < 0) return;
+      const bx = currentSample.annotation.boxes[selectedBoxIdx];
+      bx.has_digit = false;
+      bx.digit_uncertain = false;
+      bx.digit_op = "NONE";
+      bx.digit_value = null;
+      bx.digit_unit = "NONE";
+      syncStripInspector();
+      renderMainCanvas();
+    };
 
     document.getElementById("btnRunAutoOcr").onclick = () => runAutoPopupOcr(true);
     document.getElementById("btnAddOcrLine").onclick = () => {
@@ -2325,7 +2780,7 @@
       const k = ev.key.toLowerCase();
       if (ev.ctrlKey && k === "z") { ev.preventDefault(); document.getElementById("btnUndo").click(); return; }
       if (ev.ctrlKey && k === "y") { ev.preventDefault(); document.getElementById("btnRedo").click(); return; }
-      if (ev.ctrlKey && ev.shiftKey && k === "r") { ev.preventDefault(); await triggerPropagateRace(); return; }
+      if (ev.key === "Escape") { hideStripQuickPopover(); return; }
 
       if (ev.code === "Space") {
         ev.preventDefault();
