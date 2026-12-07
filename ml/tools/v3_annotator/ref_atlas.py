@@ -34,8 +34,11 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     # Special uncertain / tool brushes
     "SPECIAL:IGNORE_CELL": "整颗珠子被浮动提示或特效完全挡死时使用：跳过该格全部训练误差，保留同盘其余好珠子！",
     "SPECIAL:HAZ_UNCERTAIN": "仅跳过该格特殊符石状态的训练误差，底色/种族等看得清的属性照常参与训练。",
-    "SPECIAL:OVL_UNCERTAIN": "仅跳过该格 8 类跨格地形的训练误差，其余看得清的属性照常参与训练。",
+    "SPECIAL:OVL_UNCERTAIN": "仅跳过该格盘面地形/拼图/起结标记的训练误差，其余看得清的属性照常参与训练。",
     "SPECIAL:ERASE_STATES": "一键清除单元格上的叠加状态、地形、印记、种族与强弱化，恢复普通底色珠。",
+    "SPECIAL:BUOY_NONE": "当前回合队伍头像栏上无成员起动浮标（常规自由起手回合）。",
+    "SPECIAL:BUOY_UNCERTAIN": "队伍头像栏被特效或通知遮挡、无法确认是否有起动浮标时勾选：跳过浮标头训练误差。",
+    "SPECIAL:TEAM_BUOY": "队伍头像栏成员起动浮标(#87)：指定成员头像亮起发光菱形浮标且盘面暗化，必须从该成员头像垂直下拉起手！",
     # Elements
     "ELEMENT:WATER": "水符石：蓝色水滴造型，内部为双勾水波纹（快捷键 1）",
     "ELEMENT:FIRE": "火符石：红色圆石造型，内部为三苗火焰纹（快捷键 2）",
@@ -43,9 +46,9 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "ELEMENT:LIGHT": "光符石：金黄八角星造型，内部为十字星芒纹（快捷键 4）",
     "ELEMENT:DARK": "暗符石：紫色多棱石造型，内部为弯月纹（快捷键 5）",
     "ELEMENT:HEART": "心符石：粉红方石造型，内部为饱满爱心纹（快捷键 6）",
-    "ELEMENT:HIDDEN": "隐藏符石：暗青黑球体印有亮白「?」（与问号珠同形），按住转珠时才显露真色（快捷键 Q）",
-    "ELEMENT:EMPTY": "空洞无珠格：棋盘格内无符石，露出深黑底板",
-    "ELEMENT:UNKNOWN": "底色看不清(免算)：底色被强光或弹窗完全遮住时点涂，仅免算底色误差",
+    "ELEMENT:HIDDEN": "全遮问号/隐藏珠(?)：暗青黑球体印有亮白「?」，静态下完全看不出底色（点击自动同步问号状态，快捷键 Q）",
+    "ELEMENT:EMPTY": "空洞/封界缺格：缩盘缺角、封界石阵封死格或碎裂空坑，格内无可用符石",
+    "ELEMENT:UNKNOWN": "底色看不清(免算)：底色被强光或移形换影骗色干扰时点涂，仅免算底色误差",
     # Variants
     "VARIANT:NORMAL": "普通符石：标准珠面，无强化高光星芒，也无弱化灰暗纹",
     "VARIANT:ENCHANTED": "强化符石(+)：珠面更加明亮通透并带强化高光闪点（快捷键 E）",
@@ -70,7 +73,7 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:BLOOD_DRAIN_LOCKED": "化血/锁定符石：版面珠体四周包覆银灰石壳藤锁，中央仍露出底色珠心",
     "HAZARD:PETRIFIED": "石化符石：版面上整颗变为暗黑熔岩裂纹巨石，需四邻消除解层",
     "HAZARD:BOMB": "爆破炸弹：版面珠体嵌有灰黑六角机械地雷环与中央红核，触碰即扣血",
-    "HAZARD:QUESTION": "问号珠(?)：版面上呈深青黑球体、中央印有醒目亮白色「?」问号",
+    "HAZARD:QUESTION": "半透问号珠(?·底色可见)：珠面覆半透明「?」迷雾但仍能分辨水火木光暗心底色时叠加使用（全黑看不出底色请直接点上方『全遮问号?』）",
     "HAZARD:BLACK_WHITE": "黑白灰度：幽闭空间下版面全褪为黑白灰阶，请结合珠内暗纹标出真实水火木光暗心底色！",
     "HAZARD:PURGATORY_FIRE": "炼狱之火：版面符石笼罩耀眼紫白/洋红色烈焰，触碰即死",
     "HAZARD:EVIL_ENERGY": "邪恶能量：版面暗黑珠体外溢青紫幽魂鬼火光点，消除会减攻",
@@ -92,26 +95,67 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:CORRODED": "腐化符石(#43)：暗黑紫红裂痕腐化珠态",
     "HAZARD:WITHERED_VINE": "枯藤符石(#91)：珠体缠绕干枯棕褐藤蔓（无铁刺）",
     "HAZARD:SLEEP": "睡眠符石(#48)：珠面带催眠气泡 / Zzz 沉睡徽记",
-    "HAZARD:FLAME_TERRAIN": "火焰停手地形(#29)：指定停手格燃烧金色火焰圆环",
-    # 8 Tile Overlays
-    "OVERLAY:PUZZLE": "拼图框(键P)：版面上多格连通的亮金色凹凸拼图外框，支持鼠标左键拉框涂抹！",
-    "OVERLAY:STORM": "暴风地形：版面格位上方笼罩灰白色旋转狂风气旋迷雾，触碰即停",
-    "OVERLAY:SHATTERED": "碎裂地形：版面棋盘底板崩裂成漆黑放射状蛛网裂坑，内部符石无法消除",
-    "OVERLAY:BURNING_TILE": "燃烧地形：版面格位燃起金橙色烈焰底框，经过即扣血",
-    "OVERLAY:SCORCHING_TILE": "灼热地形：版面格位底板呈现碎裂熔岩火炭框，在格内消除会扣血",
-    "OVERLAY:END_FORBIDDEN_BLOODBATH": "血浴地形：版面格位浸泡在暗红血池漩涡中，在此结束转珠则攻击无效",
-    "OVERLAY:BLACK_HOLE": "黑洞地形：版面符石背后呈现紫黑色扭曲引力漩涡",
-    "OVERLAY:TRAFFIC_LIGHT_MARKER": "起结漩涡(红绿灯)：左侧为绿色起点漩涡(GO)，右侧为粉红终点漩涡(STOP)",
-    # 6 Corner Marks
-    "MARK:NONE": "无敌技角标印记",
-    "MARK:VOID_MARK": "虚之印记：珠体右上角悬浮【紫粉圆环+粉紫彼岸花/树爪纹】圆印（每消叠层，满 10 重即死！）",
-    "MARK:POWER_MARK": "力的印记：珠体右上角悬浮【蓝铁齿轮+橙光握拳】圆印（消除提升我方或敌方印记层数）",
-    "MARK:CHASE": "淡化/追击印记：珠体右上角悬浮【红底白剑】圆章（消除减少敌人阳之气）",
-    "MARK:GAZE": "净化/凝视印记：珠体右上角悬浮【金黄满月】圆章（消除减少敌人阴之气）",
-    "MARK:SCORCH_MARK": "消炎/灼热印记：珠体右上角悬浮【红圈绿叶/消炎】圆章（消除减少炎之气）",
-    "MARK:WEATHER_OMEN": "除雷/风化印记：珠体右上角悬浮【金圈避雷针】圆章（消除减少雷之气）",
-    "MARK:UNCERTAIN": "印记看不清(免算)：右上角印记模糊难辨时使用，跳过显微印记切片导出",
-    "ICON:ICON_VOID_MARK": "【虛之印記】敌技状态栏图标：紫粉圆环漩涡印记（可带属性角标如『虛之印記-火』）；每消除1粒叠1层，满10层回合结束即死！",
+    "HAZARD:FLAME_TERRAIN": "火焰终点(#29 必停格)：指定停手格旋转粉红/金红火焰漩涡，必须在该格结束转珠（物理同红灯终点，非触碰扣血）",
+    # Terrains, Puzzle Submodes & Start/Stop Markers
+    "OVERLAY:PUZZLE": "普通拼图框(键P)：多格连通的亮金色凹凸拼图外框，支持鼠标左键拖拽拉框涂抹（允许拼图外连带消除）",
+    "OVERLAY:PUZZLE_NORMAL": "普通拼图框(键P)：多格连通的亮金色凹凸拼图外框，支持鼠标左键拖拽拉框涂抹（允许拼图外同色珠连带）",
+    "OVERLAY:PUZZLE_STRICT": "严格拼图框(限)：带严格限形要求，消除的符石必须 100% 严丝合缝位于拼图框内，多黏连 1 颗即失败！",
+    "OVERLAY:PUZZLE_DUAL_1": "双拼图区域①：同盘出现两组独立拼图框时的第 1 组拼图区域",
+    "OVERLAY:PUZZLE_DUAL_2": "双拼图区域②：同盘出现两组独立拼图框时的第 2 组拼图区域",
+    "OVERLAY:STORM": "暴风地形(#36)：版面格位上方笼罩灰白色旋转狂风气旋迷雾，触碰即停且不可消除",
+    "OVERLAY:SHATTERED": "碎裂地形(#35)：版面棋盘底板崩裂成漆黑放射状蛛网裂坑，可穿过但内部符石无法消除",
+    "OVERLAY:BURNING_TILE": "燃烧地形(#25 碰伤)：版面格位燃起金橙色烈焰底框，手指经过即扣血",
+    "OVERLAY:SCORCHING_TILE": "灼热地形(#28 消伤)：版面格位底板呈现碎裂熔岩火炭框，经过不扣血、在该格内消除符石才扣血",
+    "OVERLAY:END_FORBIDDEN_BLOODBATH": "血浴地形(#31 禁停)：版面格位浸泡在暗红血池玫瑰漩涡中，可穿过、在此停手则整回攻击无效",
+    "OVERLAY:BLACK_HOLE": "黑洞地形(#32 禁停)：版面符石背后呈现紫黑色扭曲引力漩涡，可穿过、在此停手即死",
+    "OVERLAY:TRAFFIC_LIGHT_MARKER": "起结有序漩涡(#30)：绿色起点漩涡(GO)与红色终点漩涡(STOP)",
+    "OVERLAY:TRAFFIC_START_GO": "绿起漩涡(#30 起点GO)：符石外围旋转翠绿色漩涡，必须从此格按住起手！",
+    "OVERLAY:TRAFFIC_END_STOP": "红终漩涡(#30 终点STOP)：符石外围旋转粉红色漩涡，必须在此格松手结束！",
+    "OVERLAY:TRAFFIC_BOTH": "起终同格漩涡(#30)：同一格兼具起点与终点漩涡要求，须从此格起手并最终回到此格停手！",
+    "OVERLAY:STICKY_CORROSION": "黏腐/轨迹腐蚀(#26 碰停)：格位泛起青白/紫绿腐蚀黏液，手指一经触碰立即停止移动",
+    "OVERLAY:LIGHT_PRISON": "连环光牢(#41 激光)：整行或整列贯穿耀眼青白/洋红激光束，一经触碰立即停止移动",
+    "OVERLAY:BARRIER_TERRAIN": "结界地形(#44 仅首消)：多格笼罩半透明青绿方格结界网，结界内仅限首批消除且不可转化/引爆",
+    "OVERLAY:CHAR_ORB_TERRAIN": "角色符石地形(#54/#78)：格位带亮金黄框或青色虚线框，要求角色珠停入或仅限角色珠通行",
+    "OVERLAY:MIASMA": "瘴气地形(#27)：格位漂浮黄绿毒雾孢子，手指经过会累积瘴气%",
+    "OVERLAY:TIME_REDUCE_TERRAIN": "缩时地形(#53)：格位笼罩紫灰沙漏烟雾，每次触碰减少移动符石时间",
+    "OVERLAY:MUD_SWAMP": "泥沼地形(#80)：格位覆盖深棕泥浆沼泽，触碰缩时并令成员陷入无法攻击状态",
+    "OVERLAY:FLAME_TERRAIN": "火焰终点(#29 必停格)：指定停手格旋转粉红/金红火焰漩涡，必须在该格结束转珠",
+    "OVERLAY:BOARD_STARTING_BUOY": "盘面格内起动浮标(#87)：单颗符石正上方悬浮发光青金菱形浮标，必须从该盘面格起手",
+    # 6 Official Corner Marks
+    "MARK:NONE": "无敌技角标印记：右上角无印记（若有种族章请在上方『7大种族圆章』标定）",
+    "MARK:VOID_MARK": "虚之印记(#16)：珠体右上角悬浮【紫粉圆环+彼岸花】圆印（每消除 1 粒叠 1 层，满 10 重回合末即死！）",
+    "MARK:POWER_MARK": "力的印记(敌技#19)：珠体右上角悬浮【铁齿轮+橙光握拳】圆印（消除提升印记层数）",
+    "MARK:CHASE": "淡化印记(#14)：珠体右上角悬浮【红圈白剑】圆印（官方百科#14，每消除减少敌人阳之气）",
+    "MARK:GAZE": "净化印记(#15)：珠体右上角悬浮【金圈满月星芒】圆印（官方百科#15，每消除减少敌人阴之气）",
+    "MARK:SCORCH_MARK": "消炎印记(#18)：珠体右上角悬浮【红圈绿叶】圆印（官方百科#18，每消除减少 1 层炎之气）",
+    "MARK:WEATHER_OMEN": "除雷印记(#19)：珠体右上角悬浮【铜金圈避雷针电弧】圆印（官方百科#19，每消除减少 1 层雷之气）",
+    "MARK:UNCERTAIN": "印记看不清(免算)：右上角印记模糊难辨时使用，仅免算印记头训练误差",
+    "ICON:ICON_VOID_MARK": "【虛之印記】敌技状态栏图标：紫粉圆环彼岸花印记（可带属性角标如『虛之印記-火』）；每消1粒叠1层，满10层即死！",
+    # P&D 0 & Classic P&D Visual Tips
+    "PAD_ELEMENT:WATER": "水宝珠 (Water)：蔚蓝色圆形宝珠",
+    "PAD_ELEMENT:FIRE": "火宝珠 (Fire)：绯红色圆形宝珠",
+    "PAD_ELEMENT:WOOD": "木宝珠 (Wood)：翠绿色圆形宝珠",
+    "PAD_ELEMENT:LIGHT": "光宝珠 (Light)：金黄色圆形宝珠",
+    "PAD_ELEMENT:DARK": "暗宝珠 (Dark)：深紫色圆形宝珠",
+    "PAD_ELEMENT:HEART": "回复宝珠 (Heart)：粉红色爱心方形/圆形回复珠",
+    "PAD_ELEMENT:JAMMER": "邪魔宝珠 (Jammer)：灰蓝带刺干扰废珠，消除无伤害",
+    "PAD_ELEMENT:POISON": "毒宝珠 (Poison)：紫底黄泡骷髅毒珠，消除扣除生命值",
+    "PAD_ELEMENT:MORTAL_POISON": "猛毒宝珠 (Mortal Poison)：深紫红尖刺猛毒珠，消除大幅扣血",
+    "PAD_ELEMENT:BOMB": "爆弹宝珠 (Bomb)：带引信火花的深灰金属水雷珠，未消除即引爆扣血",
+    "PAD_ELEMENT:HIDDEN": "暗闇遮蔽黑珠 (Blind)：被暗闇完全盖成纯黑、看不出原色的宝珠",
+    "PAD_ELEMENT:UNKNOWN": "底色看不清(免算)：被特效完全遮挡时跳过该格底色误差",
+    "PAD_FLAG:ENHANCED": "强化宝珠 (+)：右下角带闪亮金色「+」加号",
+    "PAD_FLAG:MINUS": "弱化宝珠 (-)：右下角带蓝紫色「-」减号",
+    "PAD_FLAG:LOCKED": "锁定宝珠 (🔒)：珠面附带银色挂锁，无法被转色技能变换",
+    "PAD_FLAG:BLIND": "普通暗闇：宝珠表面覆暗色黑影（移动经过即可擦亮）",
+    "PAD_FLAG:SUPER_BLIND": "超暗闇 (墨镜/?)：持续 N 回合的墨镜深黑遮蔽（须十字消除或按住确认）",
+    "PAD_FLAG:THORN": "荆棘宝珠：宝珠外缘环绕白色尖刺，每次触碰移动扣血",
+    "PAD_FLAG:CLOUD": "云遮挡 (☁)：格位上方漂浮不透明白云块遮挡视线",
+    "PAD_FLAG:TAPE": "封条胶带 (Tape)：整行或整列贴上黄色封印符条，无法移动格内宝珠",
+    "PAD_FLAG:ROULETTE": "转盘轮盘 (Roulette)：格位带彩色旋转光圈，定时循环变换宝珠颜色",
+    "PAD_FLAG:NAIL": "钉珠 (Nail)：珠面附带银青色铁钉徽标，消除每颗追加 1% 真实追打伤害",
+    "PAD_FLAG:COMBO_DROP": "枝豆/连击珠 (Combo Drop)：珠面附带金绿枝豆徽标，消除额外增加 Combo 宝珠",
+    "PAD_FLAG:UNMATCHABLE": "禁消状态 (×)：宝珠打上醒目红色「✕」叉号，本回合连成 3 颗也无法消除",
 }
 
 # Official lossless `64x64` circular Race Medallions in `backups/enemy_skill_ocr_backup/icons/icons_png_all/`
@@ -140,8 +184,6 @@ _DIRECT_STATUS_BOARD_ORB: dict[tuple[str, str], tuple[str, str]] = {
     ("HAZARD", "LUMINOUS"): ("status_11", "orb_0.png"),
     ("HAZARD", "EVIL_ENERGY"): ("status_12", "orb_0.png"),
     ("HAZARD", "FOAM"): ("status_13", "orb_0.png"),
-    ("MARK", "CHASE"): ("status_14", "orb_0.png"),
-    ("MARK", "GAZE"): ("status_15", "orb_0.png"),
 }
 
 # Paired `group=SKILL_SUB` standalone enlarged emblems / skill icons for dual-image hover magnifier!
@@ -159,9 +201,10 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "POWER_MARK": ["ENC:019"],
     "CHASE": ["CARD_EMBLEM:status_14", "MARK_CROP:status_14"],
     "GAZE": ["CARD_EMBLEM:status_15", "MARK_CROP:status_15"],
-    "SCORCH_MARK": ["CARD_EMBLEM:status_18", "ICON1554"],
-    "WEATHER_OMEN": ["CARD_EMBLEM:status_19", "ICON1552"],
-    # Variants, 19 Hazards, & 8 Overlays -> Paired official enemy skill icons!
+    "SCORCH_MARK": ["CARD_EMBLEM:status_18"],
+    "WEATHER_OMEN": ["CARD_EMBLEM:status_19"],
+    "TEAM_BUOY": ["ENC:087", "ICON811"],
+    # Variants, 19 Hazards, & Unified Terrains -> Paired official enemy skill icons!
     "ENCHANTED": ["ENC:003", "ICON151"],
     "WEAKENED": ["ICON407", "ICON776"],
     "BLESSED_SHIELD": ["ICON464"],
@@ -181,9 +224,13 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "COAGULATED": ["ICON198", "ICON002"],
     "FOAM": ["ICON1210", "ICON621"],
     "LUMINOUS": ["ICON758"],
-    "MAGIC_ORB": ["ICON1617"],
-    "BLOOD_THORN": ["ICON1504", "ICON985"],
+    "MAGIC_ORB": ["CARD_EMBLEM:status_17", "ICON1617"],
+    "BLOOD_THORN": ["CARD_EMBLEM:status_20", "ICON1504", "ICON985"],
     "PUZZLE": ["ENC:001", "ICON051"],
+    "PUZZLE_NORMAL": ["ENC:001", "ICON051"],
+    "PUZZLE_STRICT": ["ENC:001", "ICON051"],
+    "PUZZLE_DUAL_1": ["ENC:001", "ICON051"],
+    "PUZZLE_DUAL_2": ["ENC:001", "ICON051"],
     "STORM": ["ENC:036"],
     "SHATTERED": ["ENC:035"],
     "BURNING_TILE": ["ENC:025", "ICON016"],
@@ -191,6 +238,21 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "END_FORBIDDEN_BLOODBATH": ["ENC:031", "ICON693"],
     "BLACK_HOLE": ["ENC:032"],
     "TRAFFIC_LIGHT_MARKER": ["ICON153", "ENC:030"],
+    "TRAFFIC_START_GO": ["ENC:030", "ICON153"],
+    "TRAFFIC_END_STOP": ["ENC:030", "ENC:029"],
+    "TRAFFIC_BOTH": ["ENC:030", "ICON153"],
+    "STICKY_CORROSION": ["ENC:026", "ICON195"],
+    "MIASMA": ["ENC:027"],
+    "FLAME_TERRAIN": ["ENC:029"],
+    "LIGHT_PRISON": ["ENC:041"],
+    "BARRIER_TERRAIN": ["ENC:044"],
+    "TIME_REDUCE_TERRAIN": ["ENC:053"],
+    "CHAR_ORB_TERRAIN": ["ENC:054", "ENC:078"],
+    "MUD_SWAMP": ["ENC:080"],
+    "BOARD_STARTING_BUOY": ["ENC:087", "ICON811"],
+    "CORRODED": ["ENC:043"],
+    "WITHERED_VINE": ["ENC:091"],
+    "SLEEP": ["ENC:048"],
 }
 
 # Mode 3 42-class official enemy skill icon sources
@@ -335,7 +397,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v11.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v19.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -372,7 +434,9 @@ class ReferenceIconAtlas:
             bw = right - left
             bh = int(round(bw * 5.0 / 6.0))
             best_y, best_sc = 0, -1e9
-            for y0 in range(20, max(26, h - bh - 4), 6):
+            # `skill_027` & `skill_080` include a portrait + HP bar (~0.20*h) above the 6x5 board; all other slides start near y=20
+            y_min = max(20, int(h * 0.18)) if skill_num in (27, 80) else 20
+            for y0 in range(y_min, max(y_min + 6, h - bh - 4), 6):
                 cand = np.asarray(im.crop((left, y0, right, y0 + bh)).resize((384, 320), Image.Resampling.BILINEAR))
                 _, sc = has_6x5_grid_periodicity(cand)
                 if sc > best_sc:
@@ -408,7 +472,17 @@ class ReferenceIconAtlas:
         y1 = min(bh, int(round(r_end * ch + py)))
         if x1 <= x0 + 8 or y1 <= y0 + 8:
             return None
-        return np.asarray(bd.crop((x0, y0, x1, y1)), dtype=np.uint8)
+        arr = np.asarray(bd.crop((x0, y0, x1, y1)), dtype=np.uint8)
+        # Strip any encyclopedia red tutorial highlight box lines near top/bottom borders
+        red_row = ((arr[..., 0].astype(np.int32) - np.maximum(arr[..., 1], arr[..., 2]).astype(np.int32)) > 110).mean(axis=1) > 0.45
+        h_arr = arr.shape[0]
+        bot_reds = np.flatnonzero(red_row[int(h_arr * 0.72) :])
+        if len(bot_reds) > 0:
+            arr = arr[: int(h_arr * 0.72) + int(bot_reds[0])]
+        top_reds = np.flatnonzero(red_row[: int(h_arr * 0.28)])
+        if len(top_reds) > 0:
+            arr = arr[int(top_reds[-1]) + 1 :]
+        return arr
 
     def _get_studio_base_orb(self, elem_name: str) -> np.ndarray | None:
         coords = {
@@ -532,7 +606,7 @@ class ReferenceIconAtlas:
         return im
 
     def _build_icon_image(self, group: str, item_id: str) -> Image.Image:
-        # 1) Special uncertain / eraser / NONE badges
+        # 1) Special uncertain / eraser / buoy / NONE badges
         if group == "SPECIAL":
             if item_id == "IGNORE_CELL":
                 return self._build_special_badge("整格跳过", (245, 158, 11))
@@ -542,10 +616,29 @@ class ReferenceIconAtlas:
                 return self._build_special_badge("地形免算", (245, 158, 11))
             if item_id == "ERASE_STATES":
                 return self._build_special_badge("橡皮擦", (56, 189, 248), is_eraser=True)
+            if item_id == "BUOY_NONE":
+                return self._build_none_badge("无起动浮标")
+            if item_id == "BUOY_UNCERTAIN":
+                return self._build_special_badge("浮标免算", (245, 158, 11))
+            if item_id == "TEAM_BUOY":
+                return self._build_starting_buoy_icon(on_portrait=True)
 
-        if item_id in ("UNCERTAIN", "UNKNOWN") and group in ("ELEMENT", "VARIANT", "RACE", "MARK"):
-            lbl_map = {"ELEMENT": "底色免算", "VARIANT": "变体免算", "RACE": "种族免算", "MARK": "印记免算"}
+        if item_id in ("UNCERTAIN", "UNKNOWN") and group in ("ELEMENT", "VARIANT", "RACE", "MARK", "PAD_ELEMENT", "PAD_FLAG"):
+            lbl_map = {
+                "ELEMENT": "底色免算",
+                "VARIANT": "变体免算",
+                "RACE": "种族免算",
+                "MARK": "印记免算",
+                "PAD_ELEMENT": "底色免算",
+                "PAD_FLAG": "状态免算",
+            }
             return self._build_special_badge(lbl_map[group], (245, 158, 11))
+
+        # 1b) Dedicated High-DPI Glossy P&D 0 & Classic P&D Orb & Status Icons (`PAD_ELEMENT` / `PAD_FLAG`)
+        if group == "PAD_ELEMENT":
+            return self._build_pad_element_icon(item_id)
+        if group == "PAD_FLAG":
+            return self._build_pad_flag_icon(item_id)
 
         # 2) Paired `group=SKILL_SUB` (standalone enlarged emblems & official skill icons) + Mode-3 `group=ICON`
         if group == "SKILL_SUB":
@@ -586,30 +679,18 @@ class ReferenceIconAtlas:
                 tile = self._pick_v1_clean_rune(self._v1["element"] == ELEMENT_TO_IDX["HIDDEN"]) if (self._ensure_v1_loaded() or self._v1) else None
                 if tile is not None:
                     return self._render_board_crop_on_canvas(tile)
-            v4_extra_enc_map = {
-                "STICKY_CORROSION": "ENC:026",
-                "MIASMA": "ENC:027",
-                "CHAR_ORB_TERRAIN": "ENC:054",
-                "LIGHT_PRISON": "ENC:041",
-                "BARRIER_TERRAIN": "ENC:044",
-                "TIME_REDUCE_TERRAIN": "ENC:053",
-                "MUD_SWAMP": "ENC:080",
-                "BOARD_STARTING_BUOY": "ENC:087",
-                "CORRODED": "ENC:043",
-                "WITHERED_VINE": "ENC:091",
-                "SLEEP": "ENC:048",
-                "FLAME_TERRAIN": "ENC:029",
-            }
-            if item_id in v4_extra_enc_map:
-                im = self._render_enemy_source_spec(v4_extra_enc_map[item_id])
-                if im is not None:
-                    return im
+                return self._build_question_orb_icon(semi_transparent=False)
             if item_id == "EMPTY":
                 canvas = _make_dark_slate_canvas(ICON_PX)
                 d = ImageDraw.Draw(canvas)
-                d.rectangle((10, 10, ICON_PX - 10, ICON_PX - 10), fill=(26, 20, 18, 255), outline=(68, 54, 44, 255), width=3)
-                d.rectangle((22, 22, ICON_PX - 22, ICON_PX - 22), outline=(45, 35, 30, 255), width=2)
-                d.text((24, ICON_PX // 2 - 10), "空洞无珠", font=_load_font(15), fill=(148, 163, 184, 255))
+                d.rounded_rectangle((8, 8, ICON_PX - 8, ICON_PX - 8), radius=10, fill=(20, 16, 15, 255), outline=(88, 72, 58, 255), width=3)
+                d.rectangle((18, 18, ICON_PX - 18, ICON_PX - 18), fill=(11, 10, 12, 255), outline=(52, 42, 36, 255), width=2)
+                d.line((18, 18, ICON_PX - 18, ICON_PX - 18), fill=(46, 38, 34, 210), width=2)
+                d.line((ICON_PX - 18, 18, 18, ICON_PX - 18), fill=(46, 38, 34, 210), width=2)
+                font = _load_font(15)
+                txt = "空洞/封格"
+                bb = d.textbbox((0, 0), txt, font=font)
+                d.text(((ICON_PX - (bb[2] - bb[0])) // 2, ICON_PX // 2 - 10), txt, font=font, fill=(186, 198, 214, 255))
                 return canvas
 
         # 5) Variants (`NORMAL`, `ENCHANTED`, `WEAKENED`) — Complete Studio Orbs (zero tutorial border lines!)
@@ -635,9 +716,6 @@ class ReferenceIconAtlas:
         # 6) 7 Official Races (`NONE`, `GOD..MACHINA`) — 100% Complete Studio Orb + Official Lossless `ICON410..416` Medallion!
         if group == "RACE":
             if item_id == "NONE":
-                orb = self._get_studio_base_orb("WATER")
-                if orb is not None:
-                    return self._render_board_crop_on_canvas(orb)
                 return self._build_none_badge("无种族章")
             if item_id in RACE_MEDALLION_ICON_MAP:
                 icon_id, base_el = RACE_MEDALLION_ICON_MAP[item_id]
@@ -646,23 +724,39 @@ class ReferenceIconAtlas:
                 if orb is not None and med is not None:
                     return _composite_orb_with_clean_medallion(orb, med)
 
-        # 7) Remaining Special Runestone Hazards (`BLACK_WHITE`, `PURGATORY_FIRE`, `MAGIC_ORB`, `BLOOD_THORN`, `THORN`, `QUESTION`)
+        # 7) Unified V4 Terrains, Jigsaw Submodes & Start/Stop Markers (served cleanly for BOTH `OVERLAY` and `HAZARD`!)
+        if group in ("OVERLAY", "HAZARD"):
+            terrain_img = self._build_tos_terrain_or_v4_extra_icon(item_id)
+            if terrain_img is not None:
+                return terrain_img
+
+        # 8) Remaining Special Runestone Hazards (`BLACK_WHITE`, `PURGATORY_FIRE`, `MAGIC_ORB`, `BLOOD_THORN`, `THORN`, `QUESTION`)
         if group == "HAZARD":
             if item_id == "BLACK_WHITE":
                 crop = self._crop_enc_cells(48, 2, 0, 4, 2, pad_frac=0.0)
                 if crop is not None:
                     return self._render_board_crop_on_canvas(crop)
             if item_id == "PURGATORY_FIRE":
-                crop = self._crop_enc_cells(59, 3, 1, pad_frac=-0.04)
+                crop = self._crop_enc_cells(59, 2, 1, pad_frac=-0.05)
                 if crop is not None:
-                    return self._render_board_crop_on_canvas(crop)
+                    # Tone-map blown-out 255 core highlights so the blue-magenta purgatory flame ring & orb contour pop crisply!
+                    f_arr = crop.astype(np.float32) / 255.0
+                    lum = f_arr.mean(axis=-1, keepdims=True)
+                    over = np.clip((lum - 0.72) / 0.28, 0.0, 1.0)
+                    tint = np.array([[[0.78, 0.34, 0.98]]], dtype=np.float32)
+                    toned = np.clip(f_arr * (1.0 - 0.38 * over) + tint * (0.28 * over), 0.0, 1.0)
+                    canvas = self._render_board_crop_on_canvas((toned * 255.0).astype(np.uint8))
+                    fl_sp = self._load_single_enemy_source("ENC:059")
+                    if fl_sp is not None:
+                        mini = fl_sp.resize((34, 34), Image.Resampling.LANCZOS)
+                        canvas.alpha_composite(mini, (ICON_PX - 38, ICON_PX - 38))
+                    return canvas
             if item_id == "MAGIC_ORB":
                 orb = self._get_studio_base_orb("HEART")
                 ring = self._load_single_enemy_source("ICON1617")
                 if orb is not None and ring is not None:
                     canvas = self._render_board_crop_on_canvas(orb)
                     ring_im = ring.resize((ICON_PX - 10, ICON_PX - 10), Image.Resampling.LANCZOS)
-                    # Keep only the bright glowing magic circle lines so the pink Heart orb shines cleanly inside!
                     r_arr = np.asarray(ring_im, dtype=np.float32).copy()
                     lum = r_arr[..., :3].mean(axis=-1)
                     yy, xx = np.mgrid[0:r_arr.shape[0], 0:r_arr.shape[1]]
@@ -689,64 +783,26 @@ class ReferenceIconAtlas:
                 if crop is not None:
                     return self._render_board_crop_on_canvas(crop)
             if item_id == "QUESTION":
-                self._ensure_v1_loaded()
-                if self._v1 is not None:
-                    hidx = HAZARD_TO_IDX["QUESTION"]
-                    tile = self._pick_v1_clean_rune(
-                        (self._v1["hazard_mask"][:, hidx] > 0.5) & (self._v1["hazards"][:, hidx] > 0.5)
-                    )
-                    if tile is not None:
-                        return self._render_board_crop_on_canvas(tile)
+                return self._build_question_orb_icon(semi_transparent=True)
 
-        # 8) 8 Cross-Cell Terrains (`OVERLAY`) — Trimmed cleanly inside tutorial lines!
-        if group == "OVERLAY":
-            ovl_enc_specs: dict[str, tuple[int, int, int, int | None, int | None, float]] = {
-                "PUZZLE": (1, 1, 1, 3, 3, 0.06),                    # 2x2 golden jigsaw block
-                "BURNING_TILE": (25, 3, 0, None, None, -0.09),      # Pure burning cell (trimmed inside tutorial box)
-                "SCORCHING_TILE": (28, 3, 0, None, None, -0.07),    # Pure scorching magma cell
-                "END_FORBIDDEN_BLOODBATH": (31, 3, 4, None, None, -0.09),  # Pure bloodbath cell (trimmed inside tutorial box)
-                "BLACK_HOLE": (32, 4, 1, None, None, -0.06),        # Pure black-hole vortex + Water orb
-                "SHATTERED": (35, 3, 0, None, None, -0.09),         # Pure spiderweb shattered pit (trimmed inside white line)
-                "STORM": (36, 3, 5, None, None, -0.04),             # Complete single-cell storm tornado
-            }
-            if item_id in ovl_enc_specs:
-                sk, r0, c0, r1, c1, pad = ovl_enc_specs[item_id]
-                crop = self._crop_enc_cells(sk, r0, c0, r1, c1, pad_frac=pad)
-                if crop is not None:
-                    return self._render_board_crop_on_canvas(crop)
-            if item_id == "TRAFFIC_LIGHT_MARKER":
-                c_go = self._crop_enc_cells(30, 4, 5, pad_frac=-0.10)
-                c_stop = self._crop_enc_cells(29, 4, 0, pad_frac=-0.10)
-                if c_go is not None and c_stop is not None:
-                    canvas = _make_dark_slate_canvas(ICON_PX)
-                    im_l = Image.fromarray(c_go).resize((49, 96), Image.Resampling.LANCZOS)
-                    im_r = Image.fromarray(c_stop).resize((49, 96), Image.Resampling.LANCZOS)
-                    canvas.alpha_composite(im_l.convert("RGBA"), (5, 8))
-                    canvas.alpha_composite(im_r.convert("RGBA"), (58, 8))
-                    return canvas
-
-        # 9) Remaining Corner Marks (`NONE`, `VOID_MARK`, `POWER_MARK`, `SCORCH_MARK`, `WEATHER_OMEN`) — 100% Complete Studio Composites!
+        # 9) 6 Official Corner Marks (`NONE`, `CHASE`, `GAZE`, `SCORCH_MARK`, `WEATHER_OMEN`, `VOID_MARK`, `POWER_MARK`)
         if group == "MARK":
             if item_id == "NONE":
                 return self._build_none_badge("无角标印")
-            if item_id == "VOID_MARK":
-                orb = self._get_studio_base_orb("FIRE")
-                med = self._load_single_enemy_source("CARD_EMBLEM:status_16") or self._build_void_mark_rgba()
-                if orb is not None:
-                    return _composite_orb_with_clean_medallion(orb, med)
-            if item_id == "POWER_MARK":
-                orb = self._get_studio_base_orb("WATER")
-                med = self._load_single_enemy_source("ENC:019")
-                if orb is not None and med is not None:
-                    return _composite_orb_with_clean_medallion(orb, med)
-            if item_id == "SCORCH_MARK":
-                orb = self._get_studio_base_orb("DARK")
-                med = self._load_single_enemy_source("ICON1554")
-                if orb is not None and med is not None:
-                    return _composite_orb_with_clean_medallion(orb, med)
-            if item_id == "WEATHER_OMEN":
-                orb = self._get_studio_base_orb("LIGHT")
-                med = self._load_single_enemy_source("ICON1552")
+            mark_specs = {
+                "CHASE": ("WATER", "CARD_EMBLEM:status_14"),
+                "GAZE": ("LIGHT", "CARD_EMBLEM:status_15"),
+                "VOID_MARK": ("FIRE", "CARD_EMBLEM:status_16"),
+                "SCORCH_MARK": ("FIRE", "CARD_EMBLEM:status_18"),
+                "WEATHER_OMEN": ("LIGHT", "CARD_EMBLEM:status_19"),
+                "POWER_MARK": ("WATER", "ENC:019"),
+            }
+            if item_id in mark_specs:
+                base_el, med_spec = mark_specs[item_id]
+                orb = self._get_studio_base_orb(base_el)
+                med = self._load_single_enemy_source(med_spec)
+                if med is None and item_id == "VOID_MARK":
+                    med = self._build_void_mark_rgba()
                 if orb is not None and med is not None:
                     return _composite_orb_with_clean_medallion(orb, med)
 
@@ -869,6 +925,355 @@ class ReferenceIconAtlas:
         resized = ImageEnhance.Sharpness(resized).enhance(1.3)
         canvas.alpha_composite(resized, ((ICON_PX - nw) // 2, (ICON_PX - nh) // 2))
         return canvas
+
+    def _overlay_corner_tag(self, canvas: Image.Image, text: str, bg_rgb: tuple[int, int, int], border_rgb: tuple[int, int, int]) -> Image.Image:
+        d = ImageDraw.Draw(canvas)
+        font = _load_font(16)
+        bb = d.textbbox((0, 0), text, font=font)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        x2, y2 = ICON_PX - 5, ICON_PX - 5
+        x1, y1 = max(4, x2 - tw - 12), max(4, y2 - th - 9)
+        d.rounded_rectangle((x1, y1, x2, y2), radius=6, fill=(*bg_rgb, 238), outline=(*border_rgb, 255), width=2)
+        d.text((x1 + 6, y1 + 2), text, font=font, fill=(255, 255, 255, 255))
+        return canvas
+
+    def _build_starting_buoy_icon(self, on_portrait: bool = False) -> Image.Image:
+        canvas = _make_dark_slate_canvas(ICON_PX)
+        d = ImageDraw.Draw(canvas)
+        if on_portrait:
+            # Stylized glowing team member portrait frame + hovering #87 diamond starting buoy
+            d.rounded_rectangle((14, 24, ICON_PX - 14, ICON_PX - 10), radius=10, fill=(30, 41, 68, 255), outline=(250, 204, 21, 255), width=3)
+            d.ellipse((36, 36, 76, 72), fill=(96, 165, 250, 190), outline=(191, 219, 254, 230), width=2)
+            d.rounded_rectangle((26, 74, 86, 98), radius=8, fill=(59, 130, 246, 190))
+        else:
+            orb = self._get_studio_base_orb("WATER")
+            if orb is not None:
+                canvas = self._render_board_crop_on_canvas(orb)
+                d = ImageDraw.Draw(canvas)
+            else:
+                d.ellipse((16, 18, ICON_PX - 16, ICON_PX - 14), fill=(14, 116, 144, 240), outline=(56, 189, 248, 255), width=3)
+
+        sp = self._load_single_enemy_source("ENC:087") or self._load_single_enemy_source("ICON811")
+        if sp is not None:
+            buoy_sz = 58 if on_portrait else 56
+            buoy = ImageEnhance.Sharpness(sp.resize((buoy_sz, buoy_sz), Image.Resampling.LANCZOS)).enhance(1.35)
+            bx = (ICON_PX - buoy_sz) // 2
+            by = 4 if on_portrait else 8
+            canvas.alpha_composite(buoy, (bx, by))
+        else:
+            cx, cy = ICON_PX // 2, (28 if on_portrait else 36)
+            d.polygon([(cx, cy - 20), (cx + 16, cy), (cx, cy + 20), (cx - 16, cy)], fill=(56, 189, 248, 235), outline=(254, 240, 138, 255), width=3)
+            d.polygon([(cx, cy - 10), (cx + 8, cy), (cx, cy + 10), (cx - 8, cy)], fill=(254, 249, 195, 255))
+        return canvas
+
+    def _build_question_orb_icon(self, semi_transparent: bool = False) -> Image.Image:
+        if semi_transparent:
+            orb = self._get_studio_base_orb("WATER")
+            canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+            veil = Image.new("RGBA", (ICON_PX, ICON_PX), (0, 0, 0, 0))
+            vd = ImageDraw.Draw(veil)
+            vd.ellipse((14, 14, ICON_PX - 14, ICON_PX - 14), fill=(15, 23, 42, 145), outline=(148, 163, 184, 220), width=3)
+            font = _load_font(48)
+            bb = vd.textbbox((0, 0), "?", font=font)
+            vd.text(((ICON_PX - (bb[2] - bb[0])) // 2, (ICON_PX - (bb[3] - bb[1])) // 2 - 8), "?", font=font, fill=(248, 250, 252, 245))
+            canvas.alpha_composite(veil, (0, 0))
+            return canvas
+        canvas = _make_dark_slate_canvas(ICON_PX)
+        d = ImageDraw.Draw(canvas)
+        d.ellipse((12, 12, ICON_PX - 12, ICON_PX - 12), fill=(19, 34, 38, 255), outline=(94, 132, 138, 255), width=3)
+        d.ellipse((22, 18, 52, 36), fill=(148, 185, 190, 75))
+        font = _load_font(52)
+        bb = d.textbbox((0, 0), "?", font=font)
+        d.text(((ICON_PX - (bb[2] - bb[0])) // 2, (ICON_PX - (bb[3] - bb[1])) // 2 - 8), "?", font=font, fill=(241, 245, 249, 255))
+        return canvas
+
+    def _build_tos_terrain_or_v4_extra_icon(self, item_id: str) -> Image.Image | None:
+        # 1) Direct Jigsaw Puzzle Submode Cards (replacing `<select id="selPuzzleSub">`)
+        if item_id in ("PUZZLE", "PUZZLE_NORMAL", "PUZZLE_STRICT", "PUZZLE_DUAL_1", "PUZZLE_DUAL_2"):
+            crop = self._crop_enc_cells(1, 1, 1, 3, 3, pad_frac=0.06)
+            if crop is not None:
+                arr = crop.copy()
+                if item_id == "PUZZLE_DUAL_2":
+                    # Distinct cool platinum-violet jigsaw frame tint for Dual Puzzle Region 2
+                    arr = np.stack([arr[..., 2], (arr[..., 1] * 0.85).astype(np.uint8), np.clip(arr[..., 0].astype(np.int32) + 35, 0, 255).astype(np.uint8)], axis=-1)
+                canvas = self._render_board_crop_on_canvas(arr)
+            else:
+                canvas = _make_dark_slate_canvas(ICON_PX)
+                d = ImageDraw.Draw(canvas)
+                d.rounded_rectangle((12, 12, ICON_PX - 12, ICON_PX - 12), radius=8, fill=(66, 48, 12, 240), outline=(250, 204, 21, 255), width=5)
+            if item_id == "PUZZLE_STRICT":
+                return self._overlay_corner_tag(canvas, "限", (153, 27, 27), (252, 165, 165))
+            if item_id == "PUZZLE_DUAL_1":
+                return self._overlay_corner_tag(canvas, "①", (3, 105, 161), (125, 211, 252))
+            if item_id == "PUZZLE_DUAL_2":
+                return self._overlay_corner_tag(canvas, "②", (126, 34, 206), (233, 213, 255))
+            return canvas
+
+        # 2) Direct Start/Stop Vortex Submode Cards (replacing `<select id="selTrafficSub">`)
+        if item_id == "TRAFFIC_START_GO":
+            c_go = self._crop_enc_cells(30, 4, 5, pad_frac=-0.10)
+            if c_go is not None:
+                return self._overlay_corner_tag(self._render_board_crop_on_canvas(c_go), "GO", (6, 95, 70), (110, 231, 183))
+        if item_id == "TRAFFIC_END_STOP":
+            c_stop = self._crop_enc_cells(29, 2, 3, pad_frac=-0.09)
+            if c_stop is None:
+                c_stop = self._crop_enc_cells(29, 4, 0, pad_frac=-0.10)
+            if c_stop is not None:
+                return self._overlay_corner_tag(self._render_board_crop_on_canvas(c_stop), "终", (159, 18, 57), (253, 164, 175))
+        if item_id in ("TRAFFIC_BOTH", "TRAFFIC_LIGHT_MARKER"):
+            c_go = self._crop_enc_cells(30, 4, 5, pad_frac=-0.10)
+            c_stop = self._crop_enc_cells(29, 2, 3, pad_frac=-0.09)
+            if c_go is not None and c_stop is not None:
+                canvas = self._render_board_crop_on_canvas(c_go)
+                d = ImageDraw.Draw(canvas)
+                d.ellipse((10, 10, ICON_PX - 10, ICON_PX - 10), outline=(52, 211, 153, 245), width=5)
+                inner = Image.fromarray(c_stop).resize((66, 66), Image.Resampling.LANCZOS).convert("RGBA")
+                yy, xx = np.mgrid[0:66, 0:66]
+                mask = Image.fromarray(np.clip((31.0 - np.sqrt((xx - 32.5) ** 2 + (yy - 32.5) ** 2)) * 85.0, 0.0, 255.0).astype(np.uint8))
+                canvas.paste(inner, (23, 23), mask)
+                d.ellipse((22, 22, 88, 88), outline=(251, 113, 133, 245), width=3)
+                return self._overlay_corner_tag(canvas, "起+终", (88, 28, 135), (240, 171, 252))
+
+        # 3) All Official Encyclopedia Board Terrains (Classic 7 + V4 Extra 8 — zero tutorial borders!)
+        enc_cell_specs: dict[str, tuple[int, int, int, int | None, int | None, float]] = {
+            "BURNING_TILE": (25, 3, 0, None, None, -0.09),
+            "STICKY_CORROSION": (26, 3, 4, None, None, -0.09),
+            "MIASMA": (27, 1, 1, None, None, -0.09),
+            "SCORCHING_TILE": (28, 3, 0, None, None, -0.07),
+            "FLAME_TERRAIN": (29, 2, 3, None, None, -0.11),
+            "END_FORBIDDEN_BLOODBATH": (31, 3, 4, None, None, -0.09),
+            "BLACK_HOLE": (32, 4, 1, None, None, -0.10),
+            "SHATTERED": (35, 3, 0, None, None, -0.09),
+            "STORM": (36, 3, 5, None, None, -0.04),
+            "LIGHT_PRISON": (41, 2, 0, None, None, -0.04),
+            "BARRIER_TERRAIN": (44, 2, 2, 4, 4, 0.0),
+            "TIME_REDUCE_TERRAIN": (53, 1, 1, None, None, -0.09),
+            "CHAR_ORB_TERRAIN": (54, 0, 0, None, None, -0.02),
+            "MUD_SWAMP": (80, 4, 2, None, None, -0.08),
+        }
+        if item_id in enc_cell_specs:
+            sk, r0, c0, r1, c1, pad = enc_cell_specs[item_id]
+            crop = self._crop_enc_cells(sk, r0, c0, r1, c1, pad_frac=pad)
+            if crop is not None:
+                canvas = self._render_board_crop_on_canvas(crop)
+                if item_id == "FLAME_TERRAIN":
+                    return self._overlay_corner_tag(canvas, "火终", (154, 52, 18), (253, 186, 116))
+                return canvas
+
+        if item_id == "BOARD_STARTING_BUOY":
+            return self._build_starting_buoy_icon(on_portrait=False)
+
+        # 4) Rare / Legacy Reserved Slot Composites (`CORRODED`, `WITHERED_VINE`, `SLEEP`) — clean visual orbs, zero red circles!
+        if item_id == "CORRODED":
+            orb = self._get_studio_base_orb("DARK")
+            canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+            d = ImageDraw.Draw(canvas)
+            for pts in ([(24, 26), (48, 52), (38, 84)], [(82, 28), (62, 56), (78, 86)], [(30, 62), (58, 56), (86, 64)]):
+                d.line(pts, fill=(88, 12, 54, 240), width=5)
+                d.line(pts, fill=(217, 70, 239, 220), width=2)
+            return canvas
+        if item_id == "WITHERED_VINE":
+            orb = self._get_studio_base_orb("WOOD")
+            canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+            d = ImageDraw.Draw(canvas)
+            d.arc((12, 28, 98, 76), start=10, end=190, fill=(120, 72, 32, 245), width=6)
+            d.arc((14, 42, 100, 88), start=190, end=355, fill=(146, 94, 46, 245), width=6)
+            return canvas
+        if item_id == "SLEEP":
+            orb = self._get_studio_base_orb("WATER")
+            canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+            veil = Image.new("RGBA", (ICON_PX, ICON_PX), (0, 0, 0, 0))
+            vd = ImageDraw.Draw(veil)
+            vd.ellipse((14, 14, ICON_PX - 14, ICON_PX - 14), fill=(30, 27, 75, 110), outline=(165, 180, 252, 210), width=2)
+            vd.text((52, 14), "Zzz", font=_load_font(22), fill=(224, 231, 255, 255))
+            canvas.alpha_composite(veil, (0, 0))
+            return canvas
+        return None
+
+    def _draw_glossy_pad_sphere(
+        self,
+        canvas: Image.Image,
+        base_rgb: tuple[int, int, int],
+        symbol: str = "",
+        is_heart_box: bool = False,
+    ) -> Image.Image:
+        d = ImageDraw.Draw(canvas)
+        r, g, b = base_rgb
+        dark = (max(0, int(r * 0.42)), max(0, int(g * 0.42)), max(0, int(b * 0.42)), 255)
+        mid = (r, g, b, 255)
+        light = (min(255, int(r * 0.55 + 115)), min(255, int(g * 0.55 + 115)), min(255, int(b * 0.55 + 115)), 255)
+        if is_heart_box:
+            d.rounded_rectangle((14, 14, ICON_PX - 14, ICON_PX - 14), radius=16, fill=dark, outline=light, width=3)
+            d.rounded_rectangle((19, 19, ICON_PX - 19, ICON_PX - 19), radius=12, fill=(72, 26, 54, 255))
+            cx, cy = ICON_PX // 2, ICON_PX // 2 + 4
+            d.ellipse((cx - 24, cy - 22, cx + 2, cy + 4), fill=mid)
+            d.ellipse((cx - 2, cy - 22, cx + 24, cy + 4), fill=mid)
+            d.polygon([(cx - 24, cy - 5), (cx + 24, cy - 5), (cx, cy + 24)], fill=mid)
+            d.ellipse((cx - 17, cy - 16, cx - 7, cy - 8), fill=(255, 228, 242, 210))
+            return canvas
+
+        d.ellipse((12, 12, ICON_PX - 12, ICON_PX - 12), fill=dark, outline=light, width=3)
+        d.ellipse((17, 16, ICON_PX - 17, ICON_PX - 18), fill=mid)
+        d.ellipse((26, 20, 56, 40), fill=(255, 255, 255, 145))
+        cx, cy = ICON_PX // 2, ICON_PX // 2 + 3
+        emblem_col = (255, 255, 255, 195)
+        if symbol == "WATER":
+            d.polygon([(cx, cy - 18), (cx + 13, cy + 3), (cx, cy + 16), (cx - 13, cy + 3)], fill=emblem_col)
+            d.ellipse((cx - 13, cy - 4, cx + 13, cy + 18), fill=emblem_col)
+        elif symbol == "FIRE":
+            d.polygon([(cx, cy - 20), (cx + 14, cy + 4), (cx + 7, cy + 17), (cx - 7, cy + 17), (cx - 14, cy + 4)], fill=emblem_col)
+            d.polygon([(cx, cy - 5), (cx + 6, cy + 9), (cx - 6, cy + 9)], fill=mid)
+        elif symbol == "WOOD":
+            d.ellipse((cx - 13, cy - 16, cx + 13, cy + 14), fill=emblem_col)
+            d.line((cx, cy - 12, cx, cy + 19), fill=dark, width=3)
+        elif symbol == "LIGHT":
+            d.polygon([(cx, cy - 20), (cx + 6, cy - 6), (cx + 20, cy), (cx + 6, cy + 6), (cx, cy + 20), (cx - 6, cy + 6), (cx - 20, cy), (cx - 6, cy - 6)], fill=emblem_col)
+        elif symbol == "DARK":
+            d.ellipse((cx - 16, cy - 16, cx + 16, cy + 16), fill=emblem_col)
+            d.ellipse((cx - 7, cy - 18, cx + 21, cy + 10), fill=mid)
+        return canvas
+
+    def _build_pad_element_icon(self, item_id: str) -> Image.Image:
+        canvas = _make_dark_slate_canvas(ICON_PX)
+        d = ImageDraw.Draw(canvas)
+        pad_colors: dict[str, tuple[tuple[int, int, int], str]] = {
+            "WATER": ((36, 168, 242), "WATER"),
+            "FIRE": ((239, 62, 54), "FIRE"),
+            "WOOD": ((38, 194, 92), "WOOD"),
+            "LIGHT": ((246, 198, 28), "LIGHT"),
+            "DARK": ((148, 68, 224), "DARK"),
+        }
+        if item_id in pad_colors:
+            rgb, sym = pad_colors[item_id]
+            return self._draw_glossy_pad_sphere(canvas, rgb, symbol=sym)
+        if item_id == "HEART":
+            return self._draw_glossy_pad_sphere(canvas, (244, 104, 172), is_heart_box=True)
+        if item_id == "JAMMER":
+            cx, cy = ICON_PX // 2, ICON_PX // 2
+            pts = []
+            for i in range(16):
+                ang = np.deg2rad(i * 22.5)
+                rad = 44 if i % 2 == 0 else 31
+                pts.append((int(round(cx + rad * np.cos(ang))), int(round(cy + rad * np.sin(ang)))))
+            d.polygon(pts, fill=(58, 74, 98, 255), outline=(148, 163, 184, 255), width=3)
+            d.ellipse((cx - 18, cy - 16, cx - 4, cy - 6), fill=(203, 213, 225, 160))
+            return canvas
+        if item_id in ("POISON", "MORTAL_POISON"):
+            is_mortal = item_id == "MORTAL_POISON"
+            base = (107, 21, 132) if is_mortal else (138, 48, 196)
+            canvas = self._draw_glossy_pad_sphere(canvas, base)
+            d = ImageDraw.Draw(canvas)
+            bub_col = (250, 204, 21, 245) if not is_mortal else (251, 113, 133, 250)
+            for bx, by, br in ((40, 46, 9), (66, 42, 8), (54, 66, 11)):
+                d.ellipse((bx - br, by - br, bx + br, by + br), fill=bub_col, outline=(30, 10, 45, 255), width=2)
+            if is_mortal:
+                d.ellipse((10, 10, ICON_PX - 10, ICON_PX - 10), outline=(244, 63, 94, 255), width=4)
+            return canvas
+        if item_id == "BOMB":
+            cx, cy = ICON_PX // 2, ICON_PX // 2 + 2
+            for ang_deg in range(0, 360, 45):
+                rad = np.deg2rad(ang_deg)
+                x2, y2 = int(round(cx + 46 * np.cos(rad))), int(round(cy + 46 * np.sin(rad)))
+                d.line((cx, cy, x2, y2), fill=(148, 163, 184, 255), width=6)
+            d.ellipse((20, 22, ICON_PX - 20, ICON_PX - 18), fill=(38, 44, 56, 255), outline=(251, 146, 60, 255), width=3)
+            d.ellipse((42, 44, 70, 72), fill=(249, 115, 22, 255), outline=(254, 240, 138, 255), width=2)
+            return canvas
+        if item_id == "HIDDEN":
+            d.ellipse((12, 12, ICON_PX - 12, ICON_PX - 12), fill=(12, 14, 20, 255), outline=(71, 85, 105, 255), width=3)
+            d.ellipse((24, 24, ICON_PX - 24, ICON_PX - 24), outline=(51, 65, 85, 200), width=2)
+            return canvas
+        return self._build_fallback_vector_icon("PAD_ELEMENT", item_id)
+
+    def _build_pad_flag_icon(self, item_id: str) -> Image.Image:
+        canvas = _make_dark_slate_canvas(ICON_PX)
+        if item_id == "ENHANCED":
+            canvas = self._draw_glossy_pad_sphere(canvas, (36, 168, 242))
+            d = ImageDraw.Draw(canvas)
+            d.ellipse((58, 58, 102, 102), fill=(120, 53, 15, 245), outline=(254, 240, 138, 255), width=3)
+            d.line((80, 66, 80, 94), fill=(254, 240, 138, 255), width=6)
+            d.line((66, 80, 94, 80), fill=(254, 240, 138, 255), width=6)
+            return canvas
+        if item_id == "MINUS":
+            canvas = self._draw_glossy_pad_sphere(canvas, (82, 108, 156))
+            d = ImageDraw.Draw(canvas)
+            d.ellipse((58, 58, 102, 102), fill=(30, 27, 75, 245), outline=(165, 180, 252, 255), width=3)
+            d.line((67, 80, 93, 80), fill=(199, 210, 254, 255), width=6)
+            return canvas
+        if item_id == "LOCKED":
+            canvas = self._draw_glossy_pad_sphere(canvas, (239, 62, 54))
+            d = ImageDraw.Draw(canvas)
+            d.arc((38, 20, 74, 58), start=180, end=360, fill=(226, 232, 240, 255), width=6)
+            d.rounded_rectangle((32, 44, 80, 86), radius=7, fill=(148, 163, 184, 248), outline=(248, 250, 252, 255), width=3)
+            d.ellipse((51, 57, 61, 67), fill=(15, 23, 42, 255))
+            d.line((56, 65, 56, 77), fill=(15, 23, 42, 255), width=4)
+            return canvas
+        if item_id == "BLIND":
+            canvas = self._draw_glossy_pad_sphere(canvas, (38, 194, 92))
+            veil = Image.new("RGBA", (ICON_PX, ICON_PX), (0, 0, 0, 0))
+            vd = ImageDraw.Draw(veil)
+            vd.ellipse((12, 12, ICON_PX - 12, ICON_PX - 12), fill=(10, 12, 18, 185), outline=(100, 116, 139, 245), width=3)
+            canvas.alpha_composite(veil, (0, 0))
+            return canvas
+        if item_id == "SUPER_BLIND":
+            d = ImageDraw.Draw(canvas)
+            d.ellipse((12, 12, ICON_PX - 12, ICON_PX - 12), fill=(10, 12, 18, 255), outline=(168, 85, 247, 255), width=3)
+            # Iconic P&D dark sunglasses + '?'
+            d.rounded_rectangle((22, 38, 52, 58), radius=5, fill=(30, 41, 59, 255), outline=(226, 232, 240, 255), width=2)
+            d.rounded_rectangle((60, 38, 90, 58), radius=5, fill=(30, 41, 59, 255), outline=(226, 232, 240, 255), width=2)
+            d.line((52, 46, 60, 46), fill=(226, 232, 240, 255), width=3)
+            d.text((48, 62), "?", font=_load_font(26), fill=(244, 114, 182, 255))
+            return canvas
+        if item_id == "THORN":
+            canvas = self._draw_glossy_pad_sphere(canvas, (36, 168, 242))
+            d = ImageDraw.Draw(canvas)
+            cx, cy = ICON_PX // 2, ICON_PX // 2
+            for ang_deg in range(0, 360, 30):
+                rad = np.deg2rad(ang_deg)
+                x1, y1 = int(round(cx + 36 * np.cos(rad))), int(round(cy + 36 * np.sin(rad)))
+                x2, y2 = int(round(cx + 49 * np.cos(rad))), int(round(cy + 49 * np.sin(rad)))
+                d.line((x1, y1, x2, y2), fill=(241, 245, 249, 255), width=4)
+            return canvas
+        if item_id == "CLOUD":
+            canvas = self._draw_glossy_pad_sphere(canvas, (246, 198, 28))
+            d = ImageDraw.Draw(canvas)
+            for cx, cy, cr in ((36, 62, 20), (56, 50, 24), (78, 62, 19), (56, 68, 20)):
+                d.ellipse((cx - cr, cy - cr, cx + cr, cy + cr), fill=(241, 245, 249, 250), outline=(148, 163, 184, 255), width=2)
+            return canvas
+        if item_id == "TAPE":
+            canvas = self._draw_glossy_pad_sphere(canvas, (148, 68, 224))
+            d = ImageDraw.Draw(canvas)
+            d.rectangle((6, 36, ICON_PX - 6, 76), fill=(217, 179, 108, 248), outline=(120, 83, 35, 255), width=3)
+            d.line((14, 48, ICON_PX - 14, 48), fill=(146, 64, 14, 210), width=2)
+            d.line((14, 64, ICON_PX - 14, 64), fill=(146, 64, 14, 210), width=2)
+            return canvas
+        if item_id == "ROULETTE":
+            canvas = self._draw_glossy_pad_sphere(canvas, (239, 62, 54))
+            d = ImageDraw.Draw(canvas)
+            seg_cols = [(56, 189, 248), (244, 63, 94), (34, 197, 94), (250, 204, 21), (168, 85, 247), (244, 114, 182)]
+            for i, sc in enumerate(seg_cols):
+                d.arc((8, 8, ICON_PX - 8, ICON_PX - 8), start=i * 60, end=(i + 1) * 60 - 6, fill=(*sc, 255), width=7)
+            return canvas
+        if item_id == "NAIL":
+            canvas = self._draw_glossy_pad_sphere(canvas, (36, 168, 242))
+            d = ImageDraw.Draw(canvas)
+            d.polygon([(66, 20), (92, 20), (83, 30), (83, 82), (79, 94), (75, 82), (75, 30)], fill=(226, 232, 240, 255), outline=(56, 189, 248, 255), width=2)
+            return canvas
+        if item_id == "COMBO_DROP":
+            canvas = self._draw_glossy_pad_sphere(canvas, (246, 198, 28))
+            d = ImageDraw.Draw(canvas)
+            d.rounded_rectangle((46, 52, 98, 96), radius=14, fill=(22, 101, 52, 245), outline=(134, 239, 172, 255), width=3)
+            for bx, by in ((60, 74), (73, 72), (85, 75)):
+                d.ellipse((bx - 6, by - 6, bx + 6, by + 6), fill=(163, 230, 53, 255))
+            return canvas
+        if item_id == "UNMATCHABLE":
+            canvas = self._draw_glossy_pad_sphere(canvas, (148, 68, 224))
+            d = ImageDraw.Draw(canvas)
+            d.line((20, 20, ICON_PX - 20, ICON_PX - 20), fill=(255, 255, 255, 255), width=13)
+            d.line((ICON_PX - 20, 20, 20, ICON_PX - 20), fill=(255, 255, 255, 255), width=13)
+            d.line((22, 22, ICON_PX - 22, ICON_PX - 22), fill=(239, 68, 68, 255), width=9)
+            d.line((ICON_PX - 22, 22, 22, ICON_PX - 22), fill=(239, 68, 68, 255), width=9)
+            return canvas
+        return self._build_fallback_vector_icon("PAD_FLAG", item_id)
 
     def _build_fallback_vector_icon(self, group: str, item_id: str) -> Image.Image:
         palette = {

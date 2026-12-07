@@ -328,6 +328,7 @@ class AnnotatorDB:
         mechanic: str = "",
         video_id: str = "",
         search: str = "",
+        crop_verified_only: bool = False,
         limit: int = 120,
         offset: int = 0,
     ) -> dict[str, Any]:
@@ -336,6 +337,10 @@ class AnnotatorDB:
         if game and game != "ALL":
             clauses.append("game = ?")
             params.append(game)
+        if crop_verified_only and kind != "RAW_SCENE":
+            clauses.append("crop_verified = 1")
+            if not status or status == "ALL":
+                clauses.append("status != 'REJECTED'")
         if triage_tier and triage_tier != "ALL":
             clauses.append("triage_tier = ?")
             params.append(triage_tier)
@@ -457,6 +462,24 @@ class AnnotatorDB:
                     sample_id,
                 ),
             )
+            if kind == "RAW_SCENE" and (status == "REJECTED" or not bool(norm_ann.get("is_clear_and_stable", True))):
+                new_crop_v = 0
+                new_label_v = 0
+                # Cascade rejection to any downstream Stage-2 / Special samples spawned from this raw frame!
+                child_ids = [
+                    r["sample_id"]
+                    for r in self._conn.execute(
+                        "SELECT sample_id FROM samples WHERE parent_raw_id = ?", (sample_id,)
+                    ).fetchall()
+                ]
+                if child_ids:
+                    ph = ",".join("?" for _ in child_ids)
+                    self._conn.execute(
+                        f"UPDATE samples SET status = 'REJECTED', crop_verified = 0, label_verified = 0, updated_at = ? WHERE sample_id IN ({ph})",
+                        [time.time(), *child_ids],
+                    )
+                    self._conn.execute(f"DELETE FROM patch_items WHERE sample_id IN ({ph})", child_ids)
+
             self._conn.commit()
             updated = self.get_sample(sample_id)
             return {"ok": True, "errors": [], "warnings": warnings, "sample": updated}
@@ -579,6 +602,7 @@ class AnnotatorDB:
                 parent_raw_id=sample_id,
                 force_pending=True,
             )
+            self._index_single_verified_board_patches(b_sid, game=game, ann=b_ann)
             spawned.append({"kind": "BOARD_PAIR", "sample_id": b_sid})
 
         # 2) Child UPPER_STRIP (Enemy & Skill Icons)
@@ -626,12 +650,12 @@ class AnnotatorDB:
             )
             spawned.append({"kind": "UPPER_STRIP", "sample_id": s_sid})
 
-        # 3) Child ENEMY_POPUP (Long-Press Skill Dialog)
-        if norm_ann.get("has_popup"):
+        # 3) Child ENEMY_POPUP (Long-Press Skill Dialog — 100% Auto PP-OCRv5 det+rec Pre-Fill!)
+        if norm_ann.get("has_popup") and game == "tos":
             pop_path = base_out / f"{safe_stem}_popup.png"
             ima.save(pop_path)
             if prelabeler is not None and hasattr(prelabeler, "prelabel_popup"):
-                p_ann, p_tier, p_u = prelabeler.prelabel_popup(ima)
+                p_ann, p_tier, p_u = prelabeler.prelabel_popup(ima, box_norm=norm_ann["popup_box_norm"])
                 p_ann["tight_box_norm"] = norm_ann["popup_box_norm"]
             else:
                 p_ann = {"schema_version": 4, "tight_box_norm": norm_ann["popup_box_norm"], "lines": []}
@@ -828,42 +852,134 @@ class AnnotatorDB:
                 "updated_cells": updated_cells,
             }
 
+    def _index_single_verified_board_patches(self, sample_id: str, game: str, ann: dict[str, Any]) -> int:
+        """Indexes candidate single-cell patches strictly for a `crop_verified=1` board into `patch_items`."""
+        if not ann.get("is_valid_board", True):
+            return 0
+        cells = ann.get("cells", [])
+        now = time.time()
+        rows_to_insert: list[tuple[Any, ...]] = []
+        if game == "tos":
+            race_order = ["GOD", "DEMON", "HUMAN", "BEAST", "DRAGON", "ELF", "MACHINA", "UNCERTAIN"]
+            for idx, c in enumerate(cells):
+                if c.get("ignore_cell"):
+                    continue
+                rc = c.get("race", "NONE")
+                if rc not in ("NONE", ""):
+                    cid = race_order.index(rc) if rc in race_order else 0
+                    rows_to_insert.append((f"{sample_id}__c{idx:02d}_RACE", sample_id, idx, cid, "RACE", rc, "", 0.75, "[]", now))
+                hzs = list(c.get("hazards", []))
+                if hzs:
+                    h0 = hzs[0]
+                    cid = abs(hash(h0)) % 16
+                    rows_to_insert.append((f"{sample_id}__c{idx:02d}_HAZARD", sample_id, idx, cid, "HAZARD", h0, "", 0.75, "[]", now))
+                mk = c.get("corner_mark", "NONE")
+                if mk not in ("NONE", ""):
+                    cid = abs(hash(mk)) % 8
+                    rows_to_insert.append((f"{sample_id}__c{idx:02d}_MARK", sample_id, idx, cid, "MARK", mk, "", 0.75, "[]", now))
+        else:
+            for idx, c in enumerate(cells):
+                if c.get("ignore_cell"):
+                    continue
+                fls = list(dict.fromkeys(list(c.get("pad_flags", [])) + list(c.get("hazards", []))))
+                el = c.get("element", "UNKNOWN")
+                if fls:
+                    f0 = fls[0]
+                    cid = abs(hash(f0)) % 12
+                    rows_to_insert.append((f"{sample_id}__c{idx:02d}_PAD_FLAG", sample_id, idx, cid, "PAD_FLAG", f0, "", 0.75, "[]", now))
+                if el in ("JAMMER", "POISON", "MORTAL_POISON", "BOMB", "HIDDEN", "UNKNOWN"):
+                    cid = abs(hash(el)) % 8
+                    rows_to_insert.append((f"{sample_id}__c{idx:02d}_PAD_ELEMENT", sample_id, idx, cid, "PAD_ELEMENT", el, "", 0.70, "[]", now))
+        with self._lock:
+            self._conn.execute("DELETE FROM patch_items WHERE sample_id = ?", (sample_id,))
+            if rows_to_insert:
+                self._conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO patch_items (
+                        patch_id, sample_id, cell_idx, cluster_id, target_group,
+                        pred_label, assigned_label, confidence, feature_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows_to_insert,
+                )
+        return len(rows_to_insert)
+
+    def rebuild_verified_patch_clusters(self, game: str = "tos") -> dict[str, Any]:
+        """
+        Rebuilds Special Calibration patch clusters EXCLUSIVELY from `crop_verified = 1` AND non-rejected
+        boards of `game`, purging any unverified `crop_verified = 0` legacy patches for that game!
+        """
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM patch_items WHERE sample_id IN (SELECT sample_id FROM samples WHERE game = ?)",
+                (game,),
+            )
+            verified_boards = self._conn.execute(
+                """
+                SELECT sample_id, annotation_json
+                FROM samples
+                WHERE kind = 'BOARD_PAIR' AND game = ? AND crop_verified = 1 AND status != 'REJECTED'
+                ORDER BY sample_id ASC
+                """,
+                (game,),
+            ).fetchall()
+            total_indexed = 0
+            for r in verified_boards:
+                ann = json.loads(r["annotation_json"])
+                total_indexed += self._index_single_verified_board_patches(r["sample_id"], game=game, ann=ann)
+            self._conn.commit()
+        return {"ok": True, "game": game, "verified_boards": len(verified_boards), "indexed_patches": total_indexed}
+
     def list_patch_clusters(
         self,
         *,
         target_group: str = "RACE",
+        game: str = "ALL",
+        crop_verified_only: bool = False,
         cluster_id: int | None = None,
         unassigned_only: bool = False,
         limit: int = 80,
         offset: int = 0,
     ) -> dict[str, Any]:
-        clauses = ["p.target_group = ?"]
-        params: list[Any] = [target_group]
+        base_clauses = ["p.target_group = ?"]
+        base_params: list[Any] = [target_group]
+        if game and game != "ALL":
+            base_clauses.append("s.game = ?")
+            base_params.append(game)
+        if crop_verified_only:
+            base_clauses.append("s.crop_verified = 1")
+            base_clauses.append("s.status != 'REJECTED'")
+
+        clauses = list(base_clauses)
+        params = list(base_params)
         if cluster_id is not None and cluster_id >= 0:
             clauses.append("p.cluster_id = ?")
             params.append(int(cluster_id))
         if unassigned_only:
             clauses.append("p.assigned_label = ''")
+        base_where = " AND ".join(base_clauses)
         where_sql = " AND ".join(clauses)
 
         with self._lock:
             clusters = self._conn.execute(
-                """
-                SELECT cluster_id, pred_label, COUNT(*) AS cnt,
-                       SUM(CASE WHEN assigned_label != '' THEN 1 ELSE 0 END) AS done_cnt
-                FROM patch_items
-                WHERE target_group = ?
-                GROUP BY cluster_id
-                ORDER BY cnt DESC, cluster_id ASC
+                f"""
+                SELECT p.cluster_id, MAX(p.pred_label) AS pred_label, COUNT(*) AS cnt,
+                       SUM(CASE WHEN p.assigned_label != '' THEN 1 ELSE 0 END) AS done_cnt
+                FROM patch_items p
+                JOIN samples s ON p.sample_id = s.sample_id
+                WHERE {base_where}
+                GROUP BY p.cluster_id
+                ORDER BY cnt DESC, p.cluster_id ASC
                 """,
-                (target_group,),
+                base_params,
             ).fetchall()
             total = self._conn.execute(
-                f"SELECT COUNT(*) FROM patch_items p WHERE {where_sql}", params
+                f"SELECT COUNT(*) FROM patch_items p JOIN samples s ON p.sample_id = s.sample_id WHERE {where_sql}",
+                params,
             ).fetchone()[0]
             rows = self._conn.execute(
                 f"""
-                SELECT p.*, s.media_a_path, s.cols, s.rows, s.video_id
+                SELECT p.*, s.media_a_path, s.cols, s.rows, s.video_id, s.game
                 FROM patch_items p
                 JOIN samples s ON p.sample_id = s.sample_id
                 WHERE {where_sql}
@@ -898,6 +1014,7 @@ class AnnotatorDB:
                     "cols": int(r["cols"]),
                     "rows": int(r["rows"]),
                     "video_id": r["video_id"],
+                    "game": r["game"],
                 }
                 for r in rows
             ],
@@ -907,8 +1024,9 @@ class AnnotatorDB:
         self, patch_ids: list[str], field_kind: str, label_value: str
     ) -> dict[str, Any]:
         """
-        1-Click Thumbnail Wall batch writeback: assigns `label_value` to `patch_ids` AND
-        immediately writes the label back into each parent board's cell annotation!
+        1-Click Special Thumbnail Wall batch writeback: assigns `label_value` to `patch_ids` AND
+        writes the cell label back into each parent board WITHOUT prematurely stamping an unreviewed
+        whole board as `label_verified = 1`!
         """
         if not patch_ids:
             return {"ok": True, "updated_patches": 0, "updated_boards": 0}
@@ -939,15 +1057,25 @@ class AnnotatorDB:
                             cell["race"] = label_value
                         elif field_kind == "IGNORE_CELL":
                             cell["ignore_cell"] = (label_value == "1")
-                        elif field_kind == "HAZARD_ADD":
-                            if label_value != "NONE" and label_value not in cell["hazards"]:
-                                cell["hazards"].append(label_value)
-                        elif field_kind == "HAZARD_CLEAR":
-                            cell["hazards"] = [h for h in cell["hazards"] if h != label_value]
-                        elif field_kind == "CORNER_MARK":
+                        elif field_kind in ("HAZARD_ADD", "PAD_FLAG_ADD"):
+                            if label_value != "NONE":
+                                if label_value not in cell.setdefault("hazards", []):
+                                    cell["hazards"].append(label_value)
+                                if field_kind == "PAD_FLAG_ADD" and label_value not in cell.setdefault("pad_flags", []):
+                                    cell["pad_flags"].append(label_value)
+                        elif field_kind in ("HAZARD_CLEAR", "PAD_FLAG_CLEAR"):
+                            if label_value == "ALL":
+                                cell["hazards"] = []
+                                cell["pad_flags"] = []
+                            else:
+                                cell["hazards"] = [h for h in cell.get("hazards", []) if h != label_value]
+                                cell["pad_flags"] = [h for h in cell.get("pad_flags", []) if h != label_value]
+                        elif field_kind in ("CORNER_MARK", "MARK"):
                             cell["corner_mark"] = label_value
-                new_status = "REVIEWED" if srow["status"] == "PENDING" else srow["status"]
-                self.save_sample_annotation(sid, ann, status=new_status, push_undo=True)
+                        elif field_kind in ("ELEMENT", "PAD_ELEMENT"):
+                            cell["element"] = label_value
+                # Preserve existing parent board review status (`PENDING` stays `PENDING` until whole-board check in ①!)
+                self.save_sample_annotation(sid, ann, status=srow["status"], push_undo=True)
                 updated_boards += 1
 
             self._conn.execute(
@@ -971,22 +1099,50 @@ class AnnotatorDB:
                 """
             ).fetchall()
             patch_cnt = self._conn.execute("SELECT COUNT(*) FROM patch_items").fetchone()[0]
+            verified_patch_rows = self._conn.execute(
+                """
+                SELECT s.game, COUNT(*) AS cnt
+                FROM patch_items p
+                JOIN samples s ON p.sample_id = s.sample_id
+                WHERE s.crop_verified = 1 AND s.status != 'REJECTED'
+                GROUP BY s.game
+                """
+            ).fetchall()
             vid_cnt = self._conn.execute("SELECT COUNT(DISTINCT video_id) FROM samples").fetchone()[0]
 
+        verified_patches_by_game = {str(r["game"] or "tos"): int(r["cnt"]) for r in verified_patch_rows}
         by_kind: dict[str, dict[str, int]] = {}
         by_game: dict[str, dict[str, int]] = {}
+        by_game_pipeline: dict[str, dict[str, int]] = {
+            g_id: {
+                "raw_total": 0,
+                "raw_pending": 0,
+                "raw_approved": 0,
+                "raw_rejected": 0,
+                "board_unlocked": 0,
+                "board_pending": 0,
+                "board_verified": 0,
+                "strip_unlocked": 0,
+                "strip_pending": 0,
+                "strip_verified": 0,
+                "popup_unlocked": 0,
+                "popup_pending": 0,
+                "popup_verified": 0,
+                "patch_unlocked": int(verified_patches_by_game.get(g_id, 0)),
+                "verified_ready": 0,
+            }
+            for g_id in ("tos", "pad0", "pad_classic")
+        }
         total_samples = 0
         total_verified_ready = 0
         for r in rows:
             k = r["kind"]
             g = r["game"] or "tos"
             cnt = int(r["cnt"])
-            is_v4_ready = (
-                r["status"] == "REVIEWED"
-                and int(r["crop_verified"]) == 1
-                and int(r["label_verified"]) == 1
-                and k != "RAW_SCENE"
-            )
+            st = r["status"]
+            cv = int(r["crop_verified"])
+            lv = int(r["label_verified"])
+            is_v4_ready = (st == "REVIEWED" and cv == 1 and lv == 1 and k != "RAW_SCENE")
             total_samples += cnt
             if is_v4_ready:
                 total_verified_ready += cnt
@@ -1000,18 +1156,59 @@ class AnnotatorDB:
             )
             d["total"] += cnt
             d[r["triage_tier"]] = d.get(r["triage_tier"], 0) + cnt
-            d[r["status"]] = d.get(r["status"], 0) + cnt
+            d[st] = d.get(st, 0) + cnt
             if is_v4_ready:
                 d["VERIFIED_READY"] += cnt
 
             gd = by_game.setdefault(g, {"total": 0, "RAW_PENDING": 0, "STAGE2_PENDING": 0, "VERIFIED_READY": 0})
             gd["total"] += cnt
-            if k == "RAW_SCENE" and r["status"] == "PENDING":
+            if k == "RAW_SCENE" and st == "PENDING":
                 gd["RAW_PENDING"] += cnt
-            elif k != "RAW_SCENE" and r["status"] in ("PENDING", "AUTO_GREEN"):
+            elif k != "RAW_SCENE" and cv == 1 and st in ("PENDING", "AUTO_GREEN"):
                 gd["STAGE2_PENDING"] += cnt
             if is_v4_ready:
                 gd["VERIFIED_READY"] += cnt
+
+            gp = by_game_pipeline.setdefault(
+                g,
+                {
+                    "raw_total": 0, "raw_pending": 0, "raw_approved": 0, "raw_rejected": 0,
+                    "board_unlocked": 0, "board_pending": 0, "board_verified": 0,
+                    "strip_unlocked": 0, "strip_pending": 0, "strip_verified": 0,
+                    "popup_unlocked": 0, "popup_pending": 0, "popup_verified": 0,
+                    "patch_unlocked": int(verified_patches_by_game.get(g, 0)),
+                    "verified_ready": 0,
+                },
+            )
+            if k == "RAW_SCENE":
+                gp["raw_total"] += cnt
+                if st == "PENDING":
+                    gp["raw_pending"] += cnt
+                elif st == "REVIEWED" and cv == 1:
+                    gp["raw_approved"] += cnt
+                elif st == "REJECTED":
+                    gp["raw_rejected"] += cnt
+            elif cv == 1 and st != "REJECTED":
+                if k == "BOARD_PAIR":
+                    gp["board_unlocked"] += cnt
+                    if is_v4_ready:
+                        gp["board_verified"] += cnt
+                    else:
+                        gp["board_pending"] += cnt
+                elif k == "UPPER_STRIP":
+                    gp["strip_unlocked"] += cnt
+                    if is_v4_ready:
+                        gp["strip_verified"] += cnt
+                    else:
+                        gp["strip_pending"] += cnt
+                elif k == "ENEMY_POPUP":
+                    gp["popup_unlocked"] += cnt
+                    if is_v4_ready:
+                        gp["popup_verified"] += cnt
+                    else:
+                        gp["popup_pending"] += cnt
+                if is_v4_ready:
+                    gp["verified_ready"] += cnt
 
         return {
             "total_samples": total_samples,
@@ -1020,4 +1217,5 @@ class AnnotatorDB:
             "total_clustered_patches": int(patch_cnt),
             "by_kind": by_kind,
             "by_game": by_game,
+            "by_game_pipeline": by_game_pipeline,
         }

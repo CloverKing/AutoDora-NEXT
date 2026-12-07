@@ -152,18 +152,51 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
                 return self._send_json(self.db.get_dashboard_stats())
 
             if route == "/api/samples":
+                kind_q = qs.get("kind", ["BOARD_PAIR"])[0]
+                game_q = qs.get("game", ["tos"])[0]
+                crop_only = (kind_q != "RAW_SCENE") and (qs.get("crop_verified_only", ["1"])[0] != "0")
                 res = self.db.list_samples(
-                    kind=qs.get("kind", ["BOARD_PAIR"])[0],
-                    game=qs.get("game", ["ALL"])[0],
+                    kind=kind_q,
+                    game=game_q,
                     triage_tier=qs.get("triage", ["ALL"])[0],
                     status=qs.get("status", ["ALL"])[0],
                     mechanic=qs.get("mechanic", [""])[0],
                     video_id=qs.get("video_id", [""])[0],
                     search=qs.get("q", [""])[0],
+                    crop_verified_only=crop_only,
                     limit=int(qs.get("limit", ["120"])[0]),
                     offset=int(qs.get("offset", ["0"])[0]),
                 )
                 return self._send_json(res)
+
+            if route == "/api/team_bar_crop":
+                sid = qs.get("sample_id", [""])[0].strip()
+                s = self.db.get_sample(sid) if sid else None
+                if s is None:
+                    return self._send_json({"error": "Sample not found"}, 404)
+                ext_p = Path(s.get("extra_media_path") or "") if s.get("extra_media_path") else None
+                if ext_p and ext_p.is_file() and "team" in ext_p.stem.lower() and self._is_safe_media_path(ext_p):
+                    ctype = mimetypes.guess_type(str(ext_p))[0] or "image/png"
+                    return self._send_bytes(ext_p.read_bytes(), ctype, cache_sec=3600)
+                # Fallback: slice 6-slot team portrait bar dynamically from parent RAW_SCENE if available
+                p_raw_id = s.get("parent_raw_id") or ""
+                raw_s = self.db.get_sample(p_raw_id) if p_raw_id else None
+                if raw_s is not None:
+                    rpa = Path(raw_s.get("media_a_path") or "")
+                    tb = (raw_s.get("annotation") or {}).get("team_bar_box_norm", [0, 0, 0, 0])
+                    if rpa.is_file() and self._is_safe_media_path(rpa) and len(tb) == 4 and (tb[2] - tb[0]) >= 0.15:
+                        im = Image.open(rpa).convert("RGB")
+                        w, h = im.size
+                        crop = im.crop((
+                            max(0, int(round(tb[0] * w))),
+                            max(0, int(round(tb[1] * h))),
+                            min(w, int(round(tb[2] * w))),
+                            min(h, int(round(tb[3] * h))),
+                        ))
+                        buf = io.BytesIO()
+                        crop.save(buf, format="WEBP", quality=92)
+                        return self._send_bytes(buf.getvalue(), "image/webp", cache_sec=3600)
+                return self._send_json({"error": "No team bar crop available"}, 404)
 
             if route.startswith("/api/sample/"):
                 sid = urllib.parse.unquote(route[len("/api/sample/"):])
@@ -175,13 +208,31 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/clusters":
                 cid_raw = qs.get("cluster_id", [""])[0]
                 cid = int(cid_raw) if cid_raw not in ("", "ALL") else None
+                game_q = qs.get("game", ["tos"])[0]
+                grp_q = qs.get("group", ["RACE"])[0]
+                crop_only = qs.get("crop_verified_only", ["1"])[0] != "0"
                 res = self.db.list_patch_clusters(
-                    target_group=qs.get("group", ["RACE"])[0],
+                    target_group=grp_q,
+                    game=game_q,
+                    crop_verified_only=crop_only,
                     cluster_id=cid,
                     unassigned_only=(qs.get("unassigned", ["0"])[0] == "1"),
                     limit=int(qs.get("limit", ["80"])[0]),
                     offset=int(qs.get("offset", ["0"])[0]),
                 )
+                if crop_only and res["total"] == 0 and cid is None and game_q in ("tos", "pad0", "pad_classic"):
+                    # Auto-index verified boards once if patches haven't been built for verified boards yet
+                    rb = self.db.rebuild_verified_patch_clusters(game=game_q)
+                    if rb.get("indexed_patches", 0) > 0:
+                        res = self.db.list_patch_clusters(
+                            target_group=grp_q,
+                            game=game_q,
+                            crop_verified_only=True,
+                            cluster_id=None,
+                            unassigned_only=(qs.get("unassigned", ["0"])[0] == "1"),
+                            limit=int(qs.get("limit", ["80"])[0]),
+                            offset=int(qs.get("offset", ["0"])[0]),
+                        )
                 return self._send_json(res)
 
             if route == "/api/patch_crop":
@@ -237,6 +288,25 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/popup/preview_chips":
                 chips = preview_parse_popup_lines(body.get("lines", []))
                 return self._send_json({"ok": True, "chips": chips})
+
+            if route.startswith("/api/popup/") and route.endswith("/auto_ocr"):
+                sid = urllib.parse.unquote(route[len("/api/popup/"):-len("/auto_ocr")])
+                s = self.db.get_sample(sid)
+                if s is None or s.get("kind") != "ENEMY_POPUP":
+                    return self._send_json({"ok": False, "error": "Popup sample not found"}, 404)
+                p_img = Path(s["media_a_path"])
+                if not p_img.is_file() or not self._is_safe_media_path(p_img):
+                    return self._send_json({"ok": False, "error": "Popup image missing"}, 404)
+                box_n = body.get("tight_box_norm") or (s.get("annotation") or {}).get("tight_box_norm")
+                pre = self._get_v4_prelabeler()
+                ann_ocr, _, _ = pre.prelabel_popup(Image.open(p_img).convert("RGB"), box_norm=box_n)
+                cur_status = s["status"] if s["status"] == "REVIEWED" else "PENDING"
+                saved = self.db.save_sample_annotation(sid, ann_ocr, status=cur_status, push_undo=True)
+                return self._send_json(saved, status=200 if saved.get("ok") else 400)
+
+            if route == "/api/clusters/rebuild":
+                game_q = str(body.get("game", "tos"))
+                return self._send_json(self.db.rebuild_verified_patch_clusters(game=game_q))
 
             if route == "/api/clusters/assign":
                 res = self.db.batch_assign_patches(

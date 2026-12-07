@@ -67,13 +67,14 @@ $env:PYTHONPATH="."
 .\ml\.venv\Scripts\python.exe -u ml/tools/fetch_tos_board_gap_youtube_1080p.py --round3 --per-query 2 --max-total-videos 16
 ```
 
-### Step 2：启动两阶段原始素材与分区标定工作台（`⓪ 原始抽帧裁切质检` → `①/③ 精细标注`）
+### Step 2：启动三游戏物理隔离 · 顺序有条件两阶段标定工作台（`⓪` 前置放行 → `①/②` 精标 + `🧩 专项标定区`）
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
-# 启动统一 V4 三游戏两阶段标定工作台 (http://127.0.0.1:7870)
+# 启动统一 V4 三游戏隔离顺序标定工作台 (http://127.0.0.1:7870)
 powershell -ExecutionPolicy Bypass -File ml\start-annotator.ps1 -OpenBrowser
-# 1) 在「⓪ 原始抽帧与三区质检」检查帧 A/B 清晰稳定，微调敌人/敌技区、6槽队伍头像栏、版面网格框后按 Enter 放行 (crop_verified=1)
-# 2) 在「① 盘面双帧精标」与「③ 敌技顶栏实框台」确认 68 维状态/浮标与 43 类敌技框（含 ICON_VOID_MARK 虛之印記）后按 Enter 保存 (label_verified=1)
+# 1) 顶栏选择目标游戏（神魔之塔 tos / 智龙迷城 0 pad0 / 经典智龙迷城 pad_classic，三游戏完全隔离）
+# 2) 必须先在「⓪ 原始抽帧质检」确认双帧清晰稳定、校准分区框后按 Enter 放行 (crop_verified=1)，方可解锁后续步骤（未过 ⓪ 的历史脏数据 100% 屏蔽）
+# 3) 在神魔「① 版面与队伍浮标精标」（含独立 6 槽队伍头像与 #87 起动浮标卡、无重复 7 大纯实图分区卡、零下拉框）与「② 敌技顶栏框标 (43类)」确认后按 Enter 保存 (label_verified=1)；可选使用「🧩 专项标定区」（已过⓪单格聚类速刷 / PP-OCRv5 全自动零手打敌技弹窗核验）
 ```
 
 ### Step 3：一键导出双锁认证纯净训练集（`verified_export_certificate.json`）

@@ -491,6 +491,143 @@ class TestV3AnnotatorSuite(unittest.TestCase):
             finally:
                 db.close()
 
+    def test_three_game_sequential_gates_special_zones_and_v15_icons(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="v4_seq_gate_") as tmp:
+            root = Path(tmp)
+            db = AnnotatorDB(root / "seq.sqlite")
+            try:
+                raw_img = root / "raw_scene.png"
+                Image.fromarray(np.full((1200, 540, 3), 85, dtype=np.uint8)).save(raw_img)
+
+                # 1) Insert unverified dirty `crop_verified=0` boards/strips/popups + patches (must be 100% blocked!)
+                dirty_ann = make_default_board_annotation(6, 5)
+                dirty_ann["cells"][0]["race"] = "GOD"
+                db.upsert_prelabeled_sample(
+                    sample_id="dirty_unapproved_board",
+                    kind="BOARD_PAIR",
+                    video_id="v_dirty",
+                    source_dataset="legacy",
+                    dimension="legacy",
+                    title="Dirty Legacy Board",
+                    cols=6,
+                    rows=5,
+                    media_a_path=str(raw_img),
+                    annotation=dirty_ann,
+                    game="tos",
+                    crop_verified=0,
+                )
+                db.replace_patch_items([{
+                    "patch_id": "dirty_patch_01",
+                    "sample_id": "dirty_unapproved_board",
+                    "cell_idx": 0,
+                    "cluster_id": 0,
+                    "target_group": "RACE",
+                    "pred_label": "GOD",
+                    "confidence": 0.9,
+                }])
+
+                # 2) Verify `overlays_uncertain` masks V4 terrain extra dims while preserving per-orb hazards
+                c_test = make_default_board_annotation(6, 5)["cells"][0]
+                c_test["element"] = "WATER"
+                c_test["hazards"] = ["ELECTRIFIED", "MIASMA"]
+                c_test["overlays_uncertain"] = True
+                v68, m68 = cell_dict_to_68_vec_and_mask(c_test)
+                self.assertEqual(m68[47], 1.0)  # BLESSED_SHIELD (per-orb) stays supervised
+                self.assertEqual(m68[50], 0.0)  # MIASMA (V4 terrain) masked out!
+
+                v4_out = root / "v4_exp"
+                srv = create_workbench_server(db, host="127.0.0.1", port=0, v4_export_dir=v4_out, extra_media_roots=[root])
+                port = srv.server_address[1]
+                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th.start()
+                try:
+                    # 3) Check `/api/schema` 3-game workflows & deduplicated palettes
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/schema") as r_sc:
+                        sc = json.loads(r_sc.read().decode("utf-8"))
+                        self.assertEqual([g["id"] for g in sc["games"]], ["tos", "pad0", "pad_classic"])
+                        self.assertEqual(len(sc["variants"]), 4)
+                        self.assertEqual(len(sc["tos_orb_hazards"]), 19)
+                        self.assertEqual(len(sc["tos_terrains"]), 22)
+                        for g_id in ("tos", "pad0", "pad_classic"):
+                            wf = sc["game_workflows"][g_id]
+                            self.assertEqual(wf["main_steps"][0]["mode"], "RAW")
+                            for sp in wf["special_tabs"]:
+                                self.assertTrue(sp["prereq"])
+                                self.assertIn("what", sp["spec"])
+                                self.assertIn("gate", sp["spec"])
+
+                    # 4) Dirty `crop_verified=0` board & patch MUST NOT appear in `/api/samples` or `/api/clusters`!
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=BOARD_PAIR&game=tos") as r_bs:
+                        bs = json.loads(r_bs.read().decode("utf-8"))
+                        self.assertEqual(bs["total"], 0)
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/clusters?game=tos&group=RACE") as r_cl:
+                        cl = json.loads(r_cl.read().decode("utf-8"))
+                        self.assertEqual(cl["total"], 0)
+
+                    # 5) Enqueue & approve a Stage-0 RAW_SCENE -> unlocks Stage-1 BOARD & Special Cluster, then reject RAW_SCENE -> cascades revocation!
+                    raw_ann = make_default_raw_scene_annotation(game="tos", cols=6, rows=5, has_popup=True)
+                    db.upsert_prelabeled_sample(
+                        sample_id="raw_seq_01",
+                        kind="RAW_SCENE",
+                        video_id="v_seq_01",
+                        source_dataset="phone_pull",
+                        dimension="t=1s",
+                        title="Seq Test",
+                        cols=6,
+                        rows=5,
+                        media_a_path=str(raw_img),
+                        media_b_path=str(raw_img),
+                        annotation=raw_ann,
+                        game="tos",
+                    )
+                    req_app = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/raw_scene/raw_seq_01/approve",
+                        data=json.dumps({"annotation": raw_ann, "run_prelabel": False}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_app) as r_ap:
+                        self.assertTrue(json.loads(r_ap.read().decode("utf-8"))["ok"])
+
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=BOARD_PAIR&game=tos") as r_bs2:
+                        self.assertEqual(json.loads(r_bs2.read().decode("utf-8"))["total"], 1)
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/team_bar_crop?sample_id=raw_seq_01__board") as r_tb:
+                        self.assertEqual(r_tb.status, 200)
+                        self.assertGreater(len(r_tb.read()), 100)
+
+                    # Cascade rejection when Stage-0 raw scene is later rejected
+                    db.save_sample_annotation("raw_seq_01", raw_ann, status="REJECTED")
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=BOARD_PAIR&game=tos") as r_bs3:
+                        self.assertEqual(json.loads(r_bs3.read().decode("utf-8"))["total"], 0)
+
+                    # 6) Verify fixed ToS marks, unified submodes, and P&D 0 / Classic P&D icons
+                    for grp, iid in (
+                        ("MARK", "SCORCH_MARK"),
+                        ("MARK", "WEATHER_OMEN"),
+                        ("RACE", "NONE"),
+                        ("SPECIAL", "TEAM_BUOY"),
+                        ("OVERLAY", "PUZZLE_STRICT"),
+                        ("OVERLAY", "PUZZLE_DUAL_2"),
+                        ("OVERLAY", "TRAFFIC_START_GO"),
+                        ("OVERLAY", "TRAFFIC_END_STOP"),
+                        ("OVERLAY", "MIASMA"),
+                        ("OVERLAY", "MUD_SWAMP"),
+                        ("PAD_ELEMENT", "POISON"),
+                        ("PAD_ELEMENT", "BOMB"),
+                        ("PAD_FLAG", "SUPER_BLIND"),
+                        ("PAD_FLAG", "NAIL"),
+                        ("PAD_FLAG", "COMBO_DROP"),
+                        ("PAD_FLAG", "UNMATCHABLE"),
+                    ):
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ref_icon?group={grp}&id={iid}") as ric:
+                            self.assertEqual(ric.status, 200)
+                            self.assertGreater(len(ric.read()), 180)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+            finally:
+                db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

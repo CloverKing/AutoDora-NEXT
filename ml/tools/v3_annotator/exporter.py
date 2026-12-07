@@ -380,6 +380,7 @@ def export_verified_v4_dataset(
             sp: {
                 "a": [], "b": [], "y": [], "m": [],
                 "ta": [], "tb": [], "buoy_y": [], "buoy_m": [],
+                "slot_y": [], "slot_m": [],
                 "w": [], "vid": [], "sid": [],
             }
             for sp in ("train", "val")
@@ -391,8 +392,12 @@ def export_verified_v4_dataset(
             for sp in ("train", "val")
         }
 
-    tos_65 = _new_tos_board_bucket()
-    tos_68 = _new_tos_board_bucket()
+    tos_buckets: dict[int, dict[str, dict[str, list[Any]]]] = {
+        5: _new_tos_board_bucket(),
+        6: _new_tos_board_bucket(),
+        7: _new_tos_board_bucket(),
+        8: _new_tos_board_bucket(),
+    }
     pad0_buckets: dict[str, dict[str, dict[str, list[Any]]]] = {}
     padc_buckets: dict[str, dict[str, dict[str, list[Any]]]] = {}
 
@@ -434,6 +439,9 @@ def export_verified_v4_dataset(
                 ym_pairs = [cell_dict_to_68_vec_and_mask(c, is_valid_board=is_valid) for c in cells]
                 y_mat = np.asarray([p[0] for p in ym_pairs], dtype=np.float32)
                 m_mat = np.asarray([p[1] for p in ym_pairs], dtype=np.float32)
+                if bool(ann.get("is_disguised_illusion", False)):
+                    # `#49 移形换影` disguised colors look identical to fake elements -> mask out base element loss!
+                    m_mat[:, 1:10] = 0.0
 
                 # Load TeamBar pair if present in `extra_media_path` (`*_team_a.png`)
                 ta_arr = np.zeros((TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
@@ -453,10 +461,21 @@ def export_verified_v4_dataset(
                     has_team_img = True
 
                 buoy_col = max(0, min(6, int(ann.get("starting_buoy_col", 0))))
-                buoy_m = 1.0 if (has_team_img or buoy_col > 0) else 0.0
+                buoy_unc = bool(ann.get("buoy_uncertain", False))
+                buoy_m = 0.0 if buoy_unc else (1.0 if (has_team_img or buoy_col > 0) else 0.0)
 
-                bucket = tos_68[split] if rows_n == 8 else tos_65[split]
-                if cols == 6 and rows_n in (5, 8):
+                slot_attr_map = {"WATER": 0, "FIRE": 1, "WOOD": 2, "LIGHT": 3, "DARK": 4, "EMPTY": 5}
+                raw_slots = list(ann.get("team_slot_elements") or [])[:6]
+                while len(raw_slots) < 6:
+                    raw_slots.append("UNKNOWN")
+                slot_y = np.asarray([slot_attr_map.get(str(s).upper(), 5) for s in raw_slots], dtype=np.int64)
+                slot_m = np.asarray(
+                    [1.0 if (has_team_img and not buoy_unc and str(s).upper() in slot_attr_map) else 0.0 for s in raw_slots],
+                    dtype=np.float32,
+                )
+
+                if cols == 6 and rows_n in tos_buckets:
+                    bucket = tos_buckets[rows_n][split]
                     bucket["a"].append(np.asarray(ima, dtype=np.uint8))
                     bucket["b"].append(np.asarray(imb, dtype=np.uint8))
                     bucket["y"].append(y_mat)
@@ -465,6 +484,8 @@ def export_verified_v4_dataset(
                     bucket["tb"].append(tb_arr)
                     bucket["buoy_y"].append(np.int64(buoy_col))
                     bucket["buoy_m"].append(np.float32(buoy_m))
+                    bucket["slot_y"].append(slot_y)
+                    bucket["slot_m"].append(slot_m)
                     bucket["w"].append(np.float32(weight))
                     bucket["vid"].append(vid)
                     bucket["sid"].append(sid)
@@ -490,7 +511,7 @@ def export_verified_v4_dataset(
                             "has_team_buoy": False,
                             "weight": round(weight, 3),
                         })
-                    if has_team_img:
+                    if has_team_img and not buoy_unc:
                         for slot_i in range(6):
                             sx0 = int(round(slot_i * TEAM_BAR_W / 6.0))
                             sx1 = int(round((slot_i + 1) * TEAM_BAR_W / 6.0))
@@ -577,6 +598,8 @@ def export_verified_v4_dataset(
             team_bar_b=np.stack(d["tb"], axis=0),
             buoy_label=np.asarray(d["buoy_y"], dtype=np.int64),
             buoy_mask=np.asarray(d["buoy_m"], dtype=np.float32),
+            member_attr_label=np.stack(d["slot_y"], axis=0),
+            member_attr_mask=np.stack(d["slot_m"], axis=0),
             weights=np.asarray(d["w"], dtype=np.float32),
             video_ids=np.asarray(d["vid"]),
             sample_ids=np.asarray(d["sid"]),
@@ -600,10 +623,14 @@ def export_verified_v4_dataset(
         exported_files.append(path.name)
         return len(d["a"])
 
-    n_tos65_tr = _save_tos_npz(out_dir / "boards_6x5_verified_v4_train.npz", tos_65["train"])
-    n_tos65_va = _save_tos_npz(out_dir / "boards_6x5_verified_v4_val.npz", tos_65["val"])
-    n_tos68_tr = _save_tos_npz(out_dir / "boards_6x8_verified_v4_train.npz", tos_68["train"])
-    n_tos68_va = _save_tos_npz(out_dir / "boards_6x8_verified_v4_val.npz", tos_68["val"])
+    n_tos65_tr = _save_tos_npz(out_dir / "boards_6x5_verified_v4_train.npz", tos_buckets[5]["train"])
+    n_tos65_va = _save_tos_npz(out_dir / "boards_6x5_verified_v4_val.npz", tos_buckets[5]["val"])
+    _save_tos_npz(out_dir / "boards_6x6_verified_v4_train.npz", tos_buckets[6]["train"])
+    _save_tos_npz(out_dir / "boards_6x6_verified_v4_val.npz", tos_buckets[6]["val"])
+    _save_tos_npz(out_dir / "boards_6x7_verified_v4_train.npz", tos_buckets[7]["train"])
+    _save_tos_npz(out_dir / "boards_6x7_verified_v4_val.npz", tos_buckets[7]["val"])
+    n_tos68_tr = _save_tos_npz(out_dir / "boards_6x8_verified_v4_train.npz", tos_buckets[8]["train"])
+    n_tos68_va = _save_tos_npz(out_dir / "boards_6x8_verified_v4_val.npz", tos_buckets[8]["val"])
 
     pad0_counts: dict[str, dict[str, int]] = {}
     for spec_k, sp_d in sorted(pad0_buckets.items()):

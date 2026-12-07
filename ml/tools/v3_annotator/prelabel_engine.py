@@ -633,92 +633,213 @@ class FourTeacherPrelabeler:
             max_uncert = 0.08
         return ann, tier, round(max_uncert, 4)
 
-    def prelabel_popup(self, popup_img: Image.Image) -> tuple[dict[str, Any], str, float]:
+    def prelabel_popup(
+        self,
+        popup_img: Image.Image,
+        box_norm: list[float] | None = None,
+    ) -> tuple[dict[str, Any], str, float]:
         """
-        Computes tight dark-card bounding box via horizontal luminance projection and extracts
-        candidate text line bands (+ greyed-out bypassed detection `p92 < 178`).
+        Runs full `PP-OCRv5 Mobile` (`det_mobile.onnx` DBNet + `rec_mobile.onnx` SVTRv2, 1:1 matched
+        to Android `PaddleOcrOnnxEngine.kt`) inside `box_norm` (or auto-detected tight dark card),
+        extracting clean skill lines + greyed-out bypassed status with ZERO manual typing needed!
         """
+        from collections import deque
+
         arr = np.asarray(popup_img.convert("RGB"), dtype=np.uint8)
         h, w, _ = arr.shape
         _, ss, vv = rgb_to_hsv_np(arr)
 
-        # Auto-detect tight dark modal card box `[rx0, ry0, rx1, ry1]`
-        row_dark = (vv[:, int(w * 0.08):int(w * 0.92)] < 0.25).mean(axis=1)
-        dark_ys = np.where(row_dark >= 0.55)[0]
-        if len(dark_ys) >= 20:
-            ry0 = max(0, int(dark_ys[0]) - 8)
-            ry1 = min(h, int(dark_ys[-1]) + 8)
+        if box_norm and len(box_norm) == 4 and (box_norm[2] - box_norm[0]) >= 0.15 and (box_norm[3] - box_norm[1]) >= 0.08:
+            rx0 = max(0, min(w - 16, int(round(box_norm[0] * w))))
+            ry0 = max(0, min(h - 16, int(round(box_norm[1] * h))))
+            rx1 = max(rx0 + 16, min(w, int(round(box_norm[2] * w))))
+            ry1 = max(ry0 + 16, min(h, int(round(box_norm[3] * h))))
         else:
-            ry0, ry1 = int(h * 0.36), int(h * 0.82)
-        rx0, rx1 = int(w * 0.05), int(w * 0.95)
+            row_dark = (vv[:, int(w * 0.08) : int(w * 0.92)] < 0.25).mean(axis=1)
+            dark_ys = np.where(row_dark >= 0.52)[0]
+            if len(dark_ys) >= 20:
+                ry0 = max(0, int(dark_ys[0]) - 8)
+                ry1 = min(h, int(dark_ys[-1]) + 8)
+            else:
+                ry0, ry1 = int(h * 0.16), int(h * 0.84)
+            rx0, rx1 = int(w * 0.05), int(w * 0.95)
 
-        # Find horizontal text line bands inside `[rx0..rx1, ry0..ry1]` and run `rec_sess` per line!
         roi = arr[ry0:ry1, rx0:rx1]
         rh, rw, _ = roi.shape
         lines_out: list[dict[str, Any]] = []
-        if rh >= 24 and rw >= 64:
+
+        cand_boxes: list[tuple[int, int, int, int]] = []
+        if self.det_sess is not None and rh >= 32 and rw >= 64:
+            max_side = max(rw, rh)
+            scale = 1.0 if max_side <= 960 else (960.0 / float(max_side))
+            det_w = max(32, int(round((rw * scale) / 32.0)) * 32)
+            det_h = max(32, int(round((rh * scale) / 32.0)) * 32)
+            det_im = Image.fromarray(roi).resize((det_w, det_h), Image.Resampling.BILINEAR)
+            bgr = np.asarray(det_im, dtype=np.float32)[:, :, ::-1] / 255.0
+            mean = np.array([[[0.406, 0.456, 0.485]]], dtype=np.float32)
+            std = np.array([[[0.225, 0.224, 0.229]]], dtype=np.float32)
+            det_in = np.transpose((bgr - mean) / std, (2, 0, 1))[None, ...]
+            prob = self.det_sess.run(None, {self.det_sess.get_inputs()[0].name: det_in})[0][0, 0]
+            mh, mw = prob.shape
+            mask = prob >= 0.30
+            vis = np.zeros((mh, mw), dtype=bool)
+            raw_boxes: list[tuple[int, int, int, int]] = []
+            for py in range(mh):
+                row_m = mask[py]
+                if not row_m.any():
+                    continue
+                for px in range(mw):
+                    if not row_m[px] or vis[py, px]:
+                        continue
+                    q: deque[tuple[int, int]] = deque([(py, px)])
+                    vis[py, px] = True
+                    bx0 = bx1 = px
+                    by0 = by1 = py
+                    cnt = 0
+                    sc_sum = 0.0
+                    while q:
+                        cy, cx = q.popleft()
+                        cnt += 1
+                        sc_sum += float(prob[cy, cx])
+                        if cx < bx0: bx0 = cx
+                        if cx > bx1: bx1 = cx
+                        if cy < by0: by0 = cy
+                        if cy > by1: by1 = cy
+                        for ny in range(max(0, cy - 1), min(mh, cy + 2)):
+                            for nx in range(max(0, cx - 1), min(mw, cx + 2)):
+                                if not vis[ny, nx] and mask[ny, nx]:
+                                    vis[ny, nx] = True
+                                    q.append((ny, nx))
+                    if cnt < 10 or (sc_sum / cnt) < 0.42:
+                        continue
+                    bh_m = by1 - by0 + 1
+                    bw_m = bx1 - bx0 + 1
+                    if bh_m < 4 or bw_m < 6:
+                        continue
+                    # Unclip expansion matching DBNet `unclipRatio ~ 1.6`
+                    pad_y = max(3.0, bh_m * 0.45)
+                    pad_x = max(4.0, bh_m * 0.65)
+                    ox0 = max(0, int(round((bx0 - pad_x) * rw / mw)))
+                    oy0 = max(0, int(round((by0 - pad_y) * rh / mh)))
+                    ox1 = min(rw, int(round((bx1 + 1 + pad_x) * rw / mw)))
+                    oy1 = min(rh, int(round((by1 + 1 + pad_y) * rh / mh)))
+                    if (ox1 - ox0) >= 14 and (oy1 - oy0) >= 10:
+                        raw_boxes.append((ox0, oy0, ox1, oy1))
+
+            # Sort top-to-bottom, left-to-right and merge fragments on the same horizontal text line
+            raw_boxes.sort(key=lambda b: ((b[1] + b[3]) * 0.5, b[0]))
+            merged: list[list[int]] = []
+            for bx in raw_boxes:
+                if not merged:
+                    merged.append(list(bx))
+                    continue
+                # Try merging with any existing line sharing strong vertical overlap
+                did_merge = False
+                b_cy = (bx[1] + bx[3]) * 0.5
+                b_h = max(1, bx[3] - bx[1])
+                for m in reversed(merged[-4:]):
+                    m_cy = (m[1] + m[3]) * 0.5
+                    m_h = max(1, m[3] - m[1])
+                    gap_x = bx[0] - m[2] if bx[0] >= m[0] else m[0] - bx[2]
+                    if abs(b_cy - m_cy) <= 0.45 * min(b_h, m_h) and gap_x <= 2.2 * max(b_h, m_h):
+                        m[0] = min(m[0], bx[0])
+                        m[1] = min(m[1], bx[1])
+                        m[2] = max(m[2], bx[2])
+                        m[3] = max(m[3], bx[3])
+                        did_merge = True
+                        break
+                if not did_merge:
+                    merged.append(list(bx))
+            merged.sort(key=lambda b: (b[1], b[0]))
+            cand_boxes = [(m[0], m[1], m[2], m[3]) for m in merged[:32]]
+
+        # Fallback luminance band slicer only when `det_sess` is unavailable
+        if not cand_boxes and rh >= 24 and rw >= 64:
             luma = roi.max(axis=2)
             text_mask = (luma >= 82).mean(axis=1) >= 0.025
             in_band = False
             b0 = 0
-            bands: list[tuple[int, int]] = []
             for y_i, active in enumerate(text_mask):
                 if active and not in_band:
                     b0 = y_i
                     in_band = True
                 elif not active and in_band:
                     if y_i - b0 >= 10:
-                        bands.append((max(0, b0 - 3), min(rh, y_i + 3)))
+                        cand_boxes.append((0, max(0, b0 - 3), rw, min(rh, y_i + 3)))
                     in_band = False
             if in_band and rh - b0 >= 10:
-                bands.append((max(0, b0 - 3), rh))
+                cand_boxes.append((0, max(0, b0 - 3), rw, rh))
 
-            for ly0, ly1 in bands[:24]:
-                band_rgb = roi[ly0:ly1, :]
-                p92 = float(np.percentile(band_rgb.max(axis=2), 92))
-                vivid = float(((ss[ry0 + ly0:ry0 + ly1, rx0:rx1] >= 0.35) & (vv[ry0 + ly0:ry0 + ly1, rx0:rx1] >= 0.45)).mean())
-                is_grey = bool(p92 < 172.0 and vivid < 0.05)
-                text_str = self._run_svtr_line(band_rgb)
-                if len(text_str.strip()) >= 2:
-                    lines_out.append({
-                        "bbox_norm": [
-                            round(rx0 / w, 4),
-                            round((ry0 + ly0) / h, 4),
-                            round(rx1 / w, 4),
-                            round((ry0 + ly1) / h, 4),
-                        ],
-                        "text": text_str.strip(),
-                        "is_greyed": is_grey,
-                    })
+        for lx0, ly0, lx1, ly1 in cand_boxes[:30]:
+            band_rgb = roi[ly0:ly1, lx0:lx1]
+            if band_rgb.size == 0:
+                continue
+            # Sample foreground stroke pixels (`max_ch >= 82`) for accurate active vs grey-bypassed classification
+            max_ch = band_rgb.max(axis=2)
+            min_ch = band_rgb.min(axis=2)
+            fg_mask = max_ch >= 80
+            if int(fg_mask.sum()) >= 8:
+                fg_vals = max_ch[fg_mask]
+                fg_chroma = (max_ch[fg_mask].astype(np.float32) - min_ch[fg_mask].astype(np.float32))
+                p92 = float(np.percentile(fg_vals, 92))
+                vivid = float(((fg_chroma >= 42.0) & (fg_vals >= 110)).mean())
+            else:
+                p92 = float(np.percentile(max_ch, 92))
+                vivid = 0.0
+            is_grey = bool(p92 < 176.0 and vivid < 0.08)
+            text_str, conf = self._run_svtr_line_with_conf(band_rgb)
+            clean_txt = text_str.strip()
+            if len(clean_txt) >= 2 and conf >= 0.42:
+                lines_out.append({
+                    "bbox_norm": [
+                        round((rx0 + lx0) / w, 4),
+                        round((ry0 + ly0) / h, 4),
+                        round((rx0 + lx1) / w, 4),
+                        round((ry0 + ly1) / h, 4),
+                    ],
+                    "text": clean_txt,
+                    "confidence": round(float(conf), 3),
+                    "is_greyed": is_grey,
+                })
 
         ann = {
-            "schema_version": 3,
+            "schema_version": 4,
             "tight_box_norm": [round(rx0 / w, 4), round(ry0 / h, 4), round(rx1 / w, 4), round(ry1 / h, 4)],
             "lines": lines_out,
         }
         tier = "AMBER" if lines_out else "RED"
-        return ann, tier, (0.45 if lines_out else 0.85)
+        return ann, tier, (0.35 if lines_out else 0.85)
 
     def _run_svtr_line(self, band_rgb: np.ndarray) -> str:
+        txt, _ = self._run_svtr_line_with_conf(band_rgb)
+        return txt
+
+    def _run_svtr_line_with_conf(self, band_rgb: np.ndarray) -> tuple[str, float]:
         if self.rec_sess is None or band_rgb.shape[0] < 6 or band_rgb.shape[1] < 12:
-            return ""
+            return "", 0.0
         bh, bw, _ = band_rgb.shape
         target_h = 48
-        target_w = max(32, min(640, int(round(bw * (target_h / bh)))))
-        pil_line = Image.fromarray(band_rgb).resize((target_w, target_h), Image.Resampling.BILINEAR)
-        # RapidAI PP-OCRv5 expects BGR normalized `(x / 255 - 0.5) / 0.5`
-        x = np.asarray(pil_line, dtype=np.float32)[:, :, ::-1]
-        x = (np.transpose(x / 255.0, (2, 0, 1)) - 0.5) / 0.5
-        probs = self.rec_sess.run(None, {self.rec_sess.get_inputs()[0].name: x[None, ...]})[0][0]  # [T, V]
+        content_w = max(16, min(1024, int(round(bw * (target_h / float(bh))))))
+        pad_w = max(32, min(1024, ((content_w + 15) // 16) * 16))
+        pil_line = Image.fromarray(band_rgb).resize((content_w, target_h), Image.Resampling.BILINEAR)
+        # Aspect-preserving BGR normalized `(x / 255 - 0.5) / 0.5` with zero right-padding (`REC_MAX_W = 1024`)
+        x_content = (np.transpose(np.asarray(pil_line, dtype=np.float32)[:, :, ::-1] / 255.0, (2, 0, 1)) - 0.5) / 0.5
+        x_pad = np.zeros((3, target_h, pad_w), dtype=np.float32)
+        x_pad[:, :, :content_w] = x_content
+        probs = self.rec_sess.run(None, {self.rec_sess.get_inputs()[0].name: x_pad[None, ...]})[0][0]  # [T, V]
         indices = probs.argmax(axis=-1)
+        max_p = probs.max(axis=-1)
         chars: list[str] = []
+        confs: list[float] = []
         prev = 0
-        for idx in indices:
+        for idx, pv in zip(indices, max_p):
             ii = int(idx)
             if ii != 0 and ii != prev and ii < len(self.ocr_vocab):
                 chars.append(self.ocr_vocab[ii])
+                confs.append(float(pv))
             prev = ii
-        return "".join(chars)
+        mean_conf = float(np.mean(confs)) if confs else 0.0
+        return "".join(chars), mean_conf
 
 
 def cluster_and_store_patches(db: AnnotatorDB, raw_patches: list[dict[str, Any]]) -> int:
@@ -973,6 +1094,16 @@ class V4OnnxPrelabeler:
                 b_idx = int(np.argmax(buoy_p))
                 if b_idx > 0 and float(buoy_p[b_idx]) >= 0.55:
                     ann["starting_buoy_col"] = b_idx
+            if len(outs) >= 3 and team_a is not None:
+                slot_p = outs[2][0]  # [6, 6] -> WATER, FIRE, WOOD, LIGHT, DARK, EMPTY
+                slot_names = ["WATER", "FIRE", "WOOD", "LIGHT", "DARK", "EMPTY"]
+                pred_slots: list[str] = []
+                for si in range(min(6, slot_p.shape[0])):
+                    ai = int(np.argmax(slot_p[si]))
+                    pred_slots.append(slot_names[ai] if (0 <= ai < 6 and float(slot_p[si, ai]) >= 0.52) else "UNKNOWN")
+                while len(pred_slots) < 6:
+                    pred_slots.append("UNKNOWN")
+                ann["team_slot_elements"] = pred_slots
 
             dis_idx: list[int] = []
             u_vals: list[float] = []
@@ -1055,10 +1186,14 @@ class V4OnnxPrelabeler:
         }
         return ann, ("RED" if boxes_out else "AMBER"), (0.75 if boxes_out else 0.45)
 
-    def prelabel_popup(self, popup_img: Image.Image) -> tuple[dict[str, Any], str, float]:
+    def prelabel_popup(
+        self,
+        popup_img: Image.Image,
+        box_norm: list[float] | None = None,
+    ) -> tuple[dict[str, Any], str, float]:
         if self._popup_helper is None:
             self._popup_helper = FourTeacherPrelabeler(self.repo_root)
-        return self._popup_helper.prelabel_popup(popup_img)
+        return self._popup_helper.prelabel_popup(popup_img, box_norm=box_norm)
 
 
 def enqueue_raw_frame_pair_into_db(
