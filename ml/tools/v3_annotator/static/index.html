@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AutoDora V4 三游戏物理隔离 · 顺序有条件两阶段标定工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=22" />
+  <link rel="stylesheet" href="/static/styles.css?v=23" />
 </head>
 <body>
   <!-- Level-1 Topbar: Strict 3-Game Physical Switcher (Zero Mixed Queue) -->
@@ -259,12 +259,11 @@
           <div class="team-slot-attr-row" id="teamSlotAttrRow"></div>
         </div>
 
-        <!-- Global Board Environment Flags (Pure Visual Environment Attributes — Zero Overlap with Top Reject/Save!) -->
-        <div class="card">
-          <div class="card-title">盘面特殊光影环境 (无则保持不勾)</div>
-          <label class="toggle-row" id="rowMonoBoard"><span>幽闭黑白灰度空间 (#48 · 请标真实底色!)</span><input type="checkbox" id="chkMonoBoard" /></label>
-          <label class="toggle-row"><span>全盘暗化减光环境</span><input type="checkbox" id="chkDimmedBoard" /></label>
-          <label class="toggle-row" id="rowDisguisedBoard"><span style="color:#fcd34d;">⚠ 移形换影骗色局 (#49 · 自动保护免算底色)</span><input type="checkbox" id="chkDisguisedBoard" /></label>
+        <!-- Global Board Environment Flags (Only training-effective environment flags; zero transition-frame confusion!) -->
+        <div class="card" id="cardBoardEnv">
+          <div class="card-title">盘面特殊视觉机制 (常规盘保持不勾 · 过场黑屏废帧请直接点顶栏 ✕ 剔除)</div>
+          <label class="toggle-row" id="rowMonoBoard"><span>幽闭黑白灰度空间 (#48 · 全盘褪为黑白时勾选，仍标真实底色!)</span><input type="checkbox" id="chkMonoBoard" /></label>
+          <label class="toggle-row" id="rowDisguisedBoard"><span style="color:#fcd34d;">⚠ 移形换影骗色局 (#49 · 珠色伪装骗色时勾选，自动免算底色)</span><input type="checkbox" id="chkDisguisedBoard" /></label>
         </div>
 
         <!-- Unified Uncertain & Eraser Cards (4 uniform visual cards) -->
@@ -447,6 +446,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js?v=22"></script>
+  <script src="/static/app.js?v=23"></script>
 </body>
 </html>

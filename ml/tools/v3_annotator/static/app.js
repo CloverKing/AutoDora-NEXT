@@ -203,7 +203,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "24";
+  const REF_VER = "25";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -411,7 +411,7 @@
     }
 
     [
-      "cardTeamBuoy", "cardVariants", "cardRaces", "cardMarks", "cardOverlays",
+      "cardTeamBuoy", "cardBoardEnv", "cardVariants", "cardRaces", "cardMarks", "cardOverlays",
       "rareHazardsDrawer", "rowMonoBoard", "rowDisguisedBoard", "btnBrushOvlUncertain",
     ].forEach((cid) => {
       const el = document.getElementById(cid);
@@ -1203,8 +1203,8 @@
   function syncBoardGlobals() {
     if (!currentSample) return;
     const a = currentSample.annotation;
-    document.getElementById("chkMonoBoard").checked = !!a.is_monochrome_space;
-    document.getElementById("chkDimmedBoard").checked = !!a.is_dimmed_board;
+    const monoChk = document.getElementById("chkMonoBoard");
+    if (monoChk) monoChk.checked = !!a.is_monochrome_space;
     const disChk = document.getElementById("chkDisguisedBoard");
     if (disChk) disChk.checked = !!a.is_disguised_illusion;
     if (!Array.isArray(a.team_slot_elements) || a.team_slot_elements.length !== 6) {
@@ -2251,8 +2251,8 @@
     }
     if (currentMode === "BOARD") {
       currentSample.annotation.is_valid_board = true;
-      currentSample.annotation.is_monochrome_space = document.getElementById("chkMonoBoard").checked;
-      currentSample.annotation.is_dimmed_board = document.getElementById("chkDimmedBoard").checked;
+      const monoChk = document.getElementById("chkMonoBoard");
+      if (monoChk) currentSample.annotation.is_monochrome_space = monoChk.checked;
       const disChk = document.getElementById("chkDisguisedBoard");
       if (disChk) currentSample.annotation.is_disguised_illusion = disChk.checked;
     } else if (currentMode === "STRIP") {

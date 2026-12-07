@@ -68,8 +68,8 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:BLESSED_SHIELD": "加护盾珠(键K)：符石外围包裹【发光银白大盾牌】（不可引爆；可与强化/种族章同时叠加！）",
     "HAZARD:WEATHERED": "风化符石：版面珠体覆盖X形银灰风沙裂痕，不可移动、触碰即停",
     "HAZARD:ELECTRIFIED": "电击符石：版面珠体缠绕青白闪电弧（按 Space 切换 A/B 帧可见明显电光跳动！）",
-    "HAZARD:FROZEN": "冻结(待冻态)：版面珠体罩着亮白冰晶格，内部底色可见且本回合仍可移动消除",
-    "HAZARD:ICE_SEALED": "冰封(封死态)：版面珠体被深紫晶脉厚冰彻底封死，3 回合内不可移动或消除",
+    "HAZARD:FROZEN": "冻结(半冰·可消)：符石下半部包裹蓝白锯齿冰晶、上半部露出珠体；本回合仍可正常移动和消除（若未消除，回合结束将彻底冻死变为全格『冰封』）！",
+    "HAZARD:ICE_SEALED": "冰封(全封·禁动)：整颗格子被方形蓝紫冰晶网格彻底封满，3 回合内完全不能移动、消除、转化或引爆！",
     "HAZARD:BLOOD_DRAIN_LOCKED": "化血/锁定符石：版面珠体四周包覆银灰石壳藤锁，中央仍露出底色珠心",
     "HAZARD:PETRIFIED": "石化符石：版面上整颗变为暗黑熔岩裂纹巨石，需四邻消除解层",
     "HAZARD:BOMB": "爆破炸弹：版面珠体嵌有灰黑六角机械地雷环与中央红核，触碰即扣血",
@@ -172,7 +172,6 @@ _DIRECT_STATUS_BOARD_ORB: dict[tuple[str, str], tuple[str, str]] = {
     ("HAZARD", "MUSIC_ORB"): ("status_10", "orb_0.png"),
     ("HAZARD", "ELECTRIFIED"): ("status_01", "orb_0.png"),
     ("HAZARD", "WEATHERED"): ("status_02", "orb_0.png"),
-    ("HAZARD", "FROZEN"): ("status_03", "orb_0.png"),
     ("HAZARD", "ICE_SEALED"): ("status_03", "orb_1.png"),
     ("HAZARD", "PETRIFIED"): ("status_04", "orb_0.png"),
     ("HAZARD", "COAGULATED"): ("status_05", "orb_0.png"),
@@ -489,7 +488,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v24.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v25.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -858,8 +857,33 @@ class ReferenceIconAtlas:
             if terrain_img is not None:
                 return terrain_img
 
-        # 8) Remaining Special Runestone Hazards (`BLACK_WHITE`, `PURGATORY_FIRE`, `MAGIC_ORB`, `BLOOD_THORN`, `THORN`, `QUESTION`)
+        # 8) Remaining Special Runestone Hazards (`FROZEN` authentic half-ice, `BLACK_WHITE`, `PURGATORY_FIRE`, `MAGIC_ORB`, `BLOOD_THORN`, `THORN`, `QUESTION`)
         if group == "HAZARD":
+            if item_id == "FROZEN":
+                # Authentic in-game pending Freeze (`未凍結狀態的凍結符石`): lower-half jagged blue-white ice + upper-half exposed orb!
+                for cand_rel in (
+                    "backups/corpus_lake/tos/user_media_staging/phone_pull_20261207_112310_AutoDora_20261206_092027_1f8c7ffc/boards/scene_011_t88.2s_6x5_a.png",
+                    "ml/datasets/v3_annotator_workspace/verified_crops/tos/AutoDora_20261206_092027_1f8c7ffc/raw__tos__AutoDora_20261206_092027_1f8c7ffc__s011_board_a.png",
+                ):
+                    p_frz = self.repo_root / cand_rel
+                    if p_frz.is_file():
+                        im_b = Image.open(p_frz).convert("RGB")
+                        bw, bh = im_b.size
+                        cw, ch = bw / 6.0, bh / 5.0
+                        # Cell (row=0, col=0) Wood half-ice orb (vivid green upper orb + crisp blue-white jagged lower ice!)
+                        cell = np.asarray(im_b.crop((int(round(0.02 * cw)), int(round(0.02 * ch)), int(round(0.98 * cw)), int(round(0.98 * ch)))), dtype=np.uint8)
+                        return self._render_board_crop_on_canvas(cell)
+                # Clean deterministic vector fallback if gitignored real media isn't present
+                orb = self._get_studio_base_orb("WOOD")
+                canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+                d = ImageDraw.Draw(canvas)
+                d.polygon(
+                    [(8, 56), (22, 42), (34, 54), (48, 38), (62, 54), (76, 40), (90, 54), (104, 44), (102, 98), (84, 104), (28, 104), (10, 98)],
+                    fill=(191, 219, 254, 242),
+                    outline=(59, 130, 246, 255),
+                    width=3,
+                )
+                return canvas
             if item_id == "BLACK_WHITE":
                 crop = self._crop_enc_cells(48, 2, 0, 4, 2, pad_frac=0.0)
                 if crop is not None:
