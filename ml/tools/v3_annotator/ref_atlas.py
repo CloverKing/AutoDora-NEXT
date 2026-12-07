@@ -84,6 +84,7 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:MAGIC_ORB": "魔力符石：版面珠体环绕五芒星魔法阵光环，每消除 1 粒额外 +3 Combo",
     "HAZARD:BLOOD_THORN": "刺血符石：版面珠体四周刺出猩红尖牙血刺框，消除会扣血",
     "HAZARD:MUSIC_ORB": "音乐音符珠：版面珠体罩着半透明蓝紫音符光球（不可被转化；配合音乐敌技）",
+    "HAZARD:UNMATCHABLE": "符石禁咒/禁消(#23 无法消除)：符石表面覆半透明红色禁行斜杠圆环「⊘」（如【消心禁咒】【消水禁咒】），该属性符石即使连成 3 颗也无法消除；保留珠子底色并点涂叠加（按住 Shift 单击某珠可一键标定/取消全盘同色禁咒珠）！",
     "HAZARD:STICKY_CORROSION": "黏腐/轨迹腐蚀(#26)：珠体覆盖紫黑/暗绿黏液，手指触碰立即停止移动",
     "HAZARD:MIASMA": "瘴气地形(#27)：珠面漂浮毒绿孢子烟雾颗粒，经过会累积瘴气%",
     "HAZARD:CHAR_ORB_TERRAIN": "角色符石地形(#54/#78)：格位带亮金/青色人物地形边框，须角色珠通行或停放",
@@ -205,6 +206,7 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "WEAKENED": ["CARD_EMBLEM:status_07", "ICON776"],
     "BLESSED_SHIELD": ["ICON464", "CARD_EMBLEM:status_06"],
     "MUSIC_ORB": ["ICON1053", "CARD_EMBLEM:status_10"],
+    "UNMATCHABLE": ["ENC:023", "ICON597"],
     "WEATHERED": ["CARD_EMBLEM:status_02", "ICON209"],
     "ELECTRIFIED": ["ICON276", "CARD_EMBLEM:status_01"],
     "FROZEN": ["CARD_EMBLEM:status_03", "ICON002"],
@@ -488,7 +490,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v25.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v26.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -859,6 +861,22 @@ class ReferenceIconAtlas:
 
         # 8) Remaining Special Runestone Hazards (`FROZEN` authentic half-ice, `BLACK_WHITE`, `PURGATORY_FIRE`, `MAGIC_ORB`, `BLOOD_THORN`, `THORN`, `QUESTION`)
         if group == "HAZARD":
+            if item_id == "UNMATCHABLE":
+                # Authentic `#23 符石禁咒` (`無法消除指定種類符石`): full runestone overlaid with translucent red prohibition circle-slash (`⊘`)!
+                p_s23 = self.repo_root / "backups" / "tos_encyclopedia" / "enemy_skills" / "skill_023" / "slide_1.png"
+                if p_s23.is_file():
+                    s23 = np.asarray(Image.open(p_s23).convert("RGB"), dtype=np.uint8)
+                    if s23.shape[0] >= 520 and s23.shape[1] >= 330:
+                        return self._render_board_crop_on_canvas(s23[376:516, 184:324])
+                orb = self._get_studio_base_orb("WATER")
+                canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+                veil = Image.new("RGBA", (ICON_PX, ICON_PX), (0, 0, 0, 0))
+                vd = ImageDraw.Draw(veil)
+                vd.ellipse((14, 14, ICON_PX - 14, ICON_PX - 14), fill=(24, 10, 18, 86), outline=(225, 29, 72, 225), width=9)
+                vd.ellipse((13, 13, ICON_PX - 13, ICON_PX - 13), outline=(251, 207, 232, 180), width=2)
+                vd.line((28, ICON_PX - 28, ICON_PX - 28, 28), fill=(225, 29, 72, 225), width=10)
+                canvas.alpha_composite(veil, (0, 0))
+                return canvas
             if item_id == "FROZEN":
                 # Authentic in-game pending Freeze (`未凍結狀態的凍結符石`): lower-half jagged blue-white ice + upper-half exposed orb!
                 for cand_rel in (

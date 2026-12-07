@@ -223,14 +223,14 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "25";
+  const REF_VER = "26";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
     "GOD", "DEMON", "HUMAN", "BEAST", "DRAGON", "ELF", "MACHINA",
     "VOID_MARK", "POWER_MARK", "CHASE", "GAZE", "SCORCH_MARK", "WEATHER_OMEN", "TEAM_BUOY",
     "ENCHANTED", "WEAKENED",
-    "BLESSED_SHIELD", "MUSIC_ORB",
+    "BLESSED_SHIELD", "MUSIC_ORB", "UNMATCHABLE",
     "WEATHERED", "ELECTRIFIED", "FROZEN", "ICE_SEALED", "BLOOD_DRAIN_LOCKED",
     "PETRIFIED", "BOMB", "QUESTION", "BLACK_WHITE", "PURGATORY_FIRE",
     "EVIL_ENERGY", "THORN", "COAGULATED", "FOAM", "LUMINOUS", "MAGIC_ORB", "BLOOD_THORN",
@@ -247,6 +247,7 @@
     ICON_PUZZLE: ["OVERLAY", "PUZZLE"],
     ICON_ENCHANTED_BREAKTHROUGH: ["VARIANT", "ENCHANTED"],
     ICON_ORB_PROTECTION: ["HAZARD", "BLESSED_SHIELD"],
+    ICON_UNMATCHABLE: ["HAZARD", "UNMATCHABLE"],
     ICON_RACE_SHIELD: ["RACE", "GOD"],
     ICON_TRAFFIC_LIGHT: ["OVERLAY", "TRAFFIC_LIGHT_MARKER"],
     ICON_MONOCHROME_DISGUISE: ["HAZARD", "BLACK_WHITE"],
@@ -427,7 +428,7 @@
       makeBtns("paletteHazards", schema.tos_orb_hazards || schema.hazards, "HAZARD", "HAZARD");
       makeBtns("paletteRareHazards", schema.tos_rare_hazards || [], "HAZARD", "HAZARD");
       makeBtns("paletteOverlays", schema.tos_terrains || schema.overlays, "OVERLAY", "OVERLAY");
-      document.getElementById("lblHazardsTitle").textContent = "⑤ 19类单颗特殊符石状态 (纯珠体状态 · 含加护白盾[K])";
+      document.getElementById("lblHazardsTitle").textContent = "⑤ 20类单颗特殊符石状态 (纯珠体状态 · 含加护白盾[K] / 禁咒禁消⊘)";
     }
 
     [
@@ -2195,6 +2196,32 @@
       const c0 = Math.min(dragStartCell.c, dragCurrCell.c);
       const c1 = Math.max(dragStartCell.c, dragCurrCell.c);
       const isSingle = r0 === r1 && c0 === c1;
+      if (isSingle && ev && ev.shiftKey && activeGame === "tos" && activeBrush.kind === "HAZARD" && activeBrush.value === "UNMATCHABLE") {
+        // Shift + Left-Click with `禁咒/禁消(⊘)`: toggle UNMATCHABLE across ALL same-element orbs on the board in 1 click!
+        const seedCell = currentSample.annotation.cells[r0 * cols + c0];
+        const targetEl = seedCell && seedCell.element;
+        if (targetEl && ["WATER", "FIRE", "WOOD", "LIGHT", "DARK", "HEART"].includes(targetEl)) {
+          const shouldAdd = !(seedCell.hazards || []).includes("UNMATCHABLE");
+          let changedCnt = 0;
+          currentSample.annotation.cells.forEach((cl, ci) => {
+            if (cl.element === targetEl && !cl.ignore_cell) {
+              dismissCellDisagreement(ci);
+              cl.hazards_uncertain = false;
+              cl.hazards = cl.hazards || [];
+              const hi = cl.hazards.indexOf("UNMATCHABLE");
+              if (shouldAdd && hi < 0) { cl.hazards.push("UNMATCHABLE"); changedCnt++; }
+              else if (!shouldAdd && hi >= 0) { cl.hazards.splice(hi, 1); changedCnt++; }
+            }
+          });
+          isDraggingBoard = false;
+          dragStartCell = null;
+          dragCurrCell = null;
+          updateBoardRawCellPreview(hoverBoardCellIdx);
+          renderMainCanvas();
+          setStatus(`⚡ 已按同属联动${shouldAdd ? "标定" : "取消"}全盘 ${changedCnt} 颗【${ELEM_SHORT[targetEl]}】禁咒/禁消(⊘)符石！`);
+          return;
+        }
+      }
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const ci = r * cols + c;

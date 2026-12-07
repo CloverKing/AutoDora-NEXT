@@ -379,6 +379,7 @@ def export_verified_v4_dataset(
         return {
             sp: {
                 "a": [], "b": [], "y": [], "m": [],
+                "unm_y": [], "unm_m": [],
                 "ta": [], "tb": [], "buoy_y": [], "buoy_m": [],
                 "slot_y": [], "slot_m": [],
                 "w": [], "vid": [], "sid": [],
@@ -474,12 +475,23 @@ def export_verified_v4_dataset(
                     dtype=np.float32,
                 )
 
+                unm_y = np.asarray(
+                    [1.0 if ("UNMATCHABLE" in (c.get("hazards") or [])) else 0.0 for c in cells],
+                    dtype=np.float32,
+                )
+                unm_m = np.asarray(
+                    [0.0 if (not is_valid or c.get("ignore_cell") or c.get("hazards_uncertain")) else 1.0 for c in cells],
+                    dtype=np.float32,
+                )
+
                 if cols == 6 and rows_n in tos_buckets:
                     bucket = tos_buckets[rows_n][split]
                     bucket["a"].append(np.asarray(ima, dtype=np.uint8))
                     bucket["b"].append(np.asarray(imb, dtype=np.uint8))
                     bucket["y"].append(y_mat)
                     bucket["m"].append(m_mat)
+                    bucket["unm_y"].append(unm_y)
+                    bucket["unm_m"].append(unm_m)
                     bucket["ta"].append(ta_arr)
                     bucket["tb"].append(tb_arr)
                     bucket["buoy_y"].append(np.int64(buoy_col))
@@ -507,6 +519,7 @@ def export_verified_v4_dataset(
                             "cell_idx": c_idx,
                             "target_68": [round(float(x), 4) for x in y_mat[c_idx].tolist()],
                             "mask_68": [round(float(x), 4) for x in m_mat[c_idx].tolist()],
+                            "is_unmatchable": bool("UNMATCHABLE" in (c.get("hazards") or [])),
                             "is_team_slot": False,
                             "has_team_buoy": False,
                             "weight": round(weight, 3),
@@ -526,6 +539,7 @@ def export_verified_v4_dataset(
                                 "cell_idx": -1 - slot_i,
                                 "target_68": [0.0] * 68,
                                 "mask_68": [0.0] * 68,
+                                "is_unmatchable": False,
                                 "is_team_slot": True,
                                 "has_team_buoy": (buoy_col == (slot_i + 1)),
                                 "weight": round(weight, 3),
@@ -594,6 +608,8 @@ def export_verified_v4_dataset(
             frame_b=np.stack(d["b"], axis=0),
             targets=np.stack(d["y"], axis=0),
             masks=np.stack(d["m"], axis=0),
+            unmatchable_label=np.stack(d["unm_y"], axis=0),
+            unmatchable_mask=np.stack(d["unm_m"], axis=0),
             team_bar_a=np.stack(d["ta"], axis=0),
             team_bar_b=np.stack(d["tb"], axis=0),
             buoy_label=np.asarray(d["buoy_y"], dtype=np.int64),

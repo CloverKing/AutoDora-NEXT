@@ -546,7 +546,8 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         sc = json.loads(r_sc.read().decode("utf-8"))
                         self.assertEqual([g["id"] for g in sc["games"]], ["tos", "pad0", "pad_classic"])
                         self.assertEqual(len(sc["variants"]), 4)
-                        self.assertEqual(len(sc["tos_orb_hazards"]), 19)
+                        self.assertEqual(len(sc["tos_orb_hazards"]), 20)
+                        self.assertIn("UNMATCHABLE", [h["id"] for h in sc["tos_orb_hazards"]])
                         self.assertEqual(len(sc["tos_terrains"]), 19)
                         self.assertEqual([t["id"] for t in sc["tos_terrains"] if "PUZZLE" in t["id"]], ["PUZZLE"])
                         burst_spec = next(x for x in sc["enemy_icons_ui"] if x["ui_id"] == "ICON_ELEM_BURST")
@@ -647,6 +648,8 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         ("PAD_FLAG", "SUPER_BLIND"),
                         ("PAD_FLAG", "NAIL"),
                         ("PAD_FLAG", "COMBO_DROP"),
+                        ("HAZARD", "UNMATCHABLE"),
+                        ("SKILL_SUB", "UNMATCHABLE"),
                         ("PAD_FLAG", "UNMATCHABLE"),
                     ):
                         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ref_icon?group={grp}&id={iid}") as ric:
@@ -732,8 +735,21 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         crop_verified=1,
                     )
                     self.assertEqual(db.get_sample("b_dis_clear")["disagreement_indices"], [7, 22])
-                    db.save_sample_annotation("b_dis_clear", make_default_board_annotation(6, 5), status="REVIEWED")
+                    unm_ann = make_default_board_annotation(6, 5)
+                    unm_ann["cells"][9]["element"] = "HEART"
+                    unm_ann["cells"][9]["hazards"] = ["UNMATCHABLE"]
+                    unm_norm, unm_err, _ = lint_and_normalize_board(unm_ann, game="tos")
+                    self.assertEqual(unm_err, [])
+                    self.assertIn("UNMATCHABLE", unm_norm["cells"][9]["hazards"])
+                    db.save_sample_annotation("b_dis_clear", unm_norm, status="REVIEWED")
                     self.assertEqual(db.get_sample("b_dis_clear")["disagreement_indices"], [])
+                    exp_res = export_verified_v4_dataset(db, root / "v4_unm_exp")
+                    self.assertGreaterEqual(exp_res["total_verified_samples"], 1)
+                    npz_files = list((root / "v4_unm_exp").glob("boards_6x5_verified_v4_*.npz"))
+                    self.assertGreaterEqual(len(npz_files), 1)
+                    with np.load(npz_files[0]) as d_unm:
+                        self.assertIn("unmatchable_label", d_unm.files)
+                        self.assertEqual(float(d_unm["unmatchable_label"][0, 9]), 1.0)
                 finally:
                     srv.shutdown()
                     srv.server_close()
