@@ -1309,12 +1309,14 @@ def ingest_raw_videos_or_staging_to_workbench(
     paths: list[Path],
     game: str = "tos",
     origin: str = "phone_pull",
-    target_pairs: int = 16,
+    target_pairs: int = 0,
 ) -> dict[str, int]:
     """
     Extracts `(raw_a, raw_b)` pairs from raw `.mp4` videos / screenshots (or folders thereof)
+    using the duration-adaptive Two-Pass Smart Video Sampler (`2s` clips -> `60m+` videos!)
     into `<workspace>/raw_inbox/<game>/` and enqueues Stage-1 `RAW_SCENE` items in `db`.
     """
+    from ml.tools.smart_video_sampler import smart_extract_video_pairs
     video_exts = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
     image_exts = {".png", ".jpg", ".jpeg", ".webp"}
     files: list[Path] = []
@@ -1344,35 +1346,31 @@ def ingest_raw_videos_or_staging_to_workbench(
         if ext in video_exts:
             if ffmpeg_bin is None:
                 ffmpeg_bin = _resolve_ffmpeg_robust()
-            proc = subprocess.run(
-                [ffmpeg_bin, "-i", str(fp)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            max_ovr = int(target_pairs) if (target_pairs and int(target_pairs) > 0) else None
+            pairs, _ = smart_extract_video_pairs(
+                video_path=fp,
+                ffmpeg=ffmpeg_bin,
+                game=game,
+                origin=origin,
+                max_pairs=max_ovr,
             )
-            import re as _re
-            m = _re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
-            dur = (int(m.group(1)) * 3600.0 + int(m.group(2)) * 60.0 + float(m.group(3))) if m else 24.0
-            n_pts = max(4, min(target_pairs, int(max(4, round(dur / 2.2)))))
-            ts_list = np.linspace(0.4 if dur > 2.0 else 0.0, max(0.8, dur - 0.6), n_pts).tolist()
-            for idx, ts in enumerate(ts_list):
-                pa = out_sub / f"f_{idx:03d}_a.jpg"
-                pb = out_sub / f"f_{idx:03d}_b.jpg"
-                if not pa.is_file():
-                    subprocess.run([ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{ts:.2f}", "-i", str(fp), "-frames:v", "1", "-q:v", "2", str(pa)], check=False, timeout=25)
-                if not pb.is_file():
-                    subprocess.run([ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{min(dur - 0.1, ts + 0.33):.2f}", "-i", str(fp), "-frames:v", "1", "-q:v", "2", str(pb)], check=False, timeout=25)
-                if pa.is_file():
-                    enqueue_raw_frame_pair_into_db(
-                        db,
-                        raw_a_path=pa,
-                        raw_b_path=pb if pb.is_file() else pa,
-                        game=game,
-                        video_id=vid_id,
-                        source_dataset=origin,
-                        title=fp.name,
-                        sample_id=f"raw__{game}__{vid_id}__f{idx:03d}",
-                        ts_s=float(ts),
-                    )
-                    enqueued_scenes += 1
+            for idx, (ts, arr_a, arr_b) in enumerate(pairs):
+                pa = out_sub / f"f_{idx:03d}_t{ts:.1f}s_a.jpg"
+                pb = out_sub / f"f_{idx:03d}_t{ts:.1f}s_b.jpg"
+                Image.fromarray(arr_a).save(pa, quality=92)
+                Image.fromarray(arr_b).save(pb, quality=92)
+                enqueue_raw_frame_pair_into_db(
+                    db,
+                    raw_a_path=pa,
+                    raw_b_path=pb,
+                    game=game,
+                    video_id=vid_id,
+                    source_dataset=origin,
+                    title=fp.name,
+                    sample_id=f"raw__{game}__{vid_id}__f{idx:03d}",
+                    ts_s=float(ts),
+                )
+                enqueued_scenes += 1
             processed_files += 1
         elif ext in image_exts:
             enqueue_raw_frame_pair_into_db(

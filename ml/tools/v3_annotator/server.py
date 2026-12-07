@@ -333,7 +333,7 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
                 game = str(body.get("game", "tos"))
                 origin = str(body.get("origin", "phone_pull"))
                 res = ingest_raw_videos_or_staging_to_workbench(
-                    self.db, raw_paths, game=game, origin=origin, target_pairs=int(body.get("target_pairs", 16))
+                    self.db, raw_paths, game=game, origin=origin, target_pairs=int(body.get("target_pairs", 0))
                 )
                 return self._send_json({"ok": True, **res})
 

@@ -677,7 +677,7 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     repo_static = Path(__file__).resolve().parents[1] / "tools" / "v3_annotator" / "static"
                     html_txt = (repo_static / "index.html").read_text(encoding="utf-8")
                     css_txt = (repo_static / "styles.css").read_text(encoding="utf-8")
-                    for banned_dup in ("btnRawApprove", "btnRawReject", "chkRawClear", "inpQuickDigit", "selDigitOp", "selDigitUnit"):
+                    for banned_dup in ("btnRawApprove", "btnRawReject", "chkRawClear", "chkValidBoard", "btnMarkCleanNeg", "inpQuickDigit", "selDigitOp", "selDigitUnit"):
                         self.assertNotIn(banned_dup, html_txt)
                     self.assertIn("minmax(0, 1fr)", css_txt)
                 finally:

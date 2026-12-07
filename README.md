@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v1.0.0-2E7D32.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-69%20C%2B%2B%20%2B%20205%20JVM%20%2B%2050%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-69%20C%2B%2B%20%2B%20205%20JVM%20%2B%2054%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -219,7 +219,7 @@ AutoDora-NEXT/
     - `#3 EnemyIconUnifiedV4` v2（`37.61 MiB FP32`，`12`-槽 `2D+1D` 单模型合并原 V3 双模型，彻底净除 `1,040` 张脏负样本并补采 Round 2 实拍重训，`42/42` 零误报激活，`cal_neg_fp=0/365`，`multi3_rec=97.90%`，`72/72` 黄金真机全通）；
     - 纯 Mobile `PP-OCRv5` Phase 6B 端侧深度提速（神魔领域 CTC 先验 + 零分配复用缓冲 + 滚动波次拼接）。
   - **神魔「形状 + 次数」全链路升级与实战稳定性闭环**：启动页与战中悬浮抽屉 ③ 统一升级为 **「形状 + 次数 + 属性色」** 配置（十字 / L字 / T字 / 田字2×2 / 正方3×3 + 禁十字），C++20 求解器新增多组不重叠形状渐进引导（`2× 水 L 字限盾` 实盘 4 向稳定求解），OCR/图标/胶囊/逐盾判定全链路同步次数；修复全屏问号 + 起结有序按住转起点锚定与终点续滑；根治误报 `解冰封`/`避荆棘` 并将盘面自动策略胶囊双向同步至主浮动栏 Tag 区与解算结果卡片。
-  - **三游戏两级多 LoRA + 三源标准化素材摄取管线**：完整落地 5 大模型两级多 LoRA 与 `ingest_user_game_media.py`（统一覆盖附件上传 / 手机拉取 / YouTube 互联网下载三源洁净分流与目视审计），全仓 **`321 / 321`** 自动化单测 + **`5/5` 模型 / `246/246`** 三游戏黄金真机回归门禁全通。
+  - **三游戏两级多 LoRA + 三源时长自适应智能抽帧与两阶段标定管线**：完整落地 5 大模型两级多 LoRA、`smart_video_sampler.py`（5 档时长与来源自适应两遍智能抽帧，覆盖几秒短录屏至 60 分钟+ YouTube 长视频全时段去黑边/回合静稳高原/敌技弹窗捕获/波次多样性去重）与 `ingest_user_game_media.py`（统一覆盖附件上传 / 手机拉取 / `--download-url` 互联网下载三源洁净分流、目视审计及三游戏物理隔离两阶段工作台入列），全仓 **`326+`** 自动化单测 + **`5/5` 模型 / `246/246`** 三游戏黄金真机回归门禁全通。
 
 ---
 
@@ -248,13 +248,14 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取与 ML 管线单测（49/49）
+### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取与 ML 管线单测（54/54）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v
 
-# 三游戏统一素材标准摄取管线（覆盖附件上传 / 手机拉取 / YouTube 等互联网下载三源；自动跨游标题校验、分流纯净版面/头像栏/敌人区域/弹窗/UI 审计帧并输出 QA 联图 + ONNX 基线推理）
+# 三游戏统一素材标准摄取管线（覆盖附件上传 / 手机拉取 / --download-url YouTube 等互联网下载三源；内置 5 档时长自适应两遍智能抽帧、跨游标题防火墙、纯净版面/头像栏/敌人区域/弹窗/UI 审计帧分流并入列两阶段标定台）
 ml\.venv\Scripts\python.exe -u ml/tools/ingest_user_game_media.py --input "<video-or-screenshot>" --game tos|pad0|pad_classic --origin phone_pull|chat_attachment|youtube_download|web_download
+ml\.venv\Scripts\python.exe -u ml/tools/ingest_user_game_media.py --download-url "<YouTube-or-web-URL>" --game tos|pad0|pad_classic --origin youtube_download
 
 # 构建三游戏独立黄金真机回归库（神魔 144 + P&D 0 42 + 经典 P&D 60 = 246 条）并执行 A/B 门禁体检
 ml\.venv\Scripts\python.exe ml/tools/build_golden_regression_suites.py --game all

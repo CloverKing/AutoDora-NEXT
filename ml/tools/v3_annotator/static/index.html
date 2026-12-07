@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AutoDora V4 三游戏物理隔离 · 顺序有条件两阶段标定工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20" />
+  <link rel="stylesheet" href="/static/styles.css?v=21" />
 </head>
 <body>
   <!-- Level-1 Topbar: Strict 3-Game Physical Switcher (Zero Mixed Queue) -->
@@ -191,19 +191,19 @@
 
         <div class="card">
           <div class="card-title">
-            <span>子区域导出开关 & 专属棋盘规格</span>
+            <span>包含哪些子区域 (放行时自动按框切出)</span>
             <span class="badge badge-GREEN" id="lblRawLockedGameBadge">TOS</span>
           </div>
           <label class="toggle-row">
-            <span style="color:#7dd3fc;">放行『版面网格区』(青框 → 解锁 ① 版面台)</span>
+            <span style="color:#7dd3fc;">包含『版面网格区』(青框 → 切入 ① 版面台)</span>
             <input type="checkbox" id="chkRawHasBoard" checked />
           </label>
           <label class="toggle-row" id="rowRawHasHud">
-            <span style="color:#fcd34d;" id="lblRawHasHudTxt">放行『敌人与敌技区』(琥珀框 → 解锁 ② 敌技台)</span>
+            <span style="color:#fcd34d;" id="lblRawHasHudTxt">包含『敌人与敌技区』(琥珀框 → 切入 ② 敌技台)</span>
             <input type="checkbox" id="chkRawHasHud" checked />
           </label>
           <label class="toggle-row" id="rowRawHasPopup">
-            <span style="color:#f472b6;">放行『长按敌技弹窗』(粉框 → 解锁专项B弹窗台)</span>
+            <span style="color:#f472b6;">包含『长按敌技弹窗』(粉框 → 切入专项B弹窗台)</span>
             <input type="checkbox" id="chkRawHasPopup" />
           </label>
           <div class="filter-row" style="margin-top:4px;align-items:center;">
@@ -259,16 +259,12 @@
           <div class="team-slot-attr-row" id="teamSlotAttrRow"></div>
         </div>
 
-        <!-- Global Board Environment Flags -->
+        <!-- Global Board Environment Flags (Pure Visual Environment Attributes — Zero Overlap with Top Reject/Save!) -->
         <div class="card">
-          <div class="card-title">全局盘面环境属性</div>
+          <div class="card-title">盘面特殊光影环境 (无则保持不勾)</div>
           <label class="toggle-row" id="rowMonoBoard"><span>幽闭黑白灰度空间 (#48 · 请标真实底色!)</span><input type="checkbox" id="chkMonoBoard" /></label>
-          <label class="toggle-row"><span>全盘暗化环境</span><input type="checkbox" id="chkDimmedBoard" /></label>
+          <label class="toggle-row"><span>全盘暗化减光环境</span><input type="checkbox" id="chkDimmedBoard" /></label>
           <label class="toggle-row" id="rowDisguisedBoard"><span style="color:#fcd34d;">⚠ 移形换影骗色局 (#49 · 自动保护免算底色)</span><input type="checkbox" id="chkDisguisedBoard" /></label>
-          <details class="rare-drawer">
-            <summary>▸ 高级：将此图作为「非盘面背景负样本」入库</summary>
-            <label class="toggle-row" style="margin-top:4px;"><span>有效战斗盘面 (取消勾选则作为纯背景负样本)</span><input type="checkbox" id="chkValidBoard" checked /></label>
-          </details>
         </div>
 
         <!-- Unified Uncertain & Eraser Cards (4 uniform visual cards) -->
@@ -352,11 +348,11 @@
             </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-            <label class="toggle-row" style="gap:6px;">
-              <span>本帧敌技图标已全部标完 (is_exhaustive)</span>
+            <label class="toggle-row" style="gap:6px;" title="当同屏还有模糊看不清的敌技未框出时可取消勾选，训练时免算未框区域假负误差">
+              <span>本图可见敌技已全部框完</span>
               <input type="checkbox" id="chkStripExhaustive" checked />
             </label>
-            <button class="btn" id="btnMarkCleanNeg" style="padding:4px 8px;font-size:11px;">✓ 整图无敌技图标(纯负样本)</button>
+            <button class="btn" id="btnClearAllBoxes" style="padding:4px 8px;font-size:11px;" title="仅清空当前画布上的框（若敌人无任何敌技图标，清空后按顶部 Enter 即可作为无图标纯负样本确认入库）">🧹 清空本图全部框</button>
           </div>
         </div>
 
@@ -448,6 +444,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js?v=20"></script>
+  <script src="/static/app.js?v=21"></script>
 </body>
 </html>

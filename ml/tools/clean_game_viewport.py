@@ -641,15 +641,29 @@ def process_video_file(
     video_id: str = "",
     title: str = "",
     preferred_grid: tuple[int, int] | None = None,
-    max_pairs: int = 16,
+    max_pairs: int = 0,
     fps: float = 3.0,
     max_frames: int = 90,
     preferred_split: str | None = None,
 ) -> dict[str, Any]:
+    from ml.tools.smart_video_sampler import smart_extract_video_pairs
+
     vid_tag = video_id or hashlib.sha1(str(video_path.resolve()).encode("utf-8")).hexdigest()[:10]
     source_id = f"{source_type}_{vid_tag}"
     group_id = f"{source_type}:{vid_tag}"
-    frames = _sample_video_frames_ffmpeg(video_path, fps=fps, max_frames=max_frames)
+    eff_origin = "youtube_download" if ("youtube" in source_type or "web" in source_type) else "phone_pull"
+    pairs, s_rep = smart_extract_video_pairs(
+        video_path=video_path,
+        ffmpeg=resolve_ffmpeg(),
+        game=registry.game,
+        origin=eff_origin,
+        max_pairs=(int(max_pairs) if int(max_pairs) > 0 else None),
+    )
+    frames: list[np.ndarray] = []
+    for _, fa, fb in pairs:
+        frames.append(fa)
+        frames.append(fb)
+    eff_cap = int(max_pairs) if int(max_pairs) > 0 else int(s_rep.get("max_pairs_budget", 48))
     return process_frame_sequence(
         registry=registry,
         batch_id=batch_id,
@@ -661,7 +675,7 @@ def process_video_file(
         title=title or video_path.stem,
         origin_path=str(video_path),
         preferred_grid=preferred_grid,
-        max_pairs=max_pairs,
+        max_pairs=eff_cap,
         preferred_split=preferred_split,
     )
 
@@ -705,7 +719,7 @@ def main() -> int:
     ap.add_argument("--input-video", type=Path, default=None, help="Local .mp4 file or directory of .mp4 recordings.")
     ap.add_argument("--youtube-id", action="append", default=[], help="YouTube video ID(s) to download, clean, and ingest.")
     ap.add_argument("--grid", type=str, default="", help="Optional fixed grid override e.g. 6x5, 6x8, 7x6, 5x4.")
-    ap.add_argument("--max-pairs", type=int, default=16)
+    ap.add_argument("--max-pairs", type=int, default=0, help="0 = automatic duration-adaptive smart budget.")
     ap.add_argument("--fps", type=float, default=3.0)
     ap.add_argument("--max-frames", type=int, default=90)
     ap.add_argument("--lake-root", type=Path, default=None)

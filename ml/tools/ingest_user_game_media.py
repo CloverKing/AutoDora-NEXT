@@ -87,6 +87,7 @@ from ml.tools.clean_game_viewport import (  # noqa: E402
     resolve_ffmpeg,
 )
 from ml.tools.corpus_registry import CorpusRegistry, VALID_GAMES  # noqa: E402
+from ml.tools.smart_video_sampler import probe_video_stream_info, smart_extract_video_pairs  # noqa: E402
 
 ASSETS_MODELS = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "models"
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
@@ -109,43 +110,25 @@ def _sha256_file(p: Path) -> str:
 
 
 def _probe_video_duration(video_path: Path, ffmpeg: str) -> float:
-    proc = subprocess.run([ffmpeg, "-i", str(video_path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
-    if not m:
-        return 30.0
-    return int(m.group(1)) * 3600.0 + int(m.group(2)) * 60.0 + float(m.group(3))
+    return probe_video_stream_info(video_path, ffmpeg).duration_s
 
 
-def _extract_video_pairs(video_path: Path, ffmpeg: str, target_pairs: int = 18) -> list[tuple[float, np.ndarray, np.ndarray]]:
-    dur = _probe_video_duration(video_path, ffmpeg)
-    # Sample evenly spaced (t, t+0.33s) pairs across the ENTIRE recording (including start & near end)
-    n_pts = max(4, min(target_pairs, int(max(4, round(dur / 2.0)))))
-    start_t = 0.4 if dur > 2.0 else 0.0
-    end_t = max(start_t + 0.5, dur - 0.6)
-    timestamps = np.linspace(start_t, end_t, n_pts).tolist()
-    pairs: list[tuple[float, np.ndarray, np.ndarray]] = []
-    with tempfile.TemporaryDirectory(prefix="ad_user_ingest_") as tmp:
-        tmp_p = Path(tmp)
-
-        def _grab_one(idx_ts: tuple[int, float]) -> tuple[int, float, np.ndarray, np.ndarray] | None:
-            idx, ts = idx_ts
-            pa = tmp_p / f"f_{idx:03d}_a.jpg"
-            pb = tmp_p / f"f_{idx:03d}_b.jpg"
-            t_b = min(dur - 0.1, ts + 0.33)
-            subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{ts:.2f}", "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(pa)], check=False, timeout=25)
-            subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t_b:.2f}", "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(pb)], check=False, timeout=25)
-            if pa.is_file():
-                arr_a = np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8)
-                arr_b = np.asarray(Image.open(pb).convert("RGB"), dtype=np.uint8) if pb.is_file() else arr_a.copy()
-                return (idx, round(ts, 2), arr_a, arr_b)
-            return None
-
-        with ThreadPoolExecutor(max_workers=min(6, max(1, len(timestamps)))) as ex:
-            results = [r for r in ex.map(_grab_one, list(enumerate(timestamps))) if r is not None]
-        results.sort(key=lambda r: r[0])
-        for _, ts_r, arr_a, arr_b in results:
-            pairs.append((ts_r, arr_a, arr_b))
-    return pairs
+def _extract_video_pairs(
+    video_path: Path,
+    ffmpeg: str,
+    *,
+    game: str = "tos",
+    origin: str = "phone_pull",
+    target_pairs: int = 0,
+) -> tuple[list[tuple[float, np.ndarray, np.ndarray]], dict[str, Any]]:
+    max_override = int(target_pairs) if (target_pairs and int(target_pairs) > 0) else None
+    return smart_extract_video_pairs(
+        video_path=video_path,
+        ffmpeg=ffmpeg,
+        game=game,
+        origin=origin,
+        max_pairs=max_override,
+    )
 
 
 def _detect_popup_modal(rgb: np.ndarray) -> bool:
@@ -537,7 +520,7 @@ def ingest_user_game_media(
     game: str,
     origin: str = "phone_pull",
     note: str = "",
-    target_pairs: int = 18,
+    target_pairs: int = 0,
     register_corpus: bool = True,
     source_url: str = "",
     video_id: str = "",
@@ -585,13 +568,20 @@ def ingest_user_game_media(
         archived_raw_str = str(archived_raw)
         working_media_path = archived_raw
 
-    # 2) Extract frame pairs
+    # 2) Extract frame pairs via duration-adaptive Two-Pass Smart Sampler (`2s` clips -> `60m+` videos!)
     if is_video:
         ffmpeg = resolve_ffmpeg()
-        pairs = _extract_video_pairs(working_media_path, ffmpeg, target_pairs=target_pairs)
+        pairs, sampling_report = _extract_video_pairs(
+            working_media_path,
+            ffmpeg,
+            game=game,
+            origin=origin,
+            target_pairs=target_pairs,
+        )
     else:
         im_arr = np.asarray(Image.open(working_media_path).convert("RGB"), dtype=np.uint8)
         pairs = [(0.0, im_arr, im_arr.copy())]
+        sampling_report = {"strategy": "single_image", "selected_pairs": 1}
 
     # 3) Separate Board vs Enemy HUD vs Popups into training-ready staging directory
     staging_dir = REPO_ROOT / "backups" / "corpus_lake" / game / "user_media_staging" / batch_id
@@ -873,6 +863,7 @@ def ingest_user_game_media(
         "sha256": file_sha,
         "media_type": "video" if is_video else "image",
         "staging_dir": str(staging_dir),
+        "sampling_report": sampling_report,
         "total_extracted_pairs": len(pairs),
         "saved_scenes": len(scenes),
         "clean_boards": clean_boards,
@@ -891,6 +882,13 @@ def ingest_user_game_media(
     print("=" * 76)
     print(f"[MEDIA INGESTED | {game.upper()} | {origin}] {input_path.name}")
     print(f"  Raw Archive : {archived_raw_str or ('DELETED_AFTER_INGEST' if raw_deleted else 'SKIPPED')}")
+    if is_video:
+        print(
+            f"  Smart Sample: tier={sampling_report.get('tier')} dur={sampling_report.get('duration_s')}s "
+            f"scan={sampling_report.get('scanned_frames')}f@{sampling_report.get('scan_fps')}fps "
+            f"plateaus={sampling_report.get('unique_plateaus')}/{sampling_report.get('detected_plateaus')} "
+            f"waves~={sampling_report.get('distinct_waves_est', 0)} selected={len(pairs)}"
+        )
     print(f"  Staging Dir : {staging_dir}")
     print(f"  Separated   : {clean_boards} clean boards | {clean_huds} clean enemy HUDs | {len(popups)} popups | {ui_audit_cnt} UI-audit | corpus_reg={registered_cnt}")
     for k, v in qa_paths.items():
@@ -912,22 +910,105 @@ def ingest_user_game_media(
     return manifest
 
 
+def _download_url_with_ytdlp(url: str, game: str, strict_youtube: bool, tmp_dir: Path) -> tuple[Path, str, str]:
+    """
+    Pre-probes metadata (`id`, `title`) to enforce the cross-game title firewall BEFORE downloading
+    video bytes, then downloads `<=1080p` mp4 into `tmp_dir`.
+    """
+    probe_cmd = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--no-playlist",
+        "--skip-download",
+        "--print",
+        "%(id)s",
+        "--print",
+        "%(title)s",
+        url,
+    ]
+    pr = subprocess.run(probe_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45)
+    p_lines = [ln.strip() for ln in (pr.stdout or "").splitlines() if ln.strip()]
+    vid_id = p_lines[0] if len(p_lines) >= 1 else ""
+    vid_title = p_lines[1] if len(p_lines) >= 2 else ""
+    if vid_title and not is_authentic_title(game, vid_title, strict_youtube=strict_youtube):
+        raise ValueError(f"Cross-game title firewall blocked URL before download for game={game!r}: {vid_title!r}")
+
+    out_tmpl = str(tmp_dir / "%(id)s.%(ext)s")
+    dl_cmd = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--no-playlist",
+        "-f",
+        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]",
+        "--merge-output-format",
+        "mp4",
+        "--print",
+        "after_move:filepath",
+        "-o",
+        out_tmpl,
+        url,
+    ]
+    dl = subprocess.run(dl_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+    if dl.returncode != 0:
+        raise RuntimeError(f"yt-dlp download failed for {url}: {(dl.stderr or '')[:320]}")
+    d_lines = [ln.strip() for ln in (dl.stdout or "").splitlines() if ln.strip()]
+    fpath = Path(d_lines[-1]) if d_lines else Path()
+    if not fpath.is_file():
+        cands = list(tmp_dir.glob("*.*"))
+        if not cands:
+            raise FileNotFoundError(f"Downloaded media file not found for {url}")
+        fpath = cands[0]
+    return fpath, vid_id, vid_title
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Standard 3-game video/screenshot ingestion (phone pull, chat attachment, YouTube/web download), region separation & visual audit."
+        description="Standard 3-game video/screenshot ingestion (phone pull, chat attachment, YouTube/web download), adaptive smart sampling & visual audit."
     )
-    ap.add_argument("--input", type=Path, required=True, help="Path to video or screenshot.")
+    ap.add_argument("--input", type=Path, default=None, help="Path to local video or screenshot (omit when using --download-url).")
+    ap.add_argument("--download-url", default="", help="Optional YouTube / internet video URL to download, smart-extract, and auto-clean.")
     ap.add_argument("--game", choices=sorted(VALID_GAMES), required=True, help="Target game (tos | pad0 | pad_classic).")
     ap.add_argument("--origin", choices=VALID_ORIGINS, default="phone_pull")
     ap.add_argument("--source-url", default="", help="Optional source URL (e.g. YouTube or wiki link).")
     ap.add_argument("--video-id", default="", help="Optional stable video ID for zero-leakage split_locks.")
     ap.add_argument("--title", default="", help="Optional source title checked by cross-game firewall.")
     ap.add_argument("--note", default="", help="Brief context note.")
-    ap.add_argument("--target-pairs", type=int, default=18, help="Max evenly spaced pairs to sample from a video.")
-    ap.add_argument("--delete-raw-after-ingest", action="store_true", help="Delete input raw media after separated clean assets are saved (ideal for YouTube/web downloads).")
+    ap.add_argument("--target-pairs", type=int, default=0, help="Max pairs override (0 = automatic duration- & origin-adaptive smart budget).")
+    ap.add_argument("--delete-raw-after-ingest", action="store_true", help="Delete input raw media after separated clean assets are saved (default for --download-url).")
     ap.add_argument("--no-register", action="store_true", help="Skip CorpusRegistry SQLite registration.")
     ap.add_argument("--no-workbench", action="store_true", help="Skip Stage-1 Annotator Workbench RAW_SCENE enqueueing.")
     args = ap.parse_args()
+
+    if args.download_url.strip():
+        eff_origin = args.origin if args.origin in ("youtube_download", "web_download") else (
+            "youtube_download" if ("youtube.com" in args.download_url or "youtu.be" in args.download_url) else "web_download"
+        )
+        with tempfile.TemporaryDirectory(prefix="ad_web_dl_") as tmp_dl:
+            dl_path, dl_vid, dl_title = _download_url_with_ytdlp(
+                args.download_url.strip(),
+                game=args.game,
+                strict_youtube=(eff_origin == "youtube_download"),
+                tmp_dir=Path(tmp_dl),
+            )
+            ingest_user_game_media(
+                input_path=dl_path,
+                game=args.game,
+                origin=eff_origin,
+                note=args.note,
+                target_pairs=args.target_pairs,
+                register_corpus=not args.no_register,
+                source_url=args.source_url.strip() or args.download_url.strip(),
+                video_id=args.video_id.strip() or dl_vid,
+                title=args.title.strip() or dl_title,
+                delete_raw_after_ingest=True,
+                enqueue_workbench=(False if args.no_workbench else not args.no_register),
+            )
+        return 0
+
+    if args.input is None:
+        ap.error("Either --input or --download-url must be provided.")
     ingest_user_game_media(
         input_path=args.input,
         game=args.game,

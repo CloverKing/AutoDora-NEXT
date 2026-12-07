@@ -344,8 +344,8 @@
     const lblHudTxt = document.getElementById("lblRawHasHudTxt");
     if (lblHudTxt) {
       lblHudTxt.textContent = isPad
-        ? "归档『怪物顶栏参考区』(琥珀框 · 仅留档备查)"
-        : "放行『敌人与敌技区』(琥珀框 → 解锁 ② 敌技台)";
+        ? "包含『怪物顶栏参考区』(琥珀框 · 仅留档备查)"
+        : "包含『敌人与敌技区』(琥珀框 → 切入 ② 敌技台)";
     }
 
     // Sync Special Cluster Group options per game
@@ -1184,7 +1184,6 @@
   function syncBoardGlobals() {
     if (!currentSample) return;
     const a = currentSample.annotation;
-    document.getElementById("chkValidBoard").checked = a.is_valid_board !== false;
     document.getElementById("chkMonoBoard").checked = !!a.is_monochrome_space;
     document.getElementById("chkDimmedBoard").checked = !!a.is_dimmed_board;
     const disChk = document.getElementById("chkDisguisedBoard");
@@ -2238,13 +2237,15 @@
       return approveCurrentRawScene(overrideStatus !== "REJECTED");
     }
     if (currentMode === "BOARD") {
-      currentSample.annotation.is_valid_board = document.getElementById("chkValidBoard").checked;
+      currentSample.annotation.is_valid_board = true;
       currentSample.annotation.is_monochrome_space = document.getElementById("chkMonoBoard").checked;
       currentSample.annotation.is_dimmed_board = document.getElementById("chkDimmedBoard").checked;
       const disChk = document.getElementById("chkDisguisedBoard");
       if (disChk) currentSample.annotation.is_disguised_illusion = disChk.checked;
     } else if (currentMode === "STRIP") {
       currentSample.annotation.is_exhaustive = document.getElementById("chkStripExhaustive").checked;
+      const posBoxes = (currentSample.annotation.boxes || []).filter((b) => !b.is_hard_negative && !b.is_ignore_region);
+      currentSample.annotation.is_clean_negative = posBoxes.length === 0 && currentSample.annotation.is_exhaustive !== false;
     }
     const res = await apiPost(`/api/sample/${encodeURIComponent(currentSample.sample_id)}/save`, {
       annotation: currentSample.annotation,
@@ -2694,11 +2695,14 @@
       }
     });
 
-    document.getElementById("btnMarkCleanNeg").onclick = () => {
-      if (!currentSample) return;
-      currentSample.annotation.is_clean_negative = true;
+    document.getElementById("btnClearAllBoxes").onclick = () => {
+      if (!currentSample || currentMode !== "STRIP") return;
       currentSample.annotation.boxes = [];
-      saveCurrentSample(true, "REVIEWED");
+      currentSample.annotation.is_clean_negative = true;
+      selectedBoxIdx = -1;
+      syncStripInspector();
+      renderMainCanvas();
+      setStatus("🧹 已清空当前顶栏全部框；若确认无敌技图标，按顶部 Enter 即可作为纯负样本保存！");
     };
     document.getElementById("btnToggleStrict").onclick = () => {
       if (!currentSample || selectedBoxIdx < 0) return;
