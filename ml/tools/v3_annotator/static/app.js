@@ -225,7 +225,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "30";
+  const REF_VER = "31";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -296,10 +296,11 @@
     mainImg.src = `/api/ref_icon?group=${encodeURIComponent(grp)}&id=${encodeURIComponent(id)}&v=${REF_VER}`;
     if (grp === "ICON") {
       mainCap.textContent = "敌技状态栏图标";
-      const bp = ICON_TO_BOARD_PREVIEW[id];
-      if (bp) {
-        subImg.src = `/api/ref_icon?group=${encodeURIComponent(bp[0])}&id=${encodeURIComponent(bp[1])}&v=${REF_VER}`;
-        subCap.textContent = "版面符石/地形实貌";
+      const icMeta = getEnemyCatalogList().find((x) => (x.ui_id || x.id) === id);
+      const isNonBoard = !!(icMeta && icMeta.is_non_board_neg);
+      if (!isNonBoard) {
+        subImg.src = `/api/ref_icon?group=ICON_BOARD&id=${encodeURIComponent(id)}&v=${REF_VER}`;
+        subCap.textContent = "版面符石/地形/实貌";
         subWrap.classList.remove("hidden");
       } else {
         subWrap.classList.add("hidden");

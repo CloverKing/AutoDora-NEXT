@@ -17,6 +17,7 @@ Design & Copyright Safety (`AGENTS.md`):
 from __future__ import annotations
 
 from collections import deque
+import importlib
 import io
 import threading
 from pathlib import Path
@@ -26,7 +27,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from ml.schema import ELEMENT_TO_IDX, HAZARD_TO_IDX
-from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_V4_CLASSES
+from ml.tools.v3_annotator import enemy_skill_tips as _enemy_skill_tips_mod
+from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_UI_CATALOG, ENEMY_ICON_V4_CLASSES
+
+importlib.reload(_enemy_skill_tips_mod)
+ENEMY_ICON_TIPS_ZH = _enemy_skill_tips_mod.ENEMY_ICON_TIPS_ZH
+ENEMY_ICON_BOARD_PREVIEW_SPEC = _enemy_skill_tips_mod.ENEMY_ICON_BOARD_PREVIEW_SPEC
 
 ICON_PX = 112
 
@@ -264,11 +270,13 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "SLEEP": ["ENC:048"],
 }
 
-# Mode 3 Complete Official Enemy Skill Icon Sources (all 43 V4 classes + all 114 UI fine-grained encyclopedia & race icons!)
+# Mode 3 Complete Official Enemy Skill Icon Sources (all 43 V4 classes + all 141 UI fine-grained encyclopedia, variant & race icons!)
 _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ICON_PUZZLE": ["ENC:001", "ICON051"],
     "UI_PUZZLE_STRICT": ["SYNTH_PUZZLE_STRICT", "ENC:001"],
+    "UI_RACE_PUZZLE": ["ICON444", "ICON445", "ENC:001"],
     "ICON_EXACT_COMBO": ["ENC:008", "ICON1472", "ICON064"],
+    "UI_EXACT_COMBO_STAR": ["ICON1084", "ICON064", "ENC:008"],
     "ENC_021_COMBO_SEAL": ["ENC:021", "ICON1472"],
     "ICON_MIN_COMBO": ["ICON103", "ENC:018", "ICON104"],
     "ENC_018_FIRST_ELEM_COMBO": ["ENC:018", "ICON103"],
@@ -278,14 +286,18 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ENC_081_COLD_QI": ["ENC:081", "ICON1549"],
     "ICON_ANTI_FIRST_WAVE": ["NO_ARROW_ANTI_FW", "ENC:010", "ICON402"],
     "UI_ANTI_FIRST_COUNTER": ["ICON418", "ENC:010", "ICON422", "SYNTH_ANTI_FW_COUNTER"],
+    "UI_ANTI_FW_BROKEN_SHIELD": ["ICON402", "ICON544", "NO_ARROW_ANTI_FW"],
     "ENC_046_COMBO_NULLIFY": ["ENC:046", "ICON832"],
     "ICON_FORBID_ALL": ["ICON021", "ICON107", "ENC:010"],
     "ENC_062_RECOVERY_REVERSAL": ["ENC:062", "ICON533"],
+    "UI_REQUIRE_ELEM_SHIELD": ["ICON047", "ICON046", "ICON048"],
     "ENC_004_TWO_ELEM": ["ENC:004", "ICON091"],
     "ICON_THREE_ELEMENTS": ["ENC:005", "ICON092"],
     "ENC_006_FOUR_ELEM": ["ENC:006", "ICON093"],
     "ICON_FIVE_ELEMENTS": ["ENC:007", "ICON086"],
+    "UI_SIX_ELEMENTS": ["ICON199", "ICON569", "ENC:007"],
     "ICON_ENCHANTED_BREAKTHROUGH": ["ENC:003", "ICON151"],
+    "UI_ENCHANTED_ORB_SHIELD": ["ICON151", "ENC:003"],
     "ICON_CROSS_SHIELD": ["ENC:014", "ICON868"],
     "ICON_FORBID_CROSS": ["SYNTH_FORBID_CROSS"],
     "ICON_L_SHAPE": ["ENC:016", "ICON1301"],
@@ -296,8 +308,10 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ICON_MAX_ELEM_ORBS": ["SYNTH_MAX_ELEM_ORBS"],
     "ICON_FULL_BOARD_CLEAR": ["ENC:011", "ICON615"],
     "ICON_CLEAR_ALL_ELEMENT": ["ENC:012", "ICON381"],
+    "UI_CLEAR_ALL_VORTEX": ["ICON381", "ICON382", "ICON385"],
     "ICON_ORB_PROTECTION": ["ICON464", "STATUS:status_06"],
-    "ICON_RACE_SHIELD": ["ICON1491", "ICON413"],
+    "UI_ORB_PROT_CHAIN": ["ICON1433", "ICON464"],
+    "ICON_RACE_SHIELD": ["ICON774", "ICON775", "ICON1491"],
     "RACE_SHIELD_GOD": ["ICON1491", "ICON413"],
     "RACE_SHIELD_DEMON": ["ICON1489", "ICON410"],
     "RACE_SHIELD_HUMAN": ["ICON1493", "ICON414"],
@@ -306,8 +320,8 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "RACE_SHIELD_ELF": ["ICON1492", "ICON412"],
     "RACE_SHIELD_MACHINA": ["ICON1488", "ICON415"],
     "ICON_UNMATCHABLE": ["ENC:023", "ICON597"],
-    "ICON_STEP_LIMIT": ["ENC:061", "ICON1339", "ICON432"],
-    "ENC_060_STEP_RANGE": ["ENC:060", "ICON432"],
+    "ICON_STEP_LIMIT": ["SYNTH_STEP_LE", "ENC:061", "ICON1339", "ICON432"],
+    "ENC_060_STEP_RANGE": ["SYNTH_STEP_EQ", "ENC:060", "ICON432"],
     "ENC_052_STEP_HURT": ["ENC:052"],
     "ICON_TRAFFIC_LIGHT": ["ENC:030", "ICON153"],
     "ENC_029_FLAME_END": ["ENC:029"],
@@ -315,6 +329,7 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ENC_078_CHAR_ORB_PASS": ["ENC:078", "ICON1511"],
     "ICON_STARTING_BUOY": ["ENC:087", "ICON811", "ICON750"],
     "ICON_BURNING_TRAIL": ["ENC:025", "ICON016"],
+    "UI_BURNING_TRAIL_LAVA": ["ICON298", "ICON016", "ENC:025"],
     "ICON_CORROSION_TRAIL": ["ENC:026", "ICON195"],
     "ENC_027_MIASMA": ["ENC:027"],
     "ENC_028_SCORCHING": ["ENC:028", "ICON722"],
@@ -337,6 +352,7 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ICON_ORB_GROUP_SIZE": ["ICON207", "ICON208"],
     "ICON_WAVE1_KIND": ["ENC:057", "ICON797"],
     "ENC_058_DISTINCT_KIND": ["ENC:058", "ICON797"],
+    "UI_WAVE1_SAME_DOUBLE_Q": ["ICON1685", "ICON797"],
     "ENC_088_WAVE2_COMBO": ["ENC:088"],
     "ICON_ELEM_BURST": ["ICON1259", "ICON1255", "ENC:067"],
     "ENC_064_COND_DRAIN": ["ENC:064"],
@@ -348,19 +364,20 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ENC_093_ABYSS_BURST": ["ENC:093"],
     "ICON_ODD_EVEN_COMBO": ["SYNTH_ODD_EVEN_COMBO"],
     "ICON_ELECTRIFIED_HINT": ["ICON276", "CARD_EMBLEM:status_01", "STATUS:status_01"],
-    "UI_FROZEN_HINT": ["CARD_EMBLEM:status_03", "ICON002", "STATUS:status_03"],
-    "ICON_FROZEN_PETRIFIED_HINT": ["CARD_EMBLEM:status_04", "ICON001", "STATUS:status_04"],
+    "UI_FROZEN_HINT": ["ICON002", "CARD_EMBLEM:status_03", "STATUS:status_03"],
+    "ICON_FROZEN_PETRIFIED_HINT": ["ICON001", "CARD_EMBLEM:status_04", "STATUS:status_04"],
     "UI_COAGULATED_HINT": ["ICON198", "CARD_EMBLEM:status_05", "STATUS:status_05"],
     "ICON_WEATHERED_BOMB_HINT": ["ICON209", "CARD_EMBLEM:status_02", "STATUS:status_02"],
     "UI_BOMB_HINT": ["CARD_EMBLEM:status_09", "STATUS:status_09"],
     "UI_BLOOD_LOCK_HINT": ["ICON222", "CARD_EMBLEM:status_08", "ICON196"],
+    "UI_LOCKED_ORB_SHIELD": ["ICON196", "ICON197", "CARD_EMBLEM:status_08"],
     "UI_THORN_HINT": ["ICON644"],
     "UI_MUSIC_ORB_HINT": ["ICON1053", "STATUS:status_10"],
     "UI_FOAM_ORB_HINT": ["ICON1210", "STATUS:status_13"],
     "UI_EVIL_ORB_HINT": ["ICON817", "STATUS:status_12"],
     "UI_MAGIC_ORB_HINT": ["CARD_EMBLEM:status_17", "ICON1617"],
     "UI_BLOOD_THORN_HINT": ["CARD_EMBLEM:status_20", "ICON1504"],
-    "ICON_TERRAIN_HAZARD_HINT": ["ENC:031", "ENC:032", "ICON693"],
+    "ICON_TERRAIN_HAZARD_HINT": ["SYNTH_TERRAIN_HINT", "ENC:031", "ENC:032"],
     "ICON_VOID_MARK": ["CARD_EMBLEM:status_16", "SYNTH_VOID_MARK"],
     "ENC_019_POWER_MARK": ["ENC:019"],
     "ENC_068_YIN_QI": ["ENC:068", "CARD_EMBLEM:status_15"],
@@ -387,12 +404,16 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ENC_095_DISPEL": ["SYNTH_DISPEL"],
     "ENC_017_KILL_ORDER": ["ENC:017"],
     "ENC_051_SKILL_RESET": ["ENC:051"],
+    "ENC_074_EP_COST": ["ENC:074"],
     "ENC_024_HP_COST": ["ENC:024"],
     "ENC_039_CHAOS_GAUGE": ["ENC:039"],
+    "ENC_043_CORRUPTION": ["ENC:043"],
     "ENC_055_DEATH_BLAST": ["ENC:055"],
     "ENC_065_HP_CAP": ["ENC:065"],
     "ENC_071_STONE_JAIL": ["ENC:071"],
-    "ENC_082_SPIRIT_SHIELD": ["ENC:082"],
+    "ENC_082_SPIRIT_SHIELD": ["ENC_RAW:082"],
+    "ENC_083_PULSE_FLOW": ["ENC_RAW:083"],
+    "ENC_084_STS_WEAK": ["ENC:084"],
 }
 
 
@@ -508,7 +529,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v30.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v31.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -807,6 +828,9 @@ class ReferenceIconAtlas:
                     return im
             return self._build_fallback_vector_icon(group, item_id)
 
+        if group == "ICON_BOARD":
+            return self._build_icon_board_preview(item_id)
+
         # 3) Direct Studio `140x140` On-Board Runestone Statuses (`status_01..15`, COMPLETE without cut-off rings!)
         if (group, item_id) in _DIRECT_STATUS_BOARD_ORB:
             folder, fname = _DIRECT_STATUS_BOARD_ORB[(group, item_id)]
@@ -1033,6 +1057,15 @@ class ReferenceIconAtlas:
                 alpha = np.clip((30.5 - np.sqrt((xx - 31.5) ** 2 + (yy - 31.5) ** 2)) * 85.0, 0.0, 255.0).astype(np.uint8)
                 return Image.fromarray(np.dstack([arr, alpha]), mode="RGBA")
             return None
+        if spec.startswith("ENC_RAW:"):
+            sk = int(spec.split(":")[1])
+            p = self.repo_root / "backups" / "tos_encyclopedia" / "enemy_skills" / f"skill_{sk:03d}" / "icon.png"
+            if p.is_file():
+                im = Image.open(p).convert("RGBA")
+                w, h = im.size
+                dx, dy = int(round(w * 0.08)), int(round(h * 0.08))
+                return im.crop((dx, dy, w - dx, h - dy))
+            return None
         if spec.startswith("ENC:"):
             sk = int(spec.split(":")[1])
             p = self.repo_root / "backups" / "tos_encyclopedia" / "enemy_skills" / f"skill_{sk:03d}" / "icon.png"
@@ -1142,6 +1175,28 @@ class ReferenceIconAtlas:
             d.ellipse((14, 14, ICON_PX - 14, ICON_PX - 14), fill=(22, 38, 38, 255), outline=(226, 232, 240, 255), width=4)
             d.ellipse((24, 28, 36, 40), fill=(241, 245, 249, 230))
             d.text((42, 22), "?", font=_load_font(56), fill=(248, 250, 252, 255))
+            return canvas
+        if kind == "SYNTH_STEP_LE":
+            base = self._load_single_enemy_source("ENC:061") or self._load_single_enemy_source("ICON1339")
+            if base is not None:
+                canvas.alpha_composite(base.resize((ICON_PX - 18, ICON_PX - 18), Image.Resampling.LANCZOS), (9, 6))
+            return self._overlay_corner_tag(canvas, "≤N步", (15, 118, 110), (94, 234, 212))
+        if kind == "SYNTH_STEP_EQ":
+            base = self._load_single_enemy_source("ENC:060") or self._load_single_enemy_source("ICON432")
+            if base is not None:
+                canvas.alpha_composite(base.resize((ICON_PX - 18, ICON_PX - 18), Image.Resampling.LANCZOS), (9, 6))
+            return self._overlay_corner_tag(canvas, "=N步", (126, 34, 206), (216, 180, 254))
+        if kind == "SYNTH_TERRAIN_HINT":
+            q_specs = ("ENC:025", "ENC:031", "ENC:032", "ENC:036")
+            coords = ((6, 6), (58, 6), (6, 58), (58, 58))
+            for qsp, (qx, qy) in zip(q_specs, coords):
+                sp = self._load_single_enemy_source(qsp)
+                if sp is not None:
+                    canvas.alpha_composite(sp.resize((48, 48), Image.Resampling.LANCZOS), (qx, qy))
+                else:
+                    d.rounded_rectangle((qx, qy, qx + 46, qy + 46), radius=6, fill=(51, 65, 85, 240))
+            d.line((56, 6, 56, ICON_PX - 6), fill=(15, 23, 42, 220), width=2)
+            d.line((6, 56, ICON_PX - 6, 56), fill=(15, 23, 42, 220), width=2)
             return canvas
         return None
 
@@ -1548,6 +1603,304 @@ class ReferenceIconAtlas:
             return canvas
         return self._build_fallback_vector_icon("PAD_FLAG", item_id)
 
+    def _get_mini_orb_rgba(self, elem_name: str, px: int) -> Image.Image:
+        """Returns a crisp `px x px` ToS studio orb RGBA sprite (with deterministic fallback when `backups/` is absent)."""
+        orb = self._get_studio_base_orb(elem_name)
+        if orb is not None:
+            sq = _to_square_rgb(orb)
+            im = Image.fromarray(sq, mode="RGB").resize((px, px), Image.Resampling.LANCZOS).convert("RGBA")
+            return ImageEnhance.Sharpness(im).enhance(1.15)
+        col_map = {
+            "WATER": (36, 168, 242),
+            "FIRE": (239, 62, 54),
+            "WOOD": (38, 194, 92),
+            "LIGHT": (246, 198, 28),
+            "DARK": (152, 68, 226),
+            "HEART": (244, 104, 172),
+        }
+        r, g, b = col_map.get(elem_name, (148, 163, 184))
+        im = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        m = max(1, px // 12)
+        d.ellipse((m, m, px - m, px - m), fill=(r, g, b, 255), outline=(min(255, r + 60), min(255, g + 60), min(255, b + 60), 255), width=max(1, px // 14))
+        d.ellipse((px // 4, px // 6, px // 2, px // 3), fill=(255, 255, 255, 130))
+        return im
+
+    def _draw_studio_grid_3x3(
+        self,
+        grid: list[list[str]],
+        highlight: set[tuple[int, int]] | None = None,
+        dim_others: bool = True,
+        hl_color: tuple[int, int, int] = (250, 204, 21),
+        forbid: set[tuple[int, int]] | None = None,
+    ) -> Image.Image:
+        canvas = _make_dark_slate_canvas(ICON_PX)
+        d = ImageDraw.Draw(canvas)
+        pad = 6
+        cell = 33  # 3*33 = 99 -> centered in 112
+        ox = (ICON_PX - cell * 3) // 2
+        oy = (ICON_PX - cell * 3) // 2
+        d.rounded_rectangle((ox - 3, oy - 3, ox + cell * 3 + 3, oy + cell * 3 + 3), radius=7, fill=(36, 26, 20, 255), outline=(92, 74, 56, 255), width=2)
+        for r in range(3):
+            for c in range(3):
+                el = grid[r][c]
+                x0, y0 = ox + c * cell, oy + r * cell
+                orb = self._get_mini_orb_rgba(el, cell - 2)
+                is_hl = bool(highlight and (r, c) in highlight)
+                is_fb = bool(forbid and (r, c) in forbid)
+                if dim_others and highlight and not is_hl and not is_fb:
+                    orb = ImageEnhance.Brightness(orb).enhance(0.42)
+                canvas.alpha_composite(orb, (x0 + 1, y0 + 1))
+                if is_hl:
+                    d.rectangle((x0 + 1, y0 + 1, x0 + cell - 2, y0 + cell - 2), outline=(*hl_color, 255), width=2)
+                if is_fb:
+                    d.ellipse((x0 + 4, y0 + 4, x0 + cell - 5, y0 + cell - 5), outline=(244, 63, 94, 250), width=3)
+                    d.line((x0 + 6, y0 + cell - 7, x0 + cell - 7, y0 + 6), fill=(244, 63, 94, 250), width=3)
+        return canvas
+
+    def _build_icon_board_preview(self, item_id: str) -> Image.Image:
+        """Builds a crisp 112x112 right-hand on-board/terrain/mechanic visual preview for any board-relevant enemy icon."""
+        spec = ENEMY_ICON_BOARD_PREVIEW_SPEC.get(item_id)
+        if not spec:
+            return self._build_fallback_vector_icon("ICON_BOARD", item_id)
+        kind = spec[0]
+        if kind == "REF":
+            return self._build_icon_image(spec[1], spec[2])
+
+        preset = spec[1]
+        base_g = [
+            ["WATER", "FIRE", "WOOD"],
+            ["LIGHT", "DARK", "HEART"],
+            ["WOOD", "WATER", "FIRE"],
+        ]
+
+        # 1) Puzzle variants & Spatial Shapes
+        if preset == "PUZZLE_STRICT":
+            canvas = self._build_icon_image("OVERLAY", "PUZZLE")
+            d = ImageDraw.Draw(canvas)
+            d.rounded_rectangle((6, 6, ICON_PX - 6, ICON_PX - 6), radius=10, outline=(244, 63, 94, 240), width=3)
+            return self._overlay_corner_tag(canvas, "禁外连", (153, 27, 27), (252, 165, 165))
+        if preset == "PUZZLE_RACE":
+            canvas = self._build_icon_image("OVERLAY", "PUZZLE")
+            med = self._load_single_enemy_source("ICON413")
+            if med is not None:
+                canvas.alpha_composite(med.resize((36, 36), Image.Resampling.LANCZOS), (ICON_PX - 41, 6))
+            return self._overlay_corner_tag(canvas, "族拼", (126, 34, 206), (216, 180, 254))
+        if preset == "SHAPE_CROSS":
+            g = [["FIRE", "WATER", "WOOD"], ["WATER", "WATER", "WATER"], ["DARK", "WATER", "LIGHT"]]
+            c = self._draw_studio_grid_3x3(g, {(0, 1), (1, 0), (1, 1), (1, 2), (2, 1)})
+            return self._overlay_corner_tag(c, "十字5珠", (15, 118, 110), (94, 234, 212))
+        if preset == "SHAPE_FORBID_CROSS":
+            g = [["FIRE", "WATER", "WOOD"], ["WATER", "WATER", "WATER"], ["DARK", "WATER", "LIGHT"]]
+            c = self._draw_studio_grid_3x3(g, {(0, 1), (1, 0), (1, 1), (1, 2), (2, 1)}, hl_color=(244, 63, 94))
+            d = ImageDraw.Draw(c)
+            d.ellipse((14, 14, ICON_PX - 14, ICON_PX - 14), outline=(244, 63, 94, 245), width=5)
+            d.line((24, ICON_PX - 24, ICON_PX - 24, 24), fill=(244, 63, 94, 245), width=6)
+            return self._overlay_corner_tag(c, "禁十字", (153, 27, 27), (252, 165, 165))
+        if preset == "SHAPE_T":
+            g = [["WOOD", "WOOD", "WOOD"], ["FIRE", "WOOD", "WATER"], ["LIGHT", "WOOD", "DARK"]]
+            c = self._draw_studio_grid_3x3(g, {(0, 0), (0, 1), (0, 2), (1, 1), (2, 1)})
+            return self._overlay_corner_tag(c, "T字5珠", (21, 128, 61), (134, 239, 172))
+        if preset == "SHAPE_L":
+            g = [["LIGHT", "WATER", "FIRE"], ["LIGHT", "WOOD", "DARK"], ["LIGHT", "LIGHT", "LIGHT"]]
+            c = self._draw_studio_grid_3x3(g, {(0, 0), (1, 0), (2, 0), (2, 1), (2, 2)})
+            return self._overlay_corner_tag(c, "L字5珠", (161, 98, 7), (253, 224, 71))
+        if preset == "SHAPE_2X2":
+            g = [["FIRE", "FIRE", "WOOD"], ["FIRE", "FIRE", "WATER"], ["LIGHT", "DARK", "HEART"]]
+            c = self._draw_studio_grid_3x3(g, {(0, 0), (0, 1), (1, 0), (1, 1)})
+            return self._overlay_corner_tag(c, "田字2×2", (185, 28, 28), (252, 165, 165))
+        if preset == "SHAPE_3X3":
+            g = [["DARK", "DARK", "DARK"], ["DARK", "DARK", "DARK"], ["DARK", "DARK", "DARK"]]
+            c = self._draw_studio_grid_3x3(g, {(r, col) for r in range(3) for col in range(3)}, dim_others=False)
+            return self._overlay_corner_tag(c, "正方9珠", (107, 33, 168), (216, 180, 254))
+        if preset == "SHAPE_COL":
+            g = [["FIRE", "WATER", "WOOD"], ["LIGHT", "WATER", "DARK"], ["HEART", "WATER", "FIRE"]]
+            c = self._draw_studio_grid_3x3(g, {(0, 1), (1, 1), (2, 1)}, hl_color=(56, 189, 248))
+            return self._overlay_corner_tag(c, "整列消", (3, 105, 161), (125, 211, 252))
+
+        # 2) Combo & Wave rules
+        if preset in ("COMBO_MIN", "COMBO_EXACT", "COMBO_EXACT_STAR", "COMBO_MAX", "COMBO_SEAL", "COMBO_ODDEVEN", "COMBO_ELEM_ONLY", "COMBO_EQUAL", "WAVE1_SAME", "WAVE1_DISTINCT", "WAVE1_KIND_N", "WAVE2_CASCADE", "NO_CASCADE", "COLD_QI"):
+            g_rows = [
+                ["WATER", "WATER", "WATER"],
+                ["FIRE", "FIRE", "FIRE"],
+                ["WOOD", "WOOD", "WOOD"],
+            ]
+            if preset == "COMBO_EQUAL":
+                g_rows = [["LIGHT", "LIGHT", "LIGHT"], ["DARK", "DARK", "DARK"], ["WATER", "FIRE", "WOOD"]]
+                c = self._draw_studio_grid_3x3(g_rows, {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)})
+                return self._overlay_corner_tag(c, "组数相等", (107, 33, 168), (216, 180, 254))
+            if preset == "WAVE1_SAME":
+                g_rows = [["WATER", "WATER", "WATER"], ["FIRE", "WOOD", "LIGHT"], ["WATER", "WATER", "WATER"]]
+                c = self._draw_studio_grid_3x3(g_rows, {(0, 0), (0, 1), (0, 2), (2, 0), (2, 1), (2, 2)}, hl_color=(56, 189, 248))
+                return self._overlay_corner_tag(c, "首批同种", (3, 105, 161), (125, 211, 252))
+            if preset == "WAVE1_DISTINCT":
+                c = self._draw_studio_grid_3x3(g_rows, {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)}, dim_others=False)
+                return self._overlay_corner_tag(c, "首批各1组", (21, 128, 61), (134, 239, 172))
+            if preset == "WAVE1_KIND_N":
+                c = self._draw_studio_grid_3x3(g_rows, {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)})
+                return self._overlay_corner_tag(c, "首消N种", (15, 118, 110), (94, 234, 212))
+            if preset == "COMBO_ELEM_ONLY":
+                g_rows = [["WATER", "WATER", "WATER"], ["FIRE", "FIRE", "FIRE"], ["HEART", "HEART", "HEART"]]
+                c = self._draw_studio_grid_3x3(g_rows, {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)}, forbid={(2, 0), (2, 1), (2, 2)})
+                return self._overlay_corner_tag(c, "不含心C", (161, 98, 7), (253, 224, 71))
+            if preset == "WAVE2_CASCADE":
+                c = self._draw_studio_grid_3x3(g_rows, {(1, 0), (1, 1), (1, 2)}, hl_color=(56, 189, 248))
+                d = ImageDraw.Draw(c)
+                d.line((56, 14, 56, 54), fill=(125, 211, 252, 255), width=4)
+                d.polygon([(48, 48), (64, 48), (56, 60)], fill=(125, 211, 252, 255))
+                return self._overlay_corner_tag(c, "天降次批", (3, 105, 161), (125, 211, 252))
+            if preset in ("NO_CASCADE", "COLD_QI"):
+                c = self._draw_studio_grid_3x3(g_rows, {(0, 0), (0, 1), (0, 2)}, hl_color=(147, 197, 253))
+                d = ImageDraw.Draw(c)
+                d.line((28, 56, 84, 92), fill=(244, 63, 94, 240), width=5)
+                d.line((84, 56, 28, 92), fill=(244, 63, 94, 240), width=5)
+                return self._overlay_corner_tag(c, "禁天降" if preset == "NO_CASCADE" else "寒气禁降", (153, 27, 27), (252, 165, 165))
+            c = self._draw_studio_grid_3x3(g_rows, {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)}, dim_others=False)
+            tag_map = {
+                "COMBO_MIN": ("≥N连击", (21, 128, 61), (134, 239, 172)),
+                "COMBO_EXACT": ("恰好=NC", (161, 98, 7), (253, 224, 71)),
+                "COMBO_EXACT_STAR": ("首消=NC", (161, 98, 7), (253, 224, 71)),
+                "COMBO_MAX": ("≤N上限", (153, 27, 27), (252, 165, 165)),
+                "COMBO_SEAL": ("法印=NC", (107, 33, 168), (216, 180, 254)),
+                "COMBO_ODDEVEN": ("奇/偶C", (3, 105, 161), (125, 211, 252)),
+            }
+            lbl, bgc, bdc = tag_map[preset]
+            return self._overlay_corner_tag(c, lbl, bgc, bdc)
+
+        # 3) Multi-element & Element Clear / Count / Burst rules
+        if preset in ("ELEM_1", "ELEM_2", "ELEM_3", "ELEM_4", "ELEM_5", "ELEM_6"):
+            n_req = int(preset.split("_")[1])
+            elems = ["WATER", "FIRE", "WOOD", "LIGHT", "DARK", "HEART"]
+            canvas = _make_dark_slate_canvas(ICON_PX)
+            d = ImageDraw.Draw(canvas)
+            d.rounded_rectangle((6, 14, ICON_PX - 6, 86), radius=8, fill=(36, 26, 20, 255), outline=(92, 74, 56, 255), width=2)
+            for idx, el in enumerate(elems):
+                rr, cc = divmod(idx, 3)
+                ox, oy = 11 + cc * 31, 19 + rr * 32
+                orb = self._get_mini_orb_rgba(el, 28)
+                if idx >= n_req:
+                    orb = ImageEnhance.Brightness(orb).enhance(0.28)
+                canvas.alpha_composite(orb, (ox, oy))
+                if idx < n_req:
+                    d.rectangle((ox - 1, oy - 1, ox + 29, oy + 29), outline=(250, 204, 21, 255), width=2)
+            lbls = {1: "必消1属", 2: "2属同消", 3: "3属同消", 4: "4属同消", 5: "5属同消", 6: "6色同消"}
+            return self._overlay_corner_tag(canvas, lbls[n_req], (15, 118, 110), (94, 234, 212))
+
+        if preset == "FULL_BOARD_ALL":
+            c = self._draw_studio_grid_3x3(
+                [["WATER", "WATER", "WATER"], ["FIRE", "FIRE", "FIRE"], ["WOOD", "WOOD", "WOOD"]],
+                {(r, cc) for r in range(3) for cc in range(3)},
+                dim_others=False,
+                hl_color=(250, 204, 21),
+            )
+            return self._overlay_corner_tag(c, "全版清零", (161, 98, 7), (253, 224, 71))
+
+        if preset == "CLEAR_ALL_ELEM":
+            g = [["WATER", "FIRE", "WATER"], ["WOOD", "WATER", "LIGHT"], ["WATER", "DARK", "WATER"]]
+            c = self._draw_studio_grid_3x3(g, {(0, 0), (0, 2), (1, 1), (2, 0), (2, 2)}, hl_color=(56, 189, 248))
+            return self._overlay_corner_tag(c, "全消该色", (3, 105, 161), (125, 211, 252))
+
+        if preset in ("DIGITAL_NUM", "MAX_ORBS", "GROUP_SIZE", "ELEM_BURST", "COND_DRAIN", "TEMP_CRIT"):
+            g = [["DARK", "DARK", "DARK"], ["DARK", "DARK", "WATER"], ["FIRE", "WOOD", "LIGHT"]]
+            if preset == "TEMP_CRIT":
+                g = [["FIRE", "FIRE", "FIRE"], ["WOOD", "LIGHT", "DARK"], ["WATER", "WATER", "WATER"]]
+                c = self._draw_studio_grid_3x3(g, {(0, 0), (0, 1), (0, 2), (2, 0), (2, 1), (2, 2)}, hl_color=(251, 146, 60))
+                return self._overlay_corner_tag(c, "火升水降", (154, 52, 18), (253, 186, 116))
+            hl = {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)}
+            if preset == "GROUP_SIZE":
+                g = [["FIRE", "FIRE", "FIRE"], ["FIRE", "WATER", "WOOD"], ["LIGHT", "DARK", "HEART"]]
+                hl = {(0, 0), (0, 1), (0, 2), (1, 0)}
+            c = self._draw_studio_grid_3x3(g, hl, hl_color=(216, 180, 254) if preset == "ELEM_BURST" else (250, 204, 21))
+            tmap = {
+                "DIGITAL_NUM": ("首消=N粒", (161, 98, 7), (253, 224, 71)),
+                "MAX_ORBS": ("上限≤N粒", (153, 27, 27), (252, 165, 165)),
+                "GROUP_SIZE": ("仅N粒连", (3, 105, 161), (125, 211, 252)),
+                "ELEM_BURST": ("累积N粒", (107, 33, 168), (216, 180, 254)),
+                "COND_DRAIN": ("消珠扣血", (153, 27, 27), (252, 165, 165)),
+            }
+            lbl, bgc, bdc = tmap[preset]
+            return self._overlay_corner_tag(c, lbl, bgc, bdc)
+
+        burst_pairs = {
+            "BURST_ICE": ("WOOD", "WATER", "消木避水"),
+            "BURST_FLAME": ("WATER", "FIRE", "消水避火"),
+            "BURST_WIND": ("FIRE", "WOOD", "消火避木"),
+            "BURST_HOLY": ("DARK", "LIGHT", "消暗避光"),
+            "BURST_ABYSS": ("LIGHT", "DARK", "消光避暗"),
+        }
+        if preset in burst_pairs:
+            good_el, bad_el, lbl = burst_pairs[preset]
+            g = [[good_el, good_el, good_el], ["HEART", "HEART", "HEART"], [bad_el, bad_el, bad_el]]
+            c = self._draw_studio_grid_3x3(g, {(0, 0), (0, 1), (0, 2)}, hl_color=(34, 197, 94), forbid={(2, 0), (2, 1), (2, 2)})
+            return self._overlay_corner_tag(c, lbl, (15, 118, 110), (94, 234, 212))
+
+        # 4) Anti-First-Wave & Forbid-All
+        if preset in ("ANTI_FIRST_PURE", "ANTI_FIRST_COUNTER", "COMBO_NULLIFY", "FORBID_ALL", "RECOVERY_REV"):
+            el = "HEART" if preset == "RECOVERY_REV" else "DARK"
+            g = [[el, el, el], ["WATER", "FIRE", "WOOD"], ["LIGHT", "WOOD", "FIRE"]]
+            c = self._draw_studio_grid_3x3(g, set(), dim_others=False, forbid={(0, 0), (0, 1), (0, 2)})
+            tmap = {
+                "ANTI_FIRST_PURE": ("首禁·伤1", (161, 98, 7), (253, 224, 71)),
+                "ANTI_FIRST_COUNTER": ("首禁·反击", (153, 27, 27), (252, 165, 165)),
+                "COMBO_NULLIFY": ("首禁·0C", (107, 33, 168), (216, 180, 254)),
+                "FORBID_ALL": ("全批禁消", (153, 27, 27), (252, 165, 165)),
+                "RECOVERY_REV": ("消心反伤", (157, 23, 77), (249, 168, 212)),
+            }
+            lbl, bgc, bdc = tmap[preset]
+            return self._overlay_corner_tag(c, lbl, bgc, bdc)
+
+        # 5) Steps
+        if preset in ("STEP_LE", "STEP_EQ", "STEP_HURT"):
+            c = self._draw_studio_grid_3x3(base_g, set(), dim_others=False)
+            d = ImageDraw.Draw(c)
+            pts = [(23, 88), (23, 56), (56, 56), (56, 23), (88, 23)]
+            d.line(pts, fill=(250, 204, 21, 245), width=5)
+            d.ellipse((16, 81, 30, 95), fill=(34, 197, 94, 255), outline=(255, 255, 255, 255), width=2)
+            d.ellipse((81, 16, 95, 30), fill=(244, 63, 94, 255), outline=(255, 255, 255, 255), width=2)
+            tmap = {
+                "STEP_LE": ("≤N步内", (15, 118, 110), (94, 234, 212)),
+                "STEP_EQ": ("恰好N步", (107, 33, 168), (216, 180, 254)),
+                "STEP_HURT": ("每步扣血", (153, 27, 27), (252, 165, 165)),
+            }
+            lbl, bgc, bdc = tmap[preset]
+            return self._overlay_corner_tag(c, lbl, bgc, bdc)
+
+        # 6) Special collages & visual obscuration
+        if preset == "SPOTLIGHT_DARK":
+            c = self._draw_studio_grid_3x3(base_g, set(), dim_others=False)
+            mask_dark = Image.new("RGBA", (ICON_PX, ICON_PX), (5, 7, 12, 232))
+            md = ImageDraw.Draw(mask_dark)
+            md.ellipse((28, 24, 84, 80), fill=(0, 0, 0, 0), outline=(226, 232, 240, 220), width=3)
+            c.alpha_composite(mask_dark, (0, 0))
+            return self._overlay_corner_tag(c, "漆黑照明", (30, 41, 59), (148, 163, 184))
+
+        if preset == "DISGUISE_FAKE":
+            c = self._draw_studio_grid_3x3(base_g, set(), dim_others=False)
+            d = ImageDraw.Draw(c)
+            d.rounded_rectangle((10, 10, ICON_PX - 10, ICON_PX - 10), radius=10, outline=(232, 121, 249, 235), width=3)
+            d.text((34, 26), "?!", font=_load_font(42), fill=(250, 204, 21, 240))
+            return self._overlay_corner_tag(c, "伪装骗色", (126, 34, 206), (232, 121, 249))
+
+        if preset == "TERRAIN_COMBO":
+            canvas = _make_dark_slate_canvas(ICON_PX)
+            items_q = (("OVERLAY", "BURNING_TILE"), ("OVERLAY", "END_FORBIDDEN_BLOODBATH"), ("OVERLAY", "BLACK_HOLE"), ("OVERLAY", "STORM"))
+            coords = ((6, 6), (58, 6), (6, 58), (58, 58))
+            for (g2, i2), (qx, qy) in zip(items_q, coords):
+                sub = self._build_icon_image(g2, i2).resize((48, 48), Image.Resampling.LANCZOS)
+                canvas.alpha_composite(sub, (qx, qy))
+            return canvas
+
+        if preset == "RACE_MULTI":
+            canvas = _make_dark_slate_canvas(ICON_PX)
+            races_q = ("GOD", "DEMON", "HUMAN", "DRAGON")
+            coords = ((6, 6), (58, 6), (6, 58), (58, 58))
+            for rc, (qx, qy) in zip(races_q, coords):
+                sub = self._build_icon_image("RACE", rc).resize((48, 48), Image.Resampling.LANCZOS)
+                canvas.alpha_composite(sub, (qx, qy))
+            return canvas
+
+        return self._build_fallback_vector_icon("ICON_BOARD", item_id)
+
     def _build_fallback_vector_icon(self, group: str, item_id: str) -> Image.Image:
         palette = {
             "WATER": (56, 189, 248),
@@ -1570,6 +1923,12 @@ class ReferenceIconAtlas:
 
 def get_visual_tips_bundle() -> dict[str, str]:
     tips = dict(VISUAL_TIPS_BY_KEY)
+    for ui_id, zh_tip in ENEMY_ICON_TIPS_ZH.items():
+        tips[f"ICON:{ui_id}"] = zh_tip
+    for it in ENEMY_ICON_UI_CATALOG:
+        key = f"ICON:{it['ui_id']}"
+        if key not in tips:
+            tips[key] = f"官方敌技状态栏图标：{it['zh']}（选中框后点击即可切换图标类别）"
     for cls_id in ENEMY_ICON_V4_CLASSES:
         key = f"ICON:{cls_id}"
         if key not in tips:

@@ -662,12 +662,24 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/schema") as r_sc2:
                         sc2 = json.loads(r_sc2.read().decode("utf-8"))
                         self.assertEqual(len(sc2["enemy_icon_categories"]), 8)
-                        self.assertEqual(len(sc2["enemy_icons_ui"]), 126)
+                        self.assertEqual(len(sc2["enemy_icons_ui"]), 141)
                         ui_ids = {it["ui_id"] for it in sc2["enemy_icons_ui"]}
                         for must_id in (
                             "ICON_ANTI_FIRST_WAVE",
                             "UI_ANTI_FIRST_COUNTER",
+                            "UI_ANTI_FW_BROKEN_SHIELD",
                             "UI_QUESTION_ORB_HINT",
+                            "UI_RACE_PUZZLE",
+                            "UI_EXACT_COMBO_STAR",
+                            "UI_REQUIRE_ELEM_SHIELD",
+                            "UI_SIX_ELEMENTS",
+                            "UI_CLEAR_ALL_VORTEX",
+                            "UI_ENCHANTED_ORB_SHIELD",
+                            "UI_ORB_PROT_CHAIN",
+                            "UI_BURNING_TRAIL_LAVA",
+                            "UI_LOCKED_ORB_SHIELD",
+                            "UI_WAVE1_SAME_DOUBLE_Q",
+                            "ENC_084_STS_WEAK",
                             "ENC_020_PCT_DEFENSE",
                             "ENC_075_IMMUNE",
                             "ENC_062_RECOVERY_REVERSAL",
@@ -685,12 +697,25 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                             "ENC_080_MUD_SWAMP",
                         ):
                             self.assertIn(must_id, ui_ids)
+                        tips_map = sc2["visual_tips"]
                         for it in sc2["enemy_icons_ui"]:
+                            uid = it["ui_id"]
+                            # 100% of all 141 cards must have detailed non-placeholder Chinese skill descriptions!
+                            tip_txt = tips_map.get(f"ICON:{uid}", "")
+                            self.assertGreater(len(tip_txt), 25, f"Missing detailed tip for {uid}")
+                            self.assertNotIn("官方敌技状态栏图标：", tip_txt)
                             with urllib.request.urlopen(
-                                f"http://127.0.0.1:{port}/api/ref_icon?group=ICON&id={it['ui_id']}"
+                                f"http://127.0.0.1:{port}/api/ref_icon?group=ICON&id={uid}"
                             ) as ric_e:
                                 self.assertEqual(ric_e.status, 200)
                                 self.assertGreater(len(ric_e.read()), 180)
+                            # 100% of all 116 board-relevant cards must render a crisp ICON_BOARD right-hand preview!
+                            if not it.get("is_non_board_neg", False):
+                                with urllib.request.urlopen(
+                                    f"http://127.0.0.1:{port}/api/ref_icon?group=ICON_BOARD&id={uid}"
+                                ) as ric_b:
+                                    self.assertEqual(ric_b.status, 200)
+                                    self.assertGreater(len(ric_b.read()), 180)
 
                     norm_s, s_err, _ = lint_and_normalize_strip({
                         "is_exhaustive": True,
