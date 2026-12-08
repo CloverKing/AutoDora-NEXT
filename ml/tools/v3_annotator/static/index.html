@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AutoDora V4 三游戏物理隔离 · 顺序有条件两阶段标定工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=26" />
+  <link rel="stylesheet" href="/static/styles.css?v=27" />
 </head>
 <body>
   <!-- Level-1 Topbar: Strict 3-Game Physical Switcher (Zero Mixed Queue) -->
@@ -53,6 +53,7 @@
           <select id="selStatus">
             <option value="ALL">全部状态</option>
             <option value="PENDING">待审校</option>
+            <option value="FLAGGED">❓ 存疑待查</option>
             <option value="REVIEWED">✓ 已精修(双锁)</option>
             <option value="REJECTED">✕ 已剔除</option>
           </select>
@@ -118,6 +119,7 @@
             <button class="btn" id="btnRedo">↷ 重做 (Ctrl+Y)</button>
           </span>
           <button class="btn btn-danger" id="btnReject">✕ 废帧剔除 (X)</button>
+          <button class="btn btn-amber" id="btnFlagDoubt" title="暂时存疑挂起：保存当前修改草稿但不计入已标定训练集，随时可在左侧状态筛选『❓ 存疑待查』集中查找复核 (快捷键 ? 或 /)">❓ 存疑待查 (?)</button>
           <button class="btn btn-success" id="btnSaveNext">✓ 裁切放行并下一张 (Enter)</button>
         </div>
       </div>
@@ -358,7 +360,7 @@
         <!-- Complete 8-Category 119-Item Visual Enemy Skill Picker (Zero Tiny Scroll Trap!) -->
         <div class="card">
           <div class="card-title">
-            <span>① 选择敌技图标 (全百科 98 项 + 7族 + 特殊珠/非转珠 共 119 项)</span>
+            <span>① 选择敌技图标 (全百科 98 项 + 7族 + 4印记 + 特殊珠/非转珠 共 124 项)</span>
             <span class="badge badge-GREEN" id="stripPresetBrushBadge" title="未选中框时点击图标可预设下一次拉框的默认类别">画笔: 最低连击</span>
           </div>
           <div class="filter-row">
@@ -446,6 +448,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js?v=26"></script>
+  <script src="/static/app.js?v=27"></script>
 </body>
 </html>

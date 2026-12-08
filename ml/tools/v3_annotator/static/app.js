@@ -138,10 +138,10 @@
 
   function getGamePipelineStats(gId = activeGame) {
     const def = {
-      raw_total: 0, raw_pending: 0, raw_approved: 0, raw_rejected: 0,
-      board_unlocked: 0, board_pending: 0, board_verified: 0,
-      strip_unlocked: 0, strip_pending: 0, strip_verified: 0,
-      popup_unlocked: 0, popup_pending: 0, popup_verified: 0,
+      raw_total: 0, raw_pending: 0, raw_flagged: 0, raw_approved: 0, raw_rejected: 0,
+      board_unlocked: 0, board_pending: 0, board_flagged: 0, board_verified: 0,
+      strip_unlocked: 0, strip_pending: 0, strip_flagged: 0, strip_verified: 0,
+      popup_unlocked: 0, popup_pending: 0, popup_flagged: 0, popup_verified: 0,
       patch_unlocked: 0, verified_ready: 0,
     };
     if (!latestStats || !latestStats.by_game_pipeline) return def;
@@ -155,11 +155,12 @@
   }
 
   function formatStepCountText(mode, gp, isSpecial = false) {
-    if (mode === "RAW") return `待检 ${gp.raw_pending} · 已放行 ${gp.raw_approved}`;
-    if (mode === "BOARD") return gp.board_unlocked > 0 ? `待标 ${gp.board_pending} · ✓${gp.board_verified}` : "🔒 需先过⓪";
-    if (mode === "STRIP") return gp.strip_unlocked > 0 ? `待标 ${gp.strip_pending} · ✓${gp.strip_verified}` : "🔒 需先过⓪";
+    const fl = (n) => (n > 0 ? ` · ❓${n}` : "");
+    if (mode === "RAW") return `待检 ${gp.raw_pending}${fl(gp.raw_flagged)} · 已放行 ${gp.raw_approved}`;
+    if (mode === "BOARD") return gp.board_unlocked > 0 ? `待标 ${gp.board_pending}${fl(gp.board_flagged)} · ✓${gp.board_verified}` : "🔒 需先过⓪";
+    if (mode === "STRIP") return gp.strip_unlocked > 0 ? `待标 ${gp.strip_pending}${fl(gp.strip_flagged)} · ✓${gp.strip_verified}` : "🔒 需先过⓪";
     if (mode === "CLUSTER") return gp.board_unlocked > 0 ? `已过⓪ ${gp.board_unlocked}盘` : "🔒 需先过⓪";
-    if (mode === "POPUP") return gp.popup_unlocked > 0 ? `待核 ${gp.popup_pending} · ✓${gp.popup_verified}` : "🔒 需先过⓪";
+    if (mode === "POPUP") return gp.popup_unlocked > 0 ? `待核 ${gp.popup_pending}${fl(gp.popup_flagged)} · ✓${gp.popup_verified}` : "🔒 需先过⓪";
     return "";
   }
 
@@ -224,7 +225,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "27";
+  const REF_VER = "28";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -254,12 +255,18 @@
     ICON_MONOCHROME_DISGUISE: ["HAZARD", "BLACK_WHITE"],
     ICON_LUMINOUS: ["HAZARD", "LUMINOUS"],
     ICON_WEAKENED_FORBID: ["HAZARD", "BLOOD_DRAIN_LOCKED"],
+    UI_BLOOD_LOCK_HINT: ["HAZARD", "BLOOD_DRAIN_LOCKED"],
+    UI_THORN_HINT: ["HAZARD", "THORN"],
     ICON_ELECTRIFIED_HINT: ["HAZARD", "ELECTRIFIED"],
     ICON_FROZEN_PETRIFIED_HINT: ["HAZARD", "PETRIFIED"],
     ICON_WEATHERED_BOMB_HINT: ["HAZARD", "BOMB"],
     ICON_TERRAIN_HAZARD_HINT: ["OVERLAY", "BURNING_TILE"],
     ICON_BURNING_TRAIL: ["OVERLAY", "BURNING_TILE"],
     ICON_VOID_MARK: ["MARK", "VOID_MARK"],
+    UI_MARK_SCORCH: ["MARK", "SCORCH_MARK"],
+    UI_MARK_CHASE: ["MARK", "CHASE"],
+    UI_MARK_GAZE: ["MARK", "GAZE"],
+    UI_MARK_WEATHER: ["MARK", "WEATHER_OMEN"],
   };
 
   function shortCardLabel(zh) {
@@ -1057,7 +1064,11 @@
       const div = document.createElement("div");
       div.className = "sample-item" + (idx === currentIndex ? " selected" : "");
       const dualLock = (it.crop_verified && it.label_verified) ? "🏅双锁" : (it.crop_verified ? "✂已裁" : "");
-      const stIcon = it.status === "REVIEWED" ? `✓已审 ${dualLock}` : (it.status === "REJECTED" ? "✕废帧" : `${it.status} ${dualLock}`);
+      const stIcon = it.status === "REVIEWED"
+        ? `✓已审 ${dualLock}`
+        : (it.status === "FLAGGED"
+            ? "❓存疑待查"
+            : (it.status === "REJECTED" ? "✕废帧" : `${it.status} ${dualLock}`));
       div.innerHTML = `
         <div class="sample-head">
           <span class="badge badge-${it.triage_tier}">[${(it.game || "tos").toUpperCase()}] ${it.triage_tier}</span>
@@ -2393,8 +2404,19 @@
   async function saveCurrentSample(advanceNext = false, overrideStatus = "REVIEWED") {
     if (!currentSample) return;
     if (currentMode === "RAW") {
-      // Deterministic: Save/Enter ALWAYS approves & crops; Reject/X ALWAYS rejects!
-      return approveCurrentRawScene(overrideStatus !== "REJECTED");
+      if (overrideStatus === "FLAGGED") {
+        const a = currentSample.annotation;
+        a.has_board = document.getElementById("chkRawHasBoard").checked;
+        a.has_enemy_hud = document.getElementById("chkRawHasHud").checked;
+        a.has_popup = document.getElementById("chkRawHasPopup").checked;
+        a.game = document.getElementById("selRawGame").value;
+        const [cs, rs] = document.getElementById("selRawGridSpec").value.split("x").map((v) => parseInt(v, 10));
+        a.cols = cs || 6;
+        a.rows = rs || 5;
+      } else {
+        // Deterministic: Save/Enter ALWAYS approves & crops; Reject/X ALWAYS rejects!
+        return approveCurrentRawScene(overrideStatus !== "REJECTED");
+      }
     }
     if (currentMode === "BOARD") {
       currentSample.annotation.is_valid_board = true;
@@ -2420,7 +2442,13 @@
     sampleList[currentIndex].crop_verified = currentSample.crop_verified;
     sampleList[currentIndex].label_verified = currentSample.label_verified;
     const warnTxt = (res.warnings && res.warnings.length) ? ` (提示: ${res.warnings.join("; ")})` : "";
-    setStatus(`🏅 已人工确认标定 (双锁就绪) ${currentSample.sample_id}${warnTxt}`);
+    if (overrideStatus === "FLAGGED") {
+      setStatus(`❓ 已标记为『存疑待查』并保存当前草稿 (${currentSample.sample_id}) · 随时可在左侧状态栏筛选「❓ 存疑待查」回看`);
+    } else if (overrideStatus === "REJECTED") {
+      setStatus(`✕ 已剔除样本 ${currentSample.sample_id}`);
+    } else {
+      setStatus(`🏅 已人工确认标定 (双锁就绪) ${currentSample.sample_id}${warnTxt}`);
+    }
     await refreshGlobalStats();
     renderSampleSidebar();
     if (advanceNext && currentIndex + 1 < sampleList.length) {
@@ -2808,6 +2836,7 @@
     };
 
     document.getElementById("btnSaveNext").onclick = () => saveCurrentSample(true, "REVIEWED");
+    document.getElementById("btnFlagDoubt").onclick = () => saveCurrentSample(true, "FLAGGED");
     document.getElementById("btnReject").onclick = () => saveCurrentSample(true, "REJECTED");
     document.getElementById("btnUndo").onclick = async () => {
       if (!currentSample) return;
@@ -2977,6 +3006,11 @@
       }
       if (k === "t" && !ev.ctrlKey) { cycleOverlayMode(); return; }
       if (k === "x") { await saveCurrentSample(true, "REJECTED"); return; }
+      if (!ev.ctrlKey && !ev.altKey && (ev.key === "?" || ev.key === "/")) {
+        ev.preventDefault();
+        await saveCurrentSample(true, "FLAGGED");
+        return;
+      }
       if (k === "d" && currentMode === "BOARD") { document.getElementById("btnDiffHeat").click(); return; }
 
       if (currentMode === "BOARD") {
@@ -3063,7 +3097,7 @@
         <li><b>🧩 专项A (单格聚类速刷)</b>：100% 仅抽取已过 ⓪ 的纯净盘面切片，拉框多选同款珠一键回写原盘草稿（仍须回 ① 整盘确认签发证书）。</li>
         <li><b>🧩 专项B (神魔敌技弹窗 AI 核验)</b>：由端侧同款 <code>PP-OCRv5 Mobile</code> 全自动识字与灰字判定，<b>零手打文字</b>，仅需肉眼核对解盾胶囊并按 <span class="kbd">Enter</span> 归档。</li>
       </ul>
-      <p><b>通用快捷键</b>：<span class="kbd">Enter</span> 校验保存并跳下一张 · <span class="kbd">← / →</span> 翻页 · <span class="kbd">X</span> 剔除废帧(若在⓪剔除将级联撤销下游子样本) · <span class="kbd">Ctrl+Z / Ctrl+Y</span> 撤销/重做。</p>
+      <p><b>通用快捷键</b>：<span class="kbd">Enter</span> 校验保存并跳下一张 · <span class="kbd">?</span> (或 <span class="kbd">/</span>) 标记『❓存疑待查』挂起并跳下一张 · <span class="kbd">← / →</span> 翻页 · <span class="kbd">X</span> 剔除废帧(若在⓪剔除将级联撤销下游子样本) · <span class="kbd">Ctrl+Z / Ctrl+Y</span> 撤销/重做。</p>
     `;
     document.getElementById("infoModal").classList.add("open");
   }

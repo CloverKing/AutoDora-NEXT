@@ -131,6 +131,11 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "MARK:WEATHER_OMEN": "除雷印记(#19)：珠体右上角悬浮【铜金圈避雷针电弧】圆印（官方百科#19，每消除减少 1 层雷之气）",
     "MARK:UNCERTAIN": "印记看不清(免算)：右上角印记模糊难辨时使用，仅免算印记头训练误差",
     "ICON:ICON_VOID_MARK": "【虛之印記】敌技状态栏图标：紫粉圆环彼岸花印记（可带属性角标如『虛之印記-火』）；每消1粒叠1层，满10层即死！",
+    "ICON:UI_MARK_SCORCH": "【消炎印記】敌技状态栏附着图标(#18 · 常伴随上方 #73 炎之气 N 层一同出现)：红金圆环内嵌绿叶扇纹，提示每回合给符石添加消炎印记，每消除 1 粒消炎印记符石减少敌人 1 层炎之气！",
+    "ICON:UI_MARK_CHASE": "【淡化印記】敌技状态栏附着图标(#14 · 常伴随 #69 阳之气一同出现)：红圈内嵌白色短剑，每消除 1 粒淡化印记符石减少敌人阳之气！",
+    "ICON:UI_MARK_GAZE": "【淨化印記】敌技状态栏附着图标(#15 · 常伴随 #68 阴之气一同出现)：金圈内嵌满月星芒，每消除 1 粒净化印记符石减少敌人阴之气！",
+    "ICON:UI_MARK_WEATHER": "【除雷印記】敌技状态栏附着图标(#19 · 常伴随 #72 雷之气一同出现)：铜金圆环内嵌避雷针电弧，每消除 1 粒除雷印记符石减少敌人 1 层雷之气！",
+    "ICON:UI_BLOOD_LOCK_HINT": "【鎖定符石 / 化血符石】通用状态栏图标(ICON222 褐灰藤石块 / ICON196 单属石藤珠)：敌人每回合或进场将全版/指定符石锁定或化血（未被消除时回血、扣血或减攻）！",
     # P&D 0 & Classic P&D Visual Tips
     "PAD_ELEMENT:WATER": "水宝珠 (Water)：蔚蓝色圆形宝珠",
     "PAD_ELEMENT:FIRE": "火宝珠 (Fire)：绯红色圆形宝珠",
@@ -342,7 +347,8 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "UI_COAGULATED_HINT": ["ICON198", "CARD_EMBLEM:status_05", "STATUS:status_05"],
     "ICON_WEATHERED_BOMB_HINT": ["ICON209", "CARD_EMBLEM:status_02", "STATUS:status_02"],
     "UI_BOMB_HINT": ["CARD_EMBLEM:status_09", "STATUS:status_09"],
-    "UI_THORN_HINT": ["ICON644", "CARD_EMBLEM:status_08", "ICON196"],
+    "UI_BLOOD_LOCK_HINT": ["ICON222", "CARD_EMBLEM:status_08", "ICON196"],
+    "UI_THORN_HINT": ["ICON644"],
     "UI_MUSIC_ORB_HINT": ["ICON1053", "STATUS:status_10"],
     "UI_FOAM_ORB_HINT": ["ICON1210", "STATUS:status_13"],
     "UI_EVIL_ORB_HINT": ["ICON817", "STATUS:status_12"],
@@ -352,9 +358,13 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ICON_VOID_MARK": ["CARD_EMBLEM:status_16", "SYNTH_VOID_MARK"],
     "ENC_019_POWER_MARK": ["ENC:019"],
     "ENC_068_YIN_QI": ["ENC:068", "CARD_EMBLEM:status_15"],
+    "UI_MARK_GAZE": ["CARD_EMBLEM:status_15", "MARK_CROP:status_15"],
     "ENC_069_YANG_QI": ["ENC:069", "CARD_EMBLEM:status_14"],
+    "UI_MARK_CHASE": ["CARD_EMBLEM:status_14", "MARK_CROP:status_14"],
     "ENC_072_THUNDER_QI": ["ENC:072", "CARD_EMBLEM:status_19"],
+    "UI_MARK_WEATHER": ["CARD_EMBLEM:status_19"],
     "ENC_073_FLAME_QI": ["ENC:073", "CARD_EMBLEM:status_18"],
+    "UI_MARK_SCORCH": ["CARD_EMBLEM:status_18"],
     # Non-Board Official Boss Status Icons (auto hard-negatives!)
     "ENC_020_PCT_DEFENSE": ["ENC:020", "ICON143"],
     "ENC_075_IMMUNE": ["ENC:075"],
@@ -492,7 +502,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v27.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v28.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()

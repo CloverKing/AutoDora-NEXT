@@ -662,7 +662,7 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/schema") as r_sc2:
                         sc2 = json.loads(r_sc2.read().decode("utf-8"))
                         self.assertEqual(len(sc2["enemy_icon_categories"]), 8)
-                        self.assertEqual(len(sc2["enemy_icons_ui"]), 119)
+                        self.assertEqual(len(sc2["enemy_icons_ui"]), 124)
                         ui_ids = {it["ui_id"] for it in sc2["enemy_icons_ui"]}
                         for must_id in (
                             "ENC_020_PCT_DEFENSE",
@@ -673,6 +673,11 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                             "ENC_019_POWER_MARK",
                             "ENC_068_YIN_QI",
                             "ENC_072_THUNDER_QI",
+                            "UI_MARK_SCORCH",
+                            "UI_MARK_CHASE",
+                            "UI_MARK_GAZE",
+                            "UI_MARK_WEATHER",
+                            "UI_BLOOD_LOCK_HINT",
                             "ENC_044_BARRIER",
                             "ENC_080_MUD_SWAMP",
                         ):
@@ -719,6 +724,34 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     for req_js in ("OVL_SHORT", "MARK_SHORT", "dismissCellDisagreement", 'ovs.includes("SHATTERED")', 'ovs.includes("STORM")', 'ovs.includes("BLACK_HOLE")', 'ovs.includes("END_FORBIDDEN_BLOODBATH")'):
                         self.assertIn(req_js, js_txt)
 
+                    self.assertIn("btnFlagDoubt", html_txt)
+                    self.assertIn('value="FLAGGED"', html_txt)
+
+                    # Verify FLAGGED (`❓ 存疑待查`) saves draft safely, filters by status=FLAGGED, and NEVER leaks into export_verified_v4_dataset!
+                    db.upsert_prelabeled_sample(
+                        sample_id="b_flagged_doubt",
+                        kind="BOARD_PAIR",
+                        video_id="vid_flagged_01",
+                        source_dataset="unit_test",
+                        dimension="board",
+                        title="Flagged Doubt Test",
+                        cols=6,
+                        rows=5,
+                        media_a_path=str(raw_img),
+                        media_b_path=str(raw_img),
+                        annotation=make_default_board_annotation(6, 5),
+                        game="tos",
+                        crop_verified=1,
+                    )
+                    fl_res = db.save_sample_annotation("b_flagged_doubt", make_default_board_annotation(6, 5), status="FLAGGED")
+                    self.assertTrue(fl_res["ok"])
+                    self.assertEqual(fl_res["sample"]["status"], "FLAGGED")
+                    self.assertTrue(fl_res["sample"]["crop_verified"])
+                    self.assertFalse(fl_res["sample"]["label_verified"])
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=BOARD_PAIR&game=tos&status=FLAGGED") as r_fl:
+                        fl_items = json.loads(r_fl.read().decode("utf-8"))["items"]
+                        self.assertEqual([x["sample_id"] for x in fl_items], ["b_flagged_doubt"])
+
                     # Saving a board as REVIEWED must clear AI prelabel `disagreement_indices`
                     db.upsert_prelabeled_sample(
                         sample_id="b_dis_clear",
@@ -749,9 +782,15 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     db.save_sample_annotation("b_dis_clear", unm_norm, status="REVIEWED")
                     self.assertEqual(db.get_sample("b_dis_clear")["disagreement_indices"], [])
                     exp_res = export_verified_v4_dataset(db, root / "v4_unm_exp")
-                    self.assertGreaterEqual(exp_res["total_verified_samples"], 1)
+                    self.assertEqual(exp_res["total_verified_samples"], 1)
                     npz_files = list((root / "v4_unm_exp").glob("boards_6x5_verified_v4_*.npz"))
                     self.assertGreaterEqual(len(npz_files), 1)
+                    exported_sids = []
+                    for nf in npz_files:
+                        with np.load(nf) as d_s:
+                            exported_sids.extend(str(x) for x in d_s["sample_ids"].tolist())
+                    self.assertIn("b_dis_clear", exported_sids)
+                    self.assertNotIn("b_flagged_doubt", exported_sids)
                     with np.load(npz_files[0]) as d_unm:
                         self.assertIn("unmatchable_label", d_unm.files)
                         self.assertIn("higanbana_label", d_unm.files)

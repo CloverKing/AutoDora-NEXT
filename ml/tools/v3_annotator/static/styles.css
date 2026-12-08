@@ -270,6 +270,8 @@ details.rare-drawer summary {
 .btn-success:hover { background: #047857; }
 .btn-danger { background: rgba(244, 63, 94, 0.16); border-color: var(--red); color: #fda4af; }
 .btn-danger:hover { background: rgba(244, 63, 94, 0.28); }
+.btn-amber { background: rgba(245, 158, 11, 0.18); border-color: var(--amber); color: #fcd34d; }
+.btn-amber:hover { background: rgba(245, 158, 11, 0.30); }
 .btn.active { background: rgba(56, 189, 248, 0.24); border-color: var(--accent); color: #bae6fd; }
 
 /* Workspace 3-Column Layout — Hard-Clamped with minmax(0, 1fr) so Zoom NEVER Deforms Layout! */
@@ -352,6 +354,7 @@ input[type="checkbox"] {
 .badge-GREEN { background: rgba(16,185,129,0.22); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.5); }
 .status-dot { font-size: 10px; color: var(--text-muted); }
 .status-REVIEWED { color: #34d399; font-weight: 700; }
+.status-FLAGGED { color: #fbbf24; font-weight: 700; }
 .status-REJECTED { color: #f87171; }
 
 /* Center Stage — Strict min-width:0 & margin:auto scroll containment */

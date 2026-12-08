@@ -359,7 +359,7 @@ class AnnotatorDB:
 
         where_sql = " AND ".join(clauses)
         order_sql = (
-            "CASE status WHEN 'PENDING' THEN 0 WHEN 'AUTO_GREEN' THEN 1 WHEN 'REVIEWED' THEN 2 ELSE 3 END ASC, "
+            "CASE status WHEN 'PENDING' THEN 0 WHEN 'AUTO_GREEN' THEN 1 WHEN 'FLAGGED' THEN 2 WHEN 'REVIEWED' THEN 3 ELSE 4 END ASC, "
             "CASE triage_tier WHEN 'RED' THEN 0 WHEN 'AMBER' THEN 1 ELSE 2 END ASC, "
             "uncertainty_score DESC, sample_id ASC"
         )
@@ -404,6 +404,9 @@ class AnnotatorDB:
                     norm_ann, errors, warnings = lint_and_normalize_board(norm_ann, game=row_game)
                 elif kind == "UPPER_STRIP":
                     norm_ann, errors, warnings = lint_and_normalize_strip(norm_ann)
+                if status == "FLAGGED":
+                    # Never block marking a half-annotated or mysterious sample as `FLAGGED` (`存疑待查`)!
+                    errors = []
 
             if errors:
                 return {"ok": False, "errors": errors, "warnings": warnings}
@@ -429,6 +432,9 @@ class AnnotatorDB:
 
             if status == "REJECTED":
                 new_crop_v = 0
+                new_label_v = 0
+            elif status == "FLAGGED":
+                new_crop_v = 0 if kind == "RAW_SCENE" else int(row["crop_verified"])
                 new_label_v = 0
             elif kind == "RAW_SCENE":
                 new_crop_v = 1 if status == "REVIEWED" else 0
@@ -1120,16 +1126,20 @@ class AnnotatorDB:
             g_id: {
                 "raw_total": 0,
                 "raw_pending": 0,
+                "raw_flagged": 0,
                 "raw_approved": 0,
                 "raw_rejected": 0,
                 "board_unlocked": 0,
                 "board_pending": 0,
+                "board_flagged": 0,
                 "board_verified": 0,
                 "strip_unlocked": 0,
                 "strip_pending": 0,
+                "strip_flagged": 0,
                 "strip_verified": 0,
                 "popup_unlocked": 0,
                 "popup_pending": 0,
+                "popup_flagged": 0,
                 "popup_verified": 0,
                 "patch_unlocked": int(verified_patches_by_game.get(g_id, 0)),
                 "verified_ready": 0,
@@ -1153,7 +1163,7 @@ class AnnotatorDB:
                 k,
                 {
                     "total": 0, "RED": 0, "AMBER": 0, "GREEN": 0,
-                    "REVIEWED": 0, "AUTO_GREEN": 0, "PENDING": 0, "REJECTED": 0,
+                    "REVIEWED": 0, "FLAGGED": 0, "AUTO_GREEN": 0, "PENDING": 0, "REJECTED": 0,
                     "VERIFIED_READY": 0,
                 },
             )
@@ -1175,10 +1185,10 @@ class AnnotatorDB:
             gp = by_game_pipeline.setdefault(
                 g,
                 {
-                    "raw_total": 0, "raw_pending": 0, "raw_approved": 0, "raw_rejected": 0,
-                    "board_unlocked": 0, "board_pending": 0, "board_verified": 0,
-                    "strip_unlocked": 0, "strip_pending": 0, "strip_verified": 0,
-                    "popup_unlocked": 0, "popup_pending": 0, "popup_verified": 0,
+                    "raw_total": 0, "raw_pending": 0, "raw_flagged": 0, "raw_approved": 0, "raw_rejected": 0,
+                    "board_unlocked": 0, "board_pending": 0, "board_flagged": 0, "board_verified": 0,
+                    "strip_unlocked": 0, "strip_pending": 0, "strip_flagged": 0, "strip_verified": 0,
+                    "popup_unlocked": 0, "popup_pending": 0, "popup_flagged": 0, "popup_verified": 0,
                     "patch_unlocked": int(verified_patches_by_game.get(g, 0)),
                     "verified_ready": 0,
                 },
@@ -1187,6 +1197,8 @@ class AnnotatorDB:
                 gp["raw_total"] += cnt
                 if st == "PENDING":
                     gp["raw_pending"] += cnt
+                elif st == "FLAGGED":
+                    gp["raw_flagged"] += cnt
                 elif st == "REVIEWED" and cv == 1:
                     gp["raw_approved"] += cnt
                 elif st == "REJECTED":
@@ -1196,18 +1208,24 @@ class AnnotatorDB:
                     gp["board_unlocked"] += cnt
                     if is_v4_ready:
                         gp["board_verified"] += cnt
+                    elif st == "FLAGGED":
+                        gp["board_flagged"] += cnt
                     else:
                         gp["board_pending"] += cnt
                 elif k == "UPPER_STRIP":
                     gp["strip_unlocked"] += cnt
                     if is_v4_ready:
                         gp["strip_verified"] += cnt
+                    elif st == "FLAGGED":
+                        gp["strip_flagged"] += cnt
                     else:
                         gp["strip_pending"] += cnt
                 elif k == "ENEMY_POPUP":
                     gp["popup_unlocked"] += cnt
                     if is_v4_ready:
                         gp["popup_verified"] += cnt
+                    elif st == "FLAGGED":
+                        gp["popup_flagged"] += cnt
                     else:
                         gp["popup_pending"] += cnt
                 if is_v4_ready:

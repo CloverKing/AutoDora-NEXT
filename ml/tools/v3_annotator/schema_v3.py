@@ -277,7 +277,7 @@ assert len(ENEMY_ICON_V4_CLASSES) == 43
 
 ENEMY_ICON_UI_CATEGORIES: list[dict[str, str]] = [
     {"id": "HOT", "zh": "★高频常用"},
-    {"id": "ALL", "zh": "全部(119)"},
+    {"id": "ALL", "zh": "全部(124)"},
     {"id": "COMBO_ELEM", "zh": "连击·粒数·多属"},
     {"id": "SHAPE_PUZZLE", "zh": "拼图·形状·直排"},
     {"id": "PROT_RACE_FORBID", "zh": "强化·加护·7族·禁消"},
@@ -417,11 +417,15 @@ ENEMY_ICON_UI_CATALOG: list[dict[str, Any]] = [
 
     # --- Category 5: ORB_MARK (特殊珠 · 视觉遮蔽 · 6大印记/四气) ---
     _ic("ICON_VOID_MARK", "ICON_VOID_MARK", "ORB_MARK", "虚之印记(10重即死)", "xzyj voidmark yinji", hot=True, elem=True, digit=True),
-    _ic("ENC_019_POWER_MARK", "ICON_VOID_MARK", "ORB_MARK", "力的印记", "ldyj lideyinji powermark 19", enc="#19"),
-    _ic("ENC_068_YIN_QI", "ICON_VOID_MARK", "ORB_MARK", "阴之气(净化印记)", "yzq yinzhiqi jinghua 68", enc="#68"),
-    _ic("ENC_069_YANG_QI", "ICON_VOID_MARK", "ORB_MARK", "阳之气(淡化印记)", "yzq yangzhiqi danhua 69", enc="#69"),
-    _ic("ENC_072_THUNDER_QI", "ICON_VOID_MARK", "ORB_MARK", "雷之气(除雷印记)", "lzq leizhiqi chulei 72", enc="#72"),
-    _ic("ENC_073_FLAME_QI", "ICON_VOID_MARK", "ORB_MARK", "炎之气(消炎印记)", "yzq yanzhiqi xiaoyan 73", enc="#73"),
+    _ic("ENC_019_POWER_MARK", "ICON_VOID_MARK", "ORB_MARK", "力的印记", "ldyj lideyinji powermark 19", enc="#19", elem=True),
+    _ic("ENC_068_YIN_QI", "ICON_VOID_MARK", "ORB_MARK", "阴之气(层数光环)", "yzq yinzhiqi 68", enc="#68", digit=True),
+    _ic("UI_MARK_GAZE", "ICON_VOID_MARK", "ORB_MARK", "净化印记(金圈满月·减阴气)", "jhyj jinghuayinji manyue 15 68", enc="印#15", elem=True),
+    _ic("ENC_069_YANG_QI", "ICON_VOID_MARK", "ORB_MARK", "阳之气(层数光环)", "yzq yangzhiqi 69", enc="#69", digit=True),
+    _ic("UI_MARK_CHASE", "ICON_VOID_MARK", "ORB_MARK", "淡化印记(红圈白剑·减阳气)", "dhyj danhuayinji baijian 14 69", enc="印#14", elem=True),
+    _ic("ENC_072_THUNDER_QI", "ICON_VOID_MARK", "ORB_MARK", "雷之气(层数光环)", "lzq leizhiqi 72", enc="#72", digit=True),
+    _ic("UI_MARK_WEATHER", "ICON_VOID_MARK", "ORB_MARK", "除雷印记(铜圈雷针·减雷气)", "clyj chuleiyinji leizhen 19 72", enc="印#19", elem=True),
+    _ic("ENC_073_FLAME_QI", "ICON_VOID_MARK", "ORB_MARK", "炎之气(红翼层数光环)", "yzq yanzhiqi 73", enc="#73", digit=True),
+    _ic("UI_MARK_SCORCH", "ICON_VOID_MARK", "ORB_MARK", "消炎印记(红圈绿叶·减炎气)", "xyyj xiaoyanyinji lvye shanzi 18 73", enc="印#18", elem=True),
     _ic("ICON_MONOCHROME_DISGUISE", "ICON_MONOCHROME_DISGUISE", "ORB_MARK", "幽闭空间(黑白灰度)", "ybkj heibai monochrome 48", enc="#48"),
     _ic("ENC_049_DISGUISE", "ICON_MONOCHROME_DISGUISE", "ORB_MARK", "移形换影(伪装骗色)", "yxhy yixing disguise 49", enc="#49"),
     _ic("ENC_038_SPOTLIGHT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "漆黑照明/结聚(问号暗屏)", "qhzm qhjj darkness 38 42", enc="#38"),
@@ -431,7 +435,8 @@ ENEMY_ICON_UI_CATALOG: list[dict[str, Any]] = [
     _ic("UI_COAGULATED_HINT", "ICON_FROZEN_PETRIFIED_HINT", "ORB_MARK", "凝结符石先兆", "nj ningjie coagulated"),
     _ic("ICON_WEATHERED_BOMB_HINT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "风化符石先兆", "fh fenghua weathered"),
     _ic("UI_BOMB_HINT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "爆破炸弹符石先兆", "zd zhadan bomb"),
-    _ic("UI_THORN_HINT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "荆棘/化血锁符石先兆", "jj hxs jingji thorn"),
+    _ic("UI_BLOOD_LOCK_HINT", "ICON_WEAKENED_FORBID", "ORB_MARK", "锁定/化血符石先兆(藤石)", "sdfs hxfs suoding huaxue tengshi lock 08", enc="珠#08", elem=True),
+    _ic("UI_THORN_HINT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "荆棘/钢线符石先兆", "jj gx jingji gangxian thorn"),
     _ic("ICON_LUMINOUS", "ICON_LUMINOUS", "ORB_MARK", "流光符石盾", "lg liuguang luminous"),
     _ic("UI_MUSIC_ORB_HINT", "ICON_LUMINOUS", "ORB_MARK", "音乐符石先兆", "yyfs yinyue music"),
     _ic("UI_FOAM_ORB_HINT", "ICON_WEAKENED_FORBID", "ORB_MARK", "泡沫符石先兆", "pmfs paomo foam"),
@@ -1241,7 +1246,7 @@ def get_ui_schema_bundle() -> dict[str, Any]:
                 {
                     "step_no": "②",
                     "mode": "STRIP",
-                    "title": "② 敌技顶栏框标 (全百科114项)",
+                    "title": "② 敌技顶栏框标 (全百科124项)",
                     "prereq": "strip_unlocked",
                     "prereq_msg": "请先在「⓪ 原始抽帧与四区质检」中放行至少 1 张含『敌人与敌技区』的纯净帧（未过 ⓪ 的脏数据严禁流入 ②）！",
                     "desc": "训练 #3 EnemyIconUnifiedV4：完整覆盖百科 98 项敌技 + 7 大种族盾 + 全部特殊珠/印记及非转珠负样本图标，支持分类秒选与画布原位快选。",
