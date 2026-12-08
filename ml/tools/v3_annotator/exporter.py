@@ -380,6 +380,7 @@ def export_verified_v4_dataset(
             sp: {
                 "a": [], "b": [], "y": [], "m": [],
                 "unm_y": [], "unm_m": [],
+                "hig_y": [], "hig_m": [],
                 "ta": [], "tb": [], "buoy_y": [], "buoy_m": [],
                 "slot_y": [], "slot_m": [],
                 "w": [], "vid": [], "sid": [],
@@ -484,6 +485,15 @@ def export_verified_v4_dataset(
                     dtype=np.float32,
                 )
 
+                hig_y = np.asarray(
+                    [1.0 if ("HIGANBANA_TERRAIN" in (c.get("hazards") or [])) else 0.0 for c in cells],
+                    dtype=np.float32,
+                )
+                hig_m = np.asarray(
+                    [0.0 if (not is_valid or c.get("ignore_cell") or c.get("overlays_uncertain")) else 1.0 for c in cells],
+                    dtype=np.float32,
+                )
+
                 if cols == 6 and rows_n in tos_buckets:
                     bucket = tos_buckets[rows_n][split]
                     bucket["a"].append(np.asarray(ima, dtype=np.uint8))
@@ -492,6 +502,8 @@ def export_verified_v4_dataset(
                     bucket["m"].append(m_mat)
                     bucket["unm_y"].append(unm_y)
                     bucket["unm_m"].append(unm_m)
+                    bucket["hig_y"].append(hig_y)
+                    bucket["hig_m"].append(hig_m)
                     bucket["ta"].append(ta_arr)
                     bucket["tb"].append(tb_arr)
                     bucket["buoy_y"].append(np.int64(buoy_col))
@@ -520,6 +532,7 @@ def export_verified_v4_dataset(
                             "target_68": [round(float(x), 4) for x in y_mat[c_idx].tolist()],
                             "mask_68": [round(float(x), 4) for x in m_mat[c_idx].tolist()],
                             "is_unmatchable": bool("UNMATCHABLE" in (c.get("hazards") or [])),
+                            "is_higanbana_terrain": bool("HIGANBANA_TERRAIN" in (c.get("hazards") or [])),
                             "is_team_slot": False,
                             "has_team_buoy": False,
                             "weight": round(weight, 3),
@@ -540,6 +553,7 @@ def export_verified_v4_dataset(
                                 "target_68": [0.0] * 68,
                                 "mask_68": [0.0] * 68,
                                 "is_unmatchable": False,
+                                "is_higanbana_terrain": False,
                                 "is_team_slot": True,
                                 "has_team_buoy": (buoy_col == (slot_i + 1)),
                                 "weight": round(weight, 3),
@@ -610,6 +624,8 @@ def export_verified_v4_dataset(
             masks=np.stack(d["m"], axis=0),
             unmatchable_label=np.stack(d["unm_y"], axis=0),
             unmatchable_mask=np.stack(d["unm_m"], axis=0),
+            higanbana_label=np.stack(d["hig_y"], axis=0),
+            higanbana_mask=np.stack(d["hig_m"], axis=0),
             team_bar_a=np.stack(d["ta"], axis=0),
             team_bar_b=np.stack(d["tb"], axis=0),
             buoy_label=np.asarray(d["buoy_y"], dtype=np.int64),

@@ -21,6 +21,7 @@ from typing import Any
 
 from PIL import Image
 
+import ml.tools.v3_annotator.db as _db_mod
 import ml.tools.v3_annotator.ref_atlas as _ref_atlas_mod
 import ml.tools.v3_annotator.schema_v3 as _schema_v3_mod
 from ml.tools.v3_annotator.db import AnnotatorDB
@@ -47,6 +48,12 @@ def _maybe_hot_reload_atlas_and_schema(handler: Any) -> None:
     if s_mt != _HOT_MTIMES["schema"]:
         _HOT_MTIMES["schema"] = s_mt
         importlib.reload(_schema_v3_mod)
+        # Rebind reloaded lint & normalizer functions into `db` module so live saves accept new schema items without server restart!
+        _db_mod.lint_and_normalize_board = _schema_v3_mod.lint_and_normalize_board
+        _db_mod.lint_and_normalize_raw_scene = _schema_v3_mod.lint_and_normalize_raw_scene
+        _db_mod.lint_and_normalize_strip = _schema_v3_mod.lint_and_normalize_strip
+        _db_mod.make_default_board_annotation = _schema_v3_mod.make_default_board_annotation
+        _db_mod.preview_parse_popup_lines = _schema_v3_mod.preview_parse_popup_lines
     if a_mt != _HOT_MTIMES["atlas"]:
         _HOT_MTIMES["atlas"] = a_mt
         importlib.reload(_ref_atlas_mod)

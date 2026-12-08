@@ -548,7 +548,8 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         self.assertEqual(len(sc["variants"]), 4)
                         self.assertEqual(len(sc["tos_orb_hazards"]), 20)
                         self.assertIn("UNMATCHABLE", [h["id"] for h in sc["tos_orb_hazards"]])
-                        self.assertEqual(len(sc["tos_terrains"]), 19)
+                        self.assertEqual(len(sc["tos_terrains"]), 20)
+                        self.assertIn("HIGANBANA_TERRAIN", [t["id"] for t in sc["tos_terrains"]])
                         self.assertEqual([t["id"] for t in sc["tos_terrains"] if "PUZZLE" in t["id"]], ["PUZZLE"])
                         burst_spec = next(x for x in sc["enemy_icons_ui"] if x["ui_id"] == "ICON_ELEM_BURST")
                         self.assertTrue(burst_spec["hot"])
@@ -643,6 +644,7 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         ("OVERLAY", "TRAFFIC_END_STOP"),
                         ("OVERLAY", "MIASMA"),
                         ("OVERLAY", "MUD_SWAMP"),
+                        ("OVERLAY", "HIGANBANA_TERRAIN"),
                         ("PAD_ELEMENT", "POISON"),
                         ("PAD_ELEMENT", "BOMB"),
                         ("PAD_FLAG", "SUPER_BLIND"),
@@ -738,9 +740,12 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     unm_ann = make_default_board_annotation(6, 5)
                     unm_ann["cells"][9]["element"] = "HEART"
                     unm_ann["cells"][9]["hazards"] = ["UNMATCHABLE"]
+                    unm_ann["cells"][10]["element"] = "WATER"
+                    unm_ann["cells"][10]["hazards"] = ["HIGANBANA_TERRAIN"]
                     unm_norm, unm_err, _ = lint_and_normalize_board(unm_ann, game="tos")
                     self.assertEqual(unm_err, [])
                     self.assertIn("UNMATCHABLE", unm_norm["cells"][9]["hazards"])
+                    self.assertIn("HIGANBANA_TERRAIN", unm_norm["cells"][10]["hazards"])
                     db.save_sample_annotation("b_dis_clear", unm_norm, status="REVIEWED")
                     self.assertEqual(db.get_sample("b_dis_clear")["disagreement_indices"], [])
                     exp_res = export_verified_v4_dataset(db, root / "v4_unm_exp")
@@ -749,7 +754,9 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     self.assertGreaterEqual(len(npz_files), 1)
                     with np.load(npz_files[0]) as d_unm:
                         self.assertIn("unmatchable_label", d_unm.files)
+                        self.assertIn("higanbana_label", d_unm.files)
                         self.assertEqual(float(d_unm["unmatchable_label"][0, 9]), 1.0)
+                        self.assertEqual(float(d_unm["higanbana_label"][0, 10]), 1.0)
                 finally:
                     srv.shutdown()
                     srv.server_close()

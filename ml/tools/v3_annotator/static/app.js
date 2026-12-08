@@ -23,6 +23,7 @@
     COAGULATED: "凝", FOAM: "泡", LUMINOUS: "流", MAGIC_ORB: "魔", BLOOD_THORN: "刺",
     STICKY_CORROSION: "黏", MIASMA: "瘴", CHAR_ORB_TERRAIN: "角", LIGHT_PRISON: "牢",
     BARRIER_TERRAIN: "界", TIME_REDUCE_TERRAIN: "缩", MUD_SWAMP: "沼", BOARD_STARTING_BUOY: "标",
+    HIGANBANA_TERRAIN: "葬花",
     CORRODED: "腐", WITHERED_VINE: "藤", SLEEP: "眠", FLAME_TERRAIN: "炎",
     ENHANCED: "+", MINUS: "-", LOCKED: "锁", BLIND: "暗", SUPER_BLIND: "超暗",
     CLOUD: "云", TAPE: "封", ROULETTE: "轮", NAIL: "钉", COMBO_DROP: "豆", UNMATCHABLE: "禁",
@@ -51,7 +52,7 @@
   const V4_TERRAIN_SET = new Set([
     "STICKY_CORROSION", "MIASMA", "CHAR_ORB_TERRAIN", "LIGHT_PRISON",
     "BARRIER_TERRAIN", "TIME_REDUCE_TERRAIN", "MUD_SWAMP",
-    "BOARD_STARTING_BUOY", "FLAME_TERRAIN",
+    "BOARD_STARTING_BUOY", "FLAME_TERRAIN", "HIGANBANA_TERRAIN",
   ]);
   const SLOT_ATTR_CYCLE = ["UNKNOWN", "WATER", "FIRE", "WOOD", "LIGHT", "DARK", "EMPTY"];
   const SLOT_ATTR_ZH = {
@@ -223,7 +224,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "26";
+  const REF_VER = "27";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -1621,8 +1622,8 @@
             ctx.strokeRect(x + 4.5, y + 4.5, cw - 9, ch - 9);
           }
           if (hasV4Terrain) {
-            ctx.strokeStyle = "#2dd4bf";
-            ctx.lineWidth = 2.1;
+            ctx.strokeStyle = hzs.includes("HIGANBANA_TERRAIN") ? "#f472b6" : "#2dd4bf";
+            ctx.lineWidth = 2.2;
             ctx.strokeRect(x + 3.5, y + 3.5, cw - 7, ch - 7);
           }
           if (ovs.includes("TRAFFIC_LIGHT_MARKER")) {

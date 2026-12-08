@@ -114,13 +114,14 @@ V4_TERRAIN_EXTRA_IDS = (
 V4_ORB_PRIMARY_EXTRA_IDS = ("BLESSED_SHIELD", "MUSIC_ORB")
 V4_ORB_RARE_EXTRA_IDS = ("CORRODED", "WITHERED_VINE", "SLEEP")
 
-EXTRA_UI_HAZARD_IDS = [*EXTRA_STATE_NAMES_V4, "UNMATCHABLE"]
+EXTRA_UI_HAZARD_IDS = [*EXTRA_STATE_NAMES_V4, "UNMATCHABLE", "HIGANBANA_TERRAIN"]
 ALL_UI_HAZARD_NAMES = list(dict.fromkeys([*HAZARD_NAMES, *EXTRA_UI_HAZARD_IDS]))
 VALID_UI_HAZARDS = set(ALL_UI_HAZARD_NAMES)
 
 HAZARD_LABELS_ZH = {
     "BLESSED_SHIELD": "加护白盾",
     "UNMATCHABLE": "禁咒/禁消(⊘)",
+    "HIGANBANA_TERRAIN": "彼岸葬花(+2C)",
     "ELECTRIFIED": "电击",
     "WEATHERED": "风化",
     "FROZEN": "冻结(半冰)",
@@ -199,6 +200,7 @@ TOS_UNIFIED_TERRAIN_CARDS: list[dict[str, Any]] = [
     {"id": "MIASMA", "zh": "瘴气地形", "key": "", "kind": "V4_TERRAIN"},
     {"id": "TIME_REDUCE_TERRAIN", "zh": "缩时地形", "key": "", "kind": "V4_TERRAIN"},
     {"id": "MUD_SWAMP", "zh": "泥沼地形", "key": "", "kind": "V4_TERRAIN"},
+    {"id": "HIGANBANA_TERRAIN", "zh": "彼岸葬花(+2C)", "key": "", "kind": "V4_TERRAIN"},
 ]
 
 PUZZLE_SUBMODES = ["NONE", "NORMAL", "STRICT", "DUAL_1", "DUAL_2"]
@@ -627,9 +629,10 @@ def cell_dict_to_68_vec_and_mask(
                 mask[idx_v4] = 0.0
         if bool(cell.get("overlays_uncertain", False)):
             for st in V4_TERRAIN_EXTRA_IDS:
-                idx_v4 = SLICE_EXTRA_STATES_V4[0] + EXTRA_STATE_TO_IDX_V4[st]
-                vec[idx_v4] = 0.0
-                mask[idx_v4] = 0.0
+                if st in EXTRA_STATE_TO_IDX_V4:
+                    idx_v4 = SLICE_EXTRA_STATES_V4[0] + EXTRA_STATE_TO_IDX_V4[st]
+                    vec[idx_v4] = 0.0
+                    mask[idx_v4] = 0.0
 
     # V4 7-class Corner Marks [61:68]
     cm = cell.get("corner_mark", "NONE")
@@ -1210,7 +1213,7 @@ def get_ui_schema_bundle() -> dict[str, Any]:
         "THORN", "PURGATORY_FIRE", "BLACK_WHITE", "QUESTION", "UNMATCHABLE",
     ]
     rare_haz_order = list(V4_ORB_RARE_EXTRA_IDS)
-    haz_order = [*orb_haz_order, *V4_TERRAIN_EXTRA_IDS, *rare_haz_order]
+    haz_order = [*orb_haz_order, *V4_TERRAIN_EXTRA_IDS, "HIGANBANA_TERRAIN", *rare_haz_order]
     haz_keys = {"BLESSED_SHIELD": "K"}
 
     game_workflows = {

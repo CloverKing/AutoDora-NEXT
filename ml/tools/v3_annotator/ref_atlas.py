@@ -93,6 +93,7 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:TIME_REDUCE_TERRAIN": "缩时地形(#53)：格位呈现沙漏时钟波纹，经过会扣减转珠时间",
     "HAZARD:MUD_SWAMP": "泥沼地形(#80)：深棕泥浆气泡沼泽覆盖格位，触碰缩时并封印成员攻击",
     "HAZARD:BOARD_STARTING_BUOY": "盘面起动浮标(#87)：单颗符石正上方悬浮发光青白/金黄菱形起手浮标",
+    "HAZARD:HIGANBANA_TERRAIN": "彼岸葬花地型(我方+2C增益地形)：13周年黑金『萬法根念‧阿賴耶識 / 最勝龍雷‧帝釋天』角色符石制造的专属正面地形，格位右下角绽放【猩红彼岸花+蓝紫冥花簇】；每消除格内 1 粒符石额外 +2 Combo，请保留珠子底色并点涂叠加！",
     "HAZARD:CORRODED": "腐化符石(#43)：暗黑紫红裂痕腐化珠态",
     "HAZARD:WITHERED_VINE": "枯藤符石(#91)：珠体缠绕干枯棕褐藤蔓（无铁刺）",
     "HAZARD:SLEEP": "睡眠符石(#48)：珠面带催眠气泡 / Zzz 沉睡徽记",
@@ -119,6 +120,7 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "OVERLAY:MUD_SWAMP": "泥沼地形(#80)：格位覆盖深棕泥浆漩涡沼泽，触碰缩时并令成员陷入无法攻击状态",
     "OVERLAY:FLAME_TERRAIN": "火焰终点(#29 必停格)：指定停手格旋转粉红火焰漩涡（敌技栏为#29红圈火焰纹章），必须在该格结束转珠",
     "OVERLAY:BOARD_STARTING_BUOY": "盘面格内起动浮标(#87)：单颗符石正上方悬浮发光青金菱形浮标，必须从该盘面格起手",
+    "OVERLAY:HIGANBANA_TERRAIN": "彼岸葬花地型(我方+2C增益地形)：13周年黑金『萬法根念‧阿賴耶識 / 最勝龍雷‧帝釋天』角色符石制造的专属正面地形，格位右下角绽放【猩红彼岸花+蓝紫冥花簇】；每消除格内 1 粒符石额外 +2 Combo，请保留珠子底色并点涂叠加！",
     # 6 Official Corner Marks
     "MARK:NONE": "无敌技角标印记：右上角无印记（若有种族章请在上方『7大种族圆章』标定）",
     "MARK:VOID_MARK": "虚之印记(#16)：珠体右上角悬浮【紫粉圆环+彼岸花】圆印（每消除 1 粒叠 1 层，满 10 重回合末即死！）",
@@ -490,7 +492,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v26.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v27.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -1247,6 +1249,42 @@ class ReferenceIconAtlas:
 
         if item_id == "BOARD_STARTING_BUOY":
             return self._build_starting_buoy_icon(on_portrait=False)
+
+        if item_id == "HIGANBANA_TERRAIN":
+            # Authentic `彼岸葬花地型` (Alaya / Sakra +2C positive terrain: bottom-right crimson spider-lily + indigo-violet flower cluster)
+            for cand_rel in (
+                "backups/corpus_lake/tos/user_media_staging/chat_attachment_20261207_112740_media_1795533937343_422a0523_9abab028/boards/scene_000_t0.0s_6x5_a.png",
+                "ml/datasets/v3_annotator_workspace/verified_crops/tos/media_1795533937343_422a0523_9abab028/raw__tos__media_1795533937343_422a0523_9abab028__s000_board_a.png",
+            ):
+                p_hig = self.repo_root / cand_rel
+                if p_hig.is_file():
+                    im_b = Image.open(p_hig).convert("RGB")
+                    bw, bh = im_b.size
+                    cw, ch = bw / 6.0, bh / 5.0
+                    cell = np.asarray(
+                        im_b.crop((int(round(4.01 * cw)), int(round(1.01 * ch)), int(round(4.99 * cw)), int(round(1.99 * ch)))),
+                        dtype=np.uint8,
+                    )
+                    return self._render_board_crop_on_canvas(cell)
+            orb = self._get_studio_base_orb("WATER")
+            canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+            veil = Image.new("RGBA", (ICON_PX, ICON_PX), (0, 0, 0, 0))
+            vd = ImageDraw.Draw(veil)
+            vd.ellipse((46, 44, 106, 104), fill=(192, 38, 211, 78))
+            for fx, fy in ((64, 88), (82, 92), (92, 76)):
+                for ang in range(0, 360, 72):
+                    rad = np.deg2rad(ang)
+                    px, py = int(round(fx + 9 * np.cos(rad))), int(round(fy + 9 * np.sin(rad)))
+                    vd.line((fx, fy, px, py), fill=(129, 140, 248, 245), width=4)
+                vd.ellipse((fx - 3, fy - 3, fx + 3, fy + 3), fill=(30, 27, 75, 255))
+            cx, cy = 72, 68
+            for ang in range(0, 360, 30):
+                rad = np.deg2rad(ang)
+                px, py = int(round(cx + 15 * np.cos(rad))), int(round(cy + 15 * np.sin(rad)))
+                vd.line((cx, cy, px, py), fill=(225, 29, 72, 245), width=3)
+            vd.ellipse((cx - 7, cy - 7, cx + 7, cy + 7), fill=(159, 18, 57, 255))
+            canvas.alpha_composite(veil, (0, 0))
+            return canvas
 
         # 4) Rare / Legacy Reserved Slot Composites (`CORRODED`, `WITHERED_VINE`, `SLEEP`) — clean visual orbs, zero red circles!
         if item_id == "CORRODED":
