@@ -290,7 +290,6 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ENC_046_COMBO_NULLIFY": ["ENC:046", "ICON832"],
     "ICON_FORBID_ALL": ["ICON021", "ICON107", "ENC:010"],
     "ENC_062_RECOVERY_REVERSAL": ["ENC:062", "ICON533"],
-    "UI_REQUIRE_ELEM_SHIELD": ["ICON047", "ICON046", "ICON048"],
     "ENC_004_TWO_ELEM": ["ENC:004", "ICON091"],
     "ICON_THREE_ELEMENTS": ["ENC:005", "ICON092"],
     "ENC_006_FOUR_ELEM": ["ENC:006", "ICON093"],
@@ -308,9 +307,10 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ICON_MAX_ELEM_ORBS": ["SYNTH_MAX_ELEM_ORBS"],
     "ICON_FULL_BOARD_CLEAR": ["ENC:011", "ICON615"],
     "ICON_CLEAR_ALL_ELEMENT": ["ENC:012", "ICON381"],
+    "UI_CLEAR_ALL_FRAME": ["ICON145", "ICON116", "ICON047"],
     "UI_CLEAR_ALL_VORTEX": ["ICON381", "ICON382", "ICON385"],
     "ICON_ORB_PROTECTION": ["ICON464", "STATUS:status_06"],
-    "UI_ORB_PROT_CHAIN": ["ICON1433", "ICON464"],
+    "UI_ORB_PROT_SILVER": ["MODERN_ORB_PROT", "ICON1055", "ICON464"],
     "ICON_RACE_SHIELD": ["ICON774", "ICON775", "ICON1491"],
     "RACE_SHIELD_GOD": ["ICON1491", "ICON413"],
     "RACE_SHIELD_DEMON": ["ICON1489", "ICON410"],
@@ -529,7 +529,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v31.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v32.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -1082,6 +1082,26 @@ class ReferenceIconAtlas:
                 im = Image.open(p).convert("RGB")
                 w, h = im.size
                 return im.crop((int(w * 0.05), int(h * 0.05), int(w * 0.95), int(h * 0.95))).convert("RGBA")
+            return None
+        if spec == "MODERN_ORB_PROT":
+            p_mp = (
+                self.repo_root
+                / "ml"
+                / "datasets"
+                / "phase4_v3"
+                / "supplements"
+                / "20261206"
+                / "enemy_icon_20261206"
+                / "sprites"
+                / "modern_orb_prot_icon1055.png"
+            )
+            if p_mp.is_file():
+                im_mp = Image.open(p_mp).convert("RGBA")
+                arr = np.asarray(im_mp)
+                ys, xs = np.nonzero(arr[..., 3] > 20)
+                if len(xs) > 10:
+                    im_mp = im_mp.crop((max(0, int(xs.min()) - 2), max(0, int(ys.min()) - 2), min(im_mp.width, int(xs.max()) + 3), min(im_mp.height, int(ys.max()) + 3)))
+                return im_mp
             return None
         if spec == "NO_ARROW_ANTI_FW":
             p_mod = (

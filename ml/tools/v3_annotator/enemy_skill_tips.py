@@ -116,10 +116,6 @@ ENEMY_ICON_TIPS_ZH: dict[str, str] = {
         "【#81 寒之氣（禁天降光環）】（三柱幽蓝冰晶图标，ICON1549）：敌人散发寒之气，期间仅首批消除有效、后续掉落符石无法消除（物理等效禁天降）；"
         "底层归属 ICON_NO_CASCADE。"
     ),
-    "UI_REQUIRE_ELEM_SHIELD": (
-        "【必消指定屬性盾（單屬方框）】（灰框内单颗水/火/木/光/暗/心符石，ICON046~050/116）：本回合必须消除指定单属性符石才能造成伤害（常见于单属盾/首消某属盾）；"
-        "请勾选对应属性色（自动预设 1），底层归属 ICON_THREE_ELEMENTS。"
-    ),
     "ENC_004_TWO_ELEM": (
         "【#04 二屬同消盾】（银铜盾内嵌 2 颗不同色符石，ICON091）：本回合必须同时消除图标指定的 2 种属性符石方可对敌人造成伤害；"
         "请勾选盾牌内对应的 2 种属性（默认数值 2），底层归属 ICON_THREE_ELEMENTS。"
@@ -147,6 +143,11 @@ ENEMY_ICON_TIPS_ZH: dict[str, str] = {
     "ICON_CLEAR_ALL_ELEMENT": (
         "【#12 首消全某屬盾（? + ALL 灰框版）】（暗灰框单珠/问号叠加「ALL」）：首批消除版面上「所有」指定属性的符石（不能遗留任何 1 粒该色珠）方可破盾；"
         "请务必勾选对应的属性色！"
+    ),
+    "UI_CLEAR_ALL_FRAME": (
+        "【#12 首消全某屬盾（灰框單屬珠 · 現代實機版）】（暗灰方框内单颗水/火/木/光/暗/心符石或单属纹章，如 ICON145/116/046~050）："
+        "实机最常见的「全消心盾 / 全消水火木光暗盾」图标，要求首批消除场上所有该色符石（否则伤害变为 1）；"
+        "请务必勾选框内对应的属性色（例如灰框心珠勾选『心』），底层归属 ICON_CLEAR_ALL_ELEMENT。"
     ),
     "UI_CLEAR_ALL_VORTEX": (
         "【#12 首消全某屬盾（單屬黑旋渦版）】（单色属性珠内嵌黑色吞噬漩涡，ICON381~386）：与「?+ALL」同属【首消全某属盾】的经典外观变体，须首批清空版面全部该色符石；"
@@ -212,8 +213,8 @@ ENEMY_ICON_TIPS_ZH: dict[str, str] = {
         "【符石加護（青白光環盾）】（亮青色双环光盾，ICON464~489）：受加护的符石无法被引爆、移除或直接转化，部分敌技要求结算后版面留底 ≥1 粒该色加护珠；"
         "若指定属性色请勾选对应属性。"
     ),
-    "UI_ORB_PROT_CHAIN": (
-        "【鐵鏈鋼球盾（白邊護盾 / 禁轉防爆）】（红光铁链捆绑银白钢球，ICON1433）：提示版面存在受铁链护盾保护、不可被技能转化或引爆的符石；"
+    "UI_ORB_PROT_SILVER": (
+        "【符石加護（青光裂紋銀盾 · 現代實機版）】（银白金属盾表面发光青色裂纹，ICON1055）：当前版本真机最常见的无色/通用符石加护盾图标，对应版面发光白盾加护珠；"
         "底层归属 ICON_ORB_PROTECTION。"
     ),
     "ICON_ANTI_FIRST_WAVE": (
@@ -635,7 +636,6 @@ ENEMY_ICON_BOARD_PREVIEW_SPEC: dict[str, tuple[str, ...]] = {
     "ENC_088_WAVE2_COMBO": ("MINI_BOARD", "WAVE2_CASCADE"),
     "ICON_NO_CASCADE": ("MINI_BOARD", "NO_CASCADE"),
     "ENC_081_COLD_QI": ("MINI_BOARD", "COLD_QI"),
-    "UI_REQUIRE_ELEM_SHIELD": ("MINI_BOARD", "ELEM_1"),
     "ENC_004_TWO_ELEM": ("MINI_BOARD", "ELEM_2"),
     "ICON_THREE_ELEMENTS": ("MINI_BOARD", "ELEM_3"),
     "ENC_006_FOUR_ELEM": ("MINI_BOARD", "ELEM_4"),
@@ -643,6 +643,7 @@ ENEMY_ICON_BOARD_PREVIEW_SPEC: dict[str, tuple[str, ...]] = {
     "UI_SIX_ELEMENTS": ("MINI_BOARD", "ELEM_6"),
     "ICON_FULL_BOARD_CLEAR": ("MINI_BOARD", "FULL_BOARD_ALL"),
     "ICON_CLEAR_ALL_ELEMENT": ("MINI_BOARD", "CLEAR_ALL_ELEM"),
+    "UI_CLEAR_ALL_FRAME": ("MINI_BOARD", "CLEAR_ALL_ELEM"),
     "UI_CLEAR_ALL_VORTEX": ("MINI_BOARD", "CLEAR_ALL_ELEM"),
     "ICON_DIGITAL_COUNT": ("MINI_BOARD", "DIGITAL_NUM"),
     "ICON_MAX_ELEM_ORBS": ("MINI_BOARD", "MAX_ORBS"),
@@ -660,7 +661,7 @@ ENEMY_ICON_BOARD_PREVIEW_SPEC: dict[str, tuple[str, ...]] = {
     "ICON_ENCHANTED_BREAKTHROUGH": ("REF", "VARIANT", "ENCHANTED"),
     "UI_ENCHANTED_ORB_SHIELD": ("REF", "VARIANT", "ENCHANTED"),
     "ICON_ORB_PROTECTION": ("REF", "HAZARD", "BLESSED_SHIELD"),
-    "UI_ORB_PROT_CHAIN": ("REF", "HAZARD", "BLESSED_SHIELD"),
+    "UI_ORB_PROT_SILVER": ("REF", "HAZARD", "BLESSED_SHIELD"),
     "ICON_ANTI_FIRST_WAVE": ("MINI_BOARD", "ANTI_FIRST_PURE"),
     "UI_ANTI_FIRST_COUNTER": ("MINI_BOARD", "ANTI_FIRST_COUNTER"),
     "UI_ANTI_FW_BROKEN_SHIELD": ("MINI_BOARD", "ANTI_FIRST_PURE"),
