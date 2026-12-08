@@ -277,7 +277,7 @@ assert len(ENEMY_ICON_V4_CLASSES) == 43
 
 ENEMY_ICON_UI_CATEGORIES: list[dict[str, str]] = [
     {"id": "HOT", "zh": "★高频常用"},
-    {"id": "ALL", "zh": "全部(124)"},
+    {"id": "ALL", "zh": "全部(125)"},
     {"id": "COMBO_ELEM", "zh": "连击·粒数·多属"},
     {"id": "SHAPE_PUZZLE", "zh": "拼图·形状·直排"},
     {"id": "PROT_RACE_FORBID", "zh": "强化·加护·7族·禁消"},
@@ -376,7 +376,8 @@ ENEMY_ICON_UI_CATALOG: list[dict[str, Any]] = [
     # --- Category 3: PROT_RACE_FORBID (强化 · 加护 · 7大种族 · 禁消) ---
     _ic("ICON_ENCHANTED_BREAKTHROUGH", "ICON_ENCHANTED_BREAKTHROUGH", "PROT_RACE_FORBID", "强化突破盾(+)", "qhtp qianghua enchanted 03", enc="#03", hot=True, elem=True, preset_ench=True),
     _ic("ICON_ORB_PROTECTION", "ICON_ORB_PROTECTION", "PROT_RACE_FORBID", "符石加护(留底≥1)", "fsjh jiahu protection", hot=True, elem=True),
-    _ic("ICON_ANTI_FIRST_WAVE", "ICON_ANTI_FIRST_WAVE", "PROT_RACE_FORBID", "反首消符石盾", "fsx fanshouxiao antifirst 10", enc="#10", hot=True, elem=True),
+    _ic("ICON_ANTI_FIRST_WAVE", "ICON_ANTI_FIRST_WAVE", "PROT_RACE_FORBID", "反首消盾(无箭头·纯减伤)", "fsx fanshouxiao antifirst wujiantou 10", enc="#10", hot=True, elem=True),
+    _ic("UI_ANTI_FIRST_COUNTER", "ICON_ANTI_FIRST_WAVE", "PROT_RACE_FORBID", "反首消反击盾(带反弹箭头)", "fsxfj fanshouxiaofanji fanji xishou counter arrow 10", enc="#10反", hot=True, elem=True),
     _ic("ENC_046_COMBO_NULLIFY", "ICON_ANTI_FIRST_WAVE", "PROT_RACE_FORBID", "符石连击零化", "fsljlh linghua 46", enc="#46", elem=True),
     _ic("ICON_FORBID_ALL", "ICON_FORBID_ALL", "PROT_RACE_FORBID", "绝对禁消属性盾", "jdjx jinxiao forbid", hot=True, elem=True),
     _ic("ENC_062_RECOVERY_REVERSAL", "ICON_FORBID_ALL", "PROT_RACE_FORBID", "回复颠倒(消心反伤)", "hfdd huifudiandao heart 62", enc="#62", hot=True, elem=True, preset_elem=[0, 0, 0, 0, 0, 1]),
@@ -1246,7 +1247,7 @@ def get_ui_schema_bundle() -> dict[str, Any]:
                 {
                     "step_no": "②",
                     "mode": "STRIP",
-                    "title": "② 敌技顶栏框标 (全百科124项)",
+                    "title": "② 敌技顶栏框标 (全百科125项)",
                     "prereq": "strip_unlocked",
                     "prereq_msg": "请先在「⓪ 原始抽帧与四区质检」中放行至少 1 张含『敌人与敌技区』的纯净帧（未过 ⓪ 的脏数据严禁流入 ②）！",
                     "desc": "训练 #3 EnemyIconUnifiedV4：完整覆盖百科 98 项敌技 + 7 大种族盾 + 全部特殊珠/印记及非转珠负样本图标，支持分类秒选与画布原位快选。",

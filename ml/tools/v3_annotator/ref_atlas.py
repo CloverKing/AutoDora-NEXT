@@ -136,6 +136,8 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "ICON:UI_MARK_GAZE": "【淨化印記】敌技状态栏附着图标(#15 · 常伴随 #68 阴之气一同出现)：金圈内嵌满月星芒，每消除 1 粒净化印记符石减少敌人阴之气！",
     "ICON:UI_MARK_WEATHER": "【除雷印記】敌技状态栏附着图标(#19 · 常伴随 #72 雷之气一同出现)：铜金圆环内嵌避雷针电弧，每消除 1 粒除雷印记符石减少敌人 1 层雷之气！",
     "ICON:UI_BLOOD_LOCK_HINT": "【鎖定符石 / 化血符石】通用状态栏图标(ICON222 褐灰藤石块 / ICON196 单属石藤珠)：敌人每回合或进场将全版/指定符石锁定或化血（未被消除时回血、扣血或减攻）！",
+    "ICON:ICON_ANTI_FIRST_WAVE": "【反首消X符石盾】（银铜盾+属性珠·无反弹箭头）：首批消除指定属性符石时，敌人承受伤害变为 1（仅减伤、无反击伤害；解盾策略：首批禁消该色、允许次批天降消除）！",
+    "ICON:UI_ANTI_FIRST_COUNTER": "【反首消X符石‧吸收反擊盾】（银铜盾+属性珠+白色「<↘」折线反弹箭头）：首批消除指定属性符石时，敌人不受伤/吸收回复等量生命力，并向召唤师发动自身攻击力 100%/200% 反击（转珠解盾同为首批禁消该色，共用 ICON_ANTI_FIRST_WAVE 训练大类并保留细分标记）！",
     # P&D 0 & Classic P&D Visual Tips
     "PAD_ELEMENT:WATER": "水宝珠 (Water)：蔚蓝色圆形宝珠",
     "PAD_ELEMENT:FIRE": "火宝珠 (Fire)：绯红色圆形宝珠",
@@ -272,7 +274,8 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ICON_EQUAL_COMBO": ["ENC:009", "ICON225"],
     "ICON_NO_CASCADE": ["ENC:066", "ICON1378"],
     "ENC_081_COLD_QI": ["ENC:081", "ICON1549"],
-    "ICON_ANTI_FIRST_WAVE": ["ENC:010", "ICON402"],
+    "ICON_ANTI_FIRST_WAVE": ["NO_ARROW_ANTI_FW", "ENC:010", "ICON402"],
+    "UI_ANTI_FIRST_COUNTER": ["ICON418", "ENC:010", "ICON422", "SYNTH_ANTI_FW_COUNTER"],
     "ENC_046_COMBO_NULLIFY": ["ENC:046", "ICON832"],
     "ICON_FORBID_ALL": ["ICON021", "ICON107", "ENC:010"],
     "ENC_062_RECOVERY_REVERSAL": ["ENC:062", "ICON533"],
@@ -502,7 +505,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v28.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v29.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -1044,6 +1047,30 @@ class ReferenceIconAtlas:
                 w, h = im.size
                 return im.crop((int(w * 0.05), int(h * 0.05), int(w * 0.95), int(h * 0.95))).convert("RGBA")
             return None
+        if spec == "NO_ARROW_ANTI_FW":
+            p_mod = (
+                self.repo_root
+                / "ml"
+                / "datasets"
+                / "phase4_v3"
+                / "supplements"
+                / "20261206"
+                / "enemy_icon_20261206"
+                / "sprites"
+                / "modern_anti_fw_bronze_water.png"
+            )
+            if p_mod.is_file():
+                return Image.open(p_mod).convert("RGBA")
+            p_s10 = self.repo_root / "backups" / "tos_encyclopedia" / "enemy_skills" / "skill_010" / "slide_1.png"
+            if p_s10.is_file():
+                im_s10 = Image.open(p_s10)
+                if im_s10.size[0] >= 120 and im_s10.size[1] >= 130:
+                    return _clean_enc_skill_icon_rgba(im_s10.crop((42, 36, 114, 126)), crop_frac=0.0)
+            im_sh = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+            ds = ImageDraw.Draw(im_sh)
+            ds.polygon([(32, 5), (54, 15), (49, 43), (32, 59), (15, 43), (10, 15)], fill=(180, 154, 118, 255), outline=(30, 20, 12, 255), width=2)
+            ds.ellipse((19, 20, 45, 46), fill=(37, 150, 235, 255), outline=(186, 230, 253, 255), width=2)
+            return im_sh
         if spec.startswith("ICON"):
             p = self.repo_root / "backups" / "enemy_skill_ocr_backup" / "icons" / "icons_png_all" / f"{spec}.png"
             if p.is_file():
@@ -1103,6 +1130,11 @@ class ReferenceIconAtlas:
             d.arc((26, 26, ICON_PX - 26, ICON_PX - 26), start=30, end=315, fill=(125, 211, 252, 255), width=5)
             d.line((28, ICON_PX - 28, ICON_PX - 28, 28), fill=(244, 63, 94, 255), width=6)
             return self._overlay_corner_tag(canvas, "消附", (88, 28, 135), (240, 171, 252))
+        if kind == "SYNTH_ANTI_FW_COUNTER":
+            d.polygon([(50, 14), (88, 30), (80, 74), (50, 98), (20, 74), (12, 30)], fill=(180, 154, 118, 255), outline=(30, 20, 12, 255), width=3)
+            d.ellipse((30, 36, 70, 76), fill=(37, 150, 235, 255), outline=(186, 230, 253, 255), width=2)
+            d.line([(92, 34), (60, 56), (92, 82)], fill=(255, 255, 255, 255), width=8)
+            return canvas
         return None
 
     def _render_enemy_source_spec(self, spec: str) -> Image.Image | None:

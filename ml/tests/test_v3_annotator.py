@@ -662,9 +662,11 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/schema") as r_sc2:
                         sc2 = json.loads(r_sc2.read().decode("utf-8"))
                         self.assertEqual(len(sc2["enemy_icon_categories"]), 8)
-                        self.assertEqual(len(sc2["enemy_icons_ui"]), 124)
+                        self.assertEqual(len(sc2["enemy_icons_ui"]), 125)
                         ui_ids = {it["ui_id"] for it in sc2["enemy_icons_ui"]}
                         for must_id in (
+                            "ICON_ANTI_FIRST_WAVE",
+                            "UI_ANTI_FIRST_COUNTER",
                             "ENC_020_PCT_DEFENSE",
                             "ENC_075_IMMUNE",
                             "ENC_062_RECOVERY_REVERSAL",

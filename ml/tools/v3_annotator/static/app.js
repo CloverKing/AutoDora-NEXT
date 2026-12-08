@@ -225,7 +225,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "28";
+  const REF_VER = "29";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
