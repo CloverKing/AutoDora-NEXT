@@ -138,6 +138,8 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "ICON:UI_BLOOD_LOCK_HINT": "【鎖定符石 / 化血符石】通用状态栏图标(ICON222 褐灰藤石块 / ICON196 单属石藤珠)：敌人每回合或进场将全版/指定符石锁定或化血（未被消除时回血、扣血或减攻）！",
     "ICON:ICON_ANTI_FIRST_WAVE": "【反首消X符石盾】（银铜盾+属性珠·无反弹箭头）：首批消除指定属性符石时，敌人承受伤害变为 1（仅减伤、无反击伤害；解盾策略：首批禁消该色、允许次批天降消除）！",
     "ICON:UI_ANTI_FIRST_COUNTER": "【反首消X符石‧吸收反擊盾】（银铜盾+属性珠+白色「<↘」折线反弹箭头）：首批消除指定属性符石时，敌人不受伤/吸收回复等量生命力，并向召唤师发动自身攻击力 100%/200% 反击（转珠解盾同为首批禁消该色，共用 ICON_ANTI_FIRST_WAVE 训练大类并保留细分标记）！",
+    "ICON:UI_QUESTION_ORB_HINT": "【問號符石 / 隱藏問號珠先兆】（ICON090 暗青发光圆球+白色「?」）：敌人进场、每回合或死亡后将版面/掉落/轨迹符石转化为隐藏属性的「?」问号珠（底层对齐 ICON_TERRAIN_HAZARD_HINT 训练大类；注意区分 #38 漆黑照明的「黑日食白光环」图标）！",
+    "ICON:ENC_038_SPOTLIGHT": "【漆黑照明 / 漆黑結聚】（#38 / #42 黑日食白光环图标）：将整块版面笼罩在漆黑暗屏中，仅手指触碰或指定照明范围内可见符石（区别于 ICON090 白色「?」问号圆球）！",
     # P&D 0 & Classic P&D Visual Tips
     "PAD_ELEMENT:WATER": "水宝珠 (Water)：蔚蓝色圆形宝珠",
     "PAD_ELEMENT:FIRE": "火宝珠 (Fire)：绯红色圆形宝珠",
@@ -327,6 +329,7 @@ _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
     "ENC_080_MUD_SWAMP": ["ENC:080"],
     "ICON_MONOCHROME_DISGUISE": ["ENC:048", "ICON099"],
     "ENC_049_DISGUISE": ["ENC:049", "ICON202"],
+    "UI_QUESTION_ORB_HINT": ["ICON090", "ICON782", "SYNTH_QUESTION_ORB_HINT"],
     "ENC_038_SPOTLIGHT": ["ENC:038"],
     "ICON_COLUMN_CLEAR": ["ICON646", "ICON647"],
     "ICON_LUMINOUS": ["ICON758", "STATUS:status_11"],
@@ -505,7 +508,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v29.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v30.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -1134,6 +1137,11 @@ class ReferenceIconAtlas:
             d.polygon([(50, 14), (88, 30), (80, 74), (50, 98), (20, 74), (12, 30)], fill=(180, 154, 118, 255), outline=(30, 20, 12, 255), width=3)
             d.ellipse((30, 36, 70, 76), fill=(37, 150, 235, 255), outline=(186, 230, 253, 255), width=2)
             d.line([(92, 34), (60, 56), (92, 82)], fill=(255, 255, 255, 255), width=8)
+            return canvas
+        if kind == "SYNTH_QUESTION_ORB_HINT":
+            d.ellipse((14, 14, ICON_PX - 14, ICON_PX - 14), fill=(22, 38, 38, 255), outline=(226, 232, 240, 255), width=4)
+            d.ellipse((24, 28, 36, 40), fill=(241, 245, 249, 230))
+            d.text((42, 22), "?", font=_load_font(56), fill=(248, 250, 252, 255))
             return canvas
         return None
 

@@ -225,7 +225,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "29";
+  const REF_VER = "30";
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -253,6 +253,7 @@
     ICON_RACE_SHIELD: ["RACE", "GOD"],
     ICON_TRAFFIC_LIGHT: ["OVERLAY", "TRAFFIC_LIGHT_MARKER"],
     ICON_MONOCHROME_DISGUISE: ["HAZARD", "BLACK_WHITE"],
+    UI_QUESTION_ORB_HINT: ["ELEMENT", "HIDDEN"],
     ICON_LUMINOUS: ["HAZARD", "LUMINOUS"],
     ICON_WEAKENED_FORBID: ["HAZARD", "BLOOD_DRAIN_LOCKED"],
     UI_BLOOD_LOCK_HINT: ["HAZARD", "BLOOD_DRAIN_LOCKED"],

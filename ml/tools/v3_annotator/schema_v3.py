@@ -277,7 +277,7 @@ assert len(ENEMY_ICON_V4_CLASSES) == 43
 
 ENEMY_ICON_UI_CATEGORIES: list[dict[str, str]] = [
     {"id": "HOT", "zh": "★高频常用"},
-    {"id": "ALL", "zh": "全部(125)"},
+    {"id": "ALL", "zh": "全部(126)"},
     {"id": "COMBO_ELEM", "zh": "连击·粒数·多属"},
     {"id": "SHAPE_PUZZLE", "zh": "拼图·形状·直排"},
     {"id": "PROT_RACE_FORBID", "zh": "强化·加护·7族·禁消"},
@@ -429,7 +429,8 @@ ENEMY_ICON_UI_CATALOG: list[dict[str, Any]] = [
     _ic("UI_MARK_SCORCH", "ICON_VOID_MARK", "ORB_MARK", "消炎印记(红圈绿叶·减炎气)", "xyyj xiaoyanyinji lvye shanzi 18 73", enc="印#18", elem=True),
     _ic("ICON_MONOCHROME_DISGUISE", "ICON_MONOCHROME_DISGUISE", "ORB_MARK", "幽闭空间(黑白灰度)", "ybkj heibai monochrome 48", enc="#48"),
     _ic("ENC_049_DISGUISE", "ICON_MONOCHROME_DISGUISE", "ORB_MARK", "移形换影(伪装骗色)", "yxhy yixing disguise 49", enc="#49"),
-    _ic("ENC_038_SPOTLIGHT", "ICON_WEATHERED_BOMB_HINT", "ORB_MARK", "漆黑照明/结聚(问号暗屏)", "qhzm qhjj darkness 38 42", enc="#38"),
+    _ic("UI_QUESTION_ORB_HINT", "ICON_TERRAIN_HAZARD_HINT", "ORB_MARK", "问号/隐藏符石先兆(?)", "whz whfs ycfs wenhao yincang question hidden 090", enc="问号?"),
+    _ic("ENC_038_SPOTLIGHT", "ICON_TERRAIN_HAZARD_HINT", "ORB_MARK", "漆黑照明/结聚(黑日食暗屏)", "qhzm qhjj darkness eclipse 38 42", enc="#38"),
     _ic("ICON_ELECTRIFIED_HINT", "ICON_ELECTRIFIED_HINT", "ORB_MARK", "电击符石先兆", "dj dianji elec"),
     _ic("UI_FROZEN_HINT", "ICON_FROZEN_PETRIFIED_HINT", "ORB_MARK", "冻结/冰封符石先兆", "dj bf dongjie bingfeng frozen"),
     _ic("ICON_FROZEN_PETRIFIED_HINT", "ICON_FROZEN_PETRIFIED_HINT", "ORB_MARK", "石化符石先兆", "sh shihua petrified"),
@@ -1247,7 +1248,7 @@ def get_ui_schema_bundle() -> dict[str, Any]:
                 {
                     "step_no": "②",
                     "mode": "STRIP",
-                    "title": "② 敌技顶栏框标 (全百科125项)",
+                    "title": "② 敌技顶栏框标 (全百科126项)",
                     "prereq": "strip_unlocked",
                     "prereq_msg": "请先在「⓪ 原始抽帧与四区质检」中放行至少 1 张含『敌人与敌技区』的纯净帧（未过 ⓪ 的脏数据严禁流入 ②）！",
                     "desc": "训练 #3 EnemyIconUnifiedV4：完整覆盖百科 98 项敌技 + 7 大种族盾 + 全部特殊珠/印记及非转珠负样本图标，支持分类秒选与画布原位快选。",
