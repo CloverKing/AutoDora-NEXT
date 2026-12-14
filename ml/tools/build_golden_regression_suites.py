@@ -65,6 +65,31 @@ GT_TOS_111402 = (
 )
 BLESSED_TOS_111402_INDICES = [5, 9, 12, 22]  # (0,5), (1,3), (2,0), (3,4)
 
+# Legacy poisoned label filters documented in `docs/TOS_V4_FULL_RETRAIN_PLAYBOOK.md` §2.2:
+#   - `v2_train/val_haz_p0/ice_sealed`: 139 normal dark orbs mislabeled as ICE_SEALED
+#   - `v2_val_v1/thorn_img1`: 2 color-blind cells with stale label contamination
+LEGACY_DIRTY_ICE_SEALED_TOKENS = ("haz_p0/ice_sealed", "haz_p0\\ice_sealed", "ice_sealed")
+LEGACY_DIRTY_THORN_TOKENS = ("v2_val_v1/thorn_img1", "v2_val_v1\\thorn_img1", "thorn_img1")
+
+
+def sanitize_legacy_dirty_board_cells(sample_key: str, cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strips known legacy dirty labels (`ice_sealed` 139 cells, `thorn_img1` 2 cells) before golden seeding."""
+    low = sample_key.lower()
+    strip_ice = any(tok in low for tok in LEGACY_DIRTY_ICE_SEALED_TOKENS)
+    strip_thorn = any(tok in low for tok in LEGACY_DIRTY_THORN_TOKENS)
+    if not (strip_ice or strip_thorn):
+        return cells
+    cleaned: list[dict[str, Any]] = []
+    for c in cells:
+        cc = dict(c)
+        if strip_ice and "ICE_SEALED" in (cc.get("hazards") or []):
+            cc["hazards"] = [h for h in cc.get("hazards", []) if h != "ICE_SEALED"]
+        if strip_thorn:
+            cc["hazards_uncertain"] = True
+            cc["hazards"] = [h for h in cc.get("hazards", []) if h != "THORN"]
+        cleaned.append(cc)
+    return cleaned
+
 
 def _merge_cases(existing: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Append-only merge by `id`: updates auto-generated entries while preserving custom cases."""
@@ -114,7 +139,7 @@ def ensure_three_game_supplement_dirs() -> dict[str, str]:
 
 
 def _load_tos_reviewed_gt() -> dict[str, dict[str, Any]]:
-    """Reads human-reviewed BOARD annotations from read-only SQLite annotator DB."""
+    """Reads human-reviewed BOARD annotations from read-only SQLite annotator DB (sanitizing legacy dirty labels)."""
     db_file = REPO_ROOT / "ml" / "datasets" / "v3_annotator_workspace" / "annotations.sqlite"
     if not db_file.is_file():
         return {}
@@ -123,15 +148,94 @@ def _load_tos_reviewed_gt() -> dict[str, dict[str, Any]]:
     conn = sqlite3.connect(uri, uri=True)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute("SELECT * FROM samples WHERE kind='BOARD' AND status='REVIEWED'").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM samples WHERE kind IN ('BOARD','BOARD_PAIR') AND status='REVIEWED' "
+            "AND COALESCE(crop_verified, 1)=1 AND COALESCE(label_verified, 1)=1"
+        ).fetchall()
         for r in rows:
             rd = dict(r)
             ann = json.loads(rd["annotation_json"])
             key = "|".join(str(v) for k, v in rd.items() if k != "annotation_json" and v is not None)
+            if isinstance(ann.get("cells"), list):
+                ann["cells"] = sanitize_legacy_dirty_board_cells(key, ann["cells"])
             reviewed[key] = ann
     finally:
         conn.close()
     return reviewed
+
+
+def _load_tos_audited_strip_golden_cases(max_per_class: int = 2) -> list[dict[str, Any]]:
+    """
+    Collects additive verified golden regression cases from human-reviewed `UPPER_STRIP` rows
+    (`crop_verified=1 AND label_verified=1 AND status='REVIEWED'`) covering newly audited mechanics
+    (Void Mark, Avoid-Race, 7-Race Puzzle, Wave-2 Combo, Temp Balance, and verified clean negatives).
+    """
+    db_file = REPO_ROOT / "ml" / "datasets" / "v3_annotator_workspace" / "annotations.sqlite"
+    if not db_file.is_file():
+        return []
+    priority_classes = {
+        "ICON_VOID_MARK",
+        "ICON_FORBID_ALL",
+        "ICON_RACE_SHIELD",
+        "ICON_PUZZLE",
+        "ICON_DIGITAL_COUNT",
+        "ICON_ORB_PROTECTION",
+        "ICON_ANTI_FIRST_WAVE",
+    }
+    cases: list[dict[str, Any]] = []
+    per_cls_cnt: dict[str, int] = {}
+    neg_cnt = 0
+    uri = f"file:{db_file.as_posix()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT sample_id, video_id, media_a_path, annotation_json FROM samples "
+            "WHERE game='tos' AND kind='UPPER_STRIP' AND status='REVIEWED' "
+            "AND crop_verified=1 AND label_verified=1 ORDER BY sample_id ASC"
+        ).fetchall()
+        for r in rows:
+            mp = Path(str(r["media_a_path"] or ""))
+            if not mp.is_file():
+                continue
+            ann = json.loads(r["annotation_json"])
+            boxes = ann.get("boxes") or []
+            pos_classes = sorted(
+                {
+                    str(b.get("class_id", ""))
+                    for b in boxes
+                    if not b.get("is_hard_negative") and not b.get("is_ignore_region") and b.get("class_id")
+                }
+            )
+            has_hn = any(b.get("is_hard_negative") for b in boxes)
+            if not pos_classes and (ann.get("is_clean_negative") or has_hn) and neg_cnt < 6:
+                cases.append(
+                    {
+                        "id": f"tos_audited_neg_{r['sample_id']}",
+                        "tag": "audited_141_clean_neg",
+                        "strip_path": str(mp),
+                        "crop_full_screen": False,
+                        "is_clean_negative": True,
+                    }
+                )
+                neg_cnt += 1
+                continue
+            hit_prio = [c for c in pos_classes if c in priority_classes and per_cls_cnt.get(c, 0) < max_per_class]
+            if hit_prio:
+                cases.append(
+                    {
+                        "id": f"tos_audited_pos_{r['sample_id']}",
+                        "tag": f"audited_141_{hit_prio[0].lower()}",
+                        "strip_path": str(mp),
+                        "crop_full_screen": False,
+                        "required_icons": pos_classes,
+                    }
+                )
+                for c in hit_prio:
+                    per_cls_cnt[c] = per_cls_cnt.get(c, 0) + 1
+    finally:
+        conn.close()
+    return cases
 
 
 def build_tos_golden_suite() -> dict[str, Any]:
@@ -361,10 +465,12 @@ def build_tos_golden_suite() -> dict[str, Any]:
                         }
                     )
 
+    audited_strip_cases = _load_tos_audited_strip_golden_cases(max_per_class=2)
     models = manifest.setdefault("models", {})
     models["tos_board_master_v3"] = _merge_cases(models.get("tos_board_master_v3", []), bm_cases)
     models["tos_badge_micro_v3"] = _merge_cases(models.get("tos_badge_micro_v3", []), micro_cases)
     models["tos_enemy_icon_v3"] = _merge_cases(models.get("tos_enemy_icon_v3", []), ei_cases)
+    models["tos_enemy_icon_v4_audited"] = _merge_cases(models.get("tos_enemy_icon_v4_audited", []), audited_strip_cases)
     mp = _save_manifest(suite_dir, manifest)
     return {
         "game": "tos",

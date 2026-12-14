@@ -74,11 +74,11 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:BLESSED_SHIELD": "加护盾珠(键K)：符石外围包裹【发光银白大盾牌】（不可引爆；可与强化/种族章同时叠加！）",
     "HAZARD:WEATHERED": "风化符石：版面珠体覆盖X形银灰风沙裂痕，不可移动、触碰即停",
     "HAZARD:ELECTRIFIED": "电击符石：版面珠体缠绕青白闪电弧（按 Space 切换 A/B 帧可见明显电光跳动！）",
-    "HAZARD:FROZEN": "冻结(半冰·可消)：符石下半部包裹蓝白锯齿冰晶、上半部露出珠体；本回合仍可正常移动和消除（若未消除，回合结束将彻底冻死变为全格『冰封』）！",
-    "HAZARD:ICE_SEALED": "冰封(全封·禁动)：整颗格子被方形蓝紫冰晶网格彻底封满，3 回合内完全不能移动、消除、转化或引爆！",
+    "HAZARD:FROZEN": "冻结/冰封珠(4态统一画笔)：①半冰冻(可正常移动/消除，未消下回变冰封)；②冰封1(全冻·剩3回·几乎不见色)；③冰封2(微融·剩2回·约70%冰层)；④冰封3(浅融·剩1回·约30%薄霜)。注意：冰封期间不可消除/转化/引爆，但转珠时仍可正常移动与掉落！",
+    "HAZARD:ICE_SEALED": "冰封(3/2/1回·可移不可消)：整颗格子被方形蓝紫冰晶覆盖，历 3→2→1 回合自动溶解；冰封期间不可消除、转化或引爆，但转珠时仍可正常触碰移动与重力掉落！",
     "HAZARD:BLOOD_DRAIN_LOCKED": "化血/锁定符石：版面珠体四周包覆银灰石壳藤锁，中央仍露出底色珠心",
-    "HAZARD:PETRIFIED": "石化符石：版面上整颗变为暗黑熔岩裂纹巨石，需四邻消除解层",
-    "HAZARD:BOMB": "爆破炸弹：版面珠体嵌有灰黑六角机械地雷环与中央红核，触碰即扣血",
+    "HAZARD:PETRIFIED": "石化符石(支持1~3重)：版面上整颗变为暗黑熔岩裂纹巨石，不可移动也不可直接消除，需四邻消除逐层解封",
+    "HAZARD:BOMB": "爆破炸弹(珠#09)：版面珠体嵌有灰黑六角机械地雷环与中央红核，触碰即扣指定血量（不强制停手，不碰不自爆）",
     "HAZARD:QUESTION": "半透问号珠(?·底色可见)：珠面覆半透明「?」迷雾但仍能分辨水火木光暗心底色时叠加使用（全黑看不出底色请直接点上方『全遮问号?』）",
     "HAZARD:BLACK_WHITE": "黑白灰度：幽闭空间下版面全褪为黑白灰阶，请结合珠内暗纹标出真实水火木光暗心底色！",
     "HAZARD:PURGATORY_FIRE": "炼狱之火：版面符石笼罩耀眼紫白/洋红色烈焰，触碰即死",
@@ -95,7 +95,7 @@ VISUAL_TIPS_BY_KEY: dict[str, str] = {
     "HAZARD:MIASMA": "瘴气地形(#27)：珠面漂浮毒绿孢子烟雾颗粒，经过会累积瘴气%",
     "HAZARD:CHAR_ORB_TERRAIN": "角色符石地形(#54/#78)：格位带亮金/青色人物地形边框，须角色珠通行或停放",
     "HAZARD:LIGHT_PRISON": "连环光牢(#41)：整行或整列贯穿耀眼青白/洋红直线激光束，触碰即停",
-    "HAZARD:BARRIER_TERRAIN": "结界地形(#44)：多格笼罩半透明蓝紫结界光膜框，结界内仅限首批消除",
+    "HAZARD:BARRIER_TERRAIN": "结界地形(#44)：多格笼罩半透明青绿发光方格结界网，结界内仅限首批消除且不可转化/引爆",
     "HAZARD:TIME_REDUCE_TERRAIN": "缩时地形(#53)：格位呈现沙漏时钟波纹，经过会扣减转珠时间",
     "HAZARD:MUD_SWAMP": "泥沼地形(#80)：深棕泥浆气泡沼泽覆盖格位，触碰缩时并封印成员攻击",
     "HAZARD:BOARD_STARTING_BUOY": "盘面起动浮标(#87)：单颗符石正上方悬浮发光青白/金黄菱形起手浮标",
@@ -210,210 +210,213 @@ _PAIRED_SKILL_SUB_SOURCES: dict[str, list[str]] = {
     "DRAGON": ["ICON411"],
     "ELF": ["ICON412"],
     "MACHINA": ["ICON415"],
-    # 6 Corner Marks -> Standalone enlarged official circular Mark!
-    "VOID_MARK": ["CARD_EMBLEM:status_16"],
-    "POWER_MARK": ["ENC:019"],
-    "CHASE": ["CARD_EMBLEM:status_14", "MARK_CROP:status_14"],
-    "GAZE": ["CARD_EMBLEM:status_15", "MARK_CROP:status_15"],
-    "SCORCH_MARK": ["CARD_EMBLEM:status_18"],
-    "WEATHER_OMEN": ["CARD_EMBLEM:status_19"],
-    "TEAM_BUOY": ["ENC:087", "ICON811"],
-    # Variants, 19 Hazards, & Unified Terrains -> Verified 1:1 Official Encyclopedia & HUD Enemy Skill Icons!
-    "ENCHANTED": ["ENC:003", "ICON151"],
-    "WEAKENED": ["CARD_EMBLEM:status_07", "ICON776"],
-    "BLESSED_SHIELD": ["ICON464", "CARD_EMBLEM:status_06"],
-    "MUSIC_ORB": ["ICON1053", "CARD_EMBLEM:status_10"],
-    "UNMATCHABLE": ["ENC:023", "ICON597"],
-    "WEATHERED": ["CARD_EMBLEM:status_02", "ICON209"],
-    "ELECTRIFIED": ["ICON276", "CARD_EMBLEM:status_01"],
-    "FROZEN": ["CARD_EMBLEM:status_03", "ICON002"],
-    "ICE_SEALED": ["ICON002", "CARD_EMBLEM:status_03"],
-    "BLOOD_DRAIN_LOCKED": ["CARD_EMBLEM:status_08", "ICON196"],
-    "PETRIFIED": ["CARD_EMBLEM:status_04", "ICON001"],
-    "BOMB": ["CARD_EMBLEM:status_09"],
-    "QUESTION": ["ENC:038"],
-    "BLACK_WHITE": ["ICON099", "ENC:048"],
-    "PURGATORY_FIRE": ["ENC:059"],
-    "EVIL_ENERGY": ["CARD_EMBLEM:status_12", "ICON817"],
-    "THORN": ["ICON644"],
-    "COAGULATED": ["ICON198", "CARD_EMBLEM:status_05"],
-    "FOAM": ["ICON1210", "CARD_EMBLEM:status_13"],
-    "LUMINOUS": ["ICON758"],
-    "MAGIC_ORB": ["CARD_EMBLEM:status_17", "ICON1617"],
-    "BLOOD_THORN": ["ICON1504", "CARD_EMBLEM:status_20"],
+    # 6 Corner Marks -> Standalone enlarged official lossless circular Mark!
+    "VOID_MARK": ["ICON468"],
+    "POWER_MARK": ["ICON517"],
+    "CHASE": ["ICON1330"],
+    "GAZE": ["ICON617"],
+    "SCORCH_MARK": ["ICON1554"],
+    "WEATHER_OMEN": ["ICON1552"],
+    "TEAM_BUOY": ["ICON811"],
+    # Variants, Special Runestones, & Unified Terrains -> Verified 1:1 Official Lossless APK Icons!
+    "ENCHANTED": ["ICON087"],
+    "WEAKENED": ["ICON268", "ICON263"],
+    "BLESSED_SHIELD": ["ICON721"],
+    "MUSIC_ORB": ["ICON1053"],
+    "UNMATCHABLE": ["ICON111", "ICON597"],
+    "WEATHERED": ["ICON151"],
+    "ELECTRIFIED": ["ICON276"],
+    "FROZEN": ["ICON198", "ICON205"],
+    "ICE_SEALED": ["ICON205", "ICON198"],
+    "BLOOD_DRAIN_LOCKED": ["ICON222"],
+    "PETRIFIED": ["ICON298"],
+    "BOMB": ["ICON833"],
+    "QUESTION": ["ICON090"],
+    "BLACK_WHITE": ["ICON099"],
+    "PURGATORY_FIRE": ["ICON1329"],
+    "EVIL_ENERGY": ["ICON427"],
+    "THORN": ["ICON815"],
+    "COAGULATED": ["ICON676", "ICON623"],
+    "FOAM": ["ICON1210"],
+    "LUMINOUS": ["STATUS:status_11"],
+    "MAGIC_ORB": ["ICON1617"],
+    "BLOOD_THORN": ["ICON1504"],
     "PUZZLE": ["ENC:001", "ICON051"],
     "PUZZLE_NORMAL": ["ENC:001", "ICON051"],
     "PUZZLE_STRICT": ["ENC:001", "ICON051"],
     "PUZZLE_DUAL_1": ["ENC:001", "ICON051"],
     "PUZZLE_DUAL_2": ["ENC:001", "ICON051"],
-    "STORM": ["ENC:036"],
-    "SHATTERED": ["ENC:035"],
-    "BURNING_TILE": ["ENC:025", "ICON016"],
-    "SCORCHING_TILE": ["ENC:028", "ICON722"],
-    "END_FORBIDDEN_BLOODBATH": ["ENC:031", "ICON693"],
-    "BLACK_HOLE": ["ENC:032"],
-    "TRAFFIC_LIGHT_MARKER": ["ENC:030", "ICON153"],
-    "TRAFFIC_START_GO": ["ENC:030", "ICON153"],
-    "TRAFFIC_END_STOP": ["ENC:030", "ICON153"],
-    "TRAFFIC_BOTH": ["ENC:030", "ICON153"],
-    "STICKY_CORROSION": ["ENC:026", "ICON195"],
-    "MIASMA": ["ENC:027"],
-    "FLAME_TERRAIN": ["ENC:029"],
-    "LIGHT_PRISON": ["ENC:041"],
-    "BARRIER_TERRAIN": ["ENC:044"],
-    "TIME_REDUCE_TERRAIN": ["ENC:053"],
-    "CHAR_ORB_TERRAIN": ["ENC:054", "ENC:078"],
-    "MUD_SWAMP": ["ENC:080"],
-    "BOARD_STARTING_BUOY": ["ENC:087", "ICON811"],
-    "CORRODED": ["ENC:043"],
-    "WITHERED_VINE": ["ENC:091"],
-    "SLEEP": ["ENC:048"],
+    "STORM": ["ICON211"],
+    "SHATTERED": ["ICON864"],
+    "BURNING_TILE": ["ICON016"],
+    "SCORCHING_TILE": ["ICON722"],
+    "END_FORBIDDEN_BLOODBATH": ["ICON693"],
+    "BLACK_HOLE": ["ICON1064"],
+    "TRAFFIC_LIGHT_MARKER": ["ICON153"],
+    "TRAFFIC_START_GO": ["ICON153"],
+    "TRAFFIC_END_STOP": ["ICON153"],
+    "TRAFFIC_BOTH": ["ICON153"],
+    "STICKY_CORROSION": ["ICON195"],
+    "MIASMA": ["ICON589"],
+    "FLAME_TERRAIN": ["ICON465"],
+    "LIGHT_PRISON": ["ICON209"],
+    "BARRIER_TERRAIN": ["ICON723"],
+    "TIME_REDUCE_TERRAIN": ["ICON1102"],
+    "CHAR_ORB_TERRAIN": ["ICON667", "ICON1511"],
+    "MUD_SWAMP": ["ICON1618"],
+    "BOARD_STARTING_BUOY": ["ICON811"],
+    "CORRODED": ["ICON670"],
+    "WITHERED_VINE": ["ICON1621"],
+    "SLEEP": ["ICON099"],
 }
 
-# Mode 3 Complete Official Enemy Skill Icon Sources (all 43 V4 classes + all 141 UI fine-grained encyclopedia, variant & race icons!)
+# Mode 3 Audited 128-Item Official Lossless APK Enemy Skill Icon Sources (+ backward-compat 43-class keys)
 _PREFERRED_ENEMY_ICON_SOURCES: dict[str, list[str]] = {
-    "ICON_PUZZLE": ["ENC:001", "ICON051"],
-    "UI_PUZZLE_STRICT": ["SYNTH_PUZZLE_STRICT", "ENC:001"],
-    "UI_RACE_PUZZLE": ["ICON444", "ICON445", "ENC:001"],
-    "ICON_EXACT_COMBO": ["ENC:008", "ICON1472", "ICON064"],
-    "UI_EXACT_COMBO_STAR": ["ICON1084", "ICON064", "ENC:008"],
-    "ENC_021_COMBO_SEAL": ["ENC:021", "ICON1472"],
-    "ICON_MIN_COMBO": ["ICON103", "ENC:018", "ICON104"],
-    "ENC_018_FIRST_ELEM_COMBO": ["ENC:018", "ICON103"],
-    "ICON_MAX_COMBO": ["ICON147", "ICON148"],
-    "ICON_EQUAL_COMBO": ["ENC:009", "ICON225"],
-    "ICON_NO_CASCADE": ["ENC:066", "ICON1378"],
-    "ENC_081_COLD_QI": ["ENC:081", "ICON1549"],
-    "ICON_ANTI_FIRST_WAVE": ["NO_ARROW_ANTI_FW", "ENC:010", "ICON402"],
-    "UI_ANTI_FIRST_COUNTER": ["ICON418", "ENC:010", "ICON422", "SYNTH_ANTI_FW_COUNTER"],
-    "UI_ANTI_FW_BROKEN_SHIELD": ["ICON402", "ICON544", "NO_ARROW_ANTI_FW"],
-    "ENC_046_COMBO_NULLIFY": ["ENC:046", "ICON832"],
-    "ICON_FORBID_ALL": ["ICON021", "ICON107", "ENC:010"],
-    "ENC_062_RECOVERY_REVERSAL": ["ENC:062", "ICON533"],
-    "ENC_004_TWO_ELEM": ["ENC:004", "ICON091"],
-    "ICON_THREE_ELEMENTS": ["ENC:005", "ICON092"],
-    "ENC_006_FOUR_ELEM": ["ENC:006", "ICON093"],
-    "ICON_FIVE_ELEMENTS": ["ENC:007", "ICON086"],
-    "UI_SIX_ELEMENTS": ["ICON199", "ICON569", "ENC:007"],
-    "ICON_ENCHANTED_BREAKTHROUGH": ["ENC:003", "ICON151"],
-    "UI_ENCHANTED_ORB_SHIELD": ["ICON151", "ENC:003"],
-    "ICON_CROSS_SHIELD": ["ENC:014", "ICON868"],
-    "ICON_FORBID_CROSS": ["SYNTH_FORBID_CROSS"],
-    "ICON_L_SHAPE": ["ENC:016", "ICON1301"],
-    "ICON_T_SHAPE": ["ENC:015", "ICON1307"],
-    "ICON_SQUARE_2X2": ["ICON1376"],
-    "ICON_SQUARE_3X3": ["SYNTH_SQUARE_3X3"],
-    "ICON_DIGITAL_COUNT": ["ENC:013", "ICON1427"],
-    "ICON_MAX_ELEM_ORBS": ["SYNTH_MAX_ELEM_ORBS"],
-    "ICON_FULL_BOARD_CLEAR": ["ENC:011", "ICON615"],
-    "ICON_CLEAR_ALL_ELEMENT": ["ENC:012", "ICON381"],
-    "UI_CLEAR_ALL_FRAME": ["ICON145", "ICON116", "ICON047"],
-    "UI_CLEAR_ALL_VORTEX": ["ICON381", "ICON382", "ICON385"],
-    "ICON_ORB_PROTECTION": ["ICON464", "STATUS:status_06"],
-    "UI_ORB_PROT_SILVER": ["MODERN_ORB_PROT", "ICON1055", "ICON464"],
-    "ICON_RACE_SHIELD": ["ICON774", "ICON775", "ICON1491"],
-    "RACE_SHIELD_GOD": ["ICON1491", "ICON413"],
-    "RACE_SHIELD_DEMON": ["ICON1489", "ICON410"],
-    "RACE_SHIELD_HUMAN": ["ICON1493", "ICON414"],
-    "RACE_SHIELD_BEAST": ["ICON1490", "ICON416"],
-    "RACE_SHIELD_DRAGON": ["ICON1494", "ICON411"],
-    "RACE_SHIELD_ELF": ["ICON1492", "ICON412"],
-    "RACE_SHIELD_MACHINA": ["ICON1488", "ICON415"],
-    "ICON_UNMATCHABLE": ["ENC:023", "ICON597"],
-    "ICON_STEP_LIMIT": ["SYNTH_STEP_LE", "ENC:061", "ICON1339", "ICON432"],
-    "ENC_060_STEP_RANGE": ["SYNTH_STEP_EQ", "ENC:060", "ICON432"],
-    "ENC_052_STEP_HURT": ["ENC:052"],
-    "ICON_TRAFFIC_LIGHT": ["ENC:030", "ICON153"],
-    "ENC_029_FLAME_END": ["ENC:029"],
-    "ICON_CHAR_ORB_TERRAIN": ["ENC:054", "ICON1511"],
-    "ENC_078_CHAR_ORB_PASS": ["ENC:078", "ICON1511"],
-    "ICON_STARTING_BUOY": ["ENC:087", "ICON811", "ICON750"],
-    "ICON_BURNING_TRAIL": ["ENC:025", "ICON016"],
-    "UI_BURNING_TRAIL_LAVA": ["ICON298", "ICON016", "ENC:025"],
-    "ICON_CORROSION_TRAIL": ["ENC:026", "ICON195"],
-    "ENC_027_MIASMA": ["ENC:027"],
-    "ENC_028_SCORCHING": ["ENC:028", "ICON722"],
-    "ENC_031_BLOODBATH": ["ENC:031", "ICON693"],
-    "ENC_032_BLACK_HOLE": ["ENC:032"],
-    "ENC_035_SHATTERED": ["ENC:035"],
-    "ENC_036_STORM": ["ENC:036"],
-    "ENC_041_LIGHT_PRISON": ["ENC:041"],
-    "ENC_044_BARRIER": ["ENC:044"],
-    "ENC_053_TIME_REDUCE": ["ENC:053"],
-    "ENC_059_PURGATORY": ["ENC:059"],
-    "ENC_080_MUD_SWAMP": ["ENC:080"],
-    "ICON_MONOCHROME_DISGUISE": ["ENC:048", "ICON099"],
-    "ENC_049_DISGUISE": ["ENC:049", "ICON202"],
-    "UI_QUESTION_ORB_HINT": ["ICON090", "ICON782", "SYNTH_QUESTION_ORB_HINT"],
-    "ENC_038_SPOTLIGHT": ["ENC:038"],
-    "ICON_COLUMN_CLEAR": ["ICON646", "ICON647"],
-    "ICON_LUMINOUS": ["ICON758", "STATUS:status_11"],
-    "ICON_WEAKENED_FORBID": ["ICON776", "CARD_EMBLEM:status_07", "ICON196"],
-    "ICON_ORB_GROUP_SIZE": ["ICON207", "ICON208"],
-    "ICON_WAVE1_KIND": ["ENC:057", "ICON797"],
-    "ENC_058_DISTINCT_KIND": ["ENC:058", "ICON797"],
-    "UI_WAVE1_SAME_DOUBLE_Q": ["ICON1685", "ICON797"],
-    "ENC_088_WAVE2_COMBO": ["ENC:088"],
-    "ICON_ELEM_BURST": ["ICON1259", "ICON1255", "ENC:067"],
-    "ENC_064_COND_DRAIN": ["ENC:064"],
-    "ENC_079_TEMP_CRITICAL": ["ENC:079"],
-    "ENC_089_ICE_BURST": ["ENC:089"],
-    "ENC_090_FLAME_BURST": ["ENC:090"],
-    "ENC_091_WIND_BURST": ["ENC:091"],
-    "ENC_092_HOLY_BURST": ["ENC:092"],
-    "ENC_093_ABYSS_BURST": ["ENC:093"],
-    "ICON_ODD_EVEN_COMBO": ["SYNTH_ODD_EVEN_COMBO"],
-    "ICON_ELECTRIFIED_HINT": ["ICON276", "CARD_EMBLEM:status_01", "STATUS:status_01"],
-    "UI_FROZEN_HINT": ["ICON002", "CARD_EMBLEM:status_03", "STATUS:status_03"],
-    "ICON_FROZEN_PETRIFIED_HINT": ["ICON001", "CARD_EMBLEM:status_04", "STATUS:status_04"],
-    "UI_COAGULATED_HINT": ["ICON198", "CARD_EMBLEM:status_05", "STATUS:status_05"],
-    "ICON_WEATHERED_BOMB_HINT": ["ICON209", "CARD_EMBLEM:status_02", "STATUS:status_02"],
-    "UI_BOMB_HINT": ["CARD_EMBLEM:status_09", "STATUS:status_09"],
-    "UI_BLOOD_LOCK_HINT": ["ICON222", "CARD_EMBLEM:status_08", "ICON196"],
-    "UI_LOCKED_ORB_SHIELD": ["ICON196", "ICON197", "CARD_EMBLEM:status_08"],
-    "UI_THORN_HINT": ["ICON644"],
-    "UI_MUSIC_ORB_HINT": ["ICON1053", "STATUS:status_10"],
-    "UI_FOAM_ORB_HINT": ["ICON1210", "STATUS:status_13"],
-    "UI_EVIL_ORB_HINT": ["ICON817", "STATUS:status_12"],
-    "UI_MAGIC_ORB_HINT": ["CARD_EMBLEM:status_17", "ICON1617"],
-    "UI_BLOOD_THORN_HINT": ["CARD_EMBLEM:status_20", "ICON1504"],
-    "ICON_TERRAIN_HAZARD_HINT": ["SYNTH_TERRAIN_HINT", "ENC:031", "ENC:032"],
-    "ICON_VOID_MARK": ["CARD_EMBLEM:status_16", "SYNTH_VOID_MARK"],
-    "ENC_019_POWER_MARK": ["ENC:019"],
-    "ENC_068_YIN_QI": ["ENC:068", "CARD_EMBLEM:status_15"],
-    "UI_MARK_GAZE": ["CARD_EMBLEM:status_15", "MARK_CROP:status_15"],
-    "ENC_069_YANG_QI": ["ENC:069", "CARD_EMBLEM:status_14"],
-    "UI_MARK_CHASE": ["CARD_EMBLEM:status_14", "MARK_CROP:status_14"],
-    "ENC_072_THUNDER_QI": ["ENC:072", "CARD_EMBLEM:status_19"],
-    "UI_MARK_WEATHER": ["CARD_EMBLEM:status_19"],
-    "ENC_073_FLAME_QI": ["ENC:073", "CARD_EMBLEM:status_18"],
-    "UI_MARK_SCORCH": ["CARD_EMBLEM:status_18"],
-    # Non-Board Official Boss Status Icons (auto hard-negatives!)
-    "ENC_020_PCT_DEFENSE": ["ENC:020", "ICON143"],
-    "ENC_075_IMMUNE": ["ENC:075"],
-    "ENC_002_PRE_ATTACK": ["ENC:002"],
-    "ENC_045_DMG_REDUCE": ["ENC:045"],
-    "ENC_022_RESIST_GAUGE": ["ENC:022"],
-    "ENC_037_HIT_SHIELD": ["ENC:037"],
-    "ENC_034_COUNTER": ["ENC:034"],
-    "ENC_047_RECOIL": ["ENC:047"],
-    "ENC_033_POISON": ["ENC:033"],
-    "ENC_056_STEALTH": ["ENC:056"],
-    "ENC_063_COUNTDOWN": ["ENC:063"],
-    "ENC_085_IMMORTAL": ["ENC:085"],
-    "ENC_095_DISPEL": ["SYNTH_DISPEL"],
-    "ENC_017_KILL_ORDER": ["ENC:017"],
-    "ENC_051_SKILL_RESET": ["ENC:051"],
-    "ENC_074_EP_COST": ["ENC:074"],
-    "ENC_024_HP_COST": ["ENC:024"],
-    "ENC_039_CHAOS_GAUGE": ["ENC:039"],
-    "ENC_043_CORRUPTION": ["ENC:043"],
-    "ENC_055_DEATH_BLAST": ["ENC:055"],
-    "ENC_065_HP_CAP": ["ENC:065"],
-    "ENC_071_STONE_JAIL": ["ENC:071"],
-    "ENC_082_SPIRIT_SHIELD": ["ENC_RAW:082"],
-    "ENC_083_PULSE_FLOW": ["ENC_RAW:083"],
-    "ENC_084_STS_WEAK": ["ENC:084"],
+    # --- Category 1: SHAPE_PUZZLE (4) ---
+    "ICON_PUZZLE": ["ENC:001", "ICON051", "ICON444", "ICON445", "ICON446", "ICON447", "ICON448", "ICON449", "ICON450"],
+    "ICON_CROSS_SHIELD": ["ICON868", "ICON986", "ICON987", "ICON988", "ICON989", "ICON990"],
+    "ICON_T_SHAPE": ["ICON1307", "ICON1308", "ICON1309", "ICON1310", "ICON1311", "ICON1312"],
+    "ICON_L_SHAPE": ["ICON1301", "ICON1302", "ICON1303", "ICON1304", "ICON1305", "ICON1306"],
+
+    # --- Category 2: COMBO_ELEM (30) ---
+    "ICON_MIN_COMBO": ["ICON103", "ICON104", "ICON105", "ICON106"],
+    "UI_MIN_FIRST_COMBO": ["ICON739", "ICON737", "ICON738", "ICON740", "ICON741", "ICON742", "ICON743", "ICON744", "ICON745", "ICON746"],
+    "ICON_EXACT_COMBO": ["ICON069", "ICON064", "ICON065", "ICON066", "ICON067", "ICON068", "ICON1084", "ICON1085", "ICON1086", "ICON1087"],
+    "ICON_MAX_COMBO": ["ICON147", "ICON148", "ICON149", "ICON150"],
+    "ENC_021_COMBO_SEAL": ["ICON1472"],
+    "ENC_018_FIRST_ELEM_COMBO": ["ICON715", "ICON714", "ICON716", "ICON717", "ICON718", "ICON719", "ICON720"],
+    "ICON_EQUAL_COMBO": ["ICON371", "ICON370", "ICON225"],
+    "ICON_WAVE1_KIND": ["ICON626"],
+    "ENC_058_DISTINCT_KIND": ["ICON625", "ICON774", "ICON775"],
+    "UI_WAVE1_SAME_DOUBLE_Q": ["ICON1685"],
+    "UI_WAVE1_THREE_Q_ORBS": ["ICON1686"],
+    "ENC_088_WAVE2_COMBO": ["ICON1365", "ICON646", "ICON647", "ICON648", "ICON649", "ICON650", "ICON651", "ICON652", "ICON653", "ICON654", "ICON655", "ICON656", "ICON657"],
+    "ICON_NO_CASCADE": ["ICON1378"],
+    "ENC_081_COLD_QI": ["ICON1549"],
+    "ENC_004_TWO_ELEM": ["ICON093", "ICON454", "ICON189", "ICON847"],
+    "ICON_THREE_ELEMENTS": ["ICON092", "ICON455", "ICON191", "ICON848", "ICON849", "ICON850", "ICON851", "ICON852", "ICON853", "ICON854"],
+    "ENC_006_FOUR_ELEM": ["ICON187", "ICON456", "ICON192"],
+    "ICON_FIVE_ELEMENTS": ["ICON094", "ICON190", "ICON199", "ICON569", "ICON086"],
+    "ICON_FULL_BOARD_CLEAR": ["ICON615"],
+    "ICON_CLEAR_ALL_ELEMENT": ["ICON797", "ICON798", "ICON799", "ICON800", "ICON801"],
+    "UI_CLEAR_ALL_FRAME": ["ICON072", "ICON071", "ICON073", "ICON070", "ICON074", "ICON116"],
+    "ICON_DIGITAL_COUNT": ["ICON1427"],
+    "ICON_ELEM_BURST": ["ICON1259", "ICON1255", "ICON1256", "ICON1257", "ICON1258", "ICON1495", "ICON1502", "ICON1503"],
+    "ENC_064_COND_DRAIN": ["ICON1326", "ICON1320", "ICON1321", "ICON1322", "ICON1323", "ICON1324", "ICON1325", "ICON1327", "ICON1328"],
+    "ENC_079_TEMP_CRITICAL": ["ICON1083"],
+    "ENC_089_ICE_BURST": ["ICON1619"],
+    "ENC_090_FLAME_BURST": ["ICON1620"],
+    "ENC_091_WIND_BURST": ["ICON1621"],
+    "ENC_092_HOLY_BURST": ["ICON1622"],
+    "ENC_093_ABYSS_BURST": ["ICON1623"],
+
+    # --- Category 3: PROT_RACE_FORBID (17) ---
+    "ICON_ENCHANTED_BREAKTHROUGH": ["ICON087"],
+    "ICON_ORB_PROTECTION": ["ICON721"],
+    "ICON_ANTI_FIRST_WAVE": ["ICON1465", "ICON1466", "ICON1467", "ICON1468", "ICON1469", "ICON1470"],
+    "UI_ANTI_FIRST_COUNTER": ["ICON418", "ICON419", "ICON420", "ICON421", "ICON422", "ICON423", "ICON1654", "ICON1655", "ICON1656", "ICON1657", "ICON1658", "ICON1659"],
+    "UI_ANTI_FW_BROKEN_SHIELD": ["ICON1648", "ICON1649", "ICON1650", "ICON1651", "ICON1652", "ICON1653", "ICON402"],
+    "ENC_046_COMBO_NULLIFY": ["ICON832", "ICON827", "ICON828", "ICON829", "ICON830", "ICON831"],
+    "ENC_062_RECOVERY_REVERSAL": ["ICON533", "ICON1130"],
+    "ICON_UNMATCHABLE": ["ICON111", "ICON107", "ICON108", "ICON109", "ICON110", "ICON021", "ICON1028", "ICON1029", "ICON1030", "ICON1031", "ICON1032", "ICON1033", "ICON597"],
+    "ICON_WEAKENED_FORBID": ["ICON268", "ICON263", "ICON264", "ICON265", "ICON266", "ICON267"],
+    "RACE_SHIELD_GOD": ["ICON413"],
+    "RACE_SHIELD_DEMON": ["ICON410"],
+    "RACE_SHIELD_HUMAN": ["ICON414"],
+    "RACE_SHIELD_BEAST": ["ICON416"],
+    "RACE_SHIELD_DRAGON": ["ICON411"],
+    "RACE_SHIELD_ELF": ["ICON412"],
+    "RACE_SHIELD_MACHINA": ["ICON415"],
+    "UI_FORBID_RACE_ORB": ["ICON1491", "ICON1488", "ICON1489", "ICON1490", "ICON1492", "ICON1493", "ICON1494"],
+
+    # --- Category 4: TERRAIN_STEP (23) ---
+    "ICON_TRAFFIC_LIGHT": ["ICON153"],
+    "ENC_029_FLAME_END": ["ICON465"],
+    "ICON_STARTING_BUOY": ["ICON811"],
+    "UI_ELEM_START_ORB": ["ICON750", "ICON751", "ICON752", "ICON753", "ICON754", "ICON755"],
+    "ICON_CHAR_ORB_TERRAIN": ["ICON667"],
+    "ENC_078_CHAR_ORB_PASS": ["ICON1511"],
+    "ICON_STEP_LIMIT": ["SYNTH_STEP_LE", "ICON1339", "ICON432"],
+    "ENC_060_STEP_RANGE": ["SYNTH_STEP_EQ", "ICON432", "ICON1339"],
+    "ENC_052_STEP_HURT": ["ICON009", "ICON1609"],
+    "ICON_BURNING_TRAIL": ["ICON016"],
+    "ICON_CORROSION_TRAIL": ["ICON195", "ICON1187"],
+    "ENC_027_MIASMA": ["ICON589", "ICON1123"],
+    "ENC_028_SCORCHING": ["ICON722"],
+    "ENC_031_BLOODBATH": ["ICON693"],
+    "ENC_032_BLACK_HOLE": ["ICON1064", "ICON629", "ICON1430"],
+    "ENC_035_SHATTERED": ["ICON864"],
+    "ENC_036_STORM": ["ICON211", "ICON1122", "ICON1012"],
+    "ENC_041_LIGHT_PRISON": ["ICON209", "ICON1199", "ICON1126"],
+    "ENC_044_BARRIER": ["ICON723"],
+    "ENC_053_TIME_REDUCE": ["ICON1102"],
+    "ENC_059_PURGATORY": ["ICON1329"],
+    "ENC_080_MUD_SWAMP": ["ICON1618"],
+    "UI_FOG_TERRAIN": ["ICON810"],
+
+    # --- Category 5: ORB_MARK (28) ---
+    "ICON_VOID_MARK": ["ICON468", "ICON480", "ICON481", "ICON482", "ICON483", "ICON484", "ICON485", "ICON486", "ICON487", "ICON488", "ICON489"],
+    "ENC_019_POWER_MARK": ["ICON517", "ICON521", "ICON522", "ICON523", "ICON524", "ICON525", "ICON526", "ICON527", "ICON528", "ICON529", "ICON530"],
+    "ENC_068_YIN_QI": ["ICON1331"],
+    "UI_MARK_GAZE": ["ICON617"],
+    "ENC_069_YANG_QI": ["ICON1332"],
+    "UI_MARK_CHASE": ["ICON1330"],
+    "ENC_072_THUNDER_QI": ["ICON1551"],
+    "UI_MARK_WEATHER": ["ICON1552"],
+    "ENC_073_FLAME_QI": ["ICON1553"],
+    "UI_MARK_SCORCH": ["ICON1554"],
+    "ICON_MONOCHROME_DISGUISE": ["ICON099", "ICON1200"],
+    "ENC_049_DISGUISE": ["ICON202"],
+    "UI_QUESTION_ORB_HINT": ["ICON090"],
+    "ENC_038_SPOTLIGHT": ["ICON629"],
+    "ICON_ELECTRIFIED_HINT": ["ICON276"],
+    "UI_FROZEN_HINT": ["ICON198", "ICON205"],
+    "ICON_FROZEN_PETRIFIED_HINT": ["ICON298"],
+    "UI_COAGULATED_HINT": ["ICON676", "ICON623"],
+    "ICON_WEATHERED_BOMB_HINT": ["ICON151"],
+    "UI_BOMB_HINT": ["ICON833"],
+    "UI_BLOOD_LOCK_HINT": ["ICON222"],
+    "UI_LOCKED_ORB_SHIELD": ["ICON196"],
+    "UI_SEALED_CHAIN_ORB": ["ICON197"],
+    "UI_THORN_HINT": ["ICON815"],
+    "UI_MUSIC_ORB_HINT": ["ICON1053"],
+    "UI_FOAM_ORB_HINT": ["ICON1210"],
+    "UI_EVIL_ORB_HINT": ["ICON427"],
+    "UI_BLOOD_THORN_HINT": ["ICON1504", "ICON1505", "ICON1506", "ICON1507", "ICON1508", "ICON1509", "ICON1510"],
+
+    # --- Category 6: NON_BOARD (26 Official Lossless Families, auto hard-negatives!) ---
+    "ENC_020_PCT_DEFENSE": ["ICON143"],
+    "ENC_075_IMMUNE": ["ICON031"],
+    "ENC_002_PRE_ATTACK": ["ICON028"],
+    "ENC_045_DMG_REDUCE": ["ICON003"],
+    "ENC_022_RESIST_GAUGE": ["ICON536", "ICON966", "ICON916", "ICON959"],
+    "ENC_037_HIT_SHIELD": ["ICON1349", "ICON1475", "ICON1476", "ICON1477", "ICON1478", "ICON1479"],
+    "ENC_034_COUNTER": ["ICON023"],
+    "ENC_047_RECOIL": ["ICON101"],
+    "ENC_033_POISON": ["ICON005", "ICON156", "ICON006", "ICON672", "ICON673", "ICON674", "ICON675"],
+    "ENC_056_STEALTH": ["ICON377"],
+    "ENC_063_COUNTDOWN": ["ICON015", "ICON813", "ICON1198"],
+    "ENC_085_IMMORTAL": ["ICON082"],
+    "ENC_095_DISPEL": ["ICON186"],
+    "ENC_017_KILL_ORDER": ["ICON1161", "ICON1162", "ICON1163"],
+    "ENC_051_SKILL_RESET": ["ICON029", "ICON1355", "ICON030", "ICON097"],
+    "ENC_074_EP_COST": ["ICON1435", "ICON1436", "ICON1437", "ICON1438", "ICON1434"],
+    "ENC_024_HP_COST": ["ICON808", "ICON806", "ICON807", "ICON809", "ICON018", "ICON1645", "ICON1646"],
+    "ENC_039_CHAOS_GAUGE": ["ICON834", "ICON1131", "ICON1274"],
+    "ENC_043_CORRUPTION": ["ICON670"],
+    "ENC_055_DEATH_BLAST": ["ICON095", "ICON160"],
+    "ENC_065_HP_CAP": ["ICON912", "ICON907", "ICON903", "ICON904", "ICON905", "ICON906", "ICON908", "ICON909", "ICON910", "ICON911"],
+    "ENC_071_STONE_JAIL": ["ICON1544"],
+    "ENC_082_SPIRIT_SHIELD": ["ICON1514", "ICON1515", "ICON1516", "ICON1517", "ICON1518", "ICON1519", "ICON1615"],
+    "ENC_086_BLESSING_LAW": ["ICON1600", "ICON1601", "ICON1602", "ICON1603", "ICON1604", "ICON1605", "ICON1606"],
+    "ENC_083_PULSE_FLOW": ["ICON1598", "ICON1557", "ICON1558", "ICON1559", "ICON1560", "ICON1561", "ICON1562"],
+    "ENC_084_STS_WEAK": ["ICON1625"],
+
+    # --- Backward-compat backend V4 class_id fallback lookups (not rendered in Stage ② UI palette) ---
+    "ICON_FORBID_ALL": ["ICON533", "ICON1491"],
+    "ICON_RACE_SHIELD": ["ICON413", "ICON410", "ICON414", "ICON416", "ICON411", "ICON412", "ICON415"],
+    "ICON_TERRAIN_HAZARD_HINT": ["ICON810", "ICON693", "ICON1064"],
+    "ICON_LUMINOUS": ["ICON1053"],
 }
 
 
@@ -529,7 +532,7 @@ class ReferenceIconAtlas:
         if key in self._mem_cache:
             return self._mem_cache[key]
 
-        safe_name = f"{key[0]}__{key[1]}_v32.webp".replace("/", "_")
+        safe_name = f"{key[0]}__{key[1]}_v34.webp".replace("/", "_")
         disk_path = self.cache_dir / safe_name
         if disk_path.is_file():
             data = disk_path.read_bytes()
@@ -949,22 +952,17 @@ class ReferenceIconAtlas:
                 if crop is not None:
                     return self._render_board_crop_on_canvas(crop)
             if item_id == "PURGATORY_FIRE":
-                crop = self._crop_enc_cells(59, 2, 1, pad_frac=-0.05)
+                # Official borderless heart orb inside blue-violet purgatory flame (`skill_059/slide_1.png`, row 1 col 1, x=[178..316])
+                p_59 = self.repo_root / "backups" / "tos_encyclopedia" / "enemy_skills" / "skill_059" / "slide_1.png"
+                if p_59.is_file():
+                    im59 = Image.open(p_59).convert("RGB")
+                    crop = np.asarray(im59.crop((178, 372, 316, 510)), dtype=np.uint8)
+                    return self._render_board_crop_on_canvas(crop)
+                crop = self._crop_enc_cells(59, 1, 1, pad_frac=-0.08)
                 if crop is not None:
-                    # Tone-map blown-out 255 core highlights so the blue-magenta purgatory flame ring & orb contour pop crisply!
-                    f_arr = crop.astype(np.float32) / 255.0
-                    lum = f_arr.mean(axis=-1, keepdims=True)
-                    over = np.clip((lum - 0.72) / 0.28, 0.0, 1.0)
-                    tint = np.array([[[0.78, 0.34, 0.98]]], dtype=np.float32)
-                    toned = np.clip(f_arr * (1.0 - 0.38 * over) + tint * (0.28 * over), 0.0, 1.0)
-                    canvas = self._render_board_crop_on_canvas((toned * 255.0).astype(np.uint8))
-                    fl_sp = self._load_single_enemy_source("ENC:059")
-                    if fl_sp is not None:
-                        mini = fl_sp.resize((34, 34), Image.Resampling.LANCZOS)
-                        canvas.alpha_composite(mini, (ICON_PX - 38, ICON_PX - 38))
-                    return canvas
+                    return self._render_board_crop_on_canvas(crop)
             if item_id == "MAGIC_ORB":
-                orb = self._get_studio_base_orb("HEART")
+                orb = self._crop_enc_cells(80, 2, 2, pad_frac=-0.06)
                 ring = self._load_single_enemy_source("ICON1617")
                 if orb is not None and ring is not None:
                     canvas = self._render_board_crop_on_canvas(orb)
@@ -988,8 +986,8 @@ class ReferenceIconAtlas:
                     "backups/user_training_media/20261124_thorn_6colors_complete/01_thorn_all_6colors_light_fire_complete.jpg",
                     2,
                     4,
-                    exact_board_box=(8, 563, 452, 933),
-                    pad_frac=0.02,
+                    exact_board_box=(3, 544, 458, 922),
+                    pad_frac=0.0,
                 )
                 if crop is not None:
                     return self._render_board_crop_on_canvas(crop)
@@ -1001,12 +999,12 @@ class ReferenceIconAtlas:
             if item_id == "NONE":
                 return self._build_none_badge("无角标印")
             mark_specs = {
-                "CHASE": ("WATER", "CARD_EMBLEM:status_14"),
-                "GAZE": ("LIGHT", "CARD_EMBLEM:status_15"),
-                "VOID_MARK": ("FIRE", "CARD_EMBLEM:status_16"),
-                "SCORCH_MARK": ("FIRE", "CARD_EMBLEM:status_18"),
-                "WEATHER_OMEN": ("LIGHT", "CARD_EMBLEM:status_19"),
-                "POWER_MARK": ("WATER", "ENC:019"),
+                "CHASE": ("WATER", "ICON1330"),
+                "GAZE": ("LIGHT", "ICON617"),
+                "VOID_MARK": ("FIRE", "ICON468"),
+                "SCORCH_MARK": ("FIRE", "ICON1554"),
+                "WEATHER_OMEN": ("LIGHT", "ICON1552"),
+                "POWER_MARK": ("WATER", "ICON517"),
             }
             if item_id in mark_specs:
                 base_el, med_spec = mark_specs[item_id]
@@ -1197,12 +1195,12 @@ class ReferenceIconAtlas:
             d.text((42, 22), "?", font=_load_font(56), fill=(248, 250, 252, 255))
             return canvas
         if kind == "SYNTH_STEP_LE":
-            base = self._load_single_enemy_source("ENC:061") or self._load_single_enemy_source("ICON1339")
+            base = self._load_single_enemy_source("ICON1339") or self._load_single_enemy_source("ICON432")
             if base is not None:
                 canvas.alpha_composite(base.resize((ICON_PX - 18, ICON_PX - 18), Image.Resampling.LANCZOS), (9, 6))
             return self._overlay_corner_tag(canvas, "≤N步", (15, 118, 110), (94, 234, 212))
         if kind == "SYNTH_STEP_EQ":
-            base = self._load_single_enemy_source("ENC:060") or self._load_single_enemy_source("ICON432")
+            base = self._load_single_enemy_source("ICON432") or self._load_single_enemy_source("ICON1339")
             if base is not None:
                 canvas.alpha_composite(base.resize((ICON_PX - 18, ICON_PX - 18), Image.Resampling.LANCZOS), (9, 6))
             return self._overlay_corner_tag(canvas, "=N步", (126, 34, 206), (216, 180, 254))
@@ -1263,7 +1261,7 @@ class ReferenceIconAtlas:
             else:
                 d.ellipse((16, 18, ICON_PX - 16, ICON_PX - 14), fill=(14, 116, 144, 240), outline=(56, 189, 248, 255), width=3)
 
-        sp = self._load_single_enemy_source("ENC:087") or self._load_single_enemy_source("ICON811")
+        sp = self._load_single_enemy_source("ICON811") or self._load_single_enemy_source("ENC:087")
         if sp is not None:
             buoy_sz = 58 if on_portrait else 56
             buoy = ImageEnhance.Sharpness(sp.resize((buoy_sz, buoy_sz), Image.Resampling.LANCZOS)).enhance(1.35)
@@ -1346,22 +1344,29 @@ class ReferenceIconAtlas:
                 canvas.alpha_composite(veil, (0, 0))
                 return self._overlay_corner_tag(canvas, "起+终", (88, 28, 135), (240, 171, 252))
 
-        # 3) All Official Encyclopedia Board Terrains (pixel-verified `6x5` alignment, trimmed inside tutorial highlight boxes!)
+        # 3) All Official Encyclopedia Board Terrains (borderless inner-trimmed `6x5` alignment!)
+        if item_id == "MUD_SWAMP":
+            p_80 = self.repo_root / "backups" / "tos_encyclopedia" / "enemy_skills" / "skill_080" / "slide_1.png"
+            if p_80.is_file():
+                im80 = Image.open(p_80).convert("RGB")
+                # Exact borderless inner water-orb mud cell (row=4, col=2, y=797..924, zero red border!)
+                crop = np.asarray(im80.crop((328, 797, 455, 924)), dtype=np.uint8)
+                return self._render_board_crop_on_canvas(crop)
         enc_cell_specs: dict[str, tuple[int, int, int, int | None, int | None, float]] = {
-            "BURNING_TILE": (25, 2, 0, None, None, -0.07),
-            "STICKY_CORROSION": (26, 1, 0, None, None, -0.10),
-            "MIASMA": (27, 3, 2, None, None, -0.10),
-            "SCORCHING_TILE": (28, 2, 0, None, None, -0.07),
-            "FLAME_TERRAIN": (29, 1, 2, None, None, -0.09),
-            "END_FORBIDDEN_BLOODBATH": (31, 3, 4, None, None, -0.10),
-            "BLACK_HOLE": (32, 4, 1, None, None, -0.09),
-            "SHATTERED": (35, 2, 0, None, None, -0.07),
-            "STORM": (36, 2, 5, None, None, -0.05),
-            "LIGHT_PRISON": (41, 2, 0, None, None, -0.05),
-            "BARRIER_TERRAIN": (44, 2, 2, 4, 4, -0.03),
-            "TIME_REDUCE_TERRAIN": (53, 1, 1, None, None, -0.09),
-            "CHAR_ORB_TERRAIN": (54, 0, 0, None, None, -0.05),
-            "MUD_SWAMP": (80, 4, 2, None, None, -0.10),
+            "BURNING_TILE": (25, 2, 0, None, None, -0.10),
+            "STICKY_CORROSION": (26, 1, 0, None, None, -0.12),
+            "MIASMA": (27, 1, 1, None, None, -0.22),
+            "SCORCHING_TILE": (28, 2, 0, None, None, -0.10),
+            "FLAME_TERRAIN": (29, 0, 2, None, None, -0.06),
+            "END_FORBIDDEN_BLOODBATH": (31, 0, 1, None, None, -0.14),
+            "BLACK_HOLE": (32, 4, 3, None, None, -0.10),
+            "SHATTERED": (35, 2, 0, None, None, -0.10),
+            "STORM": (36, 3, 5, None, None, -0.08),
+            "LIGHT_PRISON": (41, 2, 0, None, None, -0.07),
+            "BARRIER_TERRAIN": (44, 0, 0, 2, 2, 0.04),
+            "TIME_REDUCE_TERRAIN": (53, 1, 4, None, None, -0.13),
+            "CHAR_ORB_TERRAIN": (54, 0, 0, None, None, -0.07),
+            "MUD_SWAMP": (80, 4, 2, None, None, -0.12),
         }
         if item_id in enc_cell_specs:
             sk, r0, c0, r1, c1, pad = enc_cell_specs[item_id]
@@ -1678,6 +1683,113 @@ class ReferenceIconAtlas:
                     d.line((x0 + 6, y0 + cell - 7, x0 + cell - 7, y0 + 6), fill=(244, 63, 94, 250), width=3)
         return canvas
 
+    def _build_enc_board_preview(self, preset: str) -> Image.Image | None:
+        """Renders borderless official encyclopedia or real gameplay crops for Stage ② right-hand previews."""
+        enc_dir = self.repo_root / "backups" / "tos_encyclopedia" / "enemy_skills"
+
+        def _crop_slide(sk: int, sl: int, box: tuple[int, int, int, int]) -> Image.Image | None:
+            p = enc_dir / f"skill_{sk:03d}" / f"slide_{sl}.png"
+            if not p.is_file():
+                return None
+            im = Image.open(p).convert("RGB")
+            w, h = im.size
+            x1, y1, x2, y2 = max(0, box[0]), max(0, box[1]), min(w, box[2]), min(h, box[3])
+            if x2 <= x1 + 10 or y2 <= y1 + 10:
+                return None
+            return self._render_board_crop_on_canvas(np.asarray(im.crop((x1, y1, x2, y2)), dtype=np.uint8))
+
+        if preset == "REAL087_TEAM_BUOY":
+            for cand_rel in (
+                "ml/datasets/v3_annotator_workspace/verified_crops/tos/AutoDora_20261206_213957_2d9096be/raw__tos__AutoDora_20261206_213957_2d9096be__s004_team_a.png",
+                "backups/corpus_lake/tos/user_media_staging/phone_pull_20261207_113514_AutoDora_20261206_213957_2d9096be/team_bars/scene_004_t15.5s_team_a.png",
+            ):
+                p_tb = self.repo_root / cand_rel
+                if p_tb.is_file():
+                    im = Image.open(p_tb).convert("RGB")
+                    w, h = im.size
+                    x0, x1 = int(round(4 * w / 6.0)), int(round(5 * w / 6.0))
+                    return self._render_board_crop_on_canvas(np.asarray(im.crop((x0, 0, x1, h)), dtype=np.uint8))
+            return self._build_starting_buoy_icon(on_portrait=True)
+
+        if preset == "REAL_FOG_TERRAIN":
+            for cand_rel in (
+                "ml/datasets/v3_annotator_workspace/verified_crops/tos/media_1795580220715_80ab8e68_6c91fb3e/raw__tos__media_1795580220715_80ab8e68_6c91fb3e__s000_board_a.png",
+            ):
+                p_fg = self.repo_root / cand_rel
+                if p_fg.is_file():
+                    im = Image.open(p_fg).convert("RGB")
+                    bw, bh = im.size
+                    cw, ch = bw / 6.0, bh / 5.0
+                    c_arr = np.asarray(
+                        im.crop((int(round(2.02 * cw)), int(round(2.02 * ch)), int(round(2.98 * cw)), int(round(2.98 * ch)))),
+                        dtype=np.uint8,
+                    )
+                    return self._render_board_crop_on_canvas(c_arr)
+            c = self._draw_studio_grid_3x3([["WATER", "FIRE", "WOOD"], ["LIGHT", "DARK", "HEART"], ["WOOD", "WATER", "FIRE"]], set(), dim_others=False)
+            veil = Image.new("RGBA", (ICON_PX, ICON_PX), (226, 232, 240, 165))
+            c.alpha_composite(veil, (0, 0))
+            return self._overlay_corner_tag(c, "雾化遮珠", (71, 85, 105), (226, 232, 240))
+
+        if preset == "STATUS15_GAZE_ORB":
+            p_st15 = self.repo_root / "backups" / "tos_encyclopedia" / "runestone_statuses_clean" / "status_15" / "orb_0.png"
+            if p_st15.is_file():
+                im = Image.open(p_st15).convert("RGB")
+                w, h = im.size
+                return self._render_board_crop_on_canvas(
+                    np.asarray(im.crop((int(w * 0.05), int(h * 0.05), int(w * 0.95), int(h * 0.95))), dtype=np.uint8)
+                )
+            return self._build_icon_image("MARK", "GAZE")
+
+        if preset == "ENC030_TRAFFIC_LIGHT":
+            c_go = self._crop_enc_cells(30, 0, 0, pad_frac=-0.09)
+            c_st = self._crop_enc_cells(30, 4, 5, pad_frac=-0.09)
+            if c_go is not None and c_st is not None:
+                canvas = _make_dark_slate_canvas(ICON_PX)
+                go_im = Image.fromarray(_to_square_rgb(c_go), mode="RGB").resize((50, 50), Image.Resampling.LANCZOS).convert("RGBA")
+                st_im = Image.fromarray(_to_square_rgb(c_st), mode="RGB").resize((50, 50), Image.Resampling.LANCZOS).convert("RGBA")
+                canvas.alpha_composite(go_im, (4, 31))
+                canvas.alpha_composite(st_im, (58, 31))
+                d = ImageDraw.Draw(canvas)
+                d.rectangle((4, 31, 53, 80), outline=(52, 211, 153, 245), width=2)
+                d.rectangle((58, 31, 107, 80), outline=(244, 63, 94, 245), width=2)
+                return self._overlay_corner_tag(canvas, "绿起→红终", (15, 118, 110), (94, 234, 212))
+            return self._build_icon_image("OVERLAY", "TRAFFIC_LIGHT_MARKER")
+
+        slide_map: dict[str, tuple[int, int, tuple[int, int, int, int], tuple[str, tuple[int, int, int], tuple[int, int, int]] | None]] = {
+            "ENC001_PUZZLE": (1, 2, (32, 446, 610, 1018), None),
+            "ENC003_ENCHANTED": (3, 1, (160, 290, 612, 742), ("需强化+", (21, 128, 61), (134, 239, 172))),
+            "ENC008_EXACT_COMBO": (8, 1, (36, 208, 886, 926), ("恰好=NC", (161, 98, 7), (253, 224, 71))),
+            "ENC009_EQUAL_COMBO": (9, 1, (36, 198, 478, 640), ("首消同组", (107, 33, 168), (216, 180, 254))),
+            "ENC010_ANTI_FW_OK": (10, 1, (166, 226, 886, 946), ("天降可✔", (21, 128, 61), (134, 239, 172))),
+            "ENC010_ANTI_FW_BAD": (10, 2, (166, 280, 886, 1000), ("首消反击✕", (153, 27, 27), (252, 165, 165))),
+            "ENC013_DIGITAL_NUM": (13, 1, (36, 552, 886, 1266), ("首消=N粒", (161, 98, 7), (253, 224, 71))),
+            "ENC014_CROSS": (14, 1, (172, 412, 612, 852), None),
+            "ENC015_T_SHAPE": (15, 1, (316, 422, 756, 862), None),
+            "ENC016_L_SHAPE": (16, 1, (172, 422, 612, 862), None),
+            "ENC018_ELEM_COMBO": (18, 2, (36, 370, 886, 1088), ("不含心C", (161, 98, 7), (253, 224, 71))),
+            "ENC021_ORBIT_SEAL": (21, 1, (466, 346, 864, 744), ("法印=NC", (107, 33, 168), (216, 180, 254))),
+            "ENC046_COMBO_NULLIFY": (46, 2, (36, 456, 496, 916), ("首消0攻✕", (107, 33, 168), (216, 180, 254))),
+            "ENC052_STEP_HURT": (52, 1, (166, 520, 740, 1094), ("每步扣血", (153, 27, 27), (252, 165, 165))),
+            "ENC054_CHAR_STOP": (54, 2, (34, 228, 174, 368), ("角色停入", (161, 98, 7), (253, 224, 71))),
+            "ENC057_SAME_KIND": (57, 2, (36, 650, 886, 1246), ("首批同种", (3, 105, 161), (125, 211, 252))),
+            "ENC058_DISTINCT_KIND": (58, 1, (36, 650, 486, 1100), ("首批不同", (21, 128, 61), (134, 239, 172))),
+            "ENC060_STEP_RANGE": (60, 2, (296, 186, 624, 514), ("恰好N步", (107, 33, 168), (216, 180, 254))),
+            "ENC061_STEP_LIMIT": (61, 1, (272, 316, 648, 692), ("≤N步内", (15, 118, 110), (94, 234, 212))),
+            "ENC066_NO_CASCADE": (66, 1, (36, 228, 886, 944), ("禁天降", (153, 27, 27), (252, 165, 165))),
+            "ENC067_ELEM_BURST": (67, 1, (36, 680, 886, 1264), ("累积N粒", (107, 33, 168), (216, 180, 254))),
+            "ENC078_CHAR_PASS": (78, 1, (110, 222, 810, 922), ("仅角通行", (3, 105, 161), (125, 211, 252))),
+            "ENC079_TEMP_CRIT": (79, 1, (36, 380, 496, 940), ("火升水降", (154, 52, 18), (253, 186, 116))),
+            "ENC088_WAVE2": (88, 1, (36, 580, 886, 1264), ("次批天降", (3, 105, 161), (125, 211, 252))),
+        }
+        if preset in slide_map:
+            sk, sl, box, tag = slide_map[preset]
+            canvas = _crop_slide(sk, sl, box)
+            if canvas is not None:
+                if tag is not None:
+                    canvas = self._overlay_corner_tag(canvas, tag[0], tag[1], tag[2])
+                return canvas
+        return None
+
     def _build_icon_board_preview(self, item_id: str) -> Image.Image:
         """Builds a crisp 112x112 right-hand on-board/terrain/mechanic visual preview for any board-relevant enemy icon."""
         spec = ENEMY_ICON_BOARD_PREVIEW_SPEC.get(item_id)
@@ -1686,8 +1798,40 @@ class ReferenceIconAtlas:
         kind = spec[0]
         if kind == "REF":
             return self._build_icon_image(spec[1], spec[2])
-
-        preset = spec[1]
+        if kind == "ENC_BOARD":
+            enc_img = self._build_enc_board_preview(spec[1])
+            if enc_img is not None:
+                return enc_img
+            # Deterministic CI fallback when `backups/` is absent
+            fallback_mini = {
+                "ENC001_PUZZLE": "PUZZLE_STRICT",
+                "ENC014_CROSS": "SHAPE_CROSS",
+                "ENC015_T_SHAPE": "SHAPE_T",
+                "ENC016_L_SHAPE": "SHAPE_L",
+                "ENC008_EXACT_COMBO": "COMBO_EXACT",
+                "ENC021_ORBIT_SEAL": "COMBO_SEAL",
+                "ENC018_ELEM_COMBO": "COMBO_ELEM_ONLY",
+                "ENC009_EQUAL_COMBO": "COMBO_EQUAL",
+                "ENC057_SAME_KIND": "WAVE1_SAME",
+                "ENC058_DISTINCT_KIND": "WAVE1_DISTINCT",
+                "ENC088_WAVE2": "WAVE2_CASCADE",
+                "ENC066_NO_CASCADE": "NO_CASCADE",
+                "ENC013_DIGITAL_NUM": "DIGITAL_NUM",
+                "ENC067_ELEM_BURST": "ELEM_BURST",
+                "ENC079_TEMP_CRIT": "TEMP_CRIT",
+                "ENC003_ENCHANTED": "ELEM_1",
+                "ENC010_ANTI_FW_OK": "ANTI_FIRST_PURE",
+                "ENC010_ANTI_FW_BAD": "ANTI_FIRST_COUNTER",
+                "ENC046_COMBO_NULLIFY": "COMBO_NULLIFY",
+                "ENC061_STEP_LIMIT": "STEP_LE",
+                "ENC060_STEP_RANGE": "STEP_EQ",
+                "ENC052_STEP_HURT": "STEP_HURT",
+                "ENC054_CHAR_STOP": "ELEM_START_ORB",
+                "ENC078_CHAR_PASS": "ELEM_START_ORB",
+            }
+            preset = fallback_mini.get(spec[1], "COMBO_MIN")
+        else:
+            preset = spec[1]
         base_g = [
             ["WATER", "FIRE", "WOOD"],
             ["LIGHT", "DARK", "HEART"],
@@ -1739,7 +1883,7 @@ class ReferenceIconAtlas:
             return self._overlay_corner_tag(c, "整列消", (3, 105, 161), (125, 211, 252))
 
         # 2) Combo & Wave rules
-        if preset in ("COMBO_MIN", "COMBO_EXACT", "COMBO_EXACT_STAR", "COMBO_MAX", "COMBO_SEAL", "COMBO_ODDEVEN", "COMBO_ELEM_ONLY", "COMBO_EQUAL", "WAVE1_SAME", "WAVE1_DISTINCT", "WAVE1_KIND_N", "WAVE2_CASCADE", "NO_CASCADE", "COLD_QI"):
+        if preset in ("COMBO_MIN", "COMBO_MIN_FIRST", "COMBO_EXACT", "COMBO_EXACT_STAR", "COMBO_MAX", "COMBO_SEAL", "COMBO_ODDEVEN", "COMBO_ELEM_ONLY", "COMBO_EQUAL", "WAVE1_SAME", "WAVE1_DISTINCT", "WAVE1_KIND_N", "WAVE2_CASCADE", "NO_CASCADE", "COLD_QI"):
             g_rows = [
                 ["WATER", "WATER", "WATER"],
                 ["FIRE", "FIRE", "FIRE"],
@@ -1777,10 +1921,11 @@ class ReferenceIconAtlas:
                 return self._overlay_corner_tag(c, "禁天降" if preset == "NO_CASCADE" else "寒气禁降", (153, 27, 27), (252, 165, 165))
             c = self._draw_studio_grid_3x3(g_rows, {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)}, dim_others=False)
             tag_map = {
-                "COMBO_MIN": ("≥N连击", (21, 128, 61), (134, 239, 172)),
+                "COMBO_MIN": ("总≥N连击", (21, 128, 61), (134, 239, 172)),
+                "COMBO_MIN_FIRST": ("首消≥NC", (3, 105, 161), (125, 211, 252)),
                 "COMBO_EXACT": ("恰好=NC", (161, 98, 7), (253, 224, 71)),
                 "COMBO_EXACT_STAR": ("首消=NC", (161, 98, 7), (253, 224, 71)),
-                "COMBO_MAX": ("≤N上限", (153, 27, 27), (252, 165, 165)),
+                "COMBO_MAX": ("总≤N上限", (153, 27, 27), (252, 165, 165)),
                 "COMBO_SEAL": ("法印=NC", (107, 33, 168), (216, 180, 254)),
                 "COMBO_ODDEVEN": ("奇/偶C", (3, 105, 161), (125, 211, 252)),
             }
@@ -1909,6 +2054,30 @@ class ReferenceIconAtlas:
                 sub = self._build_icon_image(g2, i2).resize((48, 48), Image.Resampling.LANCZOS)
                 canvas.alpha_composite(sub, (qx, qy))
             return canvas
+
+        if preset == "FORBID_RACE_ORB":
+            canvas = self._build_icon_image("RACE", "GOD")
+            d = ImageDraw.Draw(canvas)
+            d.ellipse((12, 12, ICON_PX - 12, ICON_PX - 12), outline=(244, 63, 94, 245), width=6)
+            d.line((22, ICON_PX - 22, ICON_PX - 22, 22), fill=(244, 63, 94, 245), width=7)
+            return self._overlay_corner_tag(canvas, "避消族珠", (153, 27, 27), (252, 165, 165))
+
+        if preset == "ELEM_START_ORB":
+            orb = self._get_studio_base_orb("WATER")
+            canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+            d = ImageDraw.Draw(canvas)
+            d.ellipse((10, 10, ICON_PX - 10, ICON_PX - 10), outline=(250, 204, 21, 250), width=4)
+            return self._overlay_corner_tag(canvas, "指定起手", (161, 98, 7), (253, 224, 71))
+
+        if preset == "SEALED_CHAIN":
+            orb = self._get_studio_base_orb("DARK")
+            canvas = self._render_board_crop_on_canvas(orb) if orb is not None else _make_dark_slate_canvas(ICON_PX)
+            d = ImageDraw.Draw(canvas)
+            d.line((14, 14, ICON_PX - 14, ICON_PX - 14), fill=(180, 130, 80, 245), width=8)
+            d.line((ICON_PX - 14, 14, 14, ICON_PX - 14), fill=(180, 130, 80, 245), width=8)
+            d.line((14, 14, ICON_PX - 14, ICON_PX - 14), fill=(235, 210, 170, 220), width=3)
+            d.line((ICON_PX - 14, 14, 14, ICON_PX - 14), fill=(235, 210, 170, 220), width=3)
+            return self._overlay_corner_tag(canvas, "铁链封印", (88, 28, 135), (216, 180, 254))
 
         if preset == "RACE_MULTI":
             canvas = _make_dark_slate_canvas(ICON_PX)

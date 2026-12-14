@@ -521,4 +521,54 @@ class TosEnemySkillParserV2Test {
         assertEquals(2, dualSq3.paramInt)
         assertEquals(Element.DARK.bitMask, dualSq3.paramElementMask)
     }
+
+    @Test
+    fun `Phase 2 parses avoid-race, puzzle-race, start-element, exact second-wave, temp-balance, and exact multi-color orbs`() {
+        val parser = loadParser()
+
+        // 1. Avoid-race must emit forbid_race_orb_shield and NEVER positive race_orb_shield!
+        val avoidRaceRes = parser.parsePlainText(
+            "【魔族符石弱攻】\n消除魔族符石全隊攻擊力減少 90%"
+        )
+        assertTrue(avoidRaceRes.activeChips.any { it.id == "forbid_race_orb_shield" && it.paramInt == RaceType.DEMON.bitMask })
+        assertFalse("Avoid-race must never emit positive race_orb_shield!", avoidRaceRes.activeChips.any { it.id == "race_orb_shield" })
+
+        // 2. Puzzle shield with race restriction -> puzzle_shield paramElementMask carries GOD bitMask
+        val puzzleRaceRes = parser.parsePlainText(
+            "【神族限制形狀盾】\n以指定形狀消除神族符石且不可黏連同屬以外符石"
+        )
+        val puzChip = puzzleRaceRes.activeChips.first { it.id == "puzzle_shield" }
+        assertEquals(RaceType.GOD.bitMask, puzChip.paramElementMask)
+        assertEquals(1, puzChip.paramInt and 1) // strict
+
+        // 3. Designated start element shield
+        val startElRes = parser.parsePlainText(
+            "【火符石起手盾】\n必須以火符石起手移動符石才能對敵人造成傷害"
+        )
+        val startChip = startElRes.activeChips.first { it.id == "start_element_shield" }
+        assertEquals(Element.FIRE.bitMask, startChip.paramElementMask)
+
+        // 4. Exact second-wave combo (=2C)
+        val exactW2Res = parser.parsePlainText(
+            "【次批消除盾】\n第 2 批消除恰好 2 Combo 才可對敵人造成傷害"
+        )
+        val w2Chip = exactW2Res.activeChips.first { it.id == "second_wave_combo" }
+        assertEquals(2 or 0x100, w2Chip.paramInt)
+
+        // 5. #79 Temp Balance (温律临界)
+        val tempRes = parser.parsePlainText(
+            "【溫律臨界】\n首批消除火符石提升溫度，首批消除水符石降低溫度，發動攻擊前溫度差為 +2"
+        )
+        val tempChip = tempRes.activeChips.first { it.id == "temp_balance_shield" }
+        assertEquals(Element.FIRE.code or (Element.WATER.code shl 4), tempChip.paramElementMask)
+        assertEquals(2, tempChip.paramInt)
+
+        // 6. Multi-color exact Wave-1 orbs (双?/三?)
+        val exactMultiRes = parser.parsePlainText(
+            "【首批水火各 5 粒盾】\n首批水、火符石各消除恰好 5 粒才能造成傷害"
+        )
+        val multiChip = exactMultiRes.activeChips.first { it.id == "exact_elem_orbs_shield" }
+        assertEquals(Element.WATER.bitMask or Element.FIRE.bitMask, multiChip.paramElementMask)
+        assertEquals(5, multiChip.paramInt)
+    }
 }

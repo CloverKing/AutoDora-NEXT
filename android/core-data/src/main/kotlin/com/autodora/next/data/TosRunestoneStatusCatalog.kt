@@ -47,9 +47,9 @@ object TosRunestoneStatusCatalog {
         ),
         RunestoneStatusSpec(
             index = 3, nameZhTw = "凍結", nameZhCn = "冻结",
-            hazardBit = HazardBits.FROZEN or HazardBits.ICE_SEALED, movable = false,
-            touchEffect = RunestoneTouchEffect.IMMOVABLE_WALL, directMatchable = false,
-            ruleTextZhTw = "• 回合結束時，將未凍結狀態的凍結符石 ⇒ 添加為冰封狀態\n• 冰封狀態下的符石 3 回合內 ⇒ 不能消除、轉化或引爆"
+            hazardBit = HazardBits.FROZEN or HazardBits.ICE_SEALED, movable = true,
+            touchEffect = RunestoneTouchEffect.NONE, directMatchable = false,
+            ruleTextZhTw = "• 回合結束時，將未凍結狀態的凍結符石 ⇒ 添加為冰封狀態（冰封符石可正常拖動移動、但不能消除、轉化或引爆）\n• 冰封狀態下的符石 3 回合內 ⇒ 不可消除/轉化/引爆（每回合遞減至解凍）"
         ),
         RunestoneStatusSpec(
             index = 4, nameZhTw = "石化", nameZhCn = "石化",
@@ -65,9 +65,9 @@ object TosRunestoneStatusCatalog {
         ),
         RunestoneStatusSpec(
             index = 6, nameZhTw = "加護", nameZhCn = "加护",
-            hazardBit = HazardBits.PRIORITY, movable = true,
+            hazardBit = HazardBits.NONE, movable = true,
             touchEffect = RunestoneTouchEffect.NONE, directMatchable = true,
-            ruleTextZhTw = "• 適用於擁有「加護符石」敵技的敵人\n• 「加護符石」不能引爆"
+            ruleTextZhTw = "• 適用於擁有「加護符石」敵技的敵人（結算後場上至少須留底 1 粒加護符石，禁止全數消光！對應 TileFlagBits.BLESSED_SHIELD / KEEP_AT_LEAST_ONE）\n• 「加護符石」不能引爆"
         ),
         RunestoneStatusSpec(
             index = 7, nameZhTw = "弱化", nameZhCn = "弱化",
@@ -84,14 +84,14 @@ object TosRunestoneStatusCatalog {
         RunestoneStatusSpec(
             index = 9, nameZhTw = "爆破炸彈", nameZhCn = "爆爆炸弹",
             hazardBit = HazardBits.BOMB, movable = true,
-            touchEffect = RunestoneTouchEffect.DEALS_DAMAGE, directMatchable = true, mustClear = true,
-            ruleTextZhTw = "• 爆破炸彈一經觸碰 ⇒ 對召喚師造成指定傷害\n※ 【護盾】可抵擋此傷害"
+            touchEffect = RunestoneTouchEffect.DEALS_DAMAGE, directMatchable = true, mustClear = false,
+            ruleTextZhTw = "• 爆破炸彈一經觸碰 ⇒ 對召喚師造成指定傷害（不碰不爆、預設非必消，與 P&D 必消炸彈嚴格分離）\n※ 【護盾】可抵擋此傷害"
         ),
         RunestoneStatusSpec(
             index = 10, nameZhTw = "音樂", nameZhCn = "音乐",
-            hazardBit = HazardBits.PRIORITY, movable = true,
+            hazardBit = HazardBits.NONE, movable = true,
             touchEffect = RunestoneTouchEffect.NONE, directMatchable = true,
-            ruleTextZhTw = "• 適用於擁有「音樂符石」敵技的敵人\n• 「音樂符石」不能轉化"
+            ruleTextZhTw = "• 適用於擁有「音樂符石」敵技的敵人（發動攻擊前場上至少須保留 1 粒音樂符石，禁止全數消光！對應 TileFlagBits.MUSIC_ORB / KEEP_AT_LEAST_ONE）\n• 「音樂符石」不能轉化"
         ),
         RunestoneStatusSpec(
             index = 11, nameZhTw = "流光", nameZhCn = "流光",

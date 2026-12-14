@@ -591,12 +591,18 @@ def synthesize_strips_and_digits(
         "val": {c: [] for c in ENEMY_ICON_V3_CLASSES},
     }
     for sp_entry in bank_meta["sprites"]:
+        cid = sp_entry["class_id"]
+        sp_k = sp_entry["split"]
+        if cid not in sprites_by_split_cls.get(sp_k, {}):
+            continue
         sp_img = Image.open(icon_bank_dir / sp_entry["rel_path"]).convert("RGBA")
         rec = {**sp_entry, "rgba": sp_img}
-        sprites_by_split_cls[sp_entry["split"]][sp_entry["class_id"]].append(rec)
+        sprites_by_split_cls[sp_k][cid].append(rec)
     for c in ENEMY_ICON_V3_CLASSES:
-        if not sprites_by_split_cls["val"][c]:
+        if not sprites_by_split_cls["val"][c] and sprites_by_split_cls["train"][c]:
             sprites_by_split_cls["val"][c] = sprites_by_split_cls["train"][c][:1]
+        if not sprites_by_split_cls["train"][c] and sprites_by_split_cls["val"][c]:
+            sprites_by_split_cls["train"][c] = sprites_by_split_cls["val"][c][:1]
 
     strips_img_dir = out_dir / "synth_strips_512x288"
     strips_img_dir.mkdir(parents=True, exist_ok=True)
@@ -620,6 +626,7 @@ def synthesize_strips_and_digits(
         cls_queue: list[str] = []
         n_strips = n_strips_map[sp]
 
+        active_v3_classes = [c for c in ENEMY_ICON_V3_CLASSES if sprites_by_split_cls[sp][c]]
         for s_i in range(n_strips):
             bg = hosts[s_i % len(hosts)].copy()
             canvas = Image.fromarray(bg, mode="RGB").convert("RGBA")
@@ -638,7 +645,7 @@ def synthesize_strips_and_digits(
                 col_xs = rng.sample([54, 152, 250, 348, 422], k=min(3, k_icons))
                 for k_j in range(k_icons):
                     if not cls_queue:
-                        cls_queue = list(ENEMY_ICON_V3_CLASSES)
+                        cls_queue = list(active_v3_classes)
                         rng.shuffle(cls_queue)
                     cls_id = cls_queue.pop()
                     cand_list = sprites_by_split_cls[sp][cls_id]

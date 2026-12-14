@@ -9,7 +9,8 @@
 - **本次审计新发现并已补全/修正 (`UPGRADED`)**：`20` 项
 - **纯视觉干扰 / 印记类（已支持画笔标注，待后续端侧模型增强，`CV_PARTIAL`)**：`6` 项
 - **非盘面转珠机制（血量/CD/EP/减伤/隐身等，`NON_BOARD`)**：`35` 项
-- **端侧自动识别闭环（`v0.6.0–v1.0.x`）**：`TosEnemySkillParserV2` + `HotReloadEnemySkillParser`（`tos_enemy_skill_rules_v2.json v2026.12-v2.3`，全面补齐 `虛之印記(void_mark_elem -> forbid_all + hasVoidMark)`、`十之詛咒(forbid_cross)`、`連擊上限盾(max_combo)`、`正方3×3(square_3x3)`、`符石加護留底≥1(keep_element_at_least_one)`、`單屬限消≤N粒(max_element_orbs)`、精确步数盾 `exact_steps`、无数字 `【指定連擊法印】` 及复合属性拼图/形状盾）联合 `EnemySkillKnowledgeMatcher`（**Tier-0 `MANUAL_EDIT` 用户手动覆写 + Tier-2 内置 `499` 条权威敌技库 `{属性}/{数字}` 骨架模糊兜底与现场参数重水合 `✦库`**）、`PaddleOcrOnnxEngine`（`ch_PP-OCRv5_{det,rec}_mobile.onnx` 纯 `FP32` 暗箱紧致预裁剪 + 宽度分桶批推理）、`StageWaveScriptParser`（内置 `140` 关三级游戏入口分类剧本包 `tos_stage_wiki_bundle_140.json`，Room `v4` 内嵌 `6` 条/页检索）以及 **`#3 EnemyIconUnifiedV4`（43 类敌技图标含第 43 类 `ICON_VOID_MARK` 虛之印記 + `BACKGROUND` 显式否决 + 图内 `0..99` 数字/算符/单位 + 7 种族直读）**，配合 `HybridFusionPolicy` 对版面 `VOID_MARK` 角标珠自动施加 `HazardBits.RESERVE`（保留不消并排斥天降误消，防止叠满 10 重印记即死），实现文本、图标、盘面角标、剧本与本地知识库全链路协同闭环。
+- **全量 128 项标定台敌技档案（`2026-12` 141→128 逐项复核终版）**：基于本次与用户逐项确认的完整审查结果，已自动生成涵盖「官方敌技小图标、文字说明、版面符石/地形实貌、转珠物理规则、解算规则分类、C++20/Android 符号、App 解盾选项组合」的权威档案 **[`docs/TOS_ENEMY_SKILL_DOSSIER.md`](./TOS_ENEMY_SKILL_DOSSIER.md)**（102 项转珠相关 + 26 项非转珠硬负样本 + 20 项退役/合并映射，同时在标定台内置 `/dossier` 离线可检索 HTML 视图与 `/dossier/json`）。
+- **端侧自动识别与解算闭环（`v0.6.0–v1.0.x`）**：`TosEnemySkillParserV2` + `HotReloadEnemySkillParser`（`tos_enemy_skill_rules_v2.json v2026.12-v2.4`，全面补齐 `forbid_race_orb_shield` [禁消/避消指定种族符石]、`start_element_shield` [指定属性符石起手]、`exact_elem_orbs_shield` [单属精确 `=N` 粒消除]、`temp_balance_shield` [温律临界升温/降温双属目标差，含中英文逗号严格隔离防跨句误捕]、7 种族拼图盾 `puzzle_shield + raceMask`、`second_wave_combo` 精确 `=N` 次批连击、`虛之印記(void_mark_elem -> forbid_all + hasVoidMark)`、`十之詛咒(forbid_cross)`、`連擊上限盾(max_combo)`、`正方3×3(square_3x3)`、`符石加護/音樂留底≥1(keep_element_at_least_one)`、`單屬限消≤N粒(max_element_orbs)`、精确步数盾 `exact_steps` 及复合属性拼图/形状盾）联合 `EnemySkillKnowledgeMatcher`（**Tier-0 `MANUAL_EDIT` 用户手动覆写 + Tier-2 内置 `499` 条权威敌技库 `{属性}/{数字}` 骨架模糊兜底与现场参数重水合 `✦库`**）、`PaddleOcrOnnxEngine`（`ch_PP-OCRv5_{det,rec}_mobile.onnx` 纯 `FP32` 暗箱紧致预裁剪 + 宽度分桶批推理）、`StageWaveScriptParser`（内置 `140` 关三级游戏入口分类剧本包 `tos_stage_wiki_bundle_140.json`，Room `v4` 内嵌 `6` 条/页检索）以及 **`#3 EnemyIconUnifiedV4`（43 类 ABI 无损官方图标库：36 活跃类 + 7 退役保留槽 + 26 项官方非转珠硬负池 + 21 枚 3 类 7 种族直读映射 `ICON_RACE_SHIELD / ICON_FORBID_ALL / ICON_PUZZLE`）**，配合 `HybridFusionPolicy` 对版面 `VOID_MARK` 角标珠自动施加 `HazardBits.RESERVE`（保留不消并排斥天降误消，防止叠满 10 重印记即死），实现文本、图标、盘面角标、剧本与本地知识库全链路协同闭环。
 
 ## 二、本次审计发现并落地的核心算法、规则与 UI 升级
 
@@ -26,7 +27,9 @@
 | #60 | 步數盾 | 官方示例为 **区间步数**（如 `25-30 步`），而非仅上限或单点 | 新增 `RuleConfig.minSteps`、`step_range` 盾牌与校验器支持 |
 | #66, #81 | 只能消除首批符石 / 寒之氣 | 首批消除后 **所有掉落天降均不能消除** | 新增 `RuleConfig.disableCascades` 在 `simulator.cpp` 中彻底关闭第 2 波及以后连锁 + 新增 `no_cascade` 盾牌 |
 | #30, #54, #78, #87 | 起結有序 / 角色符石通行与停放 | 官方明确起/停漩涡为唯一单点，而角色符石通行/停放地形允许覆盖多格；同步统一官方百科术语 | `v0.4.1` 强制编排「绿色漩涡 / 红色漩涡」单点互斥、保留「角色通行 / 角色停放」多格涂抹，并在策略与编排双端统一「起结有序」等官方名称 + 独立新增 7 大种族符石支持 |
-| #78 | 角色符石通行地型 | 官方文字明确：地型内符石不可消除，且仅指定角色符石可通过 | 强化 `CharOrbPass` 语义：非角色珠路径不可穿行且地型内不可消除（完全兼容原有角色珠必经/停放测试） |
+| #78 | 角色符石通行地型 | 官方文字明确：地型内符石不可消除，仅指定角色符石可安全通行且需满足角色符石经过 | 强化 `CharOrbPass` 语义：非角色珠路径不可穿行、地型内不可消除，并新增 `RuleConfig.mustPassCharOrb`（`ruleInts[134]`）与编排/策略联动确保角色珠实际穿过通行地型 |
+| #53, #80 | 縮時地型 / 泥沼地型 | 独立于枯藤珠与瘴气的盘面位置绑定地形：缩时触碰扣转珠时间；泥沼触碰扣时间并施加无法攻击状态 | 新增独立 **`TileFlagBits::TimeReduceTerrain (1<<25)`** 与 **`TileFlagBits::MudSwamp (1<<26)`** 物理统计、避碰评估与盘面编排 12 画笔 |
+| #79, #88 | 温律臨界 / 次批消除盾 | 温律临界需精确控制升温/降温两属首消珠数差（含负差值）；次批消除盾含 `≥N` 与精确 `=N` 两种变体 | 新增 **`temp_balance_shield`**（`tempRaiseElement` / `tempLowerElement` / `tempTargetDelta`）与 **`exactWave2Combo`**（`second_wave_combo` 支持 `>=N` 与 `=N` 模式），同步新增 `forbid_race_orb_shield`、`start_element_shield`、`exact_elem_orbs_shield` 与 7 种族拼图盾 `puzzle1.requiredRaceMask` |
 
 ## 三、98 项官方敌技完整对照表
 
@@ -84,7 +87,7 @@
 | 50 | 能力點代價 | 能力点代价 | `team_skill_other` | `non_board_mechanic` | **NON_BOARD** | — Ability-point active skill budget. |
 | 51 | 技能重置 | 技能重置 | `team_skill_other` | `non_board_mechanic` | **NON_BOARD** | — Resets member skill CD/EP/turns. |
 | 52 | 一步一傷 | 一步一伤 | `path_terrain` | `direct_board_rule` | **FULL** | `step_hurt_minimize` Per-step HP deduction; stepPenaltyWeight = 5.0 minimizes path length. |
-| 53 | 縮時地型 | 缩时地型 | `path_terrain` | `board_hazard_or_mark` | **FULL** | — `HazardBits.WITHERED_VINE` Touch reduces orb-move time (penalized per touch via witheredVineHits). |
+| 53 | 縮時地型 | 缩时地型 | `path_terrain` | `board_hazard_or_mark` | **UPGRADED** | — `TileFlagBits.TIME_REDUCE_TERRAIN (1<<25)` UPGRADED: Dedicated position-bound terrain bit + solver touch counter (`timeReduceHits`) + Board Editor brush (`缩时`). |
 | 54 | 角色符石地型盾 | 角色符石地型盾 | `path_terrain` | `direct_board_rule` | **FULL** | `char_orb_terrain` `TileFlagBits.CHAR_ORB_END` Character Runestone must end inside yellow-framed terrain tile (requireCharOrbEnd + charOrbEndMask). |
 | 55 | 亡命爆擊 | 亡命爆击 | `turn_damage_defense` | `non_board_mechanic` | **NON_BOARD** | — Death-rattle self-destruct damage. |
 | 56 | 隱身 | 隐身 | `turn_damage_defense` | `non_board_mechanic` | **NON_BOARD** | — Enemy stealth until 1st attack or skill damage. |
@@ -109,9 +112,9 @@
 | 75 | 無法控制 | 无法控制 | `turn_damage_defense` | `non_board_mechanic` | **NON_BOARD** | — Enemy immune to status effects. |
 | 76 | 技能 CD 增加敵技 | 技能 CD 增加敌技 | `team_skill_other` | `non_board_mechanic` | **NON_BOARD** | — Increases team active skill CD. |
 | 77 | 技能 EP 減少敵技 | 技能 EP 减少敌技 | `team_skill_other` | `non_board_mechanic` | **NON_BOARD** | — Decreases team active skill EP. |
-| 78 | 角色符石通行地型 | 角色符石通行地型 | `path_terrain` | `board_hazard_or_mark` | **UPGRADED** | `char_orb_terrain` `TileFlagBits.CHAR_ORB_PASS` UPGRADED: Official spec states orbs inside CharOrbPass terrain CANNOT eliminate and ONLY Character Orb can pass! Enforced non-char-orb impassability & unmatchability when charOrbPassOnly mode is active. |
-| 79 | 温律臨界 | 温律临界 | `orb_count` | `direct_board_rule` | **FULL** | `elementRules[e].exactFirstWaveOrbs` Wave-1 temperature delta between raising & lowering orb colors (supported via per-element Wave-1 orb counts). |
-| 80 | 泥沼地型 | 泥沼地型 | `path_terrain` | `board_hazard_or_mark` | **UPGRADED** | — `TileFlagBits.MIASMA / BURNING_TILE` Mud Terrain: touching reduces move time & inflicts cannot-attack Mud status -> avoid stepping on Mud cells (mapped via Miasma / EndForbidden / Board Editor avoidance). |
+| 78 | 角色符石通行地型 | 角色符石通行地型 | `path_terrain` | `board_hazard_or_mark` | **UPGRADED** | `char_orb_terrain` `TileFlagBits.CHAR_ORB_PASS` + `mustPassCharOrb` UPGRADED: Orbs inside cannot eliminate, only Character Orb can pass, and `RuleConfig.mustPassCharOrb` enforces actual traversal. |
+| 79 | 温律臨界 | 温律临界 | `orb_count` | `direct_board_rule` | **UPGRADED** | `temp_balance_shield` UPGRADED: Dedicated `tempRaiseElement` / `tempLowerElement` / `tempTargetDelta` C++20 rule + WaveShield + OCR Parser V2 + dual UI controls. |
+| 80 | 泥沼地型 | 泥沼地型 | `path_terrain` | `board_hazard_or_mark` | **UPGRADED** | — `TileFlagBits.MUD_SWAMP (1<<26)` UPGRADED: Dedicated position-bound terrain bit + solver touch avoidance (`mudSwampHits`) + Board Editor brush (`泥沼`). |
 | 81 | 寒之氣 | 寒之气 | `team_skill_other` | `direct_board_rule` | **UPGRADED** | `no_cascade` UPGRADED: Cold Qi disables all cascades (只能消除首批符石) -> directly handled by new RuleConfig.disableCascades + no_cascade chip. |
 | 82 | 靈罩 | 灵罩 | `turn_damage_defense` | `non_board_mechanic` | **NON_BOARD** | — Spirit Barrier stack counter (0 => 100% HP drain). |
 | 83 | 脈流 | 脉流 | `team_skill_other` | `non_board_mechanic` | **NON_BOARD** | — Elemental Pulse active-skill attribute lock. |
@@ -119,7 +122,7 @@
 | 85 | 即效永生 | 即效永生 | `turn_damage_defense` | `non_board_mechanic` | **NON_BOARD** | — Enemy full-heals on turn start/end and skill use. |
 | 86 | 佑律 | 佑律 | `element_color` | `non_board_mechanic` | **NON_BOARD** | — Replaces removed/exploded orbs with specified element on entry/turn-end/skill. |
 | 87 | 起動浮標 | 启动浮标 | `path_terrain` | `direct_board_rule` | **UPGRADED** | `starting_buoy_shield` / `traffic_light` `BoardState.startingBuoyCol` + `TileFlagBits.START_ALLOWED` Full dual-variant support: (A) Member Portrait Starting Buoy (Wiki No.5893/7403 + No.5894 Buoy Character Orb Shield) with dimmed-board linear luminance restoration, automatic glowing portrait beacon + top-left attribute detection, strict vertical portrait pull (`topPx - 0.77*ch`), automatic Wave-1 Character Orb clearance, Board Editor `起动浮标` brush & `starting_buoy_shield` verdict; (B) Board-Cell Starting Buoy (No.6786–6789) via `START_ALLOWED` (Green Vortex). |
-| 88 | 次批消除盾 | 次批消除盾 | `combo` | `direct_board_rule` | **FULL** | `second_wave_combo` Wave-2 cascade combo shield (>= N Wave-2 combos, verified in Test #21). |
+| 88 | 次批消除盾 | 次批消除盾 | `combo` | `direct_board_rule` | **UPGRADED** | `second_wave_combo` UPGRADED: Supports both `≥ N` (`minWave2Combo`) and exact `= N` (`exactWave2Combo`, `ruleInts[133]`) Wave-2 cascade combo shields. |
 | 89 | 冰魄暴劫 | 冰魄暴劫 | `element_color` | `direct_board_rule` | **FULL** | `elem_burst_shield + forbid_all` Ice Death-Rattle: maximize Wood, avoid Water. |
 | 90 | 熔焰焚爆 | 熔焰焚爆 | `element_color` | `direct_board_rule` | **FULL** | `elem_burst_shield + forbid_all` Flame Death-Rattle: maximize Water, avoid Fire. |
 | 91 | 風刃蔓藤 | 风刃蔓藤 | `element_color` | `direct_board_rule` | **FULL** | `elem_burst_shield + forbid_all` Wind Death-Rattle: maximize Fire, avoid Wood. |

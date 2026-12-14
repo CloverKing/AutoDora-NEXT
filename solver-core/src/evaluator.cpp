@@ -134,6 +134,12 @@ bool evaluatePuzzleMask(
         if (pRule.requireEnchanted && g.enchantedCount == 0) {
             continue;
         }
+        if (pRule.requireAnyRace && g.raceCount == 0) {
+            continue;
+        }
+        if (pRule.requiredRaceTypesMask != 0 && (g.raceTypesMask & pRule.requiredRaceTypesMask) == 0) {
+            continue;
+        }
         if (pRule.strictNoExternalTouch) {
             if (g.cellMask == puzzleMask) {
                 const uint64_t extNeighbors =
@@ -159,6 +165,7 @@ bool evaluatePuzzleMask(
     // Not yet solved: compute laser-guided shaping for the best viable color
     std::array<uint8_t, kNumElements> countsInMask{};
     std::array<uint8_t, kNumElements> enchInMask{};
+    std::array<uint8_t, kNumElements> raceInMask{};
     for (uint8_t i = 0; i < n; ++i) {
         if ((puzzleMask & bitOf(i)) == 0) continue;
         const Cell& c = boardAfterMoves.cells[i];
@@ -166,11 +173,16 @@ bool evaluatePuzzleMask(
         const uint8_t e = static_cast<uint8_t>(c.element);
         countsInMask[e]++;
         if (c.variant == Variant::Enchanted) enchInMask[e]++;
+        const bool raceMatch = (pRule.requiredRaceTypesMask != 0)
+            ? ((raceBit(c.race) & pRule.requiredRaceTypesMask) != 0)
+            : (pRule.requireAnyRace && (c.variant == Variant::Race || c.race != RaceType::None));
+        if (raceMatch) raceInMask[e]++;
     }
 
     double bestCandShaping = -1e9;
     const uint64_t extNeighbors =
         orthogonalNeighborsMask(puzzleMask, boardAfterMoves.cols, boardAfterMoves.rows) & ~puzzleMask;
+    const bool needRace = (pRule.requiredRaceTypesMask != 0) || pRule.requireAnyRace;
 
     for (uint8_t e = 0; e < kNumElements; ++e) {
         if (pRule.requiredElement >= 0 && static_cast<int8_t>(e) != pRule.requiredElement) continue;
@@ -178,6 +190,28 @@ bool evaluatePuzzleMask(
 
         double s = static_cast<double>(countsInMask[e]) * 800.0;
         if (pRule.requireEnchanted && enchInMask[e] > 0) s += 550.0;
+        if (needRace) {
+            if (raceInMask[e] > 0) {
+                s += 600.0;
+            } else {
+                // Pull nearest qualifying race orb of element `e` into puzzleMask
+                int bestRaceD = 12;
+                for (uint8_t i = 0; i < n; ++i) {
+                    const Cell& c = boardAfterMoves.cells[i];
+                    if (c.element != static_cast<Element>(e) || c.isImmovable() || c.isUnmatchableHazard()) continue;
+                    const bool okR = (pRule.requiredRaceTypesMask != 0)
+                        ? ((raceBit(c.race) & pRule.requiredRaceTypesMask) != 0)
+                        : (c.variant == Variant::Race || c.race != RaceType::None);
+                    if (!okR) continue;
+                    for (uint8_t p = 0; p < n; ++p) {
+                        if ((puzzleMask & bitOf(p)) == 0) continue;
+                        const int d = manhattanIdx(i, p, boardAfterMoves.cols);
+                        if (d < bestRaceD) bestRaceD = d;
+                    }
+                }
+                s -= static_cast<double>(bestRaceD) * 240.0;
+            }
+        }
         s += computePullDistanceShaping(boardAfterMoves, puzzleMask, static_cast<Element>(e),
                                         pRule.requireEnchanted, cursorIdx, 140.0, 260.0);
 
@@ -725,6 +759,13 @@ EvalResult evaluateCandidate(
             markSat(ShieldStatusBits::MiasmaLimit);
         }
     }
+    if (boardAfterMoves.mudSwampMask != 0) {
+        if (path.mudHits > rules.maxMudHits) {
+            markFail(ShieldStatusBits::MiasmaLimit, static_cast<double>(path.mudHits - rules.maxMudHits) * 1.4);
+        } else {
+            markSat(ShieldStatusBits::MiasmaLimit);
+        }
+    }
 
     if (rules.requiredUniqueCellsVisited > 0) {
         if (path.uniqueCellsVisited >= rules.requiredUniqueCellsVisited) {
@@ -737,7 +778,9 @@ EvalResult evaluateCandidate(
     }
 
     // Character Orb Pass & End Terrain Constraints (角色符石通行/停放地型)
-    if ((rules.requireCharOrbPass || boardAfterMoves.charOrbPassMask != 0) && boardAfterMoves.charOrbPassMask != 0) {
+    // Official #78: CharOrbPass is a one-way entry barrier + no-match inside terrain;
+    // ONLY enforce visiting all CharOrbPass cells when `rules.requireCharOrbPass` is explicitly requested!
+    if (rules.requireCharOrbPass && boardAfterMoves.charOrbPassMask != 0) {
         const uint64_t missingPass = boardAfterMoves.charOrbPassMask & ~path.charOrbVisitedMask;
         if (missingPass == 0) {
             markSat(ShieldStatusBits::CharOrbTerrain);
@@ -879,6 +922,27 @@ EvalResult evaluateCandidate(
                     }
                 }
             }
+        }
+    }
+    if (sim.musicOrbsInitial > 0) {
+        // Official 珠#10 音乐符石: NEVER clear all music orbs (0 left = 0 dmg + permanent 10x enemy ATK)!
+        if (sim.musicOrbsRemaining == 0) {
+            hazardFail = true;
+            markFail(ShieldStatusBits::HazardsClear, 1.8);
+            shaping -= 900.0;
+        } else {
+            soft += 28.0;
+        }
+    }
+    if (sim.blessedOrbsInitial > 0) {
+        // Official 珠#06 符石加护: must keep >= 1 blessed orb on board to deal damage!
+        if (sim.blessedOrbsRemaining == 0) {
+            hazardFail = true;
+            markFail(ShieldStatusBits::ElementShield, 1.5);
+            shaping -= 750.0;
+        } else {
+            markSat(ShieldStatusBits::ElementShield);
+            soft += 24.0;
         }
     }
     if (!hazardFail) {
@@ -1144,16 +1208,24 @@ EvalResult evaluateCandidate(
         }
     }
 
-    // Second-Wave (次批消除) Shield
-    if (rules.minSecondWaveCombo > 0 || rules.requiredSecondWaveElementsMask != 0) {
+    // Second-Wave (次批消除 #88: supports both >=N and exact =N modes!)
+    if (rules.exactSecondWaveCombo >= 0 || rules.minSecondWaveCombo > 0 || rules.requiredSecondWaveElementsMask != 0) {
         const uint8_t missingW2 = static_cast<uint8_t>(rules.requiredSecondWaveElementsMask & ~sim.secondWaveElementsMask);
-        const bool w2ComboOk = (sim.secondWaveCombo >= rules.minSecondWaveCombo);
+        const bool w2ComboOk = (rules.exactSecondWaveCombo >= 0)
+            ? (sim.secondWaveCombo == static_cast<uint8_t>(rules.exactSecondWaveCombo))
+            : (sim.secondWaveCombo >= rules.minSecondWaveCombo);
         if (w2ComboOk && missingW2 == 0) {
             markSat(ShieldStatusBits::SecondWaveShield);
             shaping += 1800.0;
         } else {
+            unmetFocusShield = true;
             markFail(ShieldStatusBits::SecondWaveShield, 1.2);
-            shaping += static_cast<double>(sim.secondWaveCombo) * 650.0;
+            if (rules.exactSecondWaveCombo >= 0) {
+                const int diff = std::abs(static_cast<int>(sim.secondWaveCombo) - static_cast<int>(rules.exactSecondWaveCombo));
+                shaping -= static_cast<double>(diff) * 520.0;
+            } else {
+                shaping += static_cast<double>(sim.secondWaveCombo) * 650.0;
+            }
             shaping += static_cast<double>(std::popcount(static_cast<uint8_t>(rules.requiredSecondWaveElementsMask & sim.secondWaveElementsMask))) * 450.0;
             if (sim.firstWaveCombo > 0) shaping += 180.0;
         }
@@ -1352,6 +1424,49 @@ EvalResult evaluateCandidate(
         }
     }
 
+    if (rules.forbidRaceTypesMask != 0) {
+        // Official UI_FORBID_RACE_ORB (消种族符石弱攻 · 避消彩虹盾 ICON1488~1494): strictly avoid matching forbidden race orbs!
+        if ((sim.totalRaceTypesMask & rules.forbidRaceTypesMask) != 0 || sim.forbiddenRaceOrbsCleared > 0) {
+            const uint8_t hitOrbs = std::max<uint8_t>(1, sim.forbiddenRaceOrbsCleared);
+            markFail(ShieldStatusBits::ForbidAll, static_cast<double>(hitOrbs) * 1.5);
+            shaping -= static_cast<double>(hitOrbs) * 520.0;
+        } else {
+            markSat(ShieldStatusBits::ForbidAll);
+            // Keep settled forbidden-race orbs separated from same-color neighbors to prevent skyfall matches
+            const uint8_t sCols = sim.settledBoard.cols;
+            const uint8_t sRows = sim.settledBoard.rows;
+            for (uint8_t i = 0; i < totalCells; ++i) {
+                const Cell& sc = sim.settledBoard.cells[i];
+                if (!sc.isMatchable() || (raceBit(sc.race) & rules.forbidRaceTypesMask) == 0) continue;
+                const int sr = i / sCols;
+                const int scol = i % sCols;
+                uint8_t sameAdj = 0;
+                if (sr > 0 && sim.settledBoard.cells[i - sCols].element == sc.element) sameAdj++;
+                if (sr + 1 < sRows && sim.settledBoard.cells[i + sCols].element == sc.element) sameAdj++;
+                if (scol > 0 && sim.settledBoard.cells[i - 1].element == sc.element) sameAdj++;
+                if (scol + 1 < sCols && sim.settledBoard.cells[i + 1].element == sc.element) sameAdj++;
+                shaping -= static_cast<double>(sameAdj) * 65.0;
+            }
+        }
+    }
+
+    if (rules.tempBalance.enabled &&
+        rules.tempBalance.upElem < kNumElements &&
+        rules.tempBalance.downElem < kNumElements) {
+        // Official #79 温律临界: W1[upElem] - W1[downElem] == targetDelta
+        const int upOrbs = static_cast<int>(sim.firstWaveElementOrbs[rules.tempBalance.upElem]);
+        const int downOrbs = static_cast<int>(sim.firstWaveElementOrbs[rules.tempBalance.downElem]);
+        const int diff = std::abs((upOrbs - downOrbs) - static_cast<int>(rules.tempBalance.targetDelta));
+        if (diff == 0) {
+            markSat(ShieldStatusBits::DigitalOrbCount);
+            shaping += 1800.0;
+        } else {
+            unmetFocusShield = true;
+            markFail(ShieldStatusBits::DigitalOrbCount, 1.1);
+            shaping -= static_cast<double>(diff) * 380.0;
+        }
+    }
+
     // =========================================================================
     // 5. PER-ELEMENT TRIPLET RULES
     // =========================================================================
@@ -1420,8 +1535,12 @@ EvalResult evaluateCandidate(
         if (er.exactFirstWaveOrbs >= 0) {
             const int diff = std::abs(static_cast<int>(sim.firstWaveElementOrbs[e]) - static_cast<int>(er.exactFirstWaveOrbs));
             if (diff != 0) {
+                unmetFocusShield = true;
                 markFail(ShieldStatusBits::DigitalOrbCount, 1.0);
-                shaping -= static_cast<double>(diff) * 220.0;
+                shaping -= static_cast<double>(diff) * 360.0;
+            } else {
+                markSat(ShieldStatusBits::DigitalOrbCount);
+                shaping += 800.0;
             }
         }
         if (er.minFirstWaveOrbs > 0 && sim.firstWaveElementOrbs[e] < er.minFirstWaveOrbs) {
@@ -1711,53 +1830,82 @@ EvalResult evaluateCandidate(
     if (rules.shapeShield.requireLCount > 0 || rules.shapeShield.requireTCount > 0 ||
         rules.shapeShield.requireSquare2x2Count > 0 || rules.shapeShield.requireSquare3x3Count > 0) {
         uint8_t lFound = 0, tFound = 0, sqFound = 0, sq3Found = 0;
+        uint8_t lColorsMask = 0, tColorsMask = 0, sq2ColorsMask = 0, sq3ColorsMask = 0;
         uint64_t doneLMask = 0, doneTMask = 0, doneSq2Mask = 0, doneSq3Mask = 0;
         for (uint8_t gi = 0; gi < sim.groupCount; ++gi) {
             const MatchGroup& g = sim.groups[gi];
             if (g.wave != 1) continue;
             const uint8_t eb = elementBit(g.element);
-            // Official Skills #15 (T字限盾), #16 (L字限盾), 2x2 & 3x3 Squares
+            // Official Skills #15 (T字限盾), #16 (L字限盾), 2x2 & 3x3 Squares (multi-color AND + optional distinct colors!)
             if (g.isLShape && (!rules.shapeShield.strictShape || g.orbCount == 5) &&
-                (rules.shapeShield.lElementsMask == 0 || (rules.shapeShield.lElementsMask & eb) != 0)) {
+                (rules.shapeShield.lElementsMask == 0 || (rules.shapeShield.lElementsMask & eb) != 0) &&
+                (!rules.shapeShield.requireDistinctColors || (lColorsMask & eb) == 0)) {
                 lFound++;
+                lColorsMask |= eb;
                 doneLMask |= g.cellMask;
             }
             if (g.isTShape && (!rules.shapeShield.strictShape || g.orbCount == 5) &&
-                (rules.shapeShield.tElementsMask == 0 || (rules.shapeShield.tElementsMask & eb) != 0)) {
+                (rules.shapeShield.tElementsMask == 0 || (rules.shapeShield.tElementsMask & eb) != 0) &&
+                (!rules.shapeShield.requireDistinctColors || (tColorsMask & eb) == 0)) {
                 tFound++;
+                tColorsMask |= eb;
                 doneTMask |= g.cellMask;
             }
             if (g.isSquare2x2 && (!rules.shapeShield.strictShape || g.orbCount == 4) &&
-                (rules.shapeShield.sq2x2ElementsMask == 0 || (rules.shapeShield.sq2x2ElementsMask & eb) != 0)) {
+                (rules.shapeShield.sq2x2ElementsMask == 0 || (rules.shapeShield.sq2x2ElementsMask & eb) != 0) &&
+                (!rules.shapeShield.requireDistinctColors || (sq2ColorsMask & eb) == 0)) {
                 sqFound++;
+                sq2ColorsMask |= eb;
                 doneSq2Mask |= g.cellMask;
             }
             if (g.isSquare3x3 && (!rules.shapeShield.strictShape || g.orbCount == 9) &&
-                (rules.shapeShield.sq3x3ElementsMask == 0 || (rules.shapeShield.sq3x3ElementsMask & eb) != 0)) {
+                (rules.shapeShield.sq3x3ElementsMask == 0 || (rules.shapeShield.sq3x3ElementsMask & eb) != 0) &&
+                (!rules.shapeShield.requireDistinctColors || (sq3ColorsMask & eb) == 0)) {
                 sq3Found++;
+                sq3ColorsMask |= eb;
                 doneSq3Mask |= g.cellMask;
             }
         }
+        const uint8_t missingLColors = static_cast<uint8_t>(rules.shapeShield.lElementsMask & ~lColorsMask);
+        const uint8_t missingTColors = static_cast<uint8_t>(rules.shapeShield.tElementsMask & ~tColorsMask);
+        const uint8_t missingSq2Colors = static_cast<uint8_t>(rules.shapeShield.sq2x2ElementsMask & ~sq2ColorsMask);
+        const uint8_t missingSq3Colors = static_cast<uint8_t>(rules.shapeShield.sq3x3ElementsMask & ~sq3ColorsMask);
+        const int missL = std::max(
+            static_cast<int>(rules.shapeShield.requireLCount) - static_cast<int>(lFound),
+            static_cast<int>(std::popcount(missingLColors))
+        );
+        const int missT = std::max(
+            static_cast<int>(rules.shapeShield.requireTCount) - static_cast<int>(tFound),
+            static_cast<int>(std::popcount(missingTColors))
+        );
+        const int missSq2 = std::max(
+            static_cast<int>(rules.shapeShield.requireSquare2x2Count) - static_cast<int>(sqFound),
+            static_cast<int>(std::popcount(missingSq2Colors))
+        );
+        const int missSq3 = std::max(
+            static_cast<int>(rules.shapeShield.requireSquare3x3Count) - static_cast<int>(sq3Found),
+            static_cast<int>(std::popcount(missingSq3Colors))
+        );
         bool shapeOk = true;
-        if (lFound < rules.shapeShield.requireLCount) {
+        if (missL > 0) {
             shapeOk = false;
             unmetFocusShield = true;
-            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireLCount - lFound) * 1.5);
+            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(missL) * 1.5);
         }
-        if (tFound < rules.shapeShield.requireTCount) {
+        if (missT > 0) {
             shapeOk = false;
             unmetFocusShield = true;
-            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireTCount - tFound) * 1.5);
+            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(missT) * 1.5);
         }
-        if (sqFound < rules.shapeShield.requireSquare2x2Count) {
+        if (missSq2 > 0) {
             shapeOk = false;
             unmetFocusShield = true;
-            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireSquare2x2Count - sqFound) * 1.3);
+            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(missSq2) * 1.3);
         }
-        if (sq3Found < rules.shapeShield.requireSquare3x3Count) {
+        if (missSq3 > 0) {
             shapeOk = false;
             unmetFocusShield = true;
-            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(rules.shapeShield.requireSquare3x3Count - sq3Found) * 1.8);
+            markFail(ShieldStatusBits::ShapeShield, static_cast<double>(missSq3) * 1.8);
         }
         if (shapeOk) {
             markSat(ShieldStatusBits::ShapeShield);
@@ -1767,49 +1915,49 @@ EvalResult evaluateCandidate(
             shaping += 2200.0 * static_cast<double>(std::max<uint8_t>(1, totalReq))
                      + 3000.0 * static_cast<double>(rules.shapeShield.requireSquare3x3Count);
         } else {
-            // Preserve already-completed shapes while guiding beam search to assemble remaining disjoint instances!
+            // Preserve already-completed shapes while guiding beam search specifically toward remaining missing colors!
             shaping += 2100.0 * static_cast<double>(std::min(lFound, rules.shapeShield.requireLCount));
+            shaping += 900.0 * static_cast<double>(std::popcount(static_cast<uint8_t>(rules.shapeShield.lElementsMask & lColorsMask)));
             shaping += 2100.0 * static_cast<double>(std::min(tFound, rules.shapeShield.requireTCount));
+            shaping += 900.0 * static_cast<double>(std::popcount(static_cast<uint8_t>(rules.shapeShield.tElementsMask & tColorsMask)));
             shaping += 1700.0 * static_cast<double>(std::min(sqFound, rules.shapeShield.requireSquare2x2Count));
             shaping += 2600.0 * static_cast<double>(std::min(sq3Found, rules.shapeShield.requireSquare3x3Count));
             const uint64_t allDoneShapes = doneLMask | doneTMask | doneSq2Mask | doneSq3Mask;
-            if (lFound < rules.shapeShield.requireLCount || tFound < rules.shapeShield.requireTCount) {
-                const uint8_t remL = (lFound < rules.shapeShield.requireLCount)
-                    ? static_cast<uint8_t>(rules.shapeShield.requireLCount - lFound) : 0;
-                const uint8_t remT = (tFound < rules.shapeShield.requireTCount)
-                    ? static_cast<uint8_t>(rules.shapeShield.requireTCount - tFound) : 0;
+            if (missL > 0 || missT > 0) {
+                const uint8_t targetLMask = (missingLColors != 0) ? missingLColors : rules.shapeShield.lElementsMask;
+                const uint8_t targetTMask = (missingTColors != 0) ? missingTColors : rules.shapeShield.tElementsMask;
                 shaping += computeLTShaping(
                     boardAfterMoves, sim,
-                    remL > 0,
-                    remT > 0,
-                    rules.shapeShield.lElementsMask,
-                    rules.shapeShield.tElementsMask,
+                    missL > 0,
+                    missT > 0,
+                    targetLMask,
+                    targetTMask,
                     rules.shapeShield.strictShape,
                     path.endIdx,
                     allDoneShapes,
                     allDoneShapes,
-                    std::max<uint8_t>(1, remL),
-                    std::max<uint8_t>(1, remT)
+                    static_cast<uint8_t>(std::max(1, missL)),
+                    static_cast<uint8_t>(std::max(1, missT))
                 );
             }
-            if (sqFound < rules.shapeShield.requireSquare2x2Count) {
+            if (missSq2 > 0) {
                 shaping += computeSquareShaping(
                     boardAfterMoves, sim, 2,
-                    rules.shapeShield.sq2x2ElementsMask,
+                    (missingSq2Colors != 0) ? missingSq2Colors : rules.shapeShield.sq2x2ElementsMask,
                     rules.shapeShield.strictShape,
                     path.endIdx,
                     allDoneShapes,
-                    static_cast<uint8_t>(rules.shapeShield.requireSquare2x2Count - sqFound)
+                    static_cast<uint8_t>(missSq2)
                 );
             }
-            if (sq3Found < rules.shapeShield.requireSquare3x3Count) {
+            if (missSq3 > 0) {
                 shaping += computeSquareShaping(
                     boardAfterMoves, sim, 3,
-                    rules.shapeShield.sq3x3ElementsMask,
+                    (missingSq3Colors != 0) ? missingSq3Colors : rules.shapeShield.sq3x3ElementsMask,
                     rules.shapeShield.strictShape,
                     path.endIdx,
                     allDoneShapes,
-                    static_cast<uint8_t>(rules.shapeShield.requireSquare3x3Count - sq3Found)
+                    static_cast<uint8_t>(missSq3)
                 );
             }
         }
@@ -2374,6 +2522,8 @@ EvalResult evaluateCandidate(
     soft -= static_cast<double>(path.burningTileHits) * 35.0;
     soft -= static_cast<double>(path.trailBurningHits) * 35.0;
     soft -= static_cast<double>(path.miasmaHits) * 30.0;
+    soft -= static_cast<double>(path.mudHits) * 90.0;
+    soft -= static_cast<double>(path.timeReduceHits) * 65.0;
     soft -= static_cast<double>(path.witheredVineHits) * 22.0;
 
     ev.allHardConstraintsMet = (fail == 0);

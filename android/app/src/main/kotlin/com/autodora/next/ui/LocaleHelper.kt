@@ -204,7 +204,11 @@ object LocaleHelper {
                 "${ctx.getString(R.string.combo_type_even)}（$scope）"
             }
             "same_combo_elements" -> ctx.getString(R.string.combo_extra_same_c)
-            "second_wave_combo" -> ctx.getString(R.string.combo_extra_second_wave, chip.paramInt.coerceAtLeast(1))
+            "second_wave_combo" -> {
+                val isExact = (chip.paramInt and 0x100) != 0
+                val n = (chip.paramInt and 0xFF).coerceAtLeast(1)
+                ctx.getString(if (isExact) R.string.combo_second_wave_exact_fmt else R.string.combo_extra_second_wave, n)
+            }
             "same_elem_combos" -> {
                 val n = chip.paramInt.coerceAtLeast(2)
                 val base = ctx.getString(R.string.combo_extra_same_elem, n)
@@ -265,6 +269,33 @@ object LocaleHelper {
                     base
                 }
             }
+            "forbid_race_orb_shield" -> {
+                val raceMask = chip.paramInt and 0x7F
+                val base = ctx.getString(R.string.shield_forbid_race_orb)
+                if (raceMask != 0) {
+                    val races = RaceType.ALL_RACES
+                        .filter { (raceMask and it.bitMask) != 0 }
+                        .joinToString("") { raceShortLabel(ctx, it) }
+                    "$base:$races"
+                } else {
+                    base
+                }
+            }
+            "start_element_shield" -> {
+                val target = elemNames.ifEmpty { elementLabel(ctx, 0) }
+                ctx.getString(R.string.start_element_fmt, target)
+            }
+            "exact_elem_orbs_shield" -> {
+                val target = elemNames.ifEmpty { "${elementLabel(ctx, 0)}${elementLabel(ctx, 1)}" }
+                ctx.getString(R.string.exact_elem_orbs_fmt, target, chip.paramInt.coerceIn(3, 15))
+            }
+            "temp_balance_shield" -> {
+                val upEl = if (chip.paramElementMask != 0) (chip.paramElementMask and 0x0F).coerceIn(0, 5) else 1
+                val downEl = if (chip.paramElementMask != 0) ((chip.paramElementMask ushr 4) and 0x0F).coerceIn(0, 5) else 0
+                val delta = chip.paramInt.coerceIn(-15, 15)
+                val deltaStr = if (delta >= 0) "+$delta" else "$delta"
+                ctx.getString(R.string.temp_balance_fmt, elementLabel(ctx, upEl), elementLabel(ctx, downEl), deltaStr)
+            }
             "char_orb_first_wave" -> ctx.getString(R.string.shield_char_orb_first)
             "starting_buoy_shield" -> ctx.getString(R.string.shield_starting_buoy)
             "forbid_weakened_orb" -> ctx.getString(R.string.shield_forbid_weakened)
@@ -274,10 +305,17 @@ object LocaleHelper {
                 val ench = (chip.paramInt and 2) != 0
                 val elemEnc = (chip.paramInt ushr 2) and 0x0F
                 val shapeId = (chip.paramInt ushr 8) and 0x0F
+                val raceMask = chip.paramElementMask and 0x7F
+                val anyRace = (chip.paramElementMask and 0x80) != 0
                 val parts = buildList {
                     add(ctx.getString(if (strict) R.string.puzzle_mode_strict else R.string.puzzle_mode_normal))
                     if (ench) add(ctx.getString(R.string.ov_puzzle_ench))
                     if (elemEnc in 1..6) add(elementLabel(ctx, elemEnc - 1))
+                    if (raceMask != 0) {
+                        add(RaceType.ALL_RACES.filter { (raceMask and it.bitMask) != 0 }.joinToString("") { raceShortLabel(ctx, it) })
+                    } else if (anyRace) {
+                        add(ctx.getString(R.string.matrix_cond_req_race))
+                    }
                     if (shapeId > 0) add(puzzleShapeLabel(ctx, shapeId))
                 }
                 parts.joinToString("·")
@@ -485,6 +523,10 @@ object LocaleHelper {
             "shattered" -> R.string.policy_shattered
             "thorn" -> R.string.policy_thorn
             "miasma" -> R.string.policy_miasma
+            "time_reduce" -> R.string.policy_time_reduce
+            "mud" -> R.string.policy_mud
+            "blessed" -> R.string.policy_blessed
+            "music" -> R.string.policy_music
             "priority" -> R.string.policy_priority
             "reserve" -> R.string.policy_reserve
             else -> return "${item.code}×${item.count}"

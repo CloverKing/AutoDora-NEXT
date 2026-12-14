@@ -90,7 +90,18 @@ internal fun UnifiedStrategyTab(
     var parityFirstOnly by remember {
         mutableStateOf((byId["odd_combo"]?.paramInt ?: byId["even_combo"]?.paramInt ?: 0) != 1)
     }
-    var secondWaveVal by remember { mutableStateOf(byId["second_wave_combo"]?.paramInt ?: 1) }
+    var secondWaveVal by remember { mutableStateOf((byId["second_wave_combo"]?.paramInt?.and(0xFF))?.takeIf { it in 1..6 } ?: 1) }
+    var secondWaveExact by remember { mutableStateOf(((byId["second_wave_combo"]?.paramInt ?: 0) and 0x100) != 0) }
+    var exactMultiOrbsVal by remember { mutableStateOf(byId["exact_elem_orbs_shield"]?.paramInt?.coerceIn(3, 15) ?: 5) }
+    var tempUpElem by remember {
+        val m = byId["temp_balance_shield"]?.paramElementMask ?: 0
+        mutableStateOf(if (m != 0) (m and 0x0F).coerceIn(0, 5) else Element.FIRE.code)
+    }
+    var tempDownElem by remember {
+        val m = byId["temp_balance_shield"]?.paramElementMask ?: 0
+        mutableStateOf(if (m != 0) ((m ushr 4) and 0x0F).coerceIn(0, 5) else Element.WATER.code)
+    }
+    var tempDeltaVal by remember { mutableStateOf(byId["temp_balance_shield"]?.paramInt?.coerceIn(-10, 10) ?: 0) }
     var sameElemGroupsVal by remember { mutableStateOf(byId["same_elem_combos"]?.paramInt ?: 3) }
     var sameElemTarget by remember {
         val m = byId["same_elem_combos"]?.paramElementMask ?: 0
@@ -129,7 +140,23 @@ internal fun UnifiedStrategyTab(
         (byId["odd_combo"] ?: byId["even_combo"])?.let { parityFirstOnly = it.paramInt != 1 }
     }
     LaunchedEffect(byId["second_wave_combo"]?.paramInt) {
-        byId["second_wave_combo"]?.paramInt?.let { if (it in 1..6) secondWaveVal = it }
+        byId["second_wave_combo"]?.paramInt?.let { p ->
+            val v = p and 0xFF
+            if (v in 1..6) secondWaveVal = v
+            secondWaveExact = (p and 0x100) != 0
+        }
+    }
+    LaunchedEffect(byId["exact_elem_orbs_shield"]?.paramInt) {
+        byId["exact_elem_orbs_shield"]?.paramInt?.let { if (it in 3..15) exactMultiOrbsVal = it }
+    }
+    LaunchedEffect(byId["temp_balance_shield"]?.paramInt, byId["temp_balance_shield"]?.paramElementMask) {
+        byId["temp_balance_shield"]?.let { c ->
+            tempDeltaVal = c.paramInt.coerceIn(-10, 10)
+            if (c.paramElementMask != 0) {
+                tempUpElem = (c.paramElementMask and 0x0F).coerceIn(0, 5)
+                tempDownElem = ((c.paramElementMask ushr 4) and 0x0F).coerceIn(0, 5)
+            }
+        }
     }
     LaunchedEffect(byId["same_elem_combos"]?.paramInt, byId["same_elem_combos"]?.paramElementMask) {
         byId["same_elem_combos"]?.let { c ->
@@ -849,8 +876,10 @@ internal fun UnifiedStrategyTab(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    fun upsertSecondWave(n: Int) {
-                        ActiveStrategyStore.upsertChip(WaveShieldChip("second_wave_combo", ctx.getString(R.string.combo_extra_second_wave, n), ShieldCategory.COMBO, paramInt = n))
+                    fun upsertSecondWave(n: Int, exact: Boolean) {
+                        val packed = n.coerceIn(1, 6) or (if (exact) 0x100 else 0)
+                        val lbl = ctx.getString(if (exact) R.string.combo_second_wave_exact_fmt else R.string.combo_extra_second_wave, n)
+                        ActiveStrategyStore.upsertChip(WaveShieldChip("second_wave_combo", lbl, ShieldCategory.COMBO, paramInt = packed))
                     }
                     fun upsertSameElem(n: Int, targetAttr: Int) {
                         val mask = if (targetAttr in 0..5) (1 shl targetAttr) else 0
@@ -887,12 +916,12 @@ internal fun UnifiedStrategyTab(
                             onClick = { onToggleWaveChip(WaveShieldChip("no_cascade", noCasLabel, ShieldCategory.COMBO)) }
                         )
                         CompactChoicePill(
-                            label = stringResource(R.string.combo_extra_second_wave, secondWaveVal),
+                            label = stringResource(if (secondWaveExact) R.string.combo_second_wave_exact_fmt else R.string.combo_extra_second_wave, secondWaveVal),
                             selected = "second_wave_combo" in activeIds,
                             aiHighlighted = isAiChip("second_wave_combo"),
                             onClick = {
                                 if ("second_wave_combo" in activeIds) ActiveStrategyStore.removeChip("second_wave_combo")
-                                else upsertSecondWave(secondWaveVal)
+                                else upsertSecondWave(secondWaveVal, secondWaveExact)
                             }
                         )
                         CompactChoicePill(
@@ -916,11 +945,25 @@ internal fun UnifiedStrategyTab(
                         )
                     }
                     if ("second_wave_combo" in activeIds) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            CompactChoicePill(
+                                label = stringResource(R.string.combo_second_wave_mode_min),
+                                selected = !secondWaveExact,
+                                onClick = { secondWaveExact = false; upsertSecondWave(secondWaveVal, false) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactChoicePill(
+                                label = stringResource(R.string.combo_second_wave_mode_exact),
+                                selected = secondWaveExact,
+                                onClick = { secondWaveExact = true; upsertSecondWave(secondWaveVal, true) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         NumericStepperRow(
                             label = stringResource(R.string.combo_second_wave_step),
-                            valueText = stringResource(R.string.combo_value_min_fmt, secondWaveVal),
-                            onMinus = { secondWaveVal = (secondWaveVal - 1).coerceIn(1, 6); upsertSecondWave(secondWaveVal) },
-                            onPlus = { secondWaveVal = (secondWaveVal + 1).coerceIn(1, 6); upsertSecondWave(secondWaveVal) }
+                            valueText = stringResource(if (secondWaveExact) R.string.combo_value_exact_fmt else R.string.combo_value_min_fmt, secondWaveVal),
+                            onMinus = { secondWaveVal = (secondWaveVal - 1).coerceIn(1, 6); upsertSecondWave(secondWaveVal, secondWaveExact) },
+                            onPlus = { secondWaveVal = (secondWaveVal + 1).coerceIn(1, 6); upsertSecondWave(secondWaveVal, secondWaveExact) }
                         )
                     }
                     if ("same_elem_combos" in activeIds) {
@@ -977,10 +1020,11 @@ internal fun UnifiedStrategyTab(
 
         // ==================== Drawer ②: Attributes, Orb Counts & Enhanced 6x5 Matrix (Teal) ====================
         val elemIds = setOf(
-            "min_distinct_elements", "require_elements", "three_elements", "five_elements", "five_elements_enchanted",
+            "min_distinct_elements", "require_elements", "require_enchanted_elements", "three_elements", "five_elements", "five_elements_enchanted",
             "elem_burst_shield", "max_element_orbs", "keep_element_at_least_one",
             "anti_first_wave", "forbid_all", "clear_all_element", "unmatchable_elements",
             "digital_orb_count", "first_wave_full_clear", "any_enchanted_orb_shield", "race_orb_shield",
+            "forbid_race_orb_shield", "exact_elem_orbs_shield", "temp_balance_shield",
             "char_orb_first_wave", "starting_buoy_shield", "forbid_weakened_orb", "luminous_orb_shield"
         )
         val elemActiveLabels = activeWaveChips.filter { it.id in elemIds }.map { LocaleHelper.formatWaveChipLabel(ctx, it) }
@@ -1283,6 +1327,9 @@ internal fun UnifiedStrategyTab(
                 listOf(
                     "any_enchanted_orb_shield" to stringResource(R.string.shield_any_enchanted_orb),
                     "race_orb_shield" to stringResource(R.string.shield_race_orb),
+                    "forbid_race_orb_shield" to stringResource(R.string.shield_forbid_race_orb),
+                    "exact_elem_orbs_shield" to stringResource(R.string.shield_exact_elem_orbs),
+                    "temp_balance_shield" to stringResource(R.string.shield_temp_balance),
                     "char_orb_first_wave" to stringResource(R.string.shield_char_orb_first),
                     "starting_buoy_shield" to stringResource(R.string.shield_starting_buoy),
                     "forbid_weakened_orb" to stringResource(R.string.shield_forbid_weakened),
@@ -1295,12 +1342,107 @@ internal fun UnifiedStrategyTab(
                         onClick = {
                             if (id in activeIds) ActiveStrategyStore.removeChip(id)
                             else {
-                                if (id != "forbid_weakened_orb") ActiveStrategyStore.removeChip("zero_combo")
-                                ActiveStrategyStore.upsertChip(WaveShieldChip(id, lbl, ShieldCategory.COUNT_AND_ELEMENT))
+                                if (id != "forbid_weakened_orb" && id != "forbid_race_orb_shield") ActiveStrategyStore.removeChip("zero_combo")
+                                val newChip = when (id) {
+                                    "forbid_race_orb_shield" -> WaveShieldChip(id, lbl, ShieldCategory.COUNT_AND_ELEMENT, paramInt = RaceType.GOD.bitMask)
+                                    "exact_elem_orbs_shield" -> {
+                                        val defMask = (1 shl Element.WATER.code) or (1 shl Element.FIRE.code)
+                                        WaveShieldChip(id, lbl, ShieldCategory.COUNT_AND_ELEMENT, paramInt = exactMultiOrbsVal, paramElementMask = defMask)
+                                    }
+                                    "temp_balance_shield" -> WaveShieldChip(
+                                        id, lbl, ShieldCategory.COUNT_AND_ELEMENT,
+                                        paramInt = tempDeltaVal,
+                                        paramElementMask = (tempUpElem and 0x0F) or ((tempDownElem and 0x0F) shl 4)
+                                    )
+                                    else -> WaveShieldChip(id, lbl, ShieldCategory.COUNT_AND_ELEMENT)
+                                }
+                                ActiveStrategyStore.upsertChip(newChip)
                             }
                         }
                     )
                 }
+            }
+            if ("forbid_race_orb_shield" in activeIds) {
+                val curAvoidMask = (byId["forbid_race_orb_shield"]?.paramInt ?: 0) and 0x7F
+                val baseAvoidLbl = ctx.getString(R.string.shield_forbid_race_orb)
+                Text(stringResource(R.string.forbid_race_select_label), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    for (race in RaceType.ALL_RACES) {
+                        val on = (curAvoidMask and race.bitMask) != 0
+                        CompactChoicePill(
+                            label = LocaleHelper.raceShortLabel(ctx, race),
+                            selected = on,
+                            onClick = {
+                                val nextMask = curAvoidMask xor race.bitMask
+                                if (nextMask == 0) ActiveStrategyStore.removeChip("forbid_race_orb_shield")
+                                else ActiveStrategyStore.upsertChip(WaveShieldChip("forbid_race_orb_shield", baseAvoidLbl, ShieldCategory.COUNT_AND_ELEMENT, paramInt = nextMask))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+            if ("exact_elem_orbs_shield" in activeIds) {
+                val curExMask = (byId["exact_elem_orbs_shield"]?.paramElementMask ?: 0) and 0x3F
+                fun saveExactMulti(mask: Int, n: Int) {
+                    if (mask == 0) ActiveStrategyStore.removeChip("exact_elem_orbs_shield")
+                    else {
+                        val names = (0..5).filter { (mask and (1 shl it)) != 0 }.joinToString("") { LocaleHelper.elementLabel(ctx, it) }
+                        ActiveStrategyStore.upsertChip(
+                            WaveShieldChip("exact_elem_orbs_shield", ctx.getString(R.string.exact_elem_orbs_fmt, names, n), ShieldCategory.COUNT_AND_ELEMENT, paramInt = n, paramElementMask = mask)
+                        )
+                    }
+                }
+                Text(stringResource(R.string.exact_elem_orbs_label), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (e in 0 until 6) {
+                        val bit = 1 shl e
+                        ElementColorTogglePill(
+                            elemIndex = e,
+                            selected = (curExMask and bit) != 0,
+                            onClick = { saveExactMulti(curExMask xor bit, exactMultiOrbsVal) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                NumericStepperRow(
+                    label = stringResource(R.string.exact_elem_orbs_step),
+                    valueText = "= $exactMultiOrbsVal ${stringResource(R.string.unit_orbs)}",
+                    onMinus = { exactMultiOrbsVal = (exactMultiOrbsVal - 1).coerceIn(3, 15); saveExactMulti(curExMask, exactMultiOrbsVal) },
+                    onPlus = { exactMultiOrbsVal = (exactMultiOrbsVal + 1).coerceIn(3, 15); saveExactMulti(curExMask, exactMultiOrbsVal) }
+                )
+            }
+            if ("temp_balance_shield" in activeIds) {
+                fun saveTemp(up: Int, down: Int, delta: Int) {
+                    val dStr = if (delta >= 0) "+$delta" else "$delta"
+                    ActiveStrategyStore.upsertChip(
+                        WaveShieldChip(
+                            "temp_balance_shield",
+                            ctx.getString(R.string.temp_balance_fmt, LocaleHelper.elementLabel(ctx, up), LocaleHelper.elementLabel(ctx, down), dStr),
+                            ShieldCategory.COUNT_AND_ELEMENT,
+                            paramInt = delta.coerceIn(-10, 10),
+                            paramElementMask = (up and 0x0F) or ((down and 0x0F) shl 4)
+                        )
+                    )
+                }
+                Text(stringResource(R.string.temp_balance_up_label), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (e in 0 until 6) {
+                        ElementColorTogglePill(e, tempUpElem == e, { tempUpElem = e; saveTemp(e, tempDownElem, tempDeltaVal) }, Modifier.weight(1f))
+                    }
+                }
+                Text(stringResource(R.string.temp_balance_down_label), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (e in 0 until 6) {
+                        ElementColorTogglePill(e, tempDownElem == e, { tempDownElem = e; saveTemp(tempUpElem, e, tempDeltaVal) }, Modifier.weight(1f))
+                    }
+                }
+                NumericStepperRow(
+                    label = stringResource(R.string.temp_balance_delta_step),
+                    valueText = if (tempDeltaVal >= 0) "+$tempDeltaVal" else "$tempDeltaVal",
+                    onMinus = { tempDeltaVal = (tempDeltaVal - 1).coerceIn(-10, 10); saveTemp(tempUpElem, tempDownElem, tempDeltaVal) },
+                    onPlus = { tempDeltaVal = (tempDeltaVal + 1).coerceIn(-10, 10); saveTemp(tempUpElem, tempDownElem, tempDeltaVal) }
+                )
             }
             if ("race_orb_shield" in activeIds) {
                 val curRaceMask = (byId["race_orb_shield"]?.paramInt ?: 0) and 0x7F
@@ -1735,22 +1877,29 @@ internal fun UnifiedStrategyTab(
             val puzzleElemEnc = if (pChip != null) (pChip.paramInt ushr 2) and 0x0F else 0
             val puzzleElem = if (puzzleElemEnc in 1..6) puzzleElemEnc - 1 else -1
             val puzzleShapeId = if (pChip != null) (pChip.paramInt ushr 8) and 0x0F else 0
+            val puzzleRaceMask = (pChip?.paramElementMask ?: 0) and 0x7F
             val puzzleAi = WaveShieldCatalog.PUZZLE_EXCLUSIVE_IDS.any { isAiChip(it) }
 
-            fun savePuzzle(mode: Int, ench: Boolean, elem: Int, shapeId: Int) {
+            fun savePuzzle(mode: Int, ench: Boolean, elem: Int, shapeId: Int, raceMask: Int = puzzleRaceMask) {
                 if (mode == 0) { ActiveStrategyStore.replaceGroup(WaveShieldCatalog.PUZZLE_EXCLUSIVE_IDS, null); return }
                 val packed = (if (mode == 2) 1 else 0) or (if (ench) 2 else 0) or (if (elem in 0..5) ((elem + 1) shl 2) else 0) or ((shapeId and 0x0F) shl 8)
                 ActiveStrategyStore.replaceGroup(
                     WaveShieldCatalog.PUZZLE_EXCLUSIVE_IDS,
-                    WaveShieldChip("puzzle_shield", ctx.getString(if (mode == 2) R.string.puzzle_mode_strict else R.string.puzzle_mode_normal), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = packed)
+                    WaveShieldChip(
+                        "puzzle_shield",
+                        ctx.getString(if (mode == 2) R.string.puzzle_mode_strict else R.string.puzzle_mode_normal),
+                        ShieldCategory.SHAPE_AND_PUZZLE,
+                        paramInt = packed,
+                        paramElementMask = raceMask and 0x7F
+                    )
                 )
             }
 
             Text(stringResource(R.string.puzzle_mode_label), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                CompactChoicePill(stringResource(R.string.puzzle_mode_off), puzzleMode == 0, { savePuzzle(0, false, -1, 0) }, Modifier.weight(1f))
-                CompactChoicePill(stringResource(R.string.puzzle_mode_normal), puzzleMode == 1, { savePuzzle(1, puzzleEnch, puzzleElem, puzzleShapeId) }, Modifier.weight(1f), aiHighlighted = puzzleMode == 1 && puzzleAi)
-                CompactChoicePill(stringResource(R.string.puzzle_mode_strict), puzzleMode == 2, { savePuzzle(2, puzzleEnch, puzzleElem, puzzleShapeId) }, Modifier.weight(1f), aiHighlighted = puzzleMode == 2 && puzzleAi)
+                CompactChoicePill(stringResource(R.string.puzzle_mode_off), puzzleMode == 0, { savePuzzle(0, false, -1, 0, 0) }, Modifier.weight(1f))
+                CompactChoicePill(stringResource(R.string.puzzle_mode_normal), puzzleMode == 1, { savePuzzle(1, puzzleEnch, puzzleElem, puzzleShapeId, puzzleRaceMask) }, Modifier.weight(1f), aiHighlighted = puzzleMode == 1 && puzzleAi)
+                CompactChoicePill(stringResource(R.string.puzzle_mode_strict), puzzleMode == 2, { savePuzzle(2, puzzleEnch, puzzleElem, puzzleShapeId, puzzleRaceMask) }, Modifier.weight(1f), aiHighlighted = puzzleMode == 2 && puzzleAi)
             }
             AnimatedVisibility(visible = puzzleMode > 0) {
                 Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
@@ -1758,17 +1907,30 @@ internal fun UnifiedStrategyTab(
                         CompactSwitchLine(
                             title = stringResource(R.string.puzzle_ench_switch),
                             checked = puzzleEnch,
-                            onCheckedChange = { savePuzzle(puzzleMode, it, puzzleElem, puzzleShapeId) }
+                            onCheckedChange = { savePuzzle(puzzleMode, it, puzzleElem, puzzleShapeId, puzzleRaceMask) }
                         )
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            CompactChoicePill(stringResource(R.string.puzzle_elem_any), puzzleElem < 0, { savePuzzle(puzzleMode, puzzleEnch, -1, puzzleShapeId) }, Modifier.weight(1.4f))
+                            CompactChoicePill(stringResource(R.string.puzzle_elem_any), puzzleElem < 0, { savePuzzle(puzzleMode, puzzleEnch, -1, puzzleShapeId, puzzleRaceMask) }, Modifier.weight(1.4f))
                             for (e in 0 until 6) {
-                                ElementColorTogglePill(e, puzzleElem == e, { savePuzzle(puzzleMode, puzzleEnch, e, puzzleShapeId) }, Modifier.weight(1f))
+                                ElementColorTogglePill(e, puzzleElem == e, { savePuzzle(puzzleMode, puzzleEnch, e, puzzleShapeId, puzzleRaceMask) }, Modifier.weight(1f))
+                            }
+                        }
+                        Text(stringResource(R.string.puzzle_race_label), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            CompactChoicePill(stringResource(R.string.race_any), puzzleRaceMask == 0, { savePuzzle(puzzleMode, puzzleEnch, puzzleElem, puzzleShapeId, 0) }, Modifier.weight(1.2f))
+                            for (race in RaceType.ALL_RACES) {
+                                val rOn = (puzzleRaceMask and race.bitMask) != 0
+                                CompactChoicePill(
+                                    label = LocaleHelper.raceShortLabel(ctx, race),
+                                    selected = rOn,
+                                    onClick = { savePuzzle(puzzleMode, puzzleEnch, puzzleElem, puzzleShapeId, puzzleRaceMask xor race.bitMask) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             for (shapeId in 0..6) {
-                                CompactChoicePill(LocaleHelper.puzzleShapeLabel(ctx, shapeId), puzzleShapeId == shapeId, { savePuzzle(puzzleMode, puzzleEnch, puzzleElem, shapeId) })
+                                CompactChoicePill(LocaleHelper.puzzleShapeLabel(ctx, shapeId), puzzleShapeId == shapeId, { savePuzzle(puzzleMode, puzzleEnch, puzzleElem, shapeId, puzzleRaceMask) })
                             }
                         }
                     }
@@ -2161,6 +2323,7 @@ internal fun UnifiedStrategyTab(
                 ?: byId["step_range"]?.let { add(LocaleHelper.formatWaveChipLabel(ctx, it)) }
                 ?: byId["step_limit"]?.let { add(stringResource(R.string.ov_step_limit_short, it.paramInt)) }
                 ?: add("$budgetStepsEff${stringResource(R.string.unit_steps)}")
+            byId["start_element_shield"]?.let { add(LocaleHelper.formatWaveChipLabel(ctx, it)) }
             add(stringResource(R.string.tag_beam_fmt, budgetBeamEff))
         }.joinToString(" · ")
 
@@ -2169,7 +2332,8 @@ internal fun UnifiedStrategyTab(
             accentColor = DrawerAccentColors.Blue,
             summaryText = budgetSummary,
             highlighted = WaveShieldCatalog.STEP_EXCLUSIVE_IDS.any { it in activeIds } || "traffic_light" in activeIds ||
-                !cfg.useSystemSteps || !cfg.useSystemBeam || !cfg.useSystemDiagonal || cfg.useCharacterOrb || cfg.startPreset != StartPointPreset.ANY,
+                "start_element_shield" in activeIds || !cfg.useSystemSteps || !cfg.useSystemBeam || !cfg.useSystemDiagonal ||
+                cfg.useCharacterOrb || cfg.startPreset != StartPointPreset.ANY,
             initialExpanded = true,
             onHelp = {
                 onShowHelp(
@@ -2390,6 +2554,34 @@ internal fun UnifiedStrategyTab(
             }
             AnimatedVisibility(visible = tlActive) {
                 Text(stringResource(R.string.traffic_light_hint), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val startElemMask = (byId["start_element_shield"]?.paramElementMask ?: 0) and 0x3F
+            Text(stringResource(R.string.start_element_label), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                CompactChoicePill(
+                    label = stringResource(R.string.puzzle_elem_any),
+                    selected = startElemMask == 0,
+                    onClick = { ActiveStrategyStore.removeChip("start_element_shield") },
+                    modifier = Modifier.weight(1.3f)
+                )
+                for (e in 0 until 6) {
+                    val bit = 1 shl e
+                    ElementColorTogglePill(
+                        elemIndex = e,
+                        selected = (startElemMask and bit) != 0,
+                        onClick = {
+                            val next = startElemMask xor bit
+                            if (next == 0) ActiveStrategyStore.removeChip("start_element_shield")
+                            else {
+                                val names = (0..5).filter { (next and (1 shl it)) != 0 }.joinToString("") { LocaleHelper.elementLabel(ctx, it) }
+                                ActiveStrategyStore.upsertChip(
+                                    WaveShieldChip("start_element_shield", ctx.getString(R.string.start_element_fmt, names), ShieldCategory.HAZARD_AND_PATH, paramElementMask = next)
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 CompactChoicePill(

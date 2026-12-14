@@ -209,4 +209,28 @@ class BoardEditorBrushTest {
         b = OverlayBoardEditorController.applyBrushToBoard(b, BoardBrush.ToggleComboDrop, 0, 0)
         assertEquals(Variant.NORMAL, b.cells[0].variant)
     }
+
+    @Test
+    fun phase2NewTerrainAndKeepOneBrushesToggleTileFlagsCleanly() {
+        var b = empty6x5Board()
+        val brushes = listOf(
+            BoardBrush.ToggleTileFlag(TileFlagBits.STICKY_TILE, "黏腐"),
+            BoardBrush.ToggleTileFlag(TileFlagBits.MIASMA, "瘴气"),
+            BoardBrush.ToggleTileFlag(TileFlagBits.BARRIER_FIRST_WAVE_ONLY, "结界"),
+            BoardBrush.ToggleTileFlag(TileFlagBits.TIME_REDUCE, "缩时"),
+            BoardBrush.ToggleTileFlag(TileFlagBits.MUD_SWAMP, "泥沼"),
+            BoardBrush.ToggleTileFlag(TileFlagBits.BLESSED_SHIELD, "加护留底"),
+            BoardBrush.ToggleTileFlag(TileFlagBits.MUSIC_ORB, "音乐留底")
+        )
+        brushes.forEachIndexed { col, br ->
+            b = OverlayBoardEditorController.applyBrushToBoard(b, br, 0, col % 6)
+        }
+        assertNotEquals(0, b.tileFlags[0] and TileFlagBits.STICKY_TILE)
+        assertNotEquals(0, b.tileFlags[1] and TileFlagBits.MIASMA)
+        assertNotEquals(0, b.tileFlags[2] and TileFlagBits.BARRIER_FIRST_WAVE_ONLY)
+        assertNotEquals(0, b.tileFlags[3] and TileFlagBits.TIME_REDUCE)
+        assertNotEquals(0, b.tileFlags[4] and TileFlagBits.MUD_SWAMP)
+        assertNotEquals(0, b.tileFlags[5] and TileFlagBits.BLESSED_SHIELD)
+        assertNotEquals(0, b.tileFlags[0] and TileFlagBits.MUSIC_ORB)
+    }
 }

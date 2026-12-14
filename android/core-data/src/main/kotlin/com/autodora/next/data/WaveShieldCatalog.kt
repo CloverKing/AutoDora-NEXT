@@ -36,7 +36,10 @@ object WaveShieldCatalog {
         WaveShieldChip("three_elements", "水火木三属", ShieldCategory.COUNT_AND_ELEMENT),
         WaveShieldChip("first_wave_full_clear", "首消全版", ShieldCategory.COUNT_AND_ELEMENT),
         WaveShieldChip("digital_orb_count", "数字盾 18 颗", ShieldCategory.COUNT_AND_ELEMENT, paramInt = 18),
+        WaveShieldChip("exact_elem_orbs_shield", "首批多色各 =5 粒", ShieldCategory.COUNT_AND_ELEMENT, paramInt = 5, paramElementMask = (1 shl Element.WATER.code) or (1 shl Element.FIRE.code)),
+        WaveShieldChip("temp_balance_shield", "温律临界 (火-水=0)", ShieldCategory.COUNT_AND_ELEMENT, paramInt = 0, paramElementMask = Element.FIRE.code or (Element.WATER.code shl 4)),
         WaveShieldChip("race_orb_shield", "种族符石首消", ShieldCategory.COUNT_AND_ELEMENT),
+        WaveShieldChip("forbid_race_orb_shield", "避消种族符石", ShieldCategory.COUNT_AND_ELEMENT),
         WaveShieldChip("anti_first_wave_heart", "首消禁心(叠珠)", ShieldCategory.COUNT_AND_ELEMENT, paramElementMask = 1 shl Element.HEART.code),
         WaveShieldChip("forbid_all_heart", "全禁消心珠", ShieldCategory.COUNT_AND_ELEMENT, paramElementMask = 1 shl Element.HEART.code),
         WaveShieldChip("keep_element_at_least_one", "留底心珠≥1(加护)", ShieldCategory.COUNT_AND_ELEMENT, paramElementMask = 1 shl Element.HEART.code),
@@ -55,6 +58,7 @@ object WaveShieldCatalog {
         WaveShieldChip("all_columns_ameliorate", "全直排 ≥ 4 消", ShieldCategory.SHAPE_AND_PUZZLE),
 
         // D. Hazard, Terrain & Path (障碍、地形与路径)
+        WaveShieldChip("start_element_shield", "指定属性起手", ShieldCategory.HAZARD_AND_PATH, paramElementMask = 1 shl Element.WATER.code),
         WaveShieldChip("traffic_light", "起结有序", ShieldCategory.HAZARD_AND_PATH),
         WaveShieldChip("zero_trail_burning", "轨迹燃烧 0 伤", ShieldCategory.HAZARD_AND_PATH, paramInt = 0),
         WaveShieldChip("trail_corrosion", "轨迹腐蚀自避", ShieldCategory.HAZARD_AND_PATH, paramInt = 15),
@@ -361,23 +365,31 @@ object ActiveStrategyStore {
             val shapeBits = if ((exInt ushr 8) != 0) (exInt and 0xF00) else (incoming.paramInt and 0xF00)
             val flags = (exInt and 3) or (incoming.paramInt and 3)
             val packed = flags or (finalElem shl 2) or shapeBits
-            if (!preferIncoming && existing.id == "puzzle_shield" && packed == existing.paramInt) {
+            val mergedRaceMask = (existing.paramElementMask and 0xFF) or (incoming.paramElementMask and 0xFF)
+            if (!preferIncoming && existing.id == "puzzle_shield" && packed == existing.paramInt && mergedRaceMask == existing.paramElementMask) {
                 return existing
             }
             return incoming.copy(
                 id = "puzzle_shield",
                 label = if ((packed and 1) != 0) "严格拼图盾" else "普通拼图盾",
                 autoDetected = true,
-                paramInt = packed
+                paramInt = packed,
+                paramElementMask = mergedRaceMask
             )
         }
-        if (incoming.id in setOf("cross_shield", "l_shape", "t_shape", "square_2x2", "square_3x3", "race_orb_shield")) {
+        if (incoming.id in setOf("cross_shield", "l_shape", "t_shape", "square_2x2", "square_3x3", "race_orb_shield", "forbid_race_orb_shield")) {
             val mergedMask = if (preferIncoming && incoming.paramElementMask != 0) {
                 existing.paramElementMask or incoming.paramElementMask
             } else {
                 if (existing.paramElementMask != 0) existing.paramElementMask else incoming.paramElementMask
             }
-            val mergedInt = if (preferIncoming && incoming.paramInt != 0) incoming.paramInt else maxOf(existing.paramInt, incoming.paramInt)
+            val mergedInt = if (incoming.id in setOf("race_orb_shield", "forbid_race_orb_shield")) {
+                (existing.paramInt and 0x7F) or (incoming.paramInt and 0x7F)
+            } else if (preferIncoming && incoming.paramInt != 0) {
+                incoming.paramInt
+            } else {
+                maxOf(existing.paramInt, incoming.paramInt)
+            }
             return (if (preferIncoming) incoming else existing).copy(
                 autoDetected = true,
                 paramInt = mergedInt,
@@ -471,9 +483,10 @@ object ActiveStrategyStore {
     }
 
     private val SAME_WAVE_MASK_MERGE_IDS = setOf(
-        "elem_burst_shield", "require_elements", "anti_first_wave",
-        "forbid_all", "clear_all_element", "unmatchable_elements",
-        "keep_element_at_least_one"
+        "elem_burst_shield", "require_elements", "require_enchanted_elements",
+        "anti_first_wave", "forbid_all", "clear_all_element",
+        "unmatchable_elements", "keep_element_at_least_one",
+        "start_element_shield", "exact_elem_orbs_shield"
     )
 
     /**

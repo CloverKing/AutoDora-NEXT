@@ -241,7 +241,7 @@ Java_com_autodora_next_jni_NativeSolver_nativeSolve(
     rules.maxBurningTileHurts             = static_cast<uint8_t>(riAt(49, 0));
     rules.mustClearElectrified            = riAt(50, 1) != 0;
     rules.mustClearBloodDrain             = riAt(51, 1) != 0;
-    rules.mustClearBomb                   = riAt(52, 1) != 0;
+    rules.mustClearBomb                   = riAt(52, 0) != 0;
     rules.prioritizeFrozen                = riAt(53, 1) != 0;
     rules.prioritizePetrifiedClear        = riAt(54, 1) != 0;
 
@@ -312,6 +312,20 @@ Java_com_autodora_next_jni_NativeSolver_nativeSolve(
     rules.padClassicRequireHeartL         = riAt(119, 0) != 0;
     rules.padClassicCrossClearSuperBlind  = riAt(120, 1) != 0;
     rules.padClassicPrioritizeNail        = riAt(121, 1) != 0;
+    // Phase 2 audited ToS mechanics extensions (indices 122..135)
+    rules.puzzle1.requiredRaceTypesMask   = static_cast<uint8_t>(riAt(122, 0) & 0x7F);
+    rules.puzzle1.requireAnyRace          = riAt(123, 0) != 0;
+    rules.puzzle2.requiredRaceTypesMask   = static_cast<uint8_t>(riAt(124, 0) & 0x7F);
+    rules.puzzle2.requireAnyRace          = riAt(125, 0) != 0;
+    rules.forbidRaceTypesMask             = static_cast<uint8_t>(riAt(126, 0) & 0x7F);
+    rules.requiredStartElementMask        = static_cast<uint8_t>(riAt(127, 0) & 0x3F);
+    rules.exactSecondWaveCombo            = static_cast<int8_t>(riAt(128, -1));
+    rules.tempBalance.enabled             = riAt(129, 0) != 0;
+    rules.tempBalance.upElem              = static_cast<uint8_t>(std::clamp(riAt(130, 1), 0, 5));
+    rules.tempBalance.downElem            = static_cast<uint8_t>(std::clamp(riAt(131, 0), 0, 5));
+    rules.tempBalance.targetDelta         = static_cast<int8_t>(std::clamp(riAt(132, 0), -30, 30));
+    rules.shapeShield.requireDistinctColors = riAt(133, 0) != 0;
+    rules.maxMudHits                      = static_cast<uint8_t>(std::clamp(riAt(134, 0), 0, 30));
 
     rules.stepPenaltyWeight     = rdAt(0, 0.08);
     rules.diagonalPenaltyWeight = rdAt(1, 0.05);

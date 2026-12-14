@@ -261,6 +261,46 @@ object ShieldVerdictEvaluator {
                 )
                 chip.id == "race_orb_shield" ->
                     ShieldVerdict(chip.id, chip, bitOk(ShieldStatusBits.RACE_ORB_SHIELD))
+                chip.id == "forbid_race_orb_shield" ->
+                    ShieldVerdict(chip.id, chip, bitOk(ShieldStatusBits.FORBID_ALL))
+                chip.id == "start_element_shield" -> {
+                    val reqMask = chip.paramElementMask and 0x3F
+                    val startEl = if (solution.start.row in 0 until board.rows && solution.start.col in 0 until board.cols) {
+                        board.cellAt(solution.start.row, solution.start.col).element
+                    } else Element.UNKNOWN
+                    val ok = reqMask == 0 || (startEl.bitMask and reqMask) != 0
+                    ShieldVerdict(chip.id, chip, if (ok) ShieldVerdictStatus.PASSED else ShieldVerdictStatus.FAILED)
+                }
+                chip.id == "exact_elem_orbs_shield" -> {
+                    val reqMask = chip.paramElementMask and 0x3F
+                    val targetN = chip.paramInt.coerceIn(3, 15)
+                    val w1Counts = IntArray(6)
+                    for (g in solution.groups) {
+                        if (g.wave == 1 && g.element.code in 0..5) {
+                            w1Counts[g.element.code] += g.orbCount
+                        }
+                    }
+                    var ok = (solution.failedFlags and ShieldStatusBits.DIGITAL_ORB_COUNT) == 0
+                    for (e in 0..5) {
+                        if ((reqMask and (1 shl e)) != 0 && w1Counts[e] != targetN) ok = false
+                    }
+                    ShieldVerdict(chip.id, chip, if (ok) ShieldVerdictStatus.PASSED else ShieldVerdictStatus.FAILED)
+                }
+                chip.id == "temp_balance_shield" -> {
+                    val upEl = if (chip.paramElementMask != 0) (chip.paramElementMask and 0x0F).coerceIn(0, 5) else Element.FIRE.code
+                    val downEl = if (chip.paramElementMask != 0) ((chip.paramElementMask ushr 4) and 0x0F).coerceIn(0, 5) else Element.WATER.code
+                    val delta = chip.paramInt.coerceIn(-15, 15)
+                    var upOrbs = 0
+                    var downOrbs = 0
+                    for (g in solution.groups) {
+                        if (g.wave == 1) {
+                            if (g.element.code == upEl) upOrbs += g.orbCount
+                            if (g.element.code == downEl) downOrbs += g.orbCount
+                        }
+                    }
+                    val ok = (upOrbs - downOrbs) == delta && (solution.failedFlags and ShieldStatusBits.DIGITAL_ORB_COUNT) == 0
+                    ShieldVerdict(chip.id, chip, if (ok) ShieldVerdictStatus.PASSED else ShieldVerdictStatus.FAILED)
+                }
                 chip.id == "char_orb_first_wave" || chip.id == "char_orb_terrain" ->
                     ShieldVerdict(chip.id, chip, bitOk(ShieldStatusBits.CHAR_ORB_TERRAIN))
                 chip.id == "starting_buoy_shield" -> {

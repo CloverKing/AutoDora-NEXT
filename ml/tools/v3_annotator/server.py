@@ -139,6 +139,25 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
                 data = (STATIC_DIR / "index.html").read_bytes()
                 return self._send_bytes(data, "text/html; charset=utf-8", cache_sec=0)
 
+            if route in ("/dossier", "/dossier/", "/dossier/index.html"):
+                _maybe_hot_reload_atlas_and_schema(self)
+                dossier_html = REPO_ROOT / "backups" / "tos_enemy_skill_dossier" / "index.html"
+                src_files = (
+                    Path(_schema_v3_mod.__file__),
+                    Path(_tips_mod.__file__),
+                    Path(__file__).resolve().parent / "enemy_skill_dossier_data.py",
+                    Path(__file__).resolve().parent / "build_enemy_skill_dossier.py",
+                )
+                latest_src = max((p.stat().st_mtime for p in src_files if p.is_file()), default=0.0)
+                if (not dossier_html.is_file()) or (dossier_html.stat().st_mtime < latest_src):
+                    from ml.tools.v3_annotator.build_enemy_skill_dossier import build_all_dossier_artifacts
+                    build_all_dossier_artifacts(repo_root=REPO_ROOT, verify_code_symbols=False)
+                return self._send_bytes(dossier_html.read_bytes(), "text/html; charset=utf-8", cache_sec=0)
+
+            if route == "/dossier/json":
+                from ml.tools.v3_annotator.enemy_skill_dossier_data import build_dossier_records
+                return self._send_json(build_dossier_records())
+
             if route.startswith("/static/"):
                 rel = route[len("/static/"):]
                 fp = (STATIC_DIR / rel).resolve()

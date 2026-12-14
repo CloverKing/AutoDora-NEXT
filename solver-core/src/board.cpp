@@ -30,6 +30,10 @@ void BoardState::rebuildMasks() noexcept {
     padTapeMask = 0;
     padCloudMask = 0;
     padRouletteMask = 0;
+    blessedShieldMask = 0;
+    timeReduceMask = 0;
+    mudSwampMask = 0;
+    musicOrbMask = 0;
 
     const uint8_t n = cellCount();
     for (uint8_t i = 0; i < n; ++i) {
@@ -62,6 +66,16 @@ void BoardState::rebuildMasks() noexcept {
         if (f & TileFlagBits::PadTape)              padTapeMask |= b;
         if (f & TileFlagBits::PadCloud)             padCloudMask |= b;
         if (f & TileFlagBits::PadRoulette)          padRouletteMask |= b;
+        if (f & TileFlagBits::BlessedShield) {
+            blessedShieldMask |= b;
+            cells[i].extraFlags |= CellExtraBits::BlessedShield;
+        }
+        if (f & TileFlagBits::TimeReduce)           timeReduceMask |= b;
+        if (f & TileFlagBits::MudSwamp)             mudSwampMask |= b;
+        if (f & TileFlagBits::MusicOrb) {
+            musicOrbMask |= b;
+            cells[i].extraFlags |= CellExtraBits::MusicOrb;
+        }
     }
 }
 

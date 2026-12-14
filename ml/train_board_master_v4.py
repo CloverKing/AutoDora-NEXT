@@ -765,11 +765,6 @@ def train_and_export_board_master_v4(
             raise FileNotFoundError(
                 f"Missing verified V4 6x5 board pack: {p}. Export via `ml.tools.v3_annotator export-v4` first!"
             )
-    if not tr68_npz.is_file():
-        tr68_npz = tr65_npz
-    if not va68_npz.is_file():
-        va68_npz = va65_npz
-
     tr65 = V4PureRealBoardDataset(
         tr65_npz,
         rows=5,
@@ -780,19 +775,31 @@ def train_and_export_board_master_v4(
         max_supplement_share=max_supplement_share,
     )
     va65 = V4PureRealBoardDataset(va65_npz, rows=5, augment=False, seed=102)
-    tr68 = V4PureRealBoardDataset(
-        tr68_npz,
-        rows=8,
-        augment=True,
-        seed=201,
-        supplements_data_dir=supplements_dir,
-        extra_weight=5.5,
-        max_supplement_share=max_supplement_share,
+    tr68 = (
+        V4PureRealBoardDataset(
+            tr68_npz,
+            rows=8,
+            augment=True,
+            seed=201,
+            supplements_data_dir=supplements_dir,
+            extra_weight=5.5,
+            max_supplement_share=max_supplement_share,
+        )
+        if tr68_npz.is_file()
+        else None
     )
-    va68 = V4PureRealBoardDataset(va68_npz, rows=8, augment=False, seed=202)
+    if tr68 is not None and len(tr68) == 0:
+        tr68 = None
+    va68 = V4PureRealBoardDataset(va68_npz, rows=8, augment=False, seed=202) if va68_npz.is_file() else None
+    if va68 is not None and len(va68) == 0:
+        va68 = None
 
-    all_tr_y = np.concatenate([tr65.targets.reshape(-1, OUTPUT_DIM_V4), tr68.targets.reshape(-1, OUTPUT_DIM_V4)], axis=0)
-    all_tr_m = np.concatenate([tr65.masks.reshape(-1, OUTPUT_DIM_V4), tr68.masks.reshape(-1, OUTPUT_DIM_V4)], axis=0)
+    if tr68 is not None:
+        all_tr_y = np.concatenate([tr65.targets.reshape(-1, OUTPUT_DIM_V4), tr68.targets.reshape(-1, OUTPUT_DIM_V4)], axis=0)
+        all_tr_m = np.concatenate([tr65.masks.reshape(-1, OUTPUT_DIM_V4), tr68.masks.reshape(-1, OUTPUT_DIM_V4)], axis=0)
+    else:
+        all_tr_y = tr65.targets.reshape(-1, OUTPUT_DIM_V4)
+        all_tr_m = tr65.masks.reshape(-1, OUTPUT_DIM_V4)
 
     r_val = all_tr_m[:, SLICE_RACE[0]] > 0.5
     r_cls = all_tr_y[r_val, SLICE_RACE[0] : SLICE_RACE[1]].argmax(axis=-1)
@@ -824,13 +831,16 @@ def train_and_export_board_master_v4(
     buoy_w_t = torch.tensor(buoy_w, dtype=torch.float32, device=device)
 
     samp65 = WeightedRandomSampler(tr65.sampler_weights.tolist(), num_samples=len(tr65), replacement=True)
-    # Oversample pure-real 6x8 to 360 samples/ep (~11% of steps) so 6x8 positional embeddings stay razor sharp!
-    n68_per_ep = max(len(tr68), 360)
-    samp68 = WeightedRandomSampler(tr68.sampler_weights.tolist(), num_samples=n68_per_ep, replacement=True)
     loader_tr65 = DataLoader(tr65, batch_size=batch_size, sampler=samp65, num_workers=0, drop_last=False)
-    loader_tr68 = DataLoader(tr68, batch_size=max(4, batch_size // 2), sampler=samp68, num_workers=0, drop_last=False)
+    if tr68 is not None:
+        # Oversample pure-real 6x8 to 360 samples/ep (~11% of steps) so 6x8 positional embeddings stay razor sharp!
+        n68_per_ep = max(len(tr68), 360)
+        samp68 = WeightedRandomSampler(tr68.sampler_weights.tolist(), num_samples=n68_per_ep, replacement=True)
+        loader_tr68: DataLoader | None = DataLoader(tr68, batch_size=max(4, batch_size // 2), sampler=samp68, num_workers=0, drop_last=False)
+    else:
+        loader_tr68 = None
     loader_va65 = DataLoader(va65, batch_size=12, shuffle=False, num_workers=0, drop_last=False)
-    loader_va68 = DataLoader(va68, batch_size=8, shuffle=False, num_workers=0, drop_last=False)
+    loader_va68: DataLoader | None = DataLoader(va68, batch_size=8, shuffle=False, num_workers=0, drop_last=False) if va68 is not None else None
 
     model = BoardMasterV4().to(device)
     best_ckpt = run_dir / "board_master_v4_best.pt"
@@ -871,8 +881,8 @@ def train_and_export_board_master_v4(
     tlog.data(
         train_6x5=len(tr65),
         val_6x5=len(va65),
-        train_6x8=len(tr68),
-        val_6x8=len(va68),
+        train_6x8=len(tr68) if tr68 is not None else 0,
+        val_6x8=len(va68) if va68 is not None else 0,
         train_team_bars=int((tr65.tb_idx >= 0).sum()),
         train_buoy_pos=int(((tr65.buoy_mask > 0.5) & (tr65.buoy_label > 0)).sum()),
         val_team_bars=int((va65.tb_idx >= 0).sum()),
@@ -884,7 +894,7 @@ def train_and_export_board_master_v4(
     opt_params = lora_parameters(model) if lora_session else list(model.parameters())
     optimizer = torch.optim.AdamW(opt_params, lr=lr, weight_decay=2.0e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=lr * 0.02)
-    tlog.phase_start("main", epochs=epochs, batches_per_ep=len(loader_tr65) + len(loader_tr68))
+    tlog.phase_start("main", epochs=epochs, batches_per_ep=len(loader_tr65) + (len(loader_tr68) if loader_tr68 is not None else 0))
 
     best_score = -1.0
     best_epoch_saved = 0
@@ -897,7 +907,8 @@ def train_and_export_board_master_v4(
         if use_amp:
             torch.cuda.reset_peak_memory_stats()
         tr65.set_epoch(ep)
-        tr68.set_epoch(ep)
+        if tr68 is not None:
+            tr68.set_epoch(ep)
         if lora_session:
             set_lora_train_mode(model, freeze_bn_stats=True)
         else:
@@ -911,13 +922,13 @@ def train_and_export_board_master_v4(
         # Stream 6x5 and 6x8 batches lazily interleaved (never materialize 200+ batches in RAM
         # and avoid CUDA caching-allocator fragmentation on 6 GB laptop GPUs!).
         it65 = iter(loader_tr65)
-        it68 = iter(loader_tr68)
-        batch_sched = [("6x5", 5)] * len(loader_tr65) + [("6x8", 8)] * len(loader_tr68)
+        it68 = iter(loader_tr68) if loader_tr68 is not None else None
+        batch_sched = [("6x5", 5)] * len(loader_tr65) + ([("6x8", 8)] * len(loader_tr68) if loader_tr68 is not None else [])
         cutmix_rng.shuffle(batch_sched)
         total_batches = len(batch_sched)
 
         for b_iter, (tag_cur, rows_cur) in enumerate(batch_sched, start=1):
-            batch = next(it65) if tag_cur == "6x5" else next(it68)
+            batch = next(it65) if (tag_cur == "6x5" or it68 is None) else next(it68)
             ba, bb, tba, tbb, bt, bm, bl, bmk, al, amk, bw = batch
             xa = ba.to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
             xb = bb.to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
@@ -989,13 +1000,18 @@ def train_and_export_board_master_v4(
         eval_net = ema_model if (stage2_finetune or resume_ckpt is not None or ep >= 6) else model
         eval_net.eval()
         ev65 = _eval_board_v4_split(eval_net, loader_va65, device, use_amp, amp_dtype)
-        ev68 = _eval_board_v4_split(eval_net, loader_va68, device, use_amp, amp_dtype)
+        ev68 = _eval_board_v4_split(eval_net, loader_va68, device, use_amp, amp_dtype) if loader_va68 is not None else None
         if use_amp:
             torch.cuda.empty_cache()
 
-        flat_vp = np.concatenate([ev65["cell_probs"].reshape(-1, OUTPUT_DIM_V4), ev68["cell_probs"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
-        flat_vt = np.concatenate([ev65["targets"].reshape(-1, OUTPUT_DIM_V4), ev68["targets"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
-        flat_vm = np.concatenate([ev65["masks"].reshape(-1, OUTPUT_DIM_V4), ev68["masks"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
+        if ev68 is not None:
+            flat_vp = np.concatenate([ev65["cell_probs"].reshape(-1, OUTPUT_DIM_V4), ev68["cell_probs"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
+            flat_vt = np.concatenate([ev65["targets"].reshape(-1, OUTPUT_DIM_V4), ev68["targets"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
+            flat_vm = np.concatenate([ev65["masks"].reshape(-1, OUTPUT_DIM_V4), ev68["masks"].reshape(-1, OUTPUT_DIM_V4)], axis=0)
+        else:
+            flat_vp = ev65["cell_probs"].reshape(-1, OUTPUT_DIM_V4)
+            flat_vt = ev65["targets"].reshape(-1, OUTPUT_DIM_V4)
+            flat_vm = ev65["masks"].reshape(-1, OUTPUT_DIM_V4)
 
         ir_m = flat_vm[:, 0] > 0.5
         ir_acc = float(((flat_vp[ir_m, 0] >= 0.5) == (flat_vt[ir_m, 0] >= 0.5)).mean())
@@ -1011,11 +1027,14 @@ def train_and_export_board_master_v4(
         mono_m = em_m & (em_true < 6) & bw_true
         mono_acc = float((em_pred[mono_m] == em_true[mono_m]).mean()) if mono_m.any() else 1.0
 
-        e68_m = ev68["masks"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0]] > 0.5
-        e68_p = ev68["cell_probs"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
-        e68_t = ev68["targets"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
-        c68_m = e68_m & (e68_t < 6)
-        clean6_6x8_acc = float((e68_p[c68_m] == e68_t[c68_m]).mean()) if c68_m.any() else clean6_acc
+        if ev68 is not None:
+            e68_m = ev68["masks"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0]] > 0.5
+            e68_p = ev68["cell_probs"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
+            e68_t = ev68["targets"].reshape(-1, OUTPUT_DIM_V4)[:, SLICE_ELEMENT[0] : SLICE_ELEMENT[1]].argmax(axis=-1)
+            c68_m = e68_m & (e68_t < 6)
+            clean6_6x8_acc = float((e68_p[c68_m] == e68_t[c68_m]).mean()) if c68_m.any() else clean6_acc
+        else:
+            clean6_6x8_acc = clean6_acc
 
         va_m = flat_vm[:, SLICE_VARIANT[0]] > 0.5
         var_acc = float(
@@ -1146,7 +1165,8 @@ def train_and_export_board_master_v4(
         export_net.eval()
 
     ev65 = _eval_board_v4_split(export_net, loader_va65, device, False, amp_dtype)
-    ev68 = _eval_board_v4_split(export_net, loader_va68, device, False, amp_dtype)
+    if loader_va68 is not None:
+        _eval_board_v4_split(export_net, loader_va68, device, False, amp_dtype)
     # Calibrate binary thresholds on clean 6x5 pure-real val (25,000+ audited cells) so unannotated legacy 6x8
     # traffic-light frames don't poison precision calibration!
     vp65 = ev65["cell_probs"].reshape(-1, OUTPUT_DIM_V4)
@@ -1239,7 +1259,10 @@ def train_and_export_board_master_v4(
         "member_buoy_threshold": 0.75,
         "best_epoch": best_st["epoch"],
         "val_summary": best_st["metrics"],
-        "supplement_audit": {"6x5": tr65.supplement_audit, "6x8": tr68.supplement_audit},
+        "supplement_audit": {
+            "6x5": tr65.supplement_audit,
+            "6x8": tr68.supplement_audit if tr68 is not None else {"packs_loaded": [], "total_supp_samples": 0},
+        },
         "production_safety_metrics": {
             "hazards": haz_metrics,
             "tile_overlay": ovl_metrics,

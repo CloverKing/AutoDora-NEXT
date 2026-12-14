@@ -127,6 +127,9 @@ object TileFlagBits {
     const val PAD_CLOUD = 1 shl 22
     const val PAD_ROULETTE = 1 shl 23
     const val BLESSED_SHIELD = 1 shl 24
+    const val TIME_REDUCE = 1 shl 25
+    const val MUD_SWAMP = 1 shl 26
+    const val MUSIC_ORB = 1 shl 27
 }
 
 @Serializable

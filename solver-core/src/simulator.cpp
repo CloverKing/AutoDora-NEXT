@@ -262,6 +262,8 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
         if (c.hazards & HazardBits::LockedAtkDown) initialLockedAtkDownMask |= b;
         if (c.hazards & HazardBits::LightPrison)   initialLightPrisonMask |= b;
         if (c.hazards & HazardBits::Priority)      initialPriorityMask |= b;
+        if (c.extraFlags & CellExtraBits::BlessedShield) res.blessedOrbsInitial++;
+        if (c.extraFlags & CellExtraBits::MusicOrb)      res.musicOrbsInitial++;
         // Official #3/#4/#5: ONLY Petrified & Coagulated peel via 4-neighbor matches; IceSealed thaws after 3 turns!
         if (c.hazards & HazardBits::Petrified)     petrifiedMask |= b;
         if (c.hazards & HazardBits::Coagulated)    coagulatedMask |= b;
@@ -398,7 +400,11 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
                 if (uc.variant == Variant::Race || uc.race != RaceType::None) {
                     g.raceCount++;
                     groupRaceMask |= uBit;
-                    groupRaceTypesMask |= raceBit(uc.race);
+                    const uint8_t rBit = raceBit(uc.race);
+                    groupRaceTypesMask |= rBit;
+                    if (rules.forbidRaceTypesMask != 0 && (rules.forbidRaceTypesMask & rBit) != 0) {
+                        res.forbiddenRaceOrbsCleared++;
+                    }
                 }
 
                 const int ur = u / cols;
@@ -416,6 +422,7 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
                 }
             }
 
+            g.raceTypesMask = groupRaceTypesMask;
             analyzeGroupGeometry(g, cur);
 
             const uint8_t elIdx = static_cast<uint8_t>(g.element);
@@ -424,6 +431,7 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
             res.totalCombo++;
             res.totalOrbsEliminated += g.orbCount;
             res.totalElementsMask |= elMask;
+            res.totalRaceTypesMask |= groupRaceTypesMask;
             if (isBasicElement(g.element)) {
                 res.totalElementCombos[elIdx]++;
                 res.totalElementOrbs[elIdx] += g.orbCount;
@@ -529,7 +537,7 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
             if (wave == 1) {
                 if (hz & HazardBits::LockedHurt) clearedLockedHurtFirst |= origBit;
             }
-            cur.cells[i] = Cell{Element::Empty, Variant::Normal, RaceType::None, HazardBits::None};
+            cur.cells[i] = Cell{Element::Empty, Variant::Normal, RaceType::None, CellExtraBits::None, HazardBits::None};
         }
 
         if (wave == 1) {
@@ -565,7 +573,7 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
                     origSlot[idx] = movableOrig[wIdx];
                     wIdx++;
                 } else {
-                    cur.cells[idx] = Cell{Element::Empty, Variant::Normal, RaceType::None, HazardBits::None};
+                    cur.cells[idx] = Cell{Element::Empty, Variant::Normal, RaceType::None, CellExtraBits::None, HazardBits::None};
                     origSlot[idx] = idx;
                 }
             }
@@ -612,7 +620,12 @@ SimulationResult simulateBoard(const BoardState& initialBoard, const RuleConfig&
     res.reserveOrbsBroken = static_cast<uint8_t>(std::popcount(brokenReserve));
     for (uint8_t i = 0; i < totalCells; ++i) {
         if ((bitOf(i) & cur.validMask) == 0) continue;
-        const Element se = cur.cells[i].element;
+        const Cell& sc = cur.cells[i];
+        if (sc.element != Element::Empty) {
+            if (sc.extraFlags & CellExtraBits::BlessedShield) res.blessedOrbsRemaining++;
+            if (sc.extraFlags & CellExtraBits::MusicOrb)      res.musicOrbsRemaining++;
+        }
+        const Element se = sc.element;
         if (isBasicElement(se)) {
             res.settledElementCounts[static_cast<uint8_t>(se)]++;
         } else if (se == Element::Bomb) {

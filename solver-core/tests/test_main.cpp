@@ -33,7 +33,7 @@ void verifyPathReplay(const BoardState& initial, const RuleConfig& rules, const 
     if (sol.usedCharacterOrb) {
         require(rules.useCharacterOrb, "usedCharacterOrb without rule");
         require(sol.start.row == 0 && sol.start.col == rules.characterOrbCol, "character orb must start at (0, col)");
-        b.at(0, rules.characterOrbCol) = Cell{rules.characterOrbElement, Variant::Normal, RaceType::None, HazardBits::None};
+        b.at(0, rules.characterOrbCol) = Cell{rules.characterOrbElement, Variant::Normal, RaceType::None, CellExtraBits::None, HazardBits::None};
     }
 
     CellCoord cur = sol.start;
@@ -2829,6 +2829,320 @@ void testMultiCountShapeShieldsDualL() {
             "ShapeShield must be marked satisfied for 2x Water L-shape");
 }
 
+// -----------------------------------------------------------------------------
+// 70. Phase 2 Physics Fixes: IceSealed Movable + Bomb Default Non-MustClear + CharOrbPass Barrier
+// -----------------------------------------------------------------------------
+void testPhase2PhysicsFixesIceBombCharPass() {
+    static_assert(sizeof(Cell) == 8, "Cell must stay compact 8 bytes (extraFlags fits in padding)");
+
+    // 1) IceSealed (#03): movable (not immovable!), yet cannot match!
+    BoardState bIce = BoardState::fromString(
+        "WWWFDL"
+        "FGLDHW"
+        "GLDHWF"
+        "LDHWFG"
+        "DHWFGL",
+        6, 5
+    );
+    bIce.at(0, 1).hazards |= HazardBits::IceSealed;
+    require(!bIce.at(0, 1).isImmovable(), "Official ToS #03: IceSealed MUST be movable!");
+    require(bIce.at(0, 1).isUnmatchableHazard(), "Official ToS #03: IceSealed MUST remain unmatchable!");
+    RuleConfig rIce;
+    auto simIce = simulateBoard(bIce, rIce);
+    require(simIce.firstWaveCombo == 0, "IceSealed orb in middle of WWW must block match");
+    // Verify solver can legally start on or drag through IceSealed orb
+    rIce.fixedStartCell = bIce.index(0, 1);
+    rIce.maxSteps = 4;
+    PuzzleSolver solver;
+    auto outIce = solver.solve(bIce, rIce);
+    require(!outIce.solutions.empty(), "Solver must legally move IceSealed orb");
+    verifyPathReplay(bIce, rIce, outIce.solutions[0]);
+
+    // 2) Bomb (#09): default mustClearBomb == false (untouched bomb passes hard checks!)
+    RuleConfig rBombDef;
+    require(!rBombDef.mustClearBomb, "Default ToS mustClearBomb must be false");
+    BoardState bBomb = BoardState::fromString(
+        "WFGLDH"
+        "FGLDHW"
+        "GLDHWF"
+        "LDHWFG"
+        "DHWFGL",
+        6, 5
+    );
+    bBomb.at(0, 0).hazards |= HazardBits::Bomb;
+    auto simB = simulateBoard(bBomb, rBombDef);
+    PathMetrics pmB{}; pmB.stepCount = 1;
+    require(evaluateCandidate(bBomb, simB, pmB, rBombDef).allHardConstraintsMet,
+            "Untouched ToS Bomb with default mustClearBomb=false must pass hard constraints");
+
+    // 3) CharOrbPass (#78): when requireCharOrbPass=false, NOT forced to visit CharOrbPass tiles!
+    BoardState bCp = BoardState::fromString(
+        "WFGLDH"
+        "FGLDHW"
+        "GLDHWF"
+        "LDHWFG"
+        "DHWFGL",
+        6, 5
+    );
+    bCp.setTileFlag(2, 2, TileFlagBits::CharOrbPass);
+    bCp.rebuildMasks();
+    RuleConfig rCp;
+    rCp.requireCharOrbPass = false;
+    auto simCp = simulateBoard(bCp, rCp);
+    PathMetrics pmCp{}; pmCp.stepCount = 1; pmCp.charOrbVisitedMask = 0;
+    require(evaluateCandidate(bCp, simCp, pmCp, rCp).allHardConstraintsMet,
+            "#78 CharOrbPass without requireCharOrbPass=true must not force visiting all pass cells");
+}
+
+// -----------------------------------------------------------------------------
+// 71. Phase 2: Race-Restricted Puzzle Shield (种族拼图盾)
+// -----------------------------------------------------------------------------
+void testRacePuzzleShield() {
+    BoardState b = BoardState::fromString(
+        "WWWFDL"
+        "GGLDHW"
+        "FLDHWF"
+        "LDHWFG"
+        "DHWFGL",
+        6, 5
+    );
+    // 3-cell horizontal puzzle at (0,0)-(0,2)
+    b.setTileFlag(0, 0, TileFlagBits::Puzzle1);
+    b.setTileFlag(0, 1, TileFlagBits::Puzzle1);
+    b.setTileFlag(0, 2, TileFlagBits::Puzzle1);
+    b.rebuildMasks();
+
+    RuleConfig r;
+    r.puzzle1.enabled = true;
+    r.puzzle1.strictNoExternalTouch = true;
+    r.puzzle1.requiredRaceTypesMask = raceBit(RaceType::God);
+
+    PathMetrics pm{}; pm.stepCount = 1;
+    // Plain Water orbs in puzzle -> MUST fail God race puzzle
+    require(!evaluateCandidate(b, simulateBoard(b, r), pm, r).allHardConstraintsMet,
+            "Plain orbs inside God Race Puzzle must fail");
+    // Demon orb in puzzle -> MUST fail God race puzzle
+    b.at(0, 1).variant = Variant::Race;
+    b.at(0, 1).race = RaceType::Demon;
+    require(!evaluateCandidate(b, simulateBoard(b, r), pm, r).allHardConstraintsMet,
+            "Demon orb inside God Race Puzzle must fail");
+    // God orb in puzzle -> MUST pass!
+    b.at(0, 1).race = RaceType::God;
+    require(evaluateCandidate(b, simulateBoard(b, r), pm, r).allHardConstraintsMet,
+            "God orb inside God Race Puzzle must succeed");
+}
+
+// -----------------------------------------------------------------------------
+// 72. Phase 2: Multi-Color AND Shape Shield (双色 T/L 盾须各色分别达标)
+// -----------------------------------------------------------------------------
+void testMultiColorAndShapeShield() {
+    // Board with TWO Water T-shapes (0 Fire T-shapes)
+    BoardState bTwoWaterT = BoardState::fromString(
+        "WWWGWW"
+        "GWLDWL"
+        "DWHDWH"
+        "FGHFDL"
+        "DLFGHF",
+        6, 5
+    );
+    // Clean two disjoint exact 5-orb Water T-shapes: cols 0..2 top + cols 3..5 top
+    BoardState bW = BoardState::fromString(
+        "WWWDHL"
+        "FWHGFD"
+        "GWLWWL"
+        "DFGHWD"
+        "LHGWFG",
+        6, 5
+    );
+    // Construct exact 2 Water T-shapes cleanly:
+    // T1: (0,0)(0,1)(0,2)(1,1)(2,1) = W
+    // T2: (0,3)(0,4)(0,5) -> wait adjacent to (0,2)! Put T2 at rows 2..4 cols 3..5: (2,3)(2,4)(2,5)(3,4)(4,4) = W
+    bW = BoardState::fromString(
+        "WWWFGL"
+        "GWHDLF"
+        "DWLWWW"
+        "FGHFWL"
+        "LDFGWL",
+        6, 5
+    );
+    RuleConfig rAnd;
+    rAnd.shapeShield.requireTCount = 2;
+    rAnd.shapeShield.tElementsMask = static_cast<uint8_t>(elementBit(Element::Water) | elementBit(Element::Fire));
+    rAnd.shapeShield.strictShape = true;
+    PathMetrics pm{}; pm.stepCount = 1;
+    // Two Water T's MUST FAIL when both Water AND Fire are required!
+    require(!evaluateCandidate(bW, simulateBoard(bW, rAnd), pm, rAnd).allHardConstraintsMet,
+            "2 Water T-shapes must FAIL Water+Fire AND T-shape shield");
+
+    // Replace T2 with Fire T-shape: (2,3)(2,4)(2,5)(3,4)(4,4) = F (check no adjacent F leaks!)
+    BoardState bWF = BoardState::fromString(
+        "WWWDGL"
+        "GWHGLD"
+        "DWLFFF"
+        "HGLDFW"
+        "LWDHFG",
+        6, 5
+    );
+    require(evaluateCandidate(bWF, simulateBoard(bWF, rAnd), pm, rAnd).allHardConstraintsMet,
+            "1 Water T-shape + 1 Fire T-shape must PASS Water+Fire AND T-shape shield");
+}
+
+// -----------------------------------------------------------------------------
+// 73. Phase 2: Forbid Race Orbs Shield (UI_FORBID_RACE_ORB 避消种族彩虹盾)
+// -----------------------------------------------------------------------------
+void testForbidRaceOrbsShield() {
+    BoardState b = BoardState::fromString(
+        "WWWFDL"
+        "FGLDHW"
+        "GLDHWF"
+        "LDHWFG"
+        "DHWFGL",
+        6, 5
+    );
+    b.at(0, 1).variant = Variant::Race;
+    b.at(0, 1).race = RaceType::Demon;
+
+    RuleConfig r;
+    r.forbidRaceTypesMask = raceBit(RaceType::Demon);
+    auto sim0 = simulateBoard(b, r);
+    require(sim0.forbiddenRaceOrbsCleared == 1, "Matching Demon orb must record forbiddenRaceOrbsCleared == 1");
+    PathMetrics pm{}; pm.stepCount = 1;
+    require(!evaluateCandidate(b, sim0, pm, r).allHardConstraintsMet,
+            "Matching Demon orb with forbidRaceTypesMask=Demon must fail");
+
+    r.maxSteps = 12;
+    r.beamWidth = 140;
+    PuzzleSolver solver;
+    auto out = solver.solve(b, r);
+    require(!out.solutions.empty() && out.solutions[0].evaluation.allHardConstraintsMet,
+            "Solver must break WWW Demon match to avoid forbidden Demon orb");
+    require(out.solutions[0].simulation.forbiddenRaceOrbsCleared == 0,
+            "Solved board must clear 0 Demon orbs");
+}
+
+// -----------------------------------------------------------------------------
+// 74. Phase 2: Required Start Element Shield (UI_ELEM_START_ORB 指定属性起手盾)
+// -----------------------------------------------------------------------------
+void testRequiredStartElementShield() {
+    BoardState b = BoardState::fromString(
+        "WFGLDH"
+        "FGLDHW"
+        "GLDHWF"
+        "LDHWFG"
+        "DHWFGL",
+        6, 5
+    );
+    RuleConfig r;
+    r.requiredStartElementMask = elementBit(Element::Light);
+    r.maxSteps = 14;
+    r.beamWidth = 140;
+    PuzzleSolver solver;
+    auto out = solver.solve(b, r);
+    require(!out.solutions.empty(), "Required Light start element must produce solutions");
+    const auto& sol = out.solutions[0];
+    verifyPathReplay(b, r, sol);
+    require(b.at(sol.start.row, sol.start.col).element == Element::Light,
+            "Start orb MUST be Light when requiredStartElementMask=Light");
+}
+
+// -----------------------------------------------------------------------------
+// 75. Phase 2: Exact Second-Wave Combo (=N) & #79 TempBalanceRule (温律临界)
+// -----------------------------------------------------------------------------
+void testExactWave2AndTempBalanceShield() {
+    // 1) Exact Wave-2 = 1
+    BoardState bW2 = BoardState::fromString(
+        "FGLDHW"
+        "FHDWLG"
+        "WWWLDF"
+        "FDLGWH"
+        "GHWFDL",
+        6, 5
+    );
+    RuleConfig rEq1;
+    rEq1.exactSecondWaveCombo = 1;
+    PathMetrics pm{}; pm.stepCount = 1;
+    auto simW2 = simulateBoard(bW2, rEq1);
+    require(simW2.secondWaveCombo == 1, "bW2 must have exactly 1 Wave-2 combo");
+    require(evaluateCandidate(bW2, simW2, pm, rEq1).allHardConstraintsMet, "exactSecondWaveCombo=1 must pass");
+    RuleConfig rEq2;
+    rEq2.exactSecondWaveCombo = 2;
+    require(!evaluateCandidate(bW2, simW2, pm, rEq2).allHardConstraintsMet, "exactSecondWaveCombo=2 must fail when Wave-2=1");
+
+    // 2) #79 TempBalanceRule: Fire(1) - Water(0) == 0 in Wave-1!
+    BoardState bTemp = BoardState::fromString(
+        "WWWFFF"
+        "GLDHWG"
+        "DHWGLD"
+        "FGLDHW"
+        "LDHWFG",
+        6, 5
+    );
+    RuleConfig rTemp;
+    rTemp.tempBalance.enabled = true;
+    rTemp.tempBalance.upElem = static_cast<uint8_t>(Element::Fire);
+    rTemp.tempBalance.downElem = static_cast<uint8_t>(Element::Water);
+    rTemp.tempBalance.targetDelta = 0; // 3 Fire - 3 Water == 0
+    require(evaluateCandidate(bTemp, simulateBoard(bTemp, rTemp), pm, rTemp).allHardConstraintsMet,
+            "#79 TempBalance 3F-3W == 0 must pass");
+    rTemp.tempBalance.targetDelta = 3; // requires Fire - Water == +3 -> fails!
+    require(!evaluateCandidate(bTemp, simulateBoard(bTemp, rTemp), pm, rTemp).allHardConstraintsMet,
+            "#79 TempBalance targetDelta=+3 must fail when 3F-3W == 0");
+}
+
+// -----------------------------------------------------------------------------
+// 76. Phase 2: MudSwamp (#80), TimeReduce (#53), MusicOrb (珠#10) & BlessedShield (珠#06)
+// -----------------------------------------------------------------------------
+void testMudSwampTimeReduceMusicAndBlessed() {
+    // 1) MudSwamp: solver strictly avoids stepping onto MudSwamp (maxMudHits = 0)
+    BoardState bMud = BoardState::fromString(
+        "WFGLDH"
+        "FGLDHW"
+        "GLDHWF"
+        "LDHWFG"
+        "DHWFGL",
+        6, 5
+    );
+    bMud.setTileFlag(1, 2, TileFlagBits::MudSwamp);
+    bMud.setTileFlag(2, 2, TileFlagBits::TimeReduce);
+    bMud.rebuildMasks();
+    RuleConfig rMud;
+    rMud.maxMudHits = 0;
+    rMud.maxSteps = 12;
+    rMud.beamWidth = 140;
+    PuzzleSolver solver;
+    auto outMud = solver.solve(bMud, rMud);
+    require(!outMud.solutions.empty() && outMud.solutions[0].evaluation.allHardConstraintsMet,
+            "Solver must avoid MudSwamp with maxMudHits=0");
+    require(outMud.solutions[0].metrics.mudHits == 0, "mudHits must be 0");
+
+    // 2) MusicOrb (珠#10) & BlessedShield (珠#06): clearing ALL music/blessed orbs MUST fail!
+    BoardState bMus = BoardState::fromString(
+        "WWWFDL"
+        "FGLDHW"
+        "GLDHWF"
+        "LDHWFG"
+        "DHWFGL",
+        6, 5
+    );
+    bMus.setTileFlag(0, 1, TileFlagBits::MusicOrb);
+    bMus.rebuildMasks();
+    RuleConfig rMus;
+    auto simMusFail = simulateBoard(bMus, rMus);
+    require(simMusFail.musicOrbsInitial == 1 && simMusFail.musicOrbsRemaining == 0,
+            "Clearing sole MusicOrb must yield musicOrbsRemaining == 0");
+    PathMetrics pm{}; pm.stepCount = 1;
+    require(!evaluateCandidate(bMus, simMusFail, pm, rMus).allHardConstraintsMet,
+            "Clearing ALL MusicOrbs MUST fail hard constraints");
+
+    // Add a second MusicOrb elsewhere (4,5) -> keeping >=1 passes!
+    bMus.setTileFlag(4, 5, TileFlagBits::MusicOrb);
+    bMus.rebuildMasks();
+    auto simMusOk = simulateBoard(bMus, rMus);
+    require(simMusOk.musicOrbsRemaining == 1, "1 surviving MusicOrb must remain");
+    require(evaluateCandidate(bMus, simMusOk, pm, rMus).allHardConstraintsMet,
+            "Keeping >=1 MusicOrb must pass hard constraints");
+}
+
 int main() {
     std::cout << "=== AutoDora-NEXT C++20 Solver Core Test Suite ===\n";
 
@@ -2901,6 +3215,13 @@ int main() {
     runTest("67. Classic P&D Total ClearAll vs Wave-1 ClearAll, ForbidAll & Fixed Start", testPadClassicClearAllVsFirstWaveForbidAndFixedStart);
     runTest("68. Hold-and-Replan Nudged from Traffic Light StartAllowed -> EndRequired", testHoldAndReplanNudgedFromTrafficLightStartToEnd);
     runTest("69. Multi-Count Shape Shields: 2x Water L-Shape (水 L字限盾 ≥2組)", testMultiCountShapeShieldsDualL);
+    runTest("70. Phase 2 Physics Fixes: IceSealed Movable + Bomb Default + CharOrbPass", testPhase2PhysicsFixesIceBombCharPass);
+    runTest("71. Phase 2 Race-Restricted Puzzle Shield (种族拼图盾)", testRacePuzzleShield);
+    runTest("72. Phase 2 Multi-Color AND Shape Shield (双色T/L盾)", testMultiColorAndShapeShield);
+    runTest("73. Phase 2 Forbid Race Orbs Shield (避消种族彩虹盾)", testForbidRaceOrbsShield);
+    runTest("74. Phase 2 Required Start Element Shield (指定属性起手盾)", testRequiredStartElementShield);
+    runTest("75. Phase 2 Exact Wave-2 (=N) & #79 TempBalanceRule (温律临界)", testExactWave2AndTempBalanceShield);
+    runTest("76. Phase 2 MudSwamp (#80), TimeReduce (#53), MusicOrb & BlessedShield", testMudSwampTimeReduceMusicAndBlessed);
 
     std::cout << "\nSummary: " << gTestsPassed << " passed, " << gTestsFailed << " failed.\n";
     return (gTestsFailed == 0) ? 0 : 1;

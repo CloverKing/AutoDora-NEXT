@@ -94,25 +94,49 @@ CLS_TO_IDX = {c: i for i, c in enumerate(ENEMY_ICON_V4_CLASSES)}
 OP_TO_IDX = {k: i for i, k in enumerate(DIGIT_OPS)}
 UNIT_TO_IDX = {k: i for i, k in enumerate(DIGIT_UNITS)}
 
-# Visually verified official Race Shield sprite ID -> ml.schema.RACE_NAMES index
+# Visually verified (2026-12-14) 21-token official Race Shield sprite IDs -> ml.schema.RACE_NAMES index
 # RACE_NAMES = ["NONE", "GOD", "DEMON", "HUMAN", "BEAST", "DRAGON", "ELF", "MACHINA"]
-RACE_ICON_TOKEN_TO_IDX: dict[str, int] = {
-    "ICON413": 1,  # GOD (circular medallion)
-    "ICON564": 1,  # GOD (light orb + god badge)
-    "ICON1491": 1, # GOD (golden shield)
-    "ICON410": 2,  # DEMON (circular medallion)
-    "ICON1489": 2, # DEMON (golden shield)
-    "ICON414": 3,  # HUMAN (circular medallion)
-    "ICON1493": 3, # HUMAN (golden shield)
-    "ICON416": 4,  # BEAST (circular medallion)
-    "ICON1490": 4, # BEAST (golden shield)
-    "ICON411": 5,  # DRAGON (circular medallion)
-    "ICON1494": 5, # DRAGON (golden shield)
-    "ICON412": 6,  # ELF (circular medallion)
-    "ICON1492": 6, # ELF (golden shield)
-    "ICON415": 7,  # MACHINA (circular medallion)
-    "ICON1488": 7, # MACHINA (golden shield)
+POSITIVE_RACE_ICON_TOKEN_TO_IDX: dict[str, int] = {
+    "ICON413": 1,  # GOD (circular medallion -> ICON_RACE_SHIELD)
+    "ICON564": 1,  # GOD (light orb + god badge -> ICON_RACE_SHIELD)
+    "ICON410": 2,  # DEMON (circular medallion -> ICON_RACE_SHIELD)
+    "ICON414": 3,  # HUMAN (circular medallion -> ICON_RACE_SHIELD)
+    "ICON416": 4,  # BEAST (circular medallion -> ICON_RACE_SHIELD)
+    "ICON411": 5,  # DRAGON (circular medallion -> ICON_RACE_SHIELD)
+    "ICON412": 6,  # ELF (circular medallion -> ICON_RACE_SHIELD)
+    "ICON415": 7,  # MACHINA (circular medallion -> ICON_RACE_SHIELD)
 }
+FORBID_RACE_ICON_TOKEN_TO_IDX: dict[str, int] = {
+    "ICON1491": 1, # GOD (rainbow avoid shield -> ICON_FORBID_ALL)
+    "ICON1489": 2, # DEMON (rainbow avoid shield -> ICON_FORBID_ALL)
+    "ICON1493": 3, # HUMAN (rainbow avoid shield -> ICON_FORBID_ALL)
+    "ICON1490": 4, # BEAST (rainbow avoid shield -> ICON_FORBID_ALL)
+    "ICON1494": 5, # DRAGON (rainbow avoid shield -> ICON_FORBID_ALL)
+    "ICON1492": 6, # ELF (rainbow avoid shield -> ICON_FORBID_ALL)
+    "ICON1488": 7, # MACHINA (rainbow avoid shield -> ICON_FORBID_ALL)
+}
+PUZZLE_RACE_ICON_TOKEN_TO_IDX: dict[str, int] = {
+    "ICON449": 1,  # GOD (7-race puzzle -> ICON_PUZZLE)
+    "ICON447": 2,  # DEMON (7-race puzzle -> ICON_PUZZLE)
+    "ICON450": 3,  # HUMAN (7-race puzzle -> ICON_PUZZLE)
+    "ICON445": 4,  # BEAST (7-race puzzle -> ICON_PUZZLE)
+    "ICON446": 5,  # DRAGON (7-race puzzle -> ICON_PUZZLE)
+    "ICON448": 6,  # ELF (7-race puzzle -> ICON_PUZZLE)
+    "ICON444": 7,  # MACHINA (7-race puzzle -> ICON_PUZZLE)
+}
+RACE_ICON_TOKEN_TO_IDX: dict[str, int] = {
+    **POSITIVE_RACE_ICON_TOKEN_TO_IDX,
+    **FORBID_RACE_ICON_TOKEN_TO_IDX,
+    **PUZZLE_RACE_ICON_TOKEN_TO_IDX,
+}
+RACE_SUPERVISED_CLASS_IDS: frozenset[str] = frozenset(
+    {"ICON_RACE_SHIELD", "ICON_FORBID_ALL", "ICON_PUZZLE"}
+)
+
+
+def _active_bank_classes(icon_bank: dict[str, list[dict[str, Any]]]) -> list[str]:
+    """Returns non-empty active classes in deterministic V4 order (skips empty retired ABI slots)."""
+    return [c for c in ENEMY_ICON_V4_CLASSES if icon_bank.get(c)]
 
 NUMERIC_BADGE_CLASS_IDS = {
     "ICON_EXACT_COMBO",
@@ -232,7 +256,7 @@ def load_v4_icon_bank(bank_dir: Path) -> tuple[dict[str, list[dict[str, Any]]], 
             "race_idx": race_idx,
         }
         tr_bank[cid].append(item)
-        if cid == "ICON_RACE_SHIELD" and race_idx > 0:
+        if cid in RACE_SUPERVISED_CLASS_IDS and race_idx > 0:
             va_bank[cid].append(item)
         elif sp.get("split") == "val":
             va_bank[cid].append(item)
@@ -305,13 +329,35 @@ def _load_real_neg_strips(data_dir: Path, split: str, max_count: int = 1200) -> 
     return strips
 
 
-def _load_priority_hard_neg_rgba(data_dir: Path) -> list[np.ndarray]:
-    """Loads curated real-game non-solver enemy icons (e.g. ICON143 blue defense shield 50%, ACT/STAT, scythes)."""
+def _load_priority_hard_neg_rgba(data_dir: Path, icon_bank_dir: Path = OUT_BANK_DIR) -> list[np.ndarray]:
+    """
+    Loads curated real-game non-solver enemy icons:
+      1. All 26 official non-board enemy skill families from `enemy_icons_v3_bank/hard_neg_official_26/`
+         (incl. `#20 %防御盾 ICON143`, `#33 中毒 ICON005/156/006/672..675`, `#86 佑律 ICON1600..1606`, etc.)
+      2. Additional curated supplement `hard_neg_sprites/*.png` under `data_dir/supplements/`.
+    """
     hard_negs: list[np.ndarray] = []
+    seen_paths: set[str] = set()
+    official_hn_dir = icon_bank_dir / "hard_neg_official_26"
+    if official_hn_dir.is_dir():
+        for png in sorted(official_hn_dir.glob("*.png")):
+            try:
+                key = str(png.resolve()).lower()
+                if key in seen_paths:
+                    continue
+                seen_paths.add(key)
+                im = Image.open(png).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+                hard_negs.append(np.asarray(im, dtype=np.uint8))
+            except Exception:
+                continue
     supps_root = data_dir / "supplements"
     if supps_root.is_dir():
         for png in sorted(supps_root.rglob("hard_neg_sprites/*.png")):
             try:
+                key = str(png.resolve()).lower()
+                if key in seen_paths:
+                    continue
+                seen_paths.add(key)
                 im = Image.open(png).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
                 hard_negs.append(np.asarray(im, dtype=np.uint8))
             except Exception:
@@ -319,7 +365,11 @@ def _load_priority_hard_neg_rgba(data_dir: Path) -> list[np.ndarray]:
     return hard_negs
 
 
-def _load_neg_distractor_rgba(data_dir: Path | None = None, max_count: int = 220) -> list[np.ndarray]:
+def _load_neg_distractor_rgba(
+    data_dir: Path | None = None,
+    icon_bank_dir: Path = OUT_BANK_DIR,
+    max_count: int = 220,
+) -> list[np.ndarray]:
     neg_rgba_list: list[np.ndarray] = []
     v1_assets = REPO_ROOT / "ml" / "datasets" / "enemy_icon_v1" / "train_assets.npz"
     if v1_assets.is_file():
@@ -331,11 +381,11 @@ def _load_neg_distractor_rgba(data_dir: Path | None = None, max_count: int = 220
                 pil_n = Image.fromarray(n_rgba[i][:sh, :sw], mode="RGBA").resize((40, 36), Image.Resampling.BILINEAR)
                 neg_rgba_list.append(np.asarray(pil_n, dtype=np.uint8))
     if data_dir is not None:
-        prio = _load_priority_hard_neg_rgba(data_dir)
+        prio = _load_priority_hard_neg_rgba(data_dir, icon_bank_dir=icon_bank_dir)
         for hn in prio:
             pil_h = Image.fromarray(hn, mode="RGBA").resize((42, 38), Image.Resampling.BILINEAR)
             arr_h = np.asarray(pil_h, dtype=np.uint8)
-            # 4x weight so authentic non-solver combat shields (e.g. ICON143 blue defense shield) appear often!
+            # 4x weight so authentic 26-family non-solver combat shields (ICON143, ICON1600..1606, poison, etc.) appear often!
             for _ in range(4):
                 neg_rgba_list.append(arr_h)
     return neg_rgba_list
@@ -397,10 +447,12 @@ def _boxes_to_v4_table(boxes: list[dict[str, Any]]) -> np.ndarray:
         tbl[slot, 14] = 1.0 if b.get("has_digit") else 0.0
         tbl[slot, 15] = 0.0 if b.get("elem_uncertain") else 1.0
 
-        # Do NOT label unannotated real ICON_RACE_SHIELD as 0=NONE or unannotated numeric badges
-        # as 100=NO_DIGIT — mark unknown annotations with `-1` (`ignore_index`).
+        # Supervise race8 across ICON_RACE_SHIELD, ICON_FORBID_ALL (avoid 7-race), and ICON_PUZZLE (7-race puzzle).
+        # Mark unannotated positive ICON_RACE_SHIELD or element-less/race-less ICON_FORBID_ALL as -1 (`ignore_index`).
         r_raw = int(b.get("race_idx", 0) or 0)
         if cid == "ICON_RACE_SHIELD" and r_raw == 0:
+            tbl[slot, 16] = -1.0
+        elif cid == "ICON_FORBID_ALL" and r_raw == 0 and em == 0:
             tbl[slot, 16] = -1.0
         else:
             tbl[slot, 16] = float(r_raw)
@@ -472,6 +524,7 @@ class Stage2RoIPretrainDataset(Dataset):
         samples_per_epoch: int = 12000,
     ) -> None:
         self.icon_bank = icon_bank
+        self.active_classes = _active_bank_classes(icon_bank)
         self.real_records = real_records
         self.real_box_refs: list[tuple[int, int]] = []
         for rec_i, (_, tbl, _) in enumerate(real_records):
@@ -563,11 +616,16 @@ class Stage2RoIPretrainDataset(Dataset):
                     crop = np.clip(crop.astype(np.float32) * rng.uniform(0.84, 1.16), 0, 255).astype(np.uint8)
             return crop, BG_CLASS_IDX, np.zeros(9, dtype=np.float32), 0.0, 0, 100, 0, 0
 
-        # 4) 34%: Balanced 42-class official + modern real sprites on clean battle background (with 20:9 aspect stretch!)
-        if rng.random() < 0.12:
+        # 4) 34%: Balanced active audited classes on clean battle background (with 20:9 aspect stretch!)
+        r_pick = rng.random()
+        if r_pick < 0.07 and self.icon_bank.get("ICON_RACE_SHIELD"):
             cid = "ICON_RACE_SHIELD"
+        elif r_pick < 0.13 and self.icon_bank.get("ICON_FORBID_ALL"):
+            cid = "ICON_FORBID_ALL"
+        elif r_pick < 0.17 and self.icon_bank.get("ICON_PUZZLE"):
+            cid = "ICON_PUZZLE"
         else:
-            cid = ENEMY_ICON_V4_CLASSES[(idx + self.epoch * 7) % NUM_ENEMY_ICON_V4_CLASSES]
+            cid = self.active_classes[(idx + self.epoch * 7) % len(self.active_classes)]
         sp = self.icon_bank[cid][rng.randrange(len(self.icon_bank[cid]))]
 
         if self.neg_strips:
@@ -641,6 +699,7 @@ def _compose_multi_enemy_strip(
     tbl = np.zeros((MAX_SLOTS, BOX_TBL_DIM), dtype=np.float32)
     boxes_out: list[dict[str, Any]] = []
     placed: list[tuple[int, int, int, int]] = []
+    active_classes = _active_bank_classes(icon_bank)
     slot = 0
 
     n_enemies = rng.randint(min_enemies, max_enemies)
@@ -720,11 +779,17 @@ def _compose_multi_enemy_strip(
                     continue
 
                 if slot == 0 and anchor_cls_idx is not None:
-                    cid = ENEMY_ICON_V4_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
-                elif rng.random() < 0.08:
-                    cid = "ICON_RACE_SHIELD"
+                    cid = active_classes[anchor_cls_idx % len(active_classes)]
                 else:
-                    cid = ENEMY_ICON_V4_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
+                    r_p = rng.random()
+                    if r_p < 0.06 and icon_bank.get("ICON_RACE_SHIELD"):
+                        cid = "ICON_RACE_SHIELD"
+                    elif r_p < 0.11 and icon_bank.get("ICON_FORBID_ALL"):
+                        cid = "ICON_FORBID_ALL"
+                    elif r_p < 0.14 and icon_bank.get("ICON_PUZZLE"):
+                        cid = "ICON_PUZZLE"
+                    else:
+                        cid = active_classes[rng.randrange(len(active_classes))]
                 sp = icon_bank[cid][rng.randrange(len(icon_bank[cid]))]
 
                 rgba = sp["rgba"].copy()
@@ -781,11 +846,17 @@ def _compose_multi_enemy_strip(
                 if slot >= MAX_SLOTS:
                     break
                 if slot == 0 and anchor_cls_idx is not None:
-                    cid = ENEMY_ICON_V4_CLASSES[anchor_cls_idx % NUM_ENEMY_ICON_V4_CLASSES]
-                elif rng.random() < 0.08:
-                    cid = "ICON_RACE_SHIELD"
+                    cid = active_classes[anchor_cls_idx % len(active_classes)]
                 else:
-                    cid = ENEMY_ICON_V4_CLASSES[rng.randrange(NUM_ENEMY_ICON_V4_CLASSES)]
+                    r_p = rng.random()
+                    if r_p < 0.06 and icon_bank.get("ICON_RACE_SHIELD"):
+                        cid = "ICON_RACE_SHIELD"
+                    elif r_p < 0.11 and icon_bank.get("ICON_FORBID_ALL"):
+                        cid = "ICON_FORBID_ALL"
+                    elif r_p < 0.14 and icon_bank.get("ICON_PUZZLE"):
+                        cid = "ICON_PUZZLE"
+                    else:
+                        cid = active_classes[rng.randrange(len(active_classes))]
                 sp = icon_bank[cid][rng.randrange(len(icon_bank[cid]))]
 
                 if cursor_x + icon_w > bx1:
@@ -883,6 +954,7 @@ class UnifiedStripV4Dataset(Dataset):
         self.real_records = real_records
         self.neg_strips = neg_strips
         self.icon_bank = icon_bank
+        self.active_classes = _active_bank_classes(icon_bank)
         self.cd_stamps = cd_stamps
         self.neg_rgba_list = neg_rgba_list
         self.priority_hard_negs = priority_hard_negs or []
@@ -916,7 +988,7 @@ class UnifiedStripV4Dataset(Dataset):
             _paste_distractors_on_strip(canvas, self.cd_stamps, self.neg_rgba_list, rng)
             return canvas, np.zeros((MAX_SLOTS, BOX_TBL_DIM), dtype=np.float32), np.float32(1.0)
 
-        anchor_cls = (dyn_i + self.epoch * 13) % NUM_ENEMY_ICON_V4_CLASSES
+        anchor_cls = (dyn_i + self.epoch * 13) % max(1, len(self.active_classes))
         canvas, tbl, _ = _compose_multi_enemy_strip(
             canvas,
             self.icon_bank,
@@ -1294,8 +1366,8 @@ def train_and_export_enemy_icon_v4(
     va_neg = _load_real_neg_strips(data_dir, "val", max_count=450)
     stamps_raw = _prebuild_text_stamps()
     cd_stamps = [stamps_raw[f"CD {k}"] for k in range(1, 6) if f"CD {k}" in stamps_raw]
-    priority_hard_negs = _load_priority_hard_neg_rgba(data_dir)
-    neg_rgba_list = _load_neg_distractor_rgba(data_dir=data_dir)
+    priority_hard_negs = _load_priority_hard_neg_rgba(data_dir, icon_bank_dir=icon_bank_dir)
+    neg_rgba_list = _load_neg_distractor_rgba(data_dir=data_dir, icon_bank_dir=icon_bank_dir)
 
     dig_tr_p = data_dir / "icon_digits_train.npz"
     dig_va_p = data_dir / "icon_digits_val.npz"
@@ -2084,6 +2156,7 @@ def _build_multi_enemy_val_set(
     rng = random.Random(20261204)
     imgs: list[np.ndarray] = []
     boxes_all: list[list[dict[str, Any]]] = []
+    active_va = _active_bank_classes(va_bank)
     for i in range(n_strips):
         if va_neg:
             canvas = va_neg[i % len(va_neg)].copy()
@@ -2095,7 +2168,7 @@ def _build_multi_enemy_val_set(
             cd_stamps,
             neg_rgba_list,
             rng,
-            anchor_cls_idx=i % NUM_ENEMY_ICON_V4_CLASSES,
+            anchor_cls_idx=i % max(1, len(active_va)),
             min_enemies=2,
             max_enemies=3,
         )
@@ -2183,7 +2256,12 @@ def _eval_race_val(
     use_amp: bool,
     amp_dtype: torch.dtype,
 ) -> float:
-    race_sprites = [sp for sp in va_bank.get("ICON_RACE_SHIELD", []) if sp["race_idx"] > 0]
+    race_sprites = [
+        sp
+        for cid in ("ICON_RACE_SHIELD", "ICON_FORBID_ALL", "ICON_PUZZLE")
+        for sp in va_bank.get(cid, [])
+        if sp["race_idx"] > 0
+    ]
     if not race_sprites:
         return 1.0
     rng = random.Random(4242)

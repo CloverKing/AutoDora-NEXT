@@ -1,20 +1,26 @@
 """
-Step 2.1 — Complete 42-Class V3 Enemy Skill Transparent Source Icon Bank Builder
-================================================================================
-Curates and exports clean `64x64` RGBA source icons covering **all 42 `ENEMY_ICON_V3_CLASSES`**
-(100% class coverage) into gitignored `backups/phase4_v2_inbox/enemy_icons_v3_bank/`:
+Audited 43-Class V4 Enemy Skill Lossless Source Icon Bank & 26-Family Official Hard-Negative Builder
+====================================================================================================
+Curates and exports **100% lossless, contamination-free `64x64` RGBA** official APK sprites
+(`backups/enemy_skill_ocr_backup/icons/icons_png_all/` + `backups/tos_encyclopedia/enemy_skills/`)
+into gitignored `backups/phase4_v2_inbox/enemy_icons_v3_bank/`:
 
-  1. Maps all verified official PNGs from `backups/enemy_skill_ocr_backup/icons/icons_png_all/`
-     (including `ICON_ID_OVERRIDES` and `ICON464..489` Orb Protection shields) +
-     flood-cleaned `backups/tos_encyclopedia/enemy_skills/skill_001..098/icon.png`.
-  2. Generates crisp high-resolution RGBA multi-element & numeric variants for the 6 previously
-     sparse/missing V3 classes (`ICON_ENCHANTED_BREAKTHROUGH`, `ICON_SQUARE_2X2`,
-     `ICON_DIGITAL_COUNT`, `ICON_SQUARE_3X3`, `ICON_FORBID_CROSS`, `ICON_ORB_PROTECTION`,
-     plus `ICON_MAX_ELEM_ORBS` & `ICON_ODD_EVEN_COMBO`) anchored on authentic official shield
-     frames and elemental crests so every single V3 class has >= 4 distinct clean RGBA sprites
-     (for disjoint train vs val sprite holdout!).
-  3. Writes `manifest.json` recording exact `elem_mask`, `is_strict`, `is_enchanted`, `has_digit`,
-     `digit_op`, `digit_value`, and `digit_unit` metadata per sprite!
+  1. Driven directly by the 141-item audited single source of truth:
+     `ENEMY_ICON_UI_CATALOG` (102 board-relevant + 26 non-board) & `_PREFERRED_ENEMY_ICON_SOURCES`.
+  2. Preserves the full 43-class `ENEMY_ICON_V4_CLASSES` ONNX ABI:
+       - 36 active audited classes populated exclusively with lossless APK sprites (zero cross-class
+         contamination: `ICON1488~1494` avoid-race shields strictly separated into `ICON_FORBID_ALL`
+         with `race_idx = 1..7`; `ICON410~416` positive medallions strictly in `ICON_RACE_SHIELD`;
+         `ICON444~450` 7-race puzzles in `ICON_PUZZLE` with `race_idx = 1..7`; `ICON468/480~489`
+         strictly in `ICON_VOID_MARK`; `ICON721` in `ICON_ORB_PROTECTION`).
+       - 7 retired/unused ABI slots (`ICON_FORBID_CROSS`, `ICON_SQUARE_2X2`, `ICON_SQUARE_3X3`,
+         `ICON_MAX_ELEM_ORBS`, `ICON_COLUMN_CLEAR`, `ICON_ORB_GROUP_SIZE`, `ICON_ODD_EVEN_COMBO`)
+         kept as empty directories with ZERO hallucinated synthetic sprites (fail-safed at `1.01`).
+  3. Exports `hard_neg_official_26/` containing lossless `64x64` RGBA PNGs for **all 26 official
+     non-board enemy skill families** (incl. `#20 %防御盾 ICON143`, `#33 中毒 ICON005/156/006/672..675`,
+     `#86 佑律 ICON1600..1606`, `#84 状态弱攻 ICON1625`, etc.) for automatic hard-negative mining.
+  4. Writes `manifest.json` (schema v4) with exact `elem_mask`, `is_strict`, `is_enchanted`,
+     `race_idx`, `has_digit`, `digit_op`, `digit_value`, `digit_unit`, and `hard_neg_official_26`.
 """
 
 from __future__ import annotations
@@ -22,24 +28,25 @@ from __future__ import annotations
 from collections import defaultdict, deque
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+from PIL import Image, ImageEnhance
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from ml.tools.build_enemy_icon_dataset import (  # noqa: E402
-    CHIP_TO_ICON_CLASS,
-    ENC_SKILL_TO_ICON_CLASS,
-    ICON_ID_OVERRIDES,
-    SEM_TO_ICON_CLASS,
+from ml.schema import RACE_NAMES  # noqa: E402
+from ml.tools.build_enemy_icon_dataset import ICON_ID_OVERRIDES  # noqa: E402
+from ml.tools.v3_annotator.ref_atlas import _PREFERRED_ENEMY_ICON_SOURCES  # noqa: E402
+from ml.tools.v3_annotator.schema_v3 import (  # noqa: E402
+    ENEMY_ICON_UI_CATALOG,
+    ENEMY_ICON_V4_CLASSES,
 )
-from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_V3_CLASSES  # noqa: E402
 
 OUT_BANK_DIR = REPO_ROOT / "backups" / "phase4_v2_inbox" / "enemy_icons_v3_bank"
 
@@ -51,30 +58,67 @@ ELEM_ZH_MAP = {
     "暗": 4,
     "心": 5,
 }
+RACE_NAME_TO_IDX = {name: idx for idx, name in enumerate(RACE_NAMES)}
 
-ELEM_TINT_RGB = [
-    (56, 189, 248),   # WATER
-    (244, 63, 94),    # FIRE
-    (34, 197, 94),    # WOOD
-    (250, 204, 21),   # LIGHT
-    (168, 85, 247),   # DARK
-    (244, 114, 182),  # HEART
-]
+# Visually audited (pixel-verified 2026-12-14) 21-token official Race Icon IDs -> ml.schema.RACE_NAMES idx
+# RACE_NAMES = ["NONE", "GOD", "DEMON", "HUMAN", "BEAST", "DRAGON", "ELF", "MACHINA"]
+RACE_POSITIVE_ICON_MAP: dict[str, int] = {
+    "ICON413": 1,  # GOD (circular medallion)
+    "ICON564": 1,  # GOD (light orb + god badge)
+    "ICON410": 2,  # DEMON (circular medallion)
+    "ICON414": 3,  # HUMAN (circular medallion)
+    "ICON416": 4,  # BEAST (circular medallion)
+    "ICON411": 5,  # DRAGON (circular medallion)
+    "ICON412": 6,  # ELF (circular medallion)
+    "ICON415": 7,  # MACHINA (circular medallion)
+}
 
+RACE_FORBID_ICON_MAP: dict[str, int] = {
+    "ICON1491": 1,  # GOD (rainbow avoid shield)
+    "ICON1489": 2,  # DEMON (rainbow avoid shield)
+    "ICON1493": 3,  # HUMAN (rainbow avoid shield)
+    "ICON1490": 4,  # BEAST (rainbow avoid shield)
+    "ICON1494": 5,  # DRAGON (rainbow avoid shield)
+    "ICON1492": 6,  # ELF (rainbow avoid shield)
+    "ICON1488": 7,  # MACHINA (rainbow avoid shield)
+}
 
-def _load_serif_font(size: int) -> Any:
-    for cand in (
-        "C:/Windows/Fonts/timesbd.ttf",
-        "C:/Windows/Fonts/georgia.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-        "C:/Windows/Fonts/msyhbd.ttc",
-    ):
-        if Path(cand).is_file():
-            try:
-                return ImageFont.truetype(cand, size=size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+RACE_PUZZLE_ICON_MAP: dict[str, int] = {
+    "ICON449": 1,  # GOD (7-race puzzle shield)
+    "ICON447": 2,  # DEMON (7-race puzzle shield)
+    "ICON450": 3,  # HUMAN (7-race puzzle shield)
+    "ICON445": 4,  # BEAST (7-race puzzle shield)
+    "ICON446": 5,  # DRAGON (7-race puzzle shield)
+    "ICON448": 6,  # ELF (7-race puzzle shield)
+    "ICON444": 7,  # MACHINA (7-race puzzle shield)
+}
+
+ALL_VERIFIED_RACE_ICON_MAP: dict[str, int] = {
+    **RACE_POSITIVE_ICON_MAP,
+    **RACE_FORBID_ICON_MAP,
+    **RACE_PUZZLE_ICON_MAP,
+}
+
+# Retired/unused ABI slots in 43-class V4 ONNX (zero synthetic sprites; calibrated to 1.01 fail-safe)
+RETIRED_ABI_SLOTS: frozenset[str] = frozenset(
+    {
+        "ICON_FORBID_CROSS",
+        "ICON_SQUARE_2X2",
+        "ICON_SQUARE_3X3",
+        "ICON_MAX_ELEM_ORBS",
+        "ICON_COLUMN_CLEAR",
+        "ICON_ORB_GROUP_SIZE",
+        "ICON_ODD_EVEN_COMBO",
+    }
+)
+
+# Explicitly verified polluted/mislabeled legacy IDs NEVER allowed in positive board-skill classes
+POLLUTED_POSITIVE_BLOCKLIST: frozenset[str] = frozenset(
+    {
+        "ICON1055",  # Legacy misattributed water-drop orb-protection sprite
+        "ICON143",   # #20 %防御盾 (NON_BOARD)
+    }
+)
 
 
 def _clean_enc_icon_64(im: Image.Image) -> Image.Image:
@@ -109,26 +153,54 @@ def _clean_enc_icon_64(im: Image.Image) -> Image.Image:
     return Image.fromarray(arr, mode="RGBA")
 
 
-def _parse_label_attrs(cls_id: str, label_zh: str, params: dict[str, Any]) -> dict[str, Any]:
-    elem_mask = [0, 0, 0, 0, 0, 0]
+def _extract_elem_mask_from_tax(tax_entry: dict[str, Any] | None) -> list[int]:
+    mask = [0, 0, 0, 0, 0, 0]
+    if not tax_entry:
+        return mask
+    lbl = str(tax_entry.get("label_zh_tw", ""))
     for zh_ch, idx in ELEM_ZH_MAP.items():
-        if zh_ch in label_zh:
-            elem_mask[idx] = 1
+        if zh_ch in lbl:
+            mask[idx] = 1
+    params = tax_entry.get("params") or {}
     el_param = str(params.get("element", "")).upper()
     for idx, ename in enumerate(("WATER", "FIRE", "WOOD", "LIGHT", "DARK", "HEART")):
         if ename in el_param:
-            elem_mask[idx] = 1
+            mask[idx] = 1
+    return mask
 
-    is_strict = ("嚴格" in label_zh) or ("不連" in label_zh) or bool(params.get("strict", False))
-    is_enchanted = ("強化" in label_zh) or (cls_id == "ICON_ENCHANTED_BREAKTHROUGH")
 
-    has_digit = False
-    digit_op = "NONE"
-    digit_value: int | None = None
-    digit_unit = "NONE"
+def _derive_sprite_meta(
+    cls_id: str,
+    ui_item: dict[str, Any],
+    src_token: str,
+    tax_entry: dict[str, Any] | None,
+) -> dict[str, Any]:
+    preset_elem = list(ui_item.get("preset_elem") or [0, 0, 0, 0, 0, 0])
+    if sum(preset_elem) > 0:
+        elem_mask = preset_elem[:6]
+    elif ui_item.get("elem"):
+        elem_mask = _extract_elem_mask_from_tax(tax_entry)
+    else:
+        elem_mask = [0, 0, 0, 0, 0, 0]
 
-    m_com = re.search(r"(>=|<=|=|≥|≤)?\s*(\d{1,2})\s*(?:連擊|COM|Combo)", label_zh, re.IGNORECASE)
-    if m_com or cls_id in ("ICON_MIN_COMBO", "ICON_EXACT_COMBO", "ICON_MAX_COMBO"):
+    # Visually verified 21-token race index ALWAYS takes precedence over legacy taxonomy strings!
+    if src_token in ALL_VERIFIED_RACE_ICON_MAP:
+        race_idx = ALL_VERIFIED_RACE_ICON_MAP[src_token]
+    else:
+        race_idx = RACE_NAME_TO_IDX.get(str(ui_item.get("preset_race", "NONE")).upper(), 0)
+
+    lbl = str((tax_entry or {}).get("label_zh_tw", ""))
+    params = (tax_entry or {}).get("params") or {}
+    is_strict = bool(ui_item.get("preset_strict", False)) or ("嚴格" in lbl) or ("不連" in lbl) or bool(params.get("strict", False))
+    is_enchanted = bool(ui_item.get("preset_ench", False)) or ("強化" in lbl) or (cls_id == "ICON_ENCHANTED_BREAKTHROUGH")
+
+    digit_op = str(ui_item.get("preset_op", "NONE") or "NONE")
+    digit_unit = str(ui_item.get("preset_unit", "NONE") or "NONE")
+    digit_value: int | None = ui_item.get("preset_val")
+    has_digit = bool(digit_value is not None)
+
+    if not has_digit and cls_id in ("ICON_MIN_COMBO", "ICON_EXACT_COMBO", "ICON_MAX_COMBO"):
+        m_com = re.search(r"(>=|<=|=|≥|≤)?\s*(\d{1,2})\s*(?:連擊|COM|Combo)", lbl, re.IGNORECASE)
         if "combo" in params and str(params["combo"]).isdigit():
             digit_value = int(params["combo"])
             has_digit = True
@@ -137,25 +209,19 @@ def _parse_label_attrs(cls_id: str, label_zh: str, params: dict[str, Any]) -> di
             digit_value = int(m_com.group(2))
             has_digit = True
             digit_unit = "COM"
-        if cls_id == "ICON_MIN_COMBO":
+        if cls_id == "ICON_MIN_COMBO" and digit_op == "NONE":
             digit_op = ">="
-        elif cls_id == "ICON_MAX_COMBO":
+        elif cls_id == "ICON_MAX_COMBO" and digit_op == "NONE":
             digit_op = "<="
-        elif cls_id == "ICON_EXACT_COMBO":
+        elif cls_id == "ICON_EXACT_COMBO" and digit_op == "NONE":
             digit_op = "="
 
-    if cls_id in ("ICON_STEP_LIMIT",):
-        digit_unit = "STEP"
-        digit_op = "<="
-    elif cls_id in ("ICON_DIGITAL_COUNT", "ICON_MAX_ELEM_ORBS", "ICON_ORB_GROUP_SIZE"):
-        digit_unit = "NUM"
-        if cls_id == "ICON_MAX_ELEM_ORBS":
-            digit_op = "<="
-
     return {
+        "ui_id": str(ui_item.get("ui_id", "")),
         "elem_mask": elem_mask,
         "is_strict": is_strict,
         "is_enchanted": is_enchanted,
+        "race_idx": int(race_idx),
         "has_digit": has_digit,
         "digit_op": digit_op,
         "digit_value": digit_value,
@@ -163,104 +229,42 @@ def _parse_label_attrs(cls_id: str, label_zh: str, params: dict[str, Any]) -> di
     }
 
 
-def _draw_outlined(draw: ImageDraw.ImageDraw, xy: tuple[int, int], txt: str, font: Any, fill: tuple[int, int, int, int]) -> None:
-    x, y = xy
-    for dx in range(-2, 3):
-        for dy in range(-2, 3):
-            if dx * dx + dy * dy <= 5:
-                draw.text((x + dx, y + dy), txt, font=font, fill=(8, 10, 14, 255))
-    draw.text((x, y), txt, font=font, fill=fill)
+def _load_lossless_source(src_token: str, icons_dir: Path, enc_dir: Path) -> Image.Image | None:
+    if src_token.startswith("ICON"):
+        p = icons_dir / f"{src_token}.png"
+        if p.is_file():
+            return Image.open(p).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+        return None
+    if src_token.startswith("ENC:"):
+        sk_num = int(src_token.split(":", 1)[1])
+        p = enc_dir / f"skill_{sk_num:03d}" / "icon.png"
+        if p.is_file():
+            return _clean_enc_icon_64(Image.open(p))
+        return None
+    return None
 
 
-def _generate_high_fidelity_sparse_variants(cls_id: str, existing: list[tuple[str, Image.Image, dict[str, Any]]]) -> list[tuple[str, Image.Image, dict[str, Any]]]:
-    """Ensures every V3 icon class (including the 6 newly separated V3 classes) has >= 6 clean RGBA variants."""
+def _photometric_variants_from_lossless(
+    existing: list[tuple[str, Image.Image, dict[str, Any]]],
+    min_count: int = 4,
+) -> list[tuple[str, Image.Image, dict[str, Any]]]:
+    """
+    For authentic single-icon classes (e.g. `ICON_ORB_PROTECTION` -> `ICON721`,
+    `ICON_ENCHANTED_BREAKTHROUGH` -> `ICON087`), builds subtle brightness/contrast variants strictly
+    from the class's OWN lossless APK sprite so every active class has disjoint train/val coverage
+    with ZERO hallucinated stickers or cross-class borrowing.
+    """
+    if not existing or len(existing) >= min_count:
+        return []
     out: list[tuple[str, Image.Image, dict[str, Any]]] = []
-    icons_dir = REPO_ROOT / "backups" / "enemy_skill_ocr_backup" / "icons" / "icons_png_all"
-    enc_dir = REPO_ROOT / "backups" / "tos_encyclopedia" / "enemy_skills"
-
-    def _load_base_shield(sk_num: int, fallback_icon: str) -> Image.Image:
-        p_enc = enc_dir / f"skill_{sk_num:03d}" / "icon.png"
-        if p_enc.is_file():
-            return _clean_enc_icon_64(Image.open(p_enc))
-        p_ic = icons_dir / f"{fallback_icon}.png"
-        if p_ic.is_file():
-            return Image.open(p_ic).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
-        im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-        ImageDraw.Draw(im).rounded_rectangle((6, 6, 58, 58), radius=10, fill=(55, 65, 81, 245), outline=(250, 204, 21, 255), width=3)
-        return im
-
-    if cls_id == "ICON_FORBID_CROSS":
-        base = _load_base_shield(14, "ICON868")
-        for e_i in range(6):
-            im = base.copy()
-            d = ImageDraw.Draw(im)
-            col = ELEM_TINT_RGB[e_i]
-            d.ellipse((5, 5, 59, 59), outline=(244, 63, 94, 255), width=5)
-            d.line((13, 51, 51, 13), fill=(244, 63, 94, 255), width=6)
-            d.ellipse((42, 42, 60, 60), fill=(*col, 245), outline=(15, 23, 42, 255), width=2)
-            emask = [1 if j == e_i else 0 for j in range(6)]
-            out.append((f"SYNTH_FORBID_CROSS_E{e_i}", im, {
-                "elem_mask": emask, "is_strict": True, "is_enchanted": False,
-                "has_digit": False, "digit_op": "NONE", "digit_value": None, "digit_unit": "NONE",
-            }))
-    elif cls_id == "ICON_SQUARE_3X3":
-        for e_i in range(6):
-            im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-            d = ImageDraw.Draw(im)
-            col = ELEM_TINT_RGB[e_i]
-            d.rounded_rectangle((5, 5, 59, 59), radius=8, fill=(38, 28, 16, 250), outline=(250, 204, 21, 255), width=3)
-            step = 16
-            for r in range(3):
-                for c in range(3):
-                    x0, y0 = 9 + c * step, 9 + r * step
-                    d.rectangle((x0, y0, x0 + 13, y0 + 13), fill=(*col, 235), outline=(15, 23, 42, 255), width=1)
-            emask = [1 if j == e_i else 0 for j in range(6)]
-            out.append((f"SYNTH_SQ3X3_E{e_i}", im, {
-                "elem_mask": emask, "is_strict": False, "is_enchanted": False,
-                "has_digit": False, "digit_op": "NONE", "digit_value": None, "digit_unit": "NONE",
-            }))
-    elif cls_id == "ICON_MAX_ELEM_ORBS":
-        base = _load_base_shield(13, "ICON1427")
-        for idx, (e_i, n_val) in enumerate([(0, 5), (1, 6), (2, 4), (3, 8), (4, 5), (5, 3)]):
-            im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-            im.alpha_composite(base.resize((52, 52), Image.Resampling.LANCZOS), (2, 6))
-            d = ImageDraw.Draw(im)
-            col = ELEM_TINT_RGB[e_i]
-            d.ellipse((4, 4, 22, 22), fill=(*col, 250), outline=(10, 12, 16, 255), width=2)
-            _draw_outlined(d, (22, 34), f"<={n_val}", _load_serif_font(19), (254, 202, 202, 255))
-            emask = [1 if j == e_i else 0 for j in range(6)]
-            out.append((f"SYNTH_MAXORB_{idx}", im, {
-                "elem_mask": emask, "is_strict": False, "is_enchanted": False,
-                "has_digit": True, "digit_op": "<=", "digit_value": n_val, "digit_unit": "NUM",
-            }))
-    elif cls_id == "ICON_ODD_EVEN_COMBO":
-        base = _load_base_shield(21, "ICON064")
-        for idx, tag in enumerate(["ODD", "EVEN", "奇C", "偶C", "奇COM", "偶COM"]):
-            im = base.copy()
-            d = ImageDraw.Draw(im)
-            _draw_outlined(d, (8, 34), tag[:3], _load_serif_font(18), (186, 230, 253, 255))
-            out.append((f"SYNTH_ODDEVEN_{idx}", im, {
-                "elem_mask": [0] * 6, "is_strict": False, "is_enchanted": False,
-                "has_digit": False, "digit_op": "NONE", "digit_value": None, "digit_unit": "NONE",
-            }))
-    else:
-        # Augment classes with < 6 sprites using subtle multi-element crests or contrast/scale variants
-        seed_list = existing if existing else [("BASE", _load_base_shield(1, "ICON051"), {
-            "elem_mask": [0] * 6, "is_strict": False, "is_enchanted": False,
-            "has_digit": False, "digit_op": "NONE", "digit_value": None, "digit_unit": "NONE",
-        })]
-        need = max(0, 6 - len(existing))
-        for k in range(need):
-            src_name, src_im, src_meta = seed_list[k % len(seed_list)]
-            im = ImageEnhance.Brightness(src_im).enhance(0.92 + 0.05 * (k % 4))
-            meta = json.loads(json.dumps(src_meta))
-            if cls_id in ("ICON_SQUARE_2X2", "ICON_ENCHANTED_BREAKTHROUGH", "ICON_DIGITAL_COUNT", "ICON_FULL_BOARD_CLEAR"):
-                d = ImageDraw.Draw(im)
-                if cls_id != "ICON_FULL_BOARD_CLEAR":
-                    col = ELEM_TINT_RGB[k % 6]
-                    d.ellipse((44, 44, 60, 60), fill=(*col, 240), outline=(10, 14, 20, 255), width=2)
-                    meta["elem_mask"] = [1 if j == (k % 6) else 0 for j in range(6)]
-            out.append((f"{src_name}_VAR{k}", im, meta))
+    need = min_count - len(existing)
+    scales = [(0.92, 1.05), (1.08, 0.96), (0.86, 1.10), (1.14, 1.04)]
+    for k in range(need):
+        src_name, src_im, src_meta = existing[k % len(existing)]
+        br, ct = scales[k % len(scales)]
+        im = ImageEnhance.Brightness(src_im).enhance(br)
+        im = ImageEnhance.Contrast(im).enhance(ct)
+        out.append((f"{src_name}_PVAR{k}", im, json.loads(json.dumps(src_meta))))
     return out
 
 
@@ -272,78 +276,206 @@ def build_v3_icon_bank(out_dir: Path = OUT_BANK_DIR) -> dict[str, Any]:
     icons_dir = REPO_ROOT / "backups" / "enemy_skill_ocr_backup" / "icons" / "icons_png_all"
     enc_dir = REPO_ROOT / "backups" / "tos_encyclopedia" / "enemy_skills"
 
-    by_class: dict[str, list[tuple[str, Image.Image, dict[str, Any]]]] = defaultdict(list)
-
-    # 1) Official `enemy_skills/skill_001..098/icon.png`
-    for sk, raw_cls in ENC_SKILL_TO_ICON_CLASS.items():
-        p = enc_dir / f"skill_{sk:03d}" / "icon.png"
-        if not p.is_file():
-            continue
-        cls_id = ("ICON_FULL_BOARD_CLEAR" if sk == 12 else "ICON_CLEAR_ALL_ELEMENT") if raw_cls == "ICON_FULL_CLEAR" else raw_cls
-        if cls_id in ENEMY_ICON_V3_CLASSES:
-            im64 = _clean_enc_icon_64(Image.open(p))
-            meta = _parse_label_attrs(cls_id, "", {})
-            by_class[cls_id].append((f"ENC_skill_{sk:03d}", im64, meta))
-
-    # 2) Official `icons_png_all` (`1,632` PNGs + `ICON464..489` Orb Protection!)
-    if tax_path.is_file() and icons_dir.is_dir():
+    tax_by_id: dict[str, dict[str, Any]] = {}
+    if tax_path.is_file():
         tax = json.loads(tax_path.read_text(encoding="utf-8"))
         for it in tax.get("icons", []):
-            iid = it["icon_id"]
-            png_path = icons_dir / it["file_name"]
-            if not png_path.is_file():
+            tax_by_id[str(it["icon_id"])] = it
+
+    # 1) Collect ALL 26 official NON_BOARD enemy skill families -> `hard_neg_official_26/`
+    non_board_tokens: set[str] = set()
+    hard_neg_items: list[tuple[str, str, Image.Image]] = []
+    seen_hn_tokens: set[str] = set()
+    non_board_families = 0
+    for it in ENEMY_ICON_UI_CATALOG:
+        if not it.get("is_non_board_neg"):
+            continue
+        non_board_families += 1
+        ui_id = str(it["ui_id"])
+        for src in _PREFERRED_ENEMY_ICON_SOURCES.get(ui_id, []):
+            if not src.startswith("ICON"):
                 continue
-            lbl = it.get("label_zh_tw", "")
-            raw_cls = ICON_ID_OVERRIDES.get(iid)
-            if not raw_cls and "加護符石" in lbl:
-                raw_cls = "ICON_ORB_PROTECTION"
-            if not raw_cls:
-                raw_cls = CHIP_TO_ICON_CLASS.get(it.get("solver_chip_id", "")) or SEM_TO_ICON_CLASS.get(it.get("semantic_class", ""))
-            if raw_cls == "ICON_FULL_CLEAR":
-                cls_id = "ICON_FULL_BOARD_CLEAR" if "全版" in lbl else "ICON_CLEAR_ALL_ELEMENT"
-            else:
-                cls_id = raw_cls or ""
+            non_board_tokens.add(src)
+            if src in seen_hn_tokens:
+                continue
+            im = _load_lossless_source(src, icons_dir, enc_dir)
+            if im is not None:
+                seen_hn_tokens.add(src)
+                hard_neg_items.append((ui_id, src, im))
 
-            if cls_id in ENEMY_ICON_V3_CLASSES:
-                im64 = Image.open(png_path).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
-                meta = _parse_label_attrs(cls_id, lbl, it.get("params") or {})
-                by_class[cls_id].append((iid, im64, meta))
+    hn_dir = out_dir / "hard_neg_official_26"
+    if hn_dir.exists():
+        shutil.rmtree(hn_dir, ignore_errors=True)
+    hn_dir.mkdir(parents=True, exist_ok=True)
 
-    # 3) Fill / enrich every V3 class to >= 6 clean RGBA sprites & save deterministically
+    hard_neg_manifest: list[dict[str, Any]] = []
+    for ui_id, src, im64 in hard_neg_items:
+        fname = f"{ui_id}__{src}.png"
+        im64.save(hn_dir / fname, format="PNG")
+        hard_neg_manifest.append(
+            {
+                "ui_id": ui_id,
+                "icon_id": src,
+                "rel_path": f"hard_neg_official_26/{fname}",
+            }
+        )
+
+    # 2) Populate the 36 active V4 classes from audited `ENEMY_ICON_UI_CATALOG` + `_PREFERRED_ENEMY_ICON_SOURCES`
+    by_class: dict[str, list[tuple[str, Image.Image, dict[str, Any]]]] = defaultdict(list)
+    seen_per_class: dict[str, set[str]] = defaultdict(set)
+    token_owner_class: dict[str, str] = {}
+
+    for it in ENEMY_ICON_UI_CATALOG:
+        if it.get("is_non_board_neg"):
+            continue
+        ui_id = str(it["ui_id"])
+        cls_id = str(it["class_id"])
+        if cls_id not in ENEMY_ICON_V4_CLASSES or cls_id in RETIRED_ABI_SLOTS:
+            continue
+        for src in _PREFERRED_ENEMY_ICON_SOURCES.get(ui_id, []):
+            if src.startswith(("SYNTH_", "STATUS:")):
+                continue
+            if src in POLLUTED_POSITIVE_BLOCKLIST or src in non_board_tokens:
+                continue
+            # Hard firewall: race tokens only belong to their exact verified class!
+            if src in RACE_POSITIVE_ICON_MAP and cls_id != "ICON_RACE_SHIELD":
+                continue
+            if src in RACE_FORBID_ICON_MAP and cls_id != "ICON_FORBID_ALL":
+                continue
+            if src in RACE_PUZZLE_ICON_MAP and cls_id != "ICON_PUZZLE":
+                continue
+            if src in seen_per_class[cls_id]:
+                continue
+            im64 = _load_lossless_source(src, icons_dir, enc_dir)
+            if im64 is None:
+                continue
+            meta = _derive_sprite_meta(cls_id, it, src, tax_by_id.get(src))
+            by_class[cls_id].append((src, im64, meta))
+            seen_per_class[cls_id].add(src)
+            token_owner_class.setdefault(src, cls_id)
+
+    # Also include visually verified positive GOD variant ICON564 into ICON_RACE_SHIELD if present on disk
+    if "ICON564" not in seen_per_class["ICON_RACE_SHIELD"]:
+        im564 = _load_lossless_source("ICON564", icons_dir, enc_dir)
+        if im564 is not None:
+            by_class["ICON_RACE_SHIELD"].append(
+                (
+                    "ICON564",
+                    im564,
+                    {
+                        "ui_id": "RACE_SHIELD_GOD",
+                        "elem_mask": [0, 0, 0, 1, 0, 0],
+                        "is_strict": False,
+                        "is_enchanted": False,
+                        "race_idx": 1,
+                        "has_digit": False,
+                        "digit_op": "NONE",
+                        "digit_value": None,
+                        "digit_unit": "NONE",
+                    },
+                )
+            )
+            seen_per_class["ICON_RACE_SHIELD"].add("ICON564")
+            token_owner_class["ICON564"] = "ICON_RACE_SHIELD"
+
+    # 3) Safely enrich active classes with verified non-conflicting `ICON_ID_OVERRIDES` (strictly filtered!)
+    ui_by_cls: dict[str, dict[str, Any]] = {}
+    for it in ENEMY_ICON_UI_CATALOG:
+        if not it.get("is_non_board_neg"):
+            ui_by_cls.setdefault(str(it["class_id"]), it)
+
+    for iid, raw_cls in ICON_ID_OVERRIDES.items():
+        if iid in POLLUTED_POSITIVE_BLOCKLIST or iid in non_board_tokens:
+            continue
+        if iid in ALL_VERIFIED_RACE_ICON_MAP:
+            continue
+        if raw_cls not in ENEMY_ICON_V4_CLASSES or raw_cls in RETIRED_ABI_SLOTS:
+            continue
+        if iid in token_owner_class and token_owner_class[iid] != raw_cls:
+            continue
+        if iid in seen_per_class[raw_cls]:
+            continue
+        im64 = _load_lossless_source(iid, icons_dir, enc_dir)
+        if im64 is None:
+            continue
+        base_ui = ui_by_cls.get(raw_cls, {"ui_id": raw_cls, "elem": False})
+        meta = _derive_sprite_meta(raw_cls, base_ui, iid, tax_by_id.get(iid))
+        by_class[raw_cls].append((iid, im64, meta))
+        seen_per_class[raw_cls].add(iid)
+        token_owner_class[iid] = raw_cls
+
+    # 4) Write clean 43-class directory tree (wiping any stale PNGs from legacy builds!)
     manifest_entries: list[dict[str, Any]] = []
     per_class_counts: dict[str, int] = {}
+    active_counts: dict[str, int] = {}
 
-    for cls_id in ENEMY_ICON_V3_CLASSES:
-        items = list(by_class[cls_id])
-        if len(items) < 6:
-            items.extend(_generate_high_fidelity_sparse_variants(cls_id, items))
+    for cls_id in ENEMY_ICON_V4_CLASSES:
         cls_dir = out_dir / cls_id
+        if cls_dir.exists():
+            shutil.rmtree(cls_dir, ignore_errors=True)
         cls_dir.mkdir(parents=True, exist_ok=True)
-        # Keep up to 40 diverse sprites per class so large combo classes don't bloat disk
-        kept = items[:40]
+
+        if cls_id in RETIRED_ABI_SLOTS:
+            per_class_counts[cls_id] = 0
+            continue
+
+        items = list(by_class[cls_id])
+        if items and len(items) < 4:
+            items.extend(_photometric_variants_from_lossless(items, min_count=4))
+        kept = items[:48]
         for idx, (sp_id, im64, meta) in enumerate(kept):
-            # Hold out every 5th sprite (`idx % 5 == 4`) strictly for `val` sprite generalization!
-            split = "val" if (idx % 5 == 4) else "train"
+            # Guarantee every active class has at least 1 val sprite (`idx == len(kept) - 1` or every 5th)
+            split = "val" if (idx % 5 == 4 or (len(kept) < 5 and idx == len(kept) - 1)) else "train"
             fname = f"{idx:03d}_{sp_id}.png"
             rel_path = f"{cls_id}/{fname}"
             im64.save(cls_dir / fname, format="PNG")
-            manifest_entries.append({
-                "sprite_id": f"{cls_id}__{sp_id}_{idx:02d}",
-                "class_id": cls_id,
-                "rel_path": rel_path,
-                "split": split,
-                **meta,
-            })
+            manifest_entries.append(
+                {
+                    "sprite_id": f"{cls_id}__{sp_id}_{idx:02d}",
+                    "icon_id": sp_id,
+                    "class_id": cls_id,
+                    "rel_path": rel_path,
+                    "split": split,
+                    **meta,
+                }
+            )
         per_class_counts[cls_id] = len(kept)
+        active_counts[cls_id] = len(kept)
+
+    # 5) Zero-contamination self-audit assertions
+    race_pos_ids = {e["icon_id"] for e in manifest_entries if e["class_id"] == "ICON_RACE_SHIELD"}
+    forbid_ids = {e["icon_id"] for e in manifest_entries if e["class_id"] == "ICON_FORBID_ALL"}
+    orb_prot_ids = {e["icon_id"] for e in manifest_entries if e["class_id"] == "ICON_ORB_PROTECTION"}
+    void_mark_ids = {e["icon_id"] for e in manifest_entries if e["class_id"] == "ICON_VOID_MARK"}
+    all_pos_ids = {e["icon_id"] for e in manifest_entries}
+
+    contamination_issues: list[str] = []
+    if race_pos_ids & set(RACE_FORBID_ICON_MAP):
+        contamination_issues.append(f"Avoid-race leaked into ICON_RACE_SHIELD: {race_pos_ids & set(RACE_FORBID_ICON_MAP)}")
+    if forbid_ids & set(RACE_POSITIVE_ICON_MAP):
+        contamination_issues.append(f"Positive-race leaked into ICON_FORBID_ALL: {forbid_ids & set(RACE_POSITIVE_ICON_MAP)}")
+    if orb_prot_ids & ({"ICON468"} | {f"ICON{i}" for i in range(480, 490)}):
+        contamination_issues.append(f"VoidMark leaked into ICON_ORB_PROTECTION: {orb_prot_ids}")
+    if all_pos_ids & non_board_tokens:
+        contamination_issues.append(f"NON_BOARD leaked into positive classes: {all_pos_ids & non_board_tokens}")
+    if all_pos_ids & POLLUTED_POSITIVE_BLOCKLIST:
+        contamination_issues.append(f"Polluted blocklist leaked into positive classes: {all_pos_ids & POLLUTED_POSITIVE_BLOCKLIST}")
+    assert not contamination_issues, f"Icon bank contamination detected: {contamination_issues}"
 
     summary = {
-        "schema_version": 3,
-        "total_classes": len(ENEMY_ICON_V3_CLASSES),
+        "schema_version": 4,
+        "total_classes": len(ENEMY_ICON_V4_CLASSES),
+        "active_classes": len(active_counts),
+        "retired_abi_slots": sorted(RETIRED_ABI_SLOTS),
         "classes_with_sprites": sum(1 for v in per_class_counts.values() if v > 0),
-        "min_sprites_per_class": min(per_class_counts.values()),
+        "min_sprites_per_active_class": min(active_counts.values()) if active_counts else 0,
         "total_sprites": len(manifest_entries),
+        "hard_neg_official_26_families": non_board_families,
+        "hard_neg_official_26_count": len(hard_neg_manifest),
+        "cross_class_contamination": 0,
         "per_class_counts": per_class_counts,
         "sprites": manifest_entries,
+        "hard_neg_official_26": hard_neg_manifest,
     }
     (out_dir / "manifest.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
@@ -352,6 +484,10 @@ def build_v3_icon_bank(out_dir: Path = OUT_BANK_DIR) -> dict[str, Any]:
 if __name__ == "__main__":
     res = build_v3_icon_bank()
     print(
-        f"[OK] Built 42-class V3 Icon Bank: {res['classes_with_sprites']}/{res['total_classes']} classes, "
-        f"{res['total_sprites']} clean 64x64 RGBA sprites (min/class = {res['min_sprites_per_class']}) -> {OUT_BANK_DIR}"
+        f"[OK] Built Audited 43-Class V4 Lossless Icon Bank: "
+        f"{res['classes_with_sprites']}/{res['total_classes']} active classes "
+        f"({len(res['retired_abi_slots'])} retired ABI slots w/ 0 synthetic sprites), "
+        f"{res['total_sprites']} clean 64x64 RGBA sprites (min/active={res['min_sprites_per_active_class']}), "
+        f"hard_neg_official_26={res['hard_neg_official_26_count']} ({res['hard_neg_official_26_families']} families), "
+        f"contamination={res['cross_class_contamination']} -> {OUT_BANK_DIR}"
     )

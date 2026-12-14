@@ -39,6 +39,10 @@ object BoardAutoPolicySummary {
         var barrier = 0
         var shattered = 0
         var miasma = 0
+        var timeReduce = 0
+        var mud = 0
+        var blessed = 0
+        var music = 0
 
         for (i in board.cells.indices) {
             val haz = board.cells[i].hazards
@@ -52,6 +56,10 @@ object BoardAutoPolicySummary {
             if ((flags and TileFlagBits.BARRIER_FIRST_WAVE_ONLY) != 0) barrier++
             if ((flags and TileFlagBits.SHATTERED) != 0) shattered++
             if ((flags and TileFlagBits.MIASMA) != 0) miasma++
+            if ((flags and TileFlagBits.TIME_REDUCE) != 0) timeReduce++
+            if ((flags and TileFlagBits.MUD_SWAMP) != 0) mud++
+            if ((flags and TileFlagBits.BLESSED_SHIELD) != 0) blessed++
+            if ((flags and TileFlagBits.MUSIC_ORB) != 0) music++
 
             if ((haz and HazardBits.PURGATORY_FIRE) != 0) purgatory++
             if ((haz and HazardBits.BOMB) != 0) bomb++
@@ -78,6 +86,10 @@ object BoardAutoPolicySummary {
         if (burn > 0) items.add(BoardAutoPolicyItem("burn", burn))
         if (scorch > 0) items.add(BoardAutoPolicyItem("scorch", scorch))
         if (miasma > 0) items.add(BoardAutoPolicyItem("miasma", miasma))
+        if (mud > 0) items.add(BoardAutoPolicyItem("mud", mud))
+        if (timeReduce > 0) items.add(BoardAutoPolicyItem("time_reduce", timeReduce))
+        if (blessed > 0) items.add(BoardAutoPolicyItem("blessed", blessed))
+        if (music > 0) items.add(BoardAutoPolicyItem("music", music))
         if (bomb > 0) items.add(BoardAutoPolicyItem("bomb", bomb))
         if (weathered > 0) items.add(BoardAutoPolicyItem("weathered", weathered))
         if (thorn > 0) items.add(BoardAutoPolicyItem("thorn", thorn))

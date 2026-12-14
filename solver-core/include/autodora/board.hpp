@@ -14,7 +14,8 @@ constexpr uint8_t kMaxCheckpoints = 8;
 struct Cell {
     Element element = Element::Empty;
     Variant variant = Variant::Normal;
-    RaceType race = RaceType::None; // 0 = 无/通用种族, 1..7 = 神/魔/人/兽/龙/妖/机 (fits in existing struct padding!)
+    RaceType race = RaceType::None; // 0 = 无/通用种族, 1..7 = 神/魔/人/兽/龙/妖/机
+    uint8_t extraFlags = CellExtraBits::None; // fits in existing struct padding! (BlessedShield / MusicOrb)
     uint32_t hazards = HazardBits::None;
 
     constexpr bool isMatchable() const noexcept {
@@ -22,7 +23,8 @@ struct Cell {
     }
 
     constexpr bool isImmovable() const noexcept {
-        return (hazards & (HazardBits::IceSealed | HazardBits::Locked | HazardBits::Petrified | HazardBits::Coagulated)) != 0;
+        // Official ToS #03: IceSealed orbs ARE movable during drag & gravity (only unmatchable until thawed)!
+        return (hazards & (HazardBits::Locked | HazardBits::Petrified | HazardBits::Coagulated)) != 0;
     }
 
     constexpr bool isUnmatchableHazard() const noexcept {
@@ -64,6 +66,10 @@ struct BoardState {
     uint64_t padTapeMask = 0;      // P&D 0: 操作不可胶带 (impassable by drag, still matchable)
     uint64_t padCloudMask = 0;     // P&D 0: 云遮挡
     uint64_t padRouletteMask = 0;  // P&D 0: 转盘格
+    uint64_t blessedShieldMask = 0; // 珠#06 符石加护初始位
+    uint64_t timeReduceMask = 0;   // #53 缩时地形 (固定坐标)
+    uint64_t mudSwampMask = 0;     // #80 泥沼地形 (固定坐标)
+    uint64_t musicOrbMask = 0;     // 珠#10 音乐符石初始位
 
     constexpr uint8_t cellCount() const noexcept {
         return static_cast<uint8_t>(cols * rows);

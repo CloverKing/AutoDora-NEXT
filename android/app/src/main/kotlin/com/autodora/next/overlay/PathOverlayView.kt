@@ -613,6 +613,24 @@ class PathOverlayView(context: Context) : View(context) {
                 if ((flags and TileFlagBits.BLESSED_SHIELD) != 0) {
                     drawBottomRightHazardTag(Color.argb(242, 128, 222, 234), Color.argb(240, 0, 131, 143), "护", Color.argb(34, 178, 235, 242))
                 }
+                if ((flags and TileFlagBits.MUSIC_ORB) != 0) {
+                    drawBottomRightHazardTag(Color.argb(242, 244, 143, 177), Color.argb(240, 173, 20, 87), "音", Color.argb(36, 244, 143, 177))
+                }
+                if ((flags and TileFlagBits.STICKY_TILE) != 0) {
+                    drawBottomRightHazardTag(Color.argb(242, 206, 147, 216), Color.argb(240, 106, 27, 154), "黏", Color.argb(46, 156, 39, 176))
+                }
+                if ((flags and TileFlagBits.MIASMA) != 0) {
+                    drawBottomRightHazardTag(Color.argb(235, 156, 204, 101), Color.argb(240, 51, 105, 30), "瘴", Color.argb(46, 104, 159, 56))
+                }
+                if ((flags and TileFlagBits.BARRIER_FIRST_WAVE_ONLY) != 0) {
+                    drawBottomRightHazardTag(Color.argb(235, 79, 195, 247), Color.argb(240, 2, 119, 189), "结", Color.argb(40, 3, 169, 244))
+                }
+                if ((flags and TileFlagBits.TIME_REDUCE) != 0) {
+                    drawBottomRightHazardTag(Color.argb(240, 255, 183, 77), Color.argb(240, 230, 81, 0), "缩", Color.argb(44, 255, 152, 0))
+                }
+                if ((flags and TileFlagBits.MUD_SWAMP) != 0) {
+                    drawBottomRightHazardTag(Color.argb(235, 161, 136, 127), Color.argb(240, 78, 52, 46), "沼", Color.argb(56, 93, 64, 55))
+                }
                 val cpOrder = b.orderedCheckpoints.indexOf(idx)
                 if (cpOrder >= 0) {
                     val cpSym = when (cpOrder) { 0 -> "①"; 1 -> "②"; 2 -> "③"; 3 -> "④"; else -> "${cpOrder + 1}" }
@@ -781,6 +799,13 @@ class PathOverlayView(context: Context) : View(context) {
         if ((flags and TileFlagBits.END_FORBIDDEN) != 0) parts.add("浴")
         if ((flags and TileFlagBits.SHATTERED) != 0) parts.add("碎")
         if ((flags and TileFlagBits.STORM) != 0) parts.add("暴")
+        if ((flags and TileFlagBits.STICKY_TILE) != 0) parts.add("黏")
+        if ((flags and TileFlagBits.MIASMA) != 0) parts.add("瘴")
+        if ((flags and TileFlagBits.BARRIER_FIRST_WAVE_ONLY) != 0) parts.add("结")
+        if ((flags and TileFlagBits.TIME_REDUCE) != 0) parts.add("缩")
+        if ((flags and TileFlagBits.MUD_SWAMP) != 0) parts.add("沼")
+        if ((flags and TileFlagBits.BLESSED_SHIELD) != 0) parts.add("护")
+        if ((flags and TileFlagBits.MUSIC_ORB) != 0) parts.add("音")
         if ((flags and TileFlagBits.CHAR_ORB_PASS) != 0) parts.add("通")
         if ((flags and TileFlagBits.CHAR_ORB_END) != 0) parts.add("停")
         if ((hazards and HazardBits.WEATHERED) != 0) parts.add("风")

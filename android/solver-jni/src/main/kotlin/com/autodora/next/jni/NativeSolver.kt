@@ -42,7 +42,7 @@ object NativeSolver {
         val tileFlags = IntArray(n) { board.tileFlags[it] }
         val checkpoints = board.orderedCheckpoints.toIntArray()
 
-        val ruleInts = IntArray(124)
+        val ruleInts = IntArray(136)
         ruleInts[0] = if (rules.allowDiagonalMove) 1 else 0
         ruleInts[1] = rules.maxSteps
         ruleInts[2] = rules.exactSteps
@@ -162,6 +162,21 @@ object NativeSolver {
         ruleInts[119] = if (rules.padClassicRequireHeartL) 1 else 0
         ruleInts[120] = if (rules.padClassicCrossClearSuperBlind) 1 else 0
         ruleInts[121] = if (rules.padClassicPrioritizeNail) 1 else 0
+        // Phase 2 audited ToS mechanics extensions (indices 122..135)
+        ruleInts[122] = rules.puzzle1.requiredRaceTypesMask and 0x7F
+        ruleInts[123] = if (rules.puzzle1.requireAnyRace) 1 else 0
+        ruleInts[124] = rules.puzzle2.requiredRaceTypesMask and 0x7F
+        ruleInts[125] = if (rules.puzzle2.requireAnyRace) 1 else 0
+        ruleInts[126] = rules.forbidRaceTypesMask and 0x7F
+        ruleInts[127] = rules.requiredStartElementMask and 0x3F
+        ruleInts[128] = rules.exactSecondWaveCombo
+        ruleInts[129] = if (rules.tempBalance.enabled) 1 else 0
+        ruleInts[130] = rules.tempBalance.upElem.coerceIn(0, 5)
+        ruleInts[131] = rules.tempBalance.downElem.coerceIn(0, 5)
+        ruleInts[132] = rules.tempBalance.targetDelta.coerceIn(-30, 30)
+        ruleInts[133] = if (rules.shapeShield.requireDistinctColors) 1 else 0
+        ruleInts[134] = rules.maxMudHits.coerceIn(0, 30)
+        ruleInts[135] = 0
 
         val ruleDoubles = doubleArrayOf(rules.stepPenaltyWeight, rules.diagonalPenaltyWeight)
 

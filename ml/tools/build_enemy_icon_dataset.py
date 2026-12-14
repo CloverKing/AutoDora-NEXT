@@ -41,25 +41,68 @@ from ml.enemy_icon_arch import (  # noqa: E402
 ICON_ID_OVERRIDES = {
     "ICON099": "ICON_MONOCHROME_DISGUISE",   # Canonical silver-heart Monochrome (`幽閉空間`)!
     "ICON628": "ICON_MONOCHROME_DISGUISE",
+    "ICON1200": "ICON_MONOCHROME_DISGUISE",  # Monochrome Trail (`幽閉之途`)
     "ICON202": "ICON_MONOCHROME_DISGUISE",   # Canonical Disguise (`移形換影`)!
-    "ICON815": "ICON_MONOCHROME_DISGUISE",
+    "ICON815": "ICON_WEATHERED_BOMB_HINT",   # Steel-wire / Thorn runestone (`鋼線/荊棘符石 SI468`, fixed from Monochrome!)
     "ICON153": "ICON_TRAFFIC_LIGHT",         # Canonical Traffic Light (`起結有序`)!
     "ICON432": "ICON_STEP_LIMIT",            # Canonical Step Shield (`步數盾`)!
     "ICON1339": "ICON_STEP_LIMIT",           # Canonical Step Limit (`步數限制`)!
     "ICON1609": "ICON_STEP_LIMIT",
     "ICON533": "ICON_FORBID_ALL",            # Canonical Recovery Reversal (`回復顛倒`)!
+    "ICON1130": "ICON_FORBID_ALL",
     "ICON693": "ICON_TERRAIN_HAZARD_HINT",   # Bloodbath terrain (`血浴地型`)
     "ICON722": "ICON_TERRAIN_HAZARD_HINT",   # Scorching terrain (`灼熱地型`)
+    "ICON810": "ICON_TERRAIN_HAZARD_HINT",   # Fog terrain (`霧化地型`)
     "ICON835": "ICON_TERRAIN_HAZARD_HINT",
     "ICON836": "ICON_TERRAIN_HAZARD_HINT",
     "ICON837": "ICON_TERRAIN_HAZARD_HINT",
     "ICON1511": "ICON_CHAR_ORB_TERRAIN",     # Char Orb Pass terrain (`角色符石通行地型`)
+    "ICON667": "ICON_CHAR_ORB_TERRAIN",      # Char Orb End terrain (`角色符石地形盾`)
     "ICON811": "ICON_STARTING_BUOY",         # Starting Buoy (`起動浮標`)
     "ICON1549": "ICON_NO_CASCADE",           # Cold Qi (`寒之氣`)
     "ICON1378": "ICON_NO_CASCADE",           # First-wave only (`只能消除首批符石`)
     "ICON1472": "ICON_EXACT_COMBO",          # Exact Combo Seal (`指定連擊法印`)
-    "ICON832": "ICON_ANTI_FIRST_WAVE",       # Zero-combo elemental anti-wave1 (`符石連擊零化`)
+    # Full 6-color #46 Combo Nullify (`符石連擊零化`, fixing Water/Fire/Wood/Light missing overrides)
+    "ICON827": "ICON_ANTI_FIRST_WAVE",
+    "ICON828": "ICON_ANTI_FIRST_WAVE",
+    "ICON829": "ICON_ANTI_FIRST_WAVE",
+    "ICON830": "ICON_ANTI_FIRST_WAVE",
     "ICON831": "ICON_ANTI_FIRST_WAVE",
+    "ICON832": "ICON_ANTI_FIRST_WAVE",
+    # Full 6-color #10 Anti-First-Wave plain shields (no counter arrow)
+    "ICON1465": "ICON_ANTI_FIRST_WAVE",
+    "ICON1466": "ICON_ANTI_FIRST_WAVE",
+    "ICON1467": "ICON_ANTI_FIRST_WAVE",
+    "ICON1468": "ICON_ANTI_FIRST_WAVE",
+    "ICON1469": "ICON_ANTI_FIRST_WAVE",
+    "ICON1470": "ICON_ANTI_FIRST_WAVE",
+    # Full 7-race Avoid-Race Rainbow Shields (`消種族符石弱攻 · 避消`) -> ICON_FORBID_ALL (never ICON_RACE_SHIELD!)
+    "ICON1488": "ICON_FORBID_ALL",
+    "ICON1489": "ICON_FORBID_ALL",
+    "ICON1490": "ICON_FORBID_ALL",
+    "ICON1491": "ICON_FORBID_ALL",
+    "ICON1492": "ICON_FORBID_ALL",
+    "ICON1493": "ICON_FORBID_ALL",
+    "ICON1494": "ICON_FORBID_ALL",
+    # Full 7-color Blood Thorn (`刺血符石 珠#20`) -> ICON_WEATHERED_BOMB_HINT
+    "ICON1504": "ICON_WEATHERED_BOMB_HINT",
+    "ICON1505": "ICON_WEATHERED_BOMB_HINT",
+    "ICON1506": "ICON_WEATHERED_BOMB_HINT",
+    "ICON1507": "ICON_WEATHERED_BOMB_HINT",
+    "ICON1508": "ICON_WEATHERED_BOMB_HINT",
+    "ICON1509": "ICON_WEATHERED_BOMB_HINT",
+    "ICON1510": "ICON_WEATHERED_BOMB_HINT",
+    # Audited Runestone Statuses & Terrains (141-item audit fixes)
+    "ICON151": "ICON_WEATHERED_BOMB_HINT",    # Weathered runestone (`珠#02 風化符石`, fixed from Enchanted!)
+    "ICON197": "ICON_WEATHERED_BOMB_HINT",    # Sealed Chain runestone (`封印符石 SI223`)
+    "ICON209": "ICON_CORROSION_TRAIL",        # Light Prison (`#41 連環光牢`, fixed from Weathered!)
+    "ICON298": "ICON_FROZEN_PETRIFIED_HINT",  # Petrified runestone (`珠#04 石化符石`, fixed from Burning!)
+    "ICON198": "ICON_FROZEN_PETRIFIED_HINT",  # Frozen (`珠#03 半冰凍`)
+    "ICON205": "ICON_FROZEN_PETRIFIED_HINT",  # Ice Sealed (`珠#03 直接冰封`)
+    "ICON676": "ICON_FROZEN_PETRIFIED_HINT",  # Coagulated (`珠#05 凝結符石 紅晶`)
+    "ICON623": "ICON_FROZEN_PETRIFIED_HINT",  # Coagulated (`珠#05 凝結符石 青晶`)
+    "ICON721": "ICON_ORB_PROTECTION",         # Blessed Shield (`珠#06 符石加護`)
+    "ICON427": "ICON_WEAKENED_FORBID",        # Evil Energy (`珠#12 邪惡能量符石`)
 }
 
 CHIP_TO_ICON_CLASS = {

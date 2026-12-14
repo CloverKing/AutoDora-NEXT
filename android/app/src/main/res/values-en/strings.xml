@@ -1184,4 +1184,36 @@
     <string name="pad_slot_disabled">Disabled</string>
     <string name="pad_current_wave_label">Current Wave (for Specific-Wave trigger)</string>
     <string name="pad_current_wave_fmt">Wave W%1$d</string>
+
+    <!-- Phase 2 Full 128-Item ToS Enemy Skill Coverage & Board Editor Parity -->
+    <string name="combo_second_wave_exact_fmt">2nd Wave =%1$dC</string>
+    <string name="combo_second_wave_mode_min">At Least ≥N</string>
+    <string name="combo_second_wave_mode_exact">Exact =N</string>
+    <string name="shield_forbid_race_orb">Avoid Race</string>
+    <string name="forbid_race_select_label">Avoid 7-Race Orbs (Weak ATK if matched)</string>
+    <string name="shield_exact_elem_orbs">Multi =N Orbs</string>
+    <string name="exact_elem_orbs_fmt">W1 %1$s =%2$d ea</string>
+    <string name="exact_elem_orbs_label">Wave-1 Multi-Color Exact =N Orbs</string>
+    <string name="exact_elem_orbs_step">Exact W1 Orbs Per Color</string>
+    <string name="shield_temp_balance">Temp Balance</string>
+    <string name="temp_balance_fmt">Temp(%1$s-%2$s=%3$s)</string>
+    <string name="temp_balance_up_label">Warm (+)</string>
+    <string name="temp_balance_down_label">Cool (-)</string>
+    <string name="temp_balance_delta_step">Target Delta (Warm - Cool)</string>
+    <string name="puzzle_race_label">Puzzle Race Filter (Optional)</string>
+    <string name="shield_start_element">Start Element</string>
+    <string name="start_element_fmt">Start %1$s</string>
+    <string name="start_element_label">Required Start Orb Element(s)</string>
+    <string name="policy_time_reduce">AvoidTime-</string>
+    <string name="policy_mud">AvoidMud</string>
+    <string name="policy_blessed">KeepBlessed</string>
+    <string name="policy_music">KeepMusic</string>
+    <string name="editor_brush_blessed">Blessed</string>
+    <string name="editor_brush_music">Music</string>
+    <string name="editor_brush_sticky">Sticky</string>
+    <string name="editor_brush_light_prison">Laser</string>
+    <string name="editor_brush_miasma">Miasma</string>
+    <string name="editor_brush_barrier">Barrier</string>
+    <string name="editor_brush_time_reduce">Time-</string>
+    <string name="editor_brush_mud">Mud</string>
 </resources>

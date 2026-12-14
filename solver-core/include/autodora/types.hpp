@@ -116,11 +116,11 @@ constexpr uint32_t Electrified   = 1u << 1;  // 电击珠 (禁碰 + 未消必败
 constexpr uint32_t BurningOrb    = 1u << 2;  // 附着燃烧
 constexpr uint32_t StickyOrb     = 1u << 3;  // 附着黏腐
 constexpr uint32_t Frozen        = 1u << 4;  // 冻结 (未消下回合变冰封, 高优消除)
-constexpr uint32_t IceSealed     = 1u << 5;  // 冰封 (不可移动 + 不可消除, 消四邻破冰)
+constexpr uint32_t IceSealed     = 1u << 5;  // 冰封 (可移动! 不可消除/转化/引爆, 3回合后自然溶解)
 constexpr uint32_t Locked        = 1u << 6;  // 锁定/凝结 (不可移动)
 constexpr uint32_t Petrified     = 1u << 7;  // 石化 (不可移动 + 不可直消, 消四邻解层)
 constexpr uint32_t BloodDrain    = 1u << 8;  // 化血 (未消帮敌回血, 高优首消)
-constexpr uint32_t Bomb          = 1u << 9;  // 炸弹 (未消爆炸, 高优首消)
+constexpr uint32_t Bomb          = 1u << 9;  // 爆破炸弹 (神魔: 触碰扣指定血量, 不强制停手/默认非必消)
 constexpr uint32_t BlackWhite    = 1u << 10; // 黑白珠
 constexpr uint32_t Question      = 1u << 11; // 问号珠
 constexpr uint32_t Priority      = 1u << 12; // 单格优先必消 (继承旧版 OrbSetting)
@@ -172,7 +172,18 @@ constexpr uint32_t EndForbidden         = 1u << 20; // 血浴地型 (#31: 可经
 constexpr uint32_t PadTape              = 1u << 21; // P&D 0: 操作不可胶带 (不可起手/移入/拉出, 格内珠仍可消除)
 constexpr uint32_t PadCloud             = 1u << 22; // P&D 0: 云遮挡地形 (可移动可消除)
 constexpr uint32_t PadRoulette          = 1u << 23; // P&D 0: 转盘格 (固定坐标按周期换色)
+constexpr uint32_t BlessedShield        = 1u << 24; // 珠#06 符石加护 (不可转/爆, 结算后盘面至少保留1粒)
+constexpr uint32_t TimeReduce           = 1u << 25; // #53 缩时地形 (固定坐标, 经过扣除转珠时间)
+constexpr uint32_t MudSwamp             = 1u << 26; // #80 泥沼地形 (固定坐标, 触碰全队泥沼禁攻+缩时, 默认0碰严避)
+constexpr uint32_t MusicOrb             = 1u << 27; // 珠#10 音乐符石 (不可转化, 结算后盘面至少保留1粒)
 } // namespace TileFlagBits
+
+// Compact orb-attached extra flags (fits in Cell padding byte — zero sizeof(Cell) overhead!)
+namespace CellExtraBits {
+constexpr uint8_t None          = 0;
+constexpr uint8_t BlessedShield = 1u << 0; // 珠#06 符石加护 (随珠移动/重力掉落)
+constexpr uint8_t MusicOrb      = 1u << 1; // 珠#10 音乐符石 (随珠移动/重力掉落)
+} // namespace CellExtraBits
 
 enum class Direction : uint8_t {
     Up = 0,

@@ -47,7 +47,7 @@ struct ZobristTable {
         const uint16_t prio = ((c.hazards & HazardBits::Priority) != 0) ? 1u : 0u;
         const uint16_t resv = ((c.hazards & HazardBits::Reserve) != 0) ? 1u : 0u;
         const uint16_t slp  = ((c.hazards & HazardBits::Sleep) != 0) ? 1u : 0u;
-        const uint16_t oth  = ((c.hazards & ~(HazardBits::Priority | HazardBits::Reserve | HazardBits::Sleep)) != 0) ? 1u : 0u;
+        const uint16_t oth  = (((c.hazards & ~(HazardBits::Priority | HazardBits::Reserve | HazardBits::Sleep)) != 0) || (c.extraFlags != 0)) ? 1u : 0u;
         return static_cast<uint16_t>(
             el | (var << 4) | (prio << 7) | (resv << 8) | (slp << 9) | (oth << 10)
         ) & 0x7FFu;
@@ -82,6 +82,8 @@ struct SearchNode {
     uint8_t burningHits = 0;
     uint8_t trailHits = 0;
     uint8_t miasmaHits = 0;
+    uint8_t mudHits = 0;
+    uint8_t timeReduceHits = 0;
     uint8_t witheredVineHits = 0;
     uint8_t weatheredCleared = 0;
     uint8_t checkpointsReached = 0;
@@ -140,7 +142,14 @@ inline bool canStartAtCell(const BoardState& board, uint8_t idx, const RuleConfi
     if ((board.stickyTileMask & bitOf(idx)) != 0) return false;
     if ((board.cells[idx].hazards & (HazardBits::StickyOrb | HazardBits::Corroded)) != 0) return false;
     if (board.startMask != 0) {
-        return (board.startMask & bitOf(idx)) != 0;
+        if ((board.startMask & bitOf(idx)) == 0) return false;
+    }
+    if (rules.requiredStartElementMask != 0) {
+        const uint8_t eb = elementBit(board.cells[idx].element);
+        if ((rules.requiredStartElementMask & eb) == 0) return false;
+    }
+    if (board.startMask != 0) {
+        return true;
     }
     if (rules.startPreset == StartPointPreset::BottomLeft) {
         return idx == board.index(static_cast<uint8_t>(board.rows - 1), 0);
@@ -160,6 +169,8 @@ inline PathMetrics makeMetrics(const SearchNode& node) noexcept {
     m.burningTileHits = node.burningHits;
     m.trailBurningHits = node.trailHits;
     m.miasmaHits = node.miasmaHits;
+    m.mudHits = node.mudHits;
+    m.timeReduceHits = node.timeReduceHits;
     m.witheredVineHits = node.witheredVineHits;
     m.weatheredClearedByHit = node.weatheredCleared;
     m.checkpointsReached = node.checkpointsReached;
@@ -356,7 +367,7 @@ SolveOutput PuzzleSolver::solve(
             (baseBoard.noPassMask & bitOf(idx)) == 0) {
             SearchNode node;
             node.board = baseBoard;
-            node.board.cells[idx] = Cell{rules.characterOrbElement, Variant::Normal, RaceType::None, HazardBits::None};
+            node.board.cells[idx] = Cell{rules.characterOrbElement, Variant::Normal, RaceType::None, CellExtraBits::None, HazardBits::None};
             node.startIdx = idx;
             node.curIdx = idx;
             node.usedCharacterOrb = true;
@@ -365,6 +376,12 @@ SolveOutput PuzzleSolver::solve(
             node.charOrbVisitedMask = bitOf(idx);
             if ((baseBoard.miasmaMask & bitOf(idx)) != 0) {
                 node.miasmaHits = 1;
+            }
+            if ((baseBoard.mudSwampMask & bitOf(idx)) != 0) {
+                node.mudHits = 1;
+            }
+            if ((baseBoard.timeReduceMask & bitOf(idx)) != 0) {
+                node.timeReduceHits = 1;
             }
             if (node.board.checkpointCount > 0 && node.board.orderedCheckpoints[0] == idx) {
                 node.checkpointsReached = 1;
@@ -375,7 +392,7 @@ SolveOutput PuzzleSolver::solve(
             }
             node.boardHash = zt.hashBoardOnly(node.board);
             node.stateHash = node.boardHash ^ zt.cursorKey[idx];
-            if (node.miasmaHits <= rules.maxMiasmaHits) {
+            if (node.miasmaHits <= rules.maxMiasmaHits && node.mudHits <= rules.maxMudHits) {
                 frontier.push_back(node);
             }
         }
@@ -401,6 +418,13 @@ SolveOutput PuzzleSolver::solve(
             if ((baseBoard.miasmaMask & bitOf(idx)) != 0) {
                 node.miasmaHits = 1;
                 if (rules.fixedStartCell < 0 && node.miasmaHits > rules.maxMiasmaHits) continue;
+            }
+            if ((baseBoard.mudSwampMask & bitOf(idx)) != 0) {
+                node.mudHits = 1;
+                if (rules.fixedStartCell < 0 && node.mudHits > rules.maxMudHits) continue;
+            }
+            if ((baseBoard.timeReduceMask & bitOf(idx)) != 0) {
+                node.timeReduceHits = 1;
             }
             if ((baseBoard.cells[idx].hazards & HazardBits::WitheredVine) != 0) {
                 node.witheredVineHits = 1;
@@ -564,6 +588,17 @@ SolveOutput PuzzleSolver::solve(
                         if (nextMiasma > rules.maxMiasmaHits) continue;
                     }
 
+                    uint8_t nextMud = parent.mudHits;
+                    if ((parent.board.mudSwampMask & bitOf(nextIdx)) != 0) {
+                        nextMud++;
+                        if (nextMud > rules.maxMudHits) continue;
+                    }
+
+                    uint8_t nextTimeReduce = parent.timeReduceHits;
+                    if ((parent.board.timeReduceMask & bitOf(nextIdx)) != 0) {
+                        nextTimeReduce++;
+                    }
+
                     uint8_t nextVine = parent.witheredVineHits;
                     if ((parent.board.cells[nextIdx].hazards & HazardBits::WitheredVine) != 0) {
                         nextVine++;
@@ -613,6 +648,8 @@ SolveOutput PuzzleSolver::solve(
                     if (isDiagonal(dir)) child.diagonalSteps++;
                     child.burningHits = nextBurn;
                     child.miasmaHits = nextMiasma;
+                    child.mudHits = nextMud;
+                    child.timeReduceHits = nextTimeReduce;
                     child.witheredVineHits = nextVine;
                     child.trailHits = nextTrailHits;
                     child.visitedAllMask |= bitOf(nextIdx);

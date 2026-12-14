@@ -426,12 +426,23 @@ class TestV3AnnotatorSuite(unittest.TestCase):
 
                     h_ann = child_hud["annotation"]
                     h_ann["is_exhaustive"] = True
-                    h_ann["boxes"] = [{
-                        "class_id": "ICON_L_SHAPE",
-                        "bbox_norm": [0.15, 0.20, 0.25, 0.38],
-                        "elem_mask": [1, 0, 0, 0, 0, 0],
-                        "has_digit": False,
-                    }]
+                    h_ann["boxes"] = [
+                        {
+                            "class_id": "ICON_L_SHAPE",
+                            "bbox_norm": [0.15, 0.20, 0.25, 0.38],
+                            "elem_mask": [1, 0, 0, 0, 0, 0],
+                            "has_digit": False,
+                        },
+                        {
+                            "class_id": "ICON_EXACT_COMBO",
+                            "bbox_norm": [0.30, 0.20, 0.42, 0.38],
+                            "elem_mask": [0, 0, 0, 0, 0, 0],
+                            "has_digit": True,
+                            "digit_op": "=",
+                            "digit_value": 7,
+                            "digit_unit": "COM",
+                        },
+                    ]
                     db.save_sample_annotation("raw_tos_01__hud", h_ann, status="REVIEWED")
 
                     pad_ann = make_default_board_annotation(6, 5)
@@ -474,7 +485,27 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         self.assertEqual(cert["skipped_unverified_samples"], 1)
                         self.assertEqual(cert["tos_boards_6x5"]["total"], 1)
                         self.assertEqual(cert["tos_enemy_strips_v4"], 1)
+                        self.assertEqual(cert["tos_icon_digits_v4"]["total"], 2)
                         self.assertEqual(cert["pad0_boards"]["6x5"]["total"], 1)
+
+                    # Verify Fix #1: compact team_bar_idx & icon_digits_{train,val}.npz load cleanly in V4 trainers!
+                    from ml.train_badge_micro_v4 import _BoardSplitPool
+                    from ml.train_board_master_v4 import V4PureRealBoardDataset
+
+                    b_npz = next(v4_out.glob("boards_6x5_verified_v4_*.npz"))
+                    with np.load(b_npz, allow_pickle=False) as d_b:
+                        self.assertIn("team_bar_idx", d_b.files)
+                        self.assertEqual(int(d_b["team_bar_idx"][0]), 0)
+                    ds_bm = V4PureRealBoardDataset(b_npz, rows=5, augment=False)
+                    self.assertEqual(len(ds_bm), 1)
+                    self.assertEqual(int(ds_bm.tb_idx[0]), 0)
+                    pool_micro = _BoardSplitPool(b_npz, rows=5)
+                    self.assertEqual(int(pool_micro.tbi[0]), 0)
+
+                    d_npz = next(v4_out.glob("icon_digits_*.npz"))
+                    with np.load(d_npz, allow_pickle=False) as d_dig:
+                        self.assertEqual(tuple(d_dig["images"].shape[1:]), (48, 64, 3))
+                        self.assertIn(7, d_dig["digit_value"].tolist())
 
                     gate_tos = require_verified_dataset_gate(v4_out, game="tos", required_kind="BOARD_PAIR")
                     gate_hud = require_verified_dataset_gate(v4_out, game="tos", required_kind="UPPER_STRIP")
@@ -546,7 +577,7 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         sc = json.loads(r_sc.read().decode("utf-8"))
                         self.assertEqual([g["id"] for g in sc["games"]], ["tos", "pad0", "pad_classic"])
                         self.assertEqual(len(sc["variants"]), 4)
-                        self.assertEqual(len(sc["tos_orb_hazards"]), 20)
+                        self.assertEqual(len(sc["tos_orb_hazards"]), 19)
                         self.assertIn("UNMATCHABLE", [h["id"] for h in sc["tos_orb_hazards"]])
                         self.assertEqual(len(sc["tos_terrains"]), 20)
                         self.assertIn("HIGANBANA_TERRAIN", [t["id"] for t in sc["tos_terrains"]])
@@ -658,25 +689,27 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                             self.assertEqual(ric.status, 200)
                             self.assertGreater(len(ric.read()), 180)
 
-                    # 7) Verify complete 119-item categorized enemy skill catalog, race shield & non-board negative roundtrip
+                    # 7) Verify complete 128-item audited enemy skill catalog (102 board + 26 non-board; 99 board previews)
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/schema") as r_sc2:
                         sc2 = json.loads(r_sc2.read().decode("utf-8"))
                         self.assertEqual(len(sc2["enemy_icon_categories"]), 8)
-                        self.assertEqual(len(sc2["enemy_icons_ui"]), 141)
-                        ui_ids = {it["ui_id"] for it in sc2["enemy_icons_ui"]}
+                        self.assertEqual(len(sc2["enemy_icons_ui"]), 128)
+                        ui_by_id = {it["ui_id"]: it for it in sc2["enemy_icons_ui"]}
+                        ui_ids = set(ui_by_id.keys())
+                        # Must include all 7 newly audited official items + core retained items
                         for must_id in (
+                            "UI_MIN_FIRST_COMBO",
+                            "UI_WAVE1_THREE_Q_ORBS",
+                            "UI_FORBID_RACE_ORB",
+                            "UI_ELEM_START_ORB",
+                            "UI_FOG_TERRAIN",
+                            "UI_SEALED_CHAIN_ORB",
+                            "ENC_086_BLESSING_LAW",
                             "ICON_ANTI_FIRST_WAVE",
                             "UI_ANTI_FIRST_COUNTER",
                             "UI_ANTI_FW_BROKEN_SHIELD",
                             "UI_QUESTION_ORB_HINT",
-                            "UI_RACE_PUZZLE",
-                            "UI_EXACT_COMBO_STAR",
                             "UI_CLEAR_ALL_FRAME",
-                            "UI_SIX_ELEMENTS",
-                            "UI_CLEAR_ALL_VORTEX",
-                            "UI_ENCHANTED_ORB_SHIELD",
-                            "UI_ORB_PROT_SILVER",
-                            "UI_BURNING_TRAIL_LAVA",
                             "UI_LOCKED_ORB_SHIELD",
                             "UI_WAVE1_SAME_DOUBLE_Q",
                             "ENC_084_STS_WEAK",
@@ -697,10 +730,44 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                             "ENC_080_MUD_SWAMP",
                         ):
                             self.assertIn(must_id, ui_ids)
+                        # Must exclude all 20 deleted/merged legacy UI items
+                        for banned_id in (
+                            "UI_PUZZLE_STRICT",
+                            "UI_RACE_PUZZLE",
+                            "ICON_FORBID_CROSS",
+                            "ICON_SQUARE_2X2",
+                            "ICON_SQUARE_3X3",
+                            "ICON_COLUMN_CLEAR",
+                            "UI_EXACT_COMBO_STAR",
+                            "ICON_ODD_EVEN_COMBO",
+                            "UI_SIX_ELEMENTS",
+                            "UI_CLEAR_ALL_VORTEX",
+                            "ICON_MAX_ELEM_ORBS",
+                            "ICON_ORB_GROUP_SIZE",
+                            "UI_ENCHANTED_ORB_SHIELD",
+                            "UI_ORB_PROT_SILVER",
+                            "ICON_FORBID_ALL",
+                            "ICON_RACE_SHIELD",
+                            "UI_BURNING_TRAIL_LAVA",
+                            "ICON_TERRAIN_HAZARD_HINT",
+                            "ICON_LUMINOUS",
+                            "UI_MAGIC_ORB_HINT",
+                        ):
+                            self.assertNotIn(banned_id, ui_ids)
+                        # Verify key schema modifier upgrades
+                        self.assertTrue(ui_by_id["ICON_THREE_ELEMENTS"]["elem"])
+                        self.assertTrue(ui_by_id["ICON_PUZZLE"]["race"])
+                        self.assertTrue(ui_by_id["UI_FORBID_RACE_ORB"]["race"])
+                        self.assertEqual(ui_by_id["UI_FROZEN_HINT"]["subtype_kind"], "FREEZE_4")
+                        self.assertEqual(ui_by_id["ICON_FROZEN_PETRIFIED_HINT"]["subtype_kind"], "PETRIFY_3")
+                        self.assertEqual(ui_by_id["UI_COAGULATED_HINT"]["subtype_kind"], "COAG_3")
+                        # Exact preview counts: 99 with board preview, 29 without (26 non-board + 3 pure HUD)
+                        self.assertEqual(sum(1 for it in sc2["enemy_icons_ui"] if it.get("has_board_preview")), 99)
+                        self.assertEqual(sum(1 for it in sc2["enemy_icons_ui"] if it.get("is_non_board_neg")), 26)
                         tips_map = sc2["visual_tips"]
                         for it in sc2["enemy_icons_ui"]:
                             uid = it["ui_id"]
-                            # 100% of all 141 cards must have detailed non-placeholder Chinese skill descriptions!
+                            # 100% of all 128 cards must have detailed non-placeholder Chinese skill descriptions!
                             tip_txt = tips_map.get(f"ICON:{uid}", "")
                             self.assertGreater(len(tip_txt), 25, f"Missing detailed tip for {uid}")
                             self.assertNotIn("官方敌技状态栏图标：", tip_txt)
@@ -709,13 +776,24 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                             ) as ric_e:
                                 self.assertEqual(ric_e.status, 200)
                                 self.assertGreater(len(ric_e.read()), 180)
-                            # 100% of all 116 board-relevant cards must render a crisp ICON_BOARD right-hand preview!
-                            if not it.get("is_non_board_neg", False):
+                            # 100% of all 99 has_board_preview cards must render a crisp ICON_BOARD right-hand preview!
+                            if it.get("has_board_preview", False):
                                 with urllib.request.urlopen(
                                     f"http://127.0.0.1:{port}/api/ref_icon?group=ICON_BOARD&id={uid}"
                                 ) as ric_b:
                                     self.assertEqual(ric_b.status, 200)
                                     self.assertGreater(len(ric_b.read()), 180)
+
+                    # Verify `/dossier` interactive encyclopedia page & JSON endpoint return HTTP 200
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/dossier") as r_dos:
+                        self.assertEqual(r_dos.status, 200)
+                        dos_html = r_dos.read().decode("utf-8")
+                        self.assertIn("128 项正式生效", dos_html)
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/dossier/json") as r_djson:
+                        self.assertEqual(r_djson.status, 200)
+                        djson = json.loads(r_djson.read().decode("utf-8"))
+                        self.assertEqual(djson["total_active"], 128)
+                        self.assertEqual(djson["total_retired_or_merged"], 20)
 
                     norm_s, s_err, _ = lint_and_normalize_strip({
                         "is_exhaustive": True,
@@ -732,6 +810,24 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                                 "is_hard_negative": True,
                                 "bbox_norm": [0.22, 0.15, 0.30, 0.28],
                             },
+                            {
+                                "class_id": "ICON_FORBID_ALL",
+                                "ui_id": "UI_FORBID_RACE_ORB",
+                                "race_shield": "DRAGON",
+                                "bbox_norm": [0.34, 0.15, 0.42, 0.28],
+                            },
+                            {
+                                "class_id": "ICON_PUZZLE",
+                                "ui_id": "UI_RACE_PUZZLE",
+                                "race_shield": "ELF",
+                                "bbox_norm": [0.46, 0.15, 0.54, 0.28],
+                            },
+                            {
+                                "class_id": "ICON_FROZEN_PETRIFIED_HINT",
+                                "ui_id": "UI_FROZEN_HINT",
+                                "hazard_subtype": "ICE_SEALED_2",
+                                "bbox_norm": [0.58, 0.15, 0.66, 0.28],
+                            },
                         ],
                     })
                     self.assertEqual(s_err, [])
@@ -740,6 +836,27 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     self.assertEqual(norm_s["boxes"][0]["fine_skill_id"], "RACE_SHIELD_GOD")
                     self.assertTrue(norm_s["boxes"][1]["is_hard_negative"])
                     self.assertEqual(norm_s["boxes"][1]["fine_skill_id"], "ENC_020_PCT_DEFENSE")
+                    self.assertEqual(norm_s["boxes"][2]["race_shield"], "DRAGON")
+                    self.assertEqual(norm_s["boxes"][2]["race_idx"], 5)
+                    # Deprecated UI_RACE_PUZZLE alias maps cleanly to ICON_PUZZLE while preserving race_shield!
+                    self.assertEqual(norm_s["boxes"][3]["ui_id"], "ICON_PUZZLE")
+                    self.assertEqual(norm_s["boxes"][3]["race_shield"], "ELF")
+                    self.assertEqual(norm_s["boxes"][3]["race_idx"], 6)
+                    self.assertEqual(norm_s["boxes"][4]["hazard_subtype"], "ICE_SEALED_2")
+
+                    # Verify Stage 1 4-state freeze & 1..3-tier petrify/coagulated metadata roundtrip
+                    sub_ann = make_default_board_annotation(6, 5)
+                    sub_ann["cells"][0]["hazards"] = ["ICE_SEALED"]
+                    sub_ann["cells"][0]["freeze_turns_left"] = 2
+                    sub_ann["cells"][1]["hazards"] = ["PETRIFIED"]
+                    sub_ann["cells"][1]["petrify_layers"] = 3
+                    sub_ann["cells"][2]["hazards"] = ["COAGULATED"]
+                    sub_ann["cells"][2]["coag_layers"] = 2
+                    sub_norm, sub_err, _ = lint_and_normalize_board(sub_ann, game="tos")
+                    self.assertEqual(sub_err, [])
+                    self.assertEqual(sub_norm["cells"][0]["freeze_turns_left"], 2)
+                    self.assertEqual(sub_norm["cells"][1]["petrify_layers"], 3)
+                    self.assertEqual(sub_norm["cells"][2]["coag_layers"], 2)
 
                     # 8) Verify zero duplicate action controls, CSS Grid zoom containment, full terrain visual pills & disagreement auto-clear
                     repo_static = Path(__file__).resolve().parents[1] / "tools" / "v3_annotator" / "static"
@@ -829,6 +946,44 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                     srv.server_close()
             finally:
                 db.close()
+
+    def test_dossier_integrity_and_141_audit_migration_idempotency(self) -> None:
+        from collections import Counter
+        from ml.tools.v3_annotator.enemy_skill_dossier_data import build_dossier_records, validate_dossier_integrity
+        from ml.tools.v3_annotator.migrate_enemy_icon_141_audit import migrate_strip_annotation
+
+        errs = validate_dossier_integrity(verify_code_symbols=False)
+        self.assertEqual(errs, [], f"Dossier integrity errors: {errs}")
+        bundle = build_dossier_records()
+        self.assertEqual(bundle["total_active"], 128)
+        self.assertEqual(bundle["total_board_relevant"], 102)
+        self.assertEqual(bundle["total_non_board"], 26)
+        self.assertEqual(bundle["total_with_board_preview"], 99)
+        self.assertEqual(bundle["total_retired_or_merged"], 20)
+
+        # Verify key migration rescues + idempotency on synthetic DB records
+        c1: Counter[str] = Counter()
+        ann_in = {
+            "schema_version": 4,
+            "boxes": [
+                {
+                    "class_id": "HARD_NEG_MONSTER_PART",
+                    "ui_id": "ENC_020_PCT_DEFENSE",
+                    "is_hard_negative": True,
+                    "bbox_norm": [0.1, 0.1, 0.2, 0.2],
+                },
+            ],
+        }
+        out1, ch1 = migrate_strip_annotation("raw__tos__AutoDora_20261203_111402_be46c646__s000__hud", "REVIEWED", ann_in, c1)
+        self.assertTrue(ch1)
+        self.assertEqual(out1["boxes"][0]["class_id"], "ICON_ORB_PROTECTION")
+        self.assertEqual(out1["boxes"][0]["ui_id"], "ICON_ORB_PROTECTION")
+        self.assertFalse(out1["boxes"][0]["is_hard_negative"])
+
+        c2: Counter[str] = Counter()
+        out2, ch2 = migrate_strip_annotation("raw__tos__AutoDora_20261203_111402_be46c646__s000__hud", "REVIEWED", out1, c2)
+        self.assertFalse(ch2)
+        self.assertEqual(sum(c2.values()), 0)
 
 
 if __name__ == "__main__":

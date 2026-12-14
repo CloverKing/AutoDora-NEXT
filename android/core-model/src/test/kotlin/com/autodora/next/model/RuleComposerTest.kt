@@ -581,4 +581,75 @@ class RuleComposerTest {
         assertEquals(Element.DARK.bitMask, composed.shapeShield.sq3x3ElementsMask)
         assertTrue(composed.shapeShield.strictShape)
     }
+
+    @Test
+    fun `Phase 2 audited ToS mechanics chips compose and evaluate verdicts accurately`() {
+        val base = TeamBasePreset("default", "Default")
+        val chips = listOf(
+            WaveShieldChip("forbid_race_orb_shield", "避消魔族", ShieldCategory.COUNT_AND_ELEMENT, paramInt = RaceType.DEMON.bitMask),
+            WaveShieldChip("start_element_shield", "水起手盾", ShieldCategory.HAZARD_AND_PATH, paramElementMask = Element.WATER.bitMask),
+            WaveShieldChip("exact_elem_orbs_shield", "首批水火各=5粒", ShieldCategory.COUNT_AND_ELEMENT, paramInt = 5, paramElementMask = Element.WATER.bitMask or Element.FIRE.bitMask),
+            WaveShieldChip("temp_balance_shield", "温律(火-水=+2)", ShieldCategory.COUNT_AND_ELEMENT, paramInt = 2, paramElementMask = Element.FIRE.code or (Element.WATER.code shl 4)),
+            WaveShieldChip("second_wave_combo", "次批恰好 =2C", ShieldCategory.COMBO, paramInt = 2 or 0x100),
+            WaveShieldChip("puzzle_shield", "严格拼图·神族", ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1, paramElementMask = RaceType.GOD.bitMask),
+            WaveShieldChip("t_shape", "水火T字盾", ShieldCategory.SHAPE_AND_PUZZLE, paramInt = 1, paramElementMask = Element.WATER.bitMask or Element.FIRE.bitMask)
+        )
+        val composed = RuleComposer.compose(base, chips)
+        assertFalse("ToS Bomb default mustClearBomb must be false", composed.mustClearBomb)
+        assertEquals(RaceType.DEMON.bitMask, composed.forbidRaceTypesMask)
+        assertEquals(Element.WATER.bitMask, composed.requiredStartElementMask)
+        assertEquals(5, composed.elementRules[Element.WATER.code].exactFirstWaveOrbs)
+        assertEquals(5, composed.elementRules[Element.FIRE.code].exactFirstWaveOrbs)
+        assertTrue(composed.tempBalance.enabled)
+        assertEquals(Element.FIRE.code, composed.tempBalance.upElem)
+        assertEquals(Element.WATER.code, composed.tempBalance.downElem)
+        assertEquals(2, composed.tempBalance.targetDelta)
+        assertEquals(2, composed.exactSecondWaveCombo)
+        assertEquals(RaceType.GOD.bitMask, composed.puzzle1.requiredRaceTypesMask)
+        assertEquals(2, composed.shapeShield.requireTCount)
+        assertTrue(composed.shapeShield.requireDistinctColors)
+
+        // Verify TileFlagBits ABI alignment
+        assertEquals(1 shl 25, TileFlagBits.TIME_REDUCE)
+        assertEquals(1 shl 26, TileFlagBits.MUD_SWAMP)
+        assertEquals(1 shl 27, TileFlagBits.MUSIC_ORB)
+
+        // Verify ShieldVerdictEvaluator on start_element_shield, exact_elem_orbs_shield, temp_balance_shield, forbid_race_orb_shield
+        val board = BoardState(cols = 6, rows = 5, cells = List(30) { CellState(Element.WATER) })
+        val sol = SolutionPath(
+            start = CellCoord(0, 0),
+            usedCharacterOrb = false,
+            characterOrbCol = 0,
+            moves = listOf(Direction.RIGHT),
+            waypoints = listOf(CellCoord(0, 0), CellCoord(0, 1)),
+            stepCount = 1,
+            firstWaveCombo = 2,
+            totalCombo = 4,
+            firstWaveOrbs = 12,
+            totalOrbs = 18,
+            allHardConstraintsMet = true,
+            satisfiedFlags = ShieldStatusBits.FORBID_ALL or ShieldStatusBits.DIGITAL_ORB_COUNT or ShieldStatusBits.SECOND_WAVE_SHIELD,
+            failedFlags = 0,
+            score = 500.0,
+            tag = "Best",
+            groups = listOf(
+                MatchSummary(Element.WATER, 5, 1, false),
+                MatchSummary(Element.FIRE, 7, 1, false)
+            )
+        )
+        val verdicts = ShieldVerdictEvaluator.evaluate(
+            listOf(
+                WaveShieldChip("forbid_race_orb_shield", "避消魔族", ShieldCategory.COUNT_AND_ELEMENT, paramInt = RaceType.DEMON.bitMask),
+                WaveShieldChip("start_element_shield", "水起手盾", ShieldCategory.HAZARD_AND_PATH, paramElementMask = Element.WATER.bitMask),
+                WaveShieldChip("exact_elem_orbs_shield", "首批水=5粒", ShieldCategory.COUNT_AND_ELEMENT, paramInt = 5, paramElementMask = Element.WATER.bitMask),
+                WaveShieldChip("temp_balance_shield", "温律(火-水=+2)", ShieldCategory.COUNT_AND_ELEMENT, paramInt = 2, paramElementMask = Element.FIRE.code or (Element.WATER.code shl 4))
+            ),
+            board,
+            sol
+        ).associateBy { it.chipId }
+        assertEquals(ShieldVerdictStatus.PASSED, verdicts.getValue("forbid_race_orb_shield").status)
+        assertEquals(ShieldVerdictStatus.PASSED, verdicts.getValue("start_element_shield").status)
+        assertEquals(ShieldVerdictStatus.PASSED, verdicts.getValue("exact_elem_orbs_shield").status)
+        assertEquals(ShieldVerdictStatus.PASSED, verdicts.getValue("temp_balance_shield").status)
+    }
 }

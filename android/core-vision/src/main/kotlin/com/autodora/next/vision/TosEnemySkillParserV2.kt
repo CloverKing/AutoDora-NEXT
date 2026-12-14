@@ -293,7 +293,7 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
         matchedIds: MutableList<String>,
         chips: MutableList<WaveShieldChip>
     ) {
-        // A. Puzzle Shield (#1 指定形狀盾 / 強化拼圖盾 / 嚴格拼圖 / 屬性拼圖 / 屬性限制形狀盾)
+        // A. Puzzle Shield (#1 指定形狀盾 / 強化拼圖盾 / 嚴格拼圖 / 屬性拼圖 / 7族拼圖盾)
         if (norm.contains("拼图") || norm.contains("指定形状") || norm.contains("形状盾") || norm.contains("指定位置消除")) {
             val strict = norm.contains("不可黏连") || norm.contains("不可相连") || norm.contains("不可连同") ||
                 norm.contains("严格") || norm.contains("限制形状") || norm.contains("同属以外") ||
@@ -308,6 +308,9 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             ).find(norm)
             val elemChar = elemMatch?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.firstOrNull()
             val elemCode = elemChar?.let { charToElementCode(it) } ?: -1
+            val puzzleRaceMask = extractRaceMask(norm).let { rm ->
+                if (rm != 0) rm else if (norm.contains("种族符石")) 0x80 else 0
+            }
             val packed = (if (strict) 1 else 0) or
                 (if (ench) 2 else 0) or
                 (if (elemCode in 0..5) ((elemCode + 1) shl 2) else 0)
@@ -315,6 +318,8 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
                 add(if (strict) "严格拼图盾" else "普通拼图盾")
                 if (ench) add("强化")
                 if (elemCode in 0..5) add(formatElementsCn(1 shl elemCode))
+                if ((puzzleRaceMask and 0x7F) != 0) add("${formatRacesCn(puzzleRaceMask)}族")
+                else if ((puzzleRaceMask and 0x80) != 0) add("种族")
             }.joinToString("·")
             matchedIds.add("typed_puzzle_shield")
             chips.add(
@@ -323,7 +328,8 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
                     label = puzLabel,
                     category = ShieldCategory.SHAPE_AND_PUZZLE,
                     autoDetected = true,
-                    paramInt = packed
+                    paramInt = packed,
+                    paramElementMask = puzzleRaceMask
                 )
             )
         }
@@ -384,53 +390,43 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             )
         }
 
-        // D. Race Orb Shield (#35/general 种族符石盾 -> exact RaceType.bitMask in paramInt)
+        // D. Race Orb Shield (POSITIVE vs AVOID 7-Race Weak-Attack Shield — strictly prioritize AVOID first!)
         val isTransformRaceExempt = norm.contains("转化符石技能无效") || norm.contains("转化种族符石而不改变")
-        if (!isTransformRaceExempt &&
-            Regex("(?:种族|人族|神族|魔族|兽类|兽族|龙类|龙族|妖精|机械族?)[^\\n]{0,6}?符石").containsMatchIn(norm) &&
-            (norm.contains("盾") || norm.contains("消除") || norm.contains("造成伤害"))
+        val hasPuzzleRace = chips.any { it.id == "puzzle_shield" && it.paramElementMask != 0 }
+        if (!isTransformRaceExempt && !hasPuzzleRace &&
+            Regex("(?:种族|人族|人类|神族|魔族|兽类|兽族|龙类|龙族|妖精|机械族?)[^\\n]{0,8}?符石").containsMatchIn(norm)
         ) {
-            var raceMask = 0
-            if (norm.contains("神族") || norm.contains("神")) {
-                if (Regex("神(?:族|\\.魔|、|及|与|与|和)?").containsMatchIn(norm) && norm.contains("符石")) {
-                    // Check explicit race keywords carefully so "神魔之塔" won't trigger
-                    if (norm.contains("神族") || Regex("[神魔人兽龙妖机][、,及与和]+[神魔人兽龙妖机]").containsMatchIn(norm)) {
-                        raceMask = raceMask or RaceType.GOD.bitMask
-                    }
-                }
-            }
-            if (norm.contains("魔族")) raceMask = raceMask or RaceType.DEMON.bitMask
-            if (norm.contains("人族") || norm.contains("人类")) raceMask = raceMask or RaceType.HUMAN.bitMask
-            if (norm.contains("兽类") || norm.contains("兽族")) raceMask = raceMask or RaceType.BEAST.bitMask
-            if (norm.contains("龙类") || norm.contains("龙族")) raceMask = raceMask or RaceType.DRAGON.bitMask
-            if (norm.contains("妖精")) raceMask = raceMask or RaceType.ELF.bitMask
-            if (norm.contains("机械")) raceMask = raceMask or RaceType.MACHINA.bitMask
-            val listMatch = Regex("([神魔人兽龙妖机](?:[、,及与和/][神魔人兽龙妖机])+)").find(norm)
-            if (listMatch != null) {
-                for (ch in listMatch.groupValues[1]) {
-                    when (ch) {
-                        '神' -> raceMask = raceMask or RaceType.GOD.bitMask
-                        '魔' -> raceMask = raceMask or RaceType.DEMON.bitMask
-                        '人' -> raceMask = raceMask or RaceType.HUMAN.bitMask
-                        '兽' -> raceMask = raceMask or RaceType.BEAST.bitMask
-                        '龙' -> raceMask = raceMask or RaceType.DRAGON.bitMask
-                        '妖' -> raceMask = raceMask or RaceType.ELF.bitMask
-                        '机' -> raceMask = raceMask or RaceType.MACHINA.bitMask
-                    }
-                }
-            }
-            val elemMask = extractElementMaskNearKeywords(norm)
-            matchedIds.add("typed_race_orb_shield")
-            chips.add(
-                WaveShieldChip(
-                    id = "race_orb_shield",
-                    label = "种族符石首消",
-                    category = ShieldCategory.COUNT_AND_ELEMENT,
-                    autoDetected = true,
-                    paramInt = raceMask and 0x7F,
-                    paramElementMask = elemMask
+            val raceMask = extractRaceMask(norm)
+            val isAvoidRace = Regex(
+                "(?:消(?:除)?[^\\n。；;]{0,14}?(?:神族|魔族|人族|人类|兽类|兽族|龙类|龙族|妖精|机械族?|种族)[^\\n。；;]{0,6}?符石[^\\n。；;]{0,24}?(?:攻击力?减少|攻击力?变\\s*0|攻击力?归\\s*0|弱攻|无效|扣除|伤害减少|反击|回复血量)" +
+                    "|(?:神族|魔族|人族|人类|兽类|兽族|龙类|龙族|妖精|机械族?)符石弱攻" +
+                    "|(?:不可|禁止|避)消除?[^\\n]{0,10}?(?:神族|魔族|人族|人类|兽类|兽族|龙类|龙族|妖精|机械族?|种族)符石)"
+            ).containsMatchIn(norm)
+            if (isAvoidRace && raceMask != 0) {
+                matchedIds.add("typed_forbid_race_orb_shield")
+                chips.add(
+                    WaveShieldChip(
+                        id = "forbid_race_orb_shield",
+                        label = "避消${formatRacesCn(raceMask)}族符石",
+                        category = ShieldCategory.COUNT_AND_ELEMENT,
+                        autoDetected = true,
+                        paramInt = raceMask and 0x7F
+                    )
                 )
-            )
+            } else if (norm.contains("盾") || norm.contains("消除") || norm.contains("造成伤害")) {
+                val elemMask = extractElementMaskNearKeywords(norm)
+                matchedIds.add("typed_race_orb_shield")
+                chips.add(
+                    WaveShieldChip(
+                        id = "race_orb_shield",
+                        label = if (raceMask != 0) "${formatRacesCn(raceMask)}族符石首消" else "种族符石首消",
+                        category = ShieldCategory.COUNT_AND_ELEMENT,
+                        autoDetected = true,
+                        paramInt = raceMask and 0x7F,
+                        paramElementMask = elemMask
+                    )
+                )
+            }
         }
 
         // E. Explicit multi-attribute shield (#3 強化突破, #4-#7 二/三/四/五屬盾 & compound variants)
@@ -806,13 +802,106 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             }
         }
 
-        // L. #79 温律临界
+        // L. #79 温律临界 (dual-element Wave-1 delta target: W1[upElem] - W1[downElem] == targetDelta)
         if (norm.contains("温律临界")) {
-            if (norm.contains("降低温度")) {
-                val m = Regex("([水火木光暗心])符石[^\\n]{0,8}降低").find(norm)?.groupValues?.getOrNull(1)
-                val code = m?.firstOrNull()?.let { charToElementCode(it) } ?: Element.WATER.code
-                matchedIds.add("typed_temp_critical")
-                chips.add(WaveShieldChip("elem_burst_shield", "温律临界", ShieldCategory.COUNT_AND_ELEMENT, true, paramInt = 5, paramElementMask = 1 shl code))
+            val upCh = Regex("([水火木光暗心])(?:属性)?符石[^水火木光暗心，,\\n。；;]{0,14}?(?:提升|增加|升高)温度").find(norm)
+                ?.groupValues?.getOrNull(1)?.firstOrNull()
+            val downCh = Regex("([水火木光暗心])(?:属性)?符石[^水火木光暗心，,\\n。；;]{0,14}?(?:降低|减少|下降)温度").find(norm)
+                ?.groupValues?.getOrNull(1)?.firstOrNull()
+            val upCode = upCh?.let { charToElementCode(it) }?.takeIf { it in 0..5 } ?: Element.FIRE.code
+            val downCode = downCh?.let { charToElementCode(it) }?.takeIf { it in 0..5 } ?: Element.WATER.code
+            val explicitDelta = Regex("(?:温度差|目标差值|差值)[为=:\\s]*([+-]?\\d{1,2})").find(norm)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(-15, 15) ?: 0
+            val deltaStr = if (explicitDelta >= 0) "+$explicitDelta" else "$explicitDelta"
+            matchedIds.add("typed_temp_balance_shield")
+            chips.add(
+                WaveShieldChip(
+                    id = "temp_balance_shield",
+                    label = "温律(${formatElementsCn(1 shl upCode)}-${formatElementsCn(1 shl downCode)}=$deltaStr)",
+                    category = ShieldCategory.COUNT_AND_ELEMENT,
+                    autoDetected = true,
+                    paramInt = explicitDelta,
+                    paramElementMask = (upCode and 0x0F) or ((downCode and 0x0F) shl 4)
+                )
+            )
+        }
+
+        // L2. Designated Start Element Shield (指定属性符石起手盾 ICON750~755)
+        val startElemMatch = Regex(
+            "(?:(?:须|必须|只能|仅限|限)?(?:以|从|由)[ \\t]*([水火木光暗心](?:[、,及与和/或\\s]*[水火木光暗心]){0,5})(?:属性)?符石(?:起手|开始移动|开始转珠)" +
+                "|([水火木光暗心](?:[、,及与和/]*[水火木光暗心]){0,5})符石起手盾)"
+        ).find(norm)
+        val startElemChars = startElemMatch?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
+        if (!startElemChars.isNullOrBlank()) {
+            val sMask = parseElementMask(startElemChars)
+            if (sMask != 0) {
+                matchedIds.add("typed_start_element_shield")
+                chips.add(
+                    WaveShieldChip(
+                        id = "start_element_shield",
+                        label = "${formatElementsCn(sMask)}起手盾",
+                        category = ShieldCategory.HAZARD_AND_PATH,
+                        autoDetected = true,
+                        paramElementMask = sMask
+                    )
+                )
+            }
+        }
+
+        // L3. #88 次批消除盾 exact (=N) vs min (>=N) typed extractor
+        if (Regex("(?:次批|第\\s*2\\s*批|第二批)消除").containsMatchIn(norm)) {
+            val exactW2 = Regex(
+                "(?:次批|第\\s*2\\s*批|第二批)消除[^\\n。；;]{0,16}?(?:刚好|恰好|正好|指定|固定|=)[ \\t]*([1-9])[ \\t]*(?:combo|c(?![a-zA-Z])|连击|组)(?![ \\t]*(?:或以上|以上|\\+))",
+                RegexOption.IGNORE_CASE
+            ).find(norm)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 6)
+            val minW2 = Regex(
+                "(?:次批|第\\s*2\\s*批|第二批)消除[^\\n。；;]{0,16}?(?:≥|>=|至少|达)?[ \\t]*([1-9])[ \\t]*(?:combo|c(?![a-zA-Z])|连击|组)",
+                RegexOption.IGNORE_CASE
+            ).find(norm)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 6)
+            if (exactW2 != null) {
+                matchedIds.add("typed_second_wave_exact")
+                chips.add(
+                    WaveShieldChip(
+                        id = "second_wave_combo",
+                        label = "次批恰好 =${exactW2}C",
+                        category = ShieldCategory.COMBO,
+                        autoDetected = true,
+                        paramInt = exactW2 or 0x100
+                    )
+                )
+            } else if (minW2 != null) {
+                matchedIds.add("typed_second_wave_min")
+                chips.add(
+                    WaveShieldChip(
+                        id = "second_wave_combo",
+                        label = "次批 ≥${minW2}C",
+                        category = ShieldCategory.COMBO,
+                        autoDetected = true,
+                        paramInt = minW2
+                    )
+                )
+            }
+        }
+
+        // L4. Multi-Color Exact Wave-1 Orbs (首批指定 2/3 色各恰好 =N 粒 · 双?/三?)
+        val exactMultiOrbsMatch = Regex(
+            "首[批消][^\\n。；;]{0,12}?([水火木光暗心](?:[、,及与和\\s]*[水火木光暗心]){1,5})(?:属性)?符石?[^\\n。；;]{0,10}?(?:各|分别|均)(?:须)?(?:消除)?(?:刚好|恰好|正好|=)?[ \\t]*(\\d{1,2})[ \\t]*[粒颗]"
+        ).find(norm)
+        if (exactMultiOrbsMatch != null) {
+            val eMask = parseElementMask(exactMultiOrbsMatch.groupValues[1])
+            val nVal = exactMultiOrbsMatch.groupValues[2].toIntOrNull()?.coerceIn(3, 15)
+            if (Integer.bitCount(eMask) >= 2 && nVal != null) {
+                matchedIds.add("typed_exact_elem_orbs_shield")
+                chips.add(
+                    WaveShieldChip(
+                        id = "exact_elem_orbs_shield",
+                        label = "首批${formatElementsCn(eMask)}各=${nVal}粒",
+                        category = ShieldCategory.COUNT_AND_ELEMENT,
+                        autoDetected = true,
+                        paramInt = nVal,
+                        paramElementMask = eMask
+                    )
+                )
             }
         }
 
@@ -871,8 +960,9 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             if (entry.chipId == "min_combo" && ("min_first_combo" in currentIds || "max_combo" in currentIds)) continue
             if (entry.chipId == "max_combo" && "max_combo" in currentIds) continue
             if (entry.chipId == "step_limit" && ("step_range" in currentIds || "exact_steps" in currentIds)) continue
-            if (entry.chipId == "elem_burst_shield" && "elem_burst_shield" in currentIds) continue
-            if (entry.chipId == "digital_orb_count" && (norm.contains("累积") || norm.contains("护盾"))) continue
+            if (entry.chipId == "elem_burst_shield" && ("elem_burst_shield" in currentIds || "temp_balance_shield" in currentIds || "exact_elem_orbs_shield" in currentIds)) continue
+            if (entry.chipId == "digital_orb_count" && (norm.contains("累积") || norm.contains("护盾") || "exact_elem_orbs_shield" in currentIds)) continue
+            if (entry.chipId == "second_wave_combo" && "second_wave_combo" in currentIds) continue
 
             // If a non-merge rule has multiple matches (e.g. title without digit + body with digit),
             // prefer the match that captures an explicit int parameter before falling back to match #1.
@@ -1006,9 +1096,12 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             "puzzle_shield" -> {
                 val packed = (prev.paramInt and 3) or (incoming.paramInt and 3) or
                     (if ((incoming.paramInt ushr 2) != 0) (incoming.paramInt and 0x3C) else (prev.paramInt and 0x3C))
-                prev.copy(paramInt = packed)
+                prev.copy(
+                    paramInt = packed,
+                    paramElementMask = (prev.paramElementMask and 0xFF) or (incoming.paramElementMask and 0xFF)
+                )
             }
-            "race_orb_shield" -> prev.copy(
+            "race_orb_shield", "forbid_race_orb_shield" -> prev.copy(
                 paramInt = (prev.paramInt and 0x7F) or (incoming.paramInt and 0x7F),
                 paramElementMask = prev.paramElementMask or incoming.paramElementMask
             )
@@ -1088,7 +1181,7 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
         private val MASK_MERGE_CHIP_IDS = setOf(
             "elem_burst_shield", "require_elements", "anti_first_wave",
             "forbid_all", "clear_all_element", "unmatchable_elements",
-            "keep_element_at_least_one"
+            "keep_element_at_least_one", "start_element_shield", "exact_elem_orbs_shield"
         )
 
         private val CHROME_LINE_REGEX = Regex(
@@ -1280,6 +1373,46 @@ class TosEnemySkillParserV2(ruleSet: EnemySkillRuleSet) {
             '暗' -> Element.DARK.code
             '心' -> Element.HEART.code
             else -> -1
+        }
+
+        fun extractRaceMask(norm: String): Int {
+            var raceMask = 0
+            if (norm.contains("神族") || (norm.contains("神") && norm.contains("符石") && Regex("[神魔人兽龙妖机][、,及与和/]+[神魔人兽龙妖机]").containsMatchIn(norm))) {
+                raceMask = raceMask or RaceType.GOD.bitMask
+            }
+            if (norm.contains("魔族")) raceMask = raceMask or RaceType.DEMON.bitMask
+            if (norm.contains("人族") || norm.contains("人类")) raceMask = raceMask or RaceType.HUMAN.bitMask
+            if (norm.contains("兽类") || norm.contains("兽族")) raceMask = raceMask or RaceType.BEAST.bitMask
+            if (norm.contains("龙类") || norm.contains("龙族")) raceMask = raceMask or RaceType.DRAGON.bitMask
+            if (norm.contains("妖精")) raceMask = raceMask or RaceType.ELF.bitMask
+            if (norm.contains("机械")) raceMask = raceMask or RaceType.MACHINA.bitMask
+            val listMatch = Regex("([神魔人兽龙妖机](?:[、,及与和/][神魔人兽龙妖机])+)").find(norm)
+            if (listMatch != null) {
+                for (ch in listMatch.groupValues[1]) {
+                    when (ch) {
+                        '神' -> raceMask = raceMask or RaceType.GOD.bitMask
+                        '魔' -> raceMask = raceMask or RaceType.DEMON.bitMask
+                        '人' -> raceMask = raceMask or RaceType.HUMAN.bitMask
+                        '兽' -> raceMask = raceMask or RaceType.BEAST.bitMask
+                        '龙' -> raceMask = raceMask or RaceType.DRAGON.bitMask
+                        '妖' -> raceMask = raceMask or RaceType.ELF.bitMask
+                        '机' -> raceMask = raceMask or RaceType.MACHINA.bitMask
+                    }
+                }
+            }
+            return raceMask and 0x7F
+        }
+
+        fun formatRacesCn(raceMask: Int): String {
+            val sb = StringBuilder()
+            if ((raceMask and RaceType.GOD.bitMask) != 0) sb.append('神')
+            if ((raceMask and RaceType.DEMON.bitMask) != 0) sb.append('魔')
+            if ((raceMask and RaceType.HUMAN.bitMask) != 0) sb.append('人')
+            if ((raceMask and RaceType.BEAST.bitMask) != 0) sb.append('兽')
+            if ((raceMask and RaceType.DRAGON.bitMask) != 0) sb.append('龙')
+            if ((raceMask and RaceType.ELF.bitMask) != 0) sb.append('妖')
+            if ((raceMask and RaceType.MACHINA.bitMask) != 0) sb.append('机')
+            return sb.toString()
         }
 
         fun formatElementsCn(mask: Int): String {

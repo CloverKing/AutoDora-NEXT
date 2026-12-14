@@ -225,7 +225,27 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "32";
+  const REF_VER = "34";
+
+  const SUBTYPE_PILL_GROUPS = {
+    FREEZE_4: [
+      { id: "FROZEN", zh: "半冰冻·可消" },
+      { id: "ICE_SEALED_3", zh: "冰封1·全冻3回" },
+      { id: "ICE_SEALED_2", zh: "冰封2·微融2回" },
+      { id: "ICE_SEALED_1", zh: "冰封3·浅融1回" },
+    ],
+    PETRIFY_3: [
+      { id: "PETRIFY_1", zh: "1重石化" },
+      { id: "PETRIFY_2", zh: "2重石化" },
+      { id: "PETRIFY_3", zh: "3重石化" },
+    ],
+    COAG_3: [
+      { id: "COAG_1", zh: "1重凝结" },
+      { id: "COAG_2", zh: "2重凝结" },
+      { id: "COAG_3", zh: "3重凝结" },
+    ],
+  };
+  let activeBoardHazardSubtype = { FROZEN: "FROZEN", PETRIFIED: "PETRIFY_1", COAGULATED: "COAG_1" };
 
   // Items in RACE / MARK / VARIANT / HAZARD / OVERLAY that have a paired standalone enlarged emblem or skill icon (`group=SKILL_SUB`)
   const HAS_PAIRED_SKILL_SUB = new Set([
@@ -297,8 +317,8 @@
     if (grp === "ICON") {
       mainCap.textContent = "敌技状态栏图标";
       const icMeta = getEnemyCatalogList().find((x) => (x.ui_id || x.id) === id);
-      const isNonBoard = !!(icMeta && icMeta.is_non_board_neg);
-      if (!isNonBoard) {
+      const hasPreview = icMeta ? (icMeta.has_board_preview !== false && !icMeta.is_non_board_neg) : true;
+      if (hasPreview) {
         subImg.src = `/api/ref_icon?group=ICON_BOARD&id=${encodeURIComponent(id)}&v=${REF_VER}`;
         subCap.textContent = "版面符石/地形/实貌";
         subWrap.classList.remove("hidden");
@@ -438,7 +458,7 @@
       makeBtns("paletteHazards", schema.tos_orb_hazards || schema.hazards, "HAZARD", "HAZARD");
       makeBtns("paletteRareHazards", schema.tos_rare_hazards || [], "HAZARD", "HAZARD");
       makeBtns("paletteOverlays", schema.tos_terrains || schema.overlays, "OVERLAY", "OVERLAY");
-      document.getElementById("lblHazardsTitle").textContent = "⑤ 20类单颗特殊符石状态 (纯珠体状态 · 含加护白盾[K] / 禁咒禁消⊘)";
+      document.getElementById("lblHazardsTitle").textContent = "⑤ 19类单颗特殊符石状态 (冻结/冰封4态合一 · 含加护白盾[K] / 禁咒禁消⊘)";
     }
 
     [
@@ -532,13 +552,24 @@
 
     bx.is_hard_negative = false;
     const raceOrder = ["NONE", "GOD", "DEMON", "HUMAN", "BEAST", "DRAGON", "ELF", "MACHINA"];
-    if (spec.class_id === "ICON_RACE_SHIELD") {
+    const supportsRace =
+      spec.class_id === "ICON_RACE_SHIELD"
+      || spec.class_id === "ICON_PUZZLE"
+      || spec.ui_id === "UI_FORBID_RACE_ORB"
+      || !!spec.race;
+    if (supportsRace) {
       const rName = spec.preset_race && spec.preset_race !== "NONE" ? spec.preset_race : (bx.race_shield || "NONE");
       bx.race_shield = rName;
       bx.race_idx = Math.max(0, raceOrder.indexOf(rName));
     } else {
       bx.race_shield = "NONE";
       bx.race_idx = 0;
+    }
+    if (!spec.subtype_kind) {
+      bx.hazard_subtype = "NONE";
+    } else if (!bx.hazard_subtype || bx.hazard_subtype === "NONE") {
+      const grpPills = SUBTYPE_PILL_GROUPS[spec.subtype_kind];
+      bx.hazard_subtype = grpPills && grpPills.length ? grpPills[0].id : "NONE";
     }
 
     if (Array.isArray(spec.preset_elem) && spec.preset_elem.some((v) => v > 0)) {
@@ -586,6 +617,7 @@
       elem_mask: [0, 0, 0, 0, 0, 0],
       race_shield: "NONE",
       race_idx: 0,
+      hazard_subtype: "NONE",
       is_strict: false,
       is_enchanted: false,
       has_digit: false,
@@ -646,6 +678,10 @@
           if (rid === "NONE") {
             bx.race_shield = "NONE";
             bx.race_idx = 0;
+          } else if (bx.class_id === "ICON_PUZZLE" || bx.ui_id === "UI_FORBID_RACE_ORB") {
+            // Preserve Puzzle / Forbid-Race class while attaching specific 7-race modifier!
+            bx.race_shield = rid;
+            bx.race_idx = rIdx;
           } else {
             bx.class_id = "ICON_RACE_SHIELD";
             bx.ui_id = `RACE_SHIELD_${rid}`;
@@ -872,6 +908,39 @@
       el.classList.toggle("active", matchData || matchSpecial);
     });
     document.getElementById("curBrushBadge").textContent = `${labelZh || value}`;
+    renderBoardHazardSubtypeBar();
+  }
+
+  function renderBoardHazardSubtypeBar() {
+    const bar = document.getElementById("boardHazardSubtypeBar");
+    if (!bar) return;
+    if (activeGame !== "tos" || activeBrush.kind !== "HAZARD") {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    const kindMap = { FROZEN: "FREEZE_4", PETRIFIED: "PETRIFY_3", COAGULATED: "COAG_3" };
+    const titleMap = { FROZEN: "冻结/冰封 4态:", PETRIFIED: "石化层数:", COAGULATED: "凝结层数:" };
+    const sk = kindMap[activeBrush.value];
+    if (!sk || !SUBTYPE_PILL_GROUPS[sk]) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    const curSub = activeBoardHazardSubtype[activeBrush.value] || SUBTYPE_PILL_GROUPS[sk][0].id;
+    bar.innerHTML = `<span class="subtype-title">${titleMap[activeBrush.value]}</span>`;
+    SUBTYPE_PILL_GROUPS[sk].forEach((opt) => {
+      const b = document.createElement("button");
+      b.className = "mini-pill-btn" + (curSub === opt.id ? " active" : "");
+      b.textContent = opt.zh;
+      b.onclick = () => {
+        activeBoardHazardSubtype[activeBrush.value] = opt.id;
+        document.getElementById("curBrushBadge").textContent = opt.zh;
+        renderBoardHazardSubtypeBar();
+      };
+      bar.appendChild(b);
+    });
+    bar.classList.remove("hidden");
   }
 
   function findActiveModeConfig(gId, mode) {
@@ -1675,7 +1744,12 @@
           : ovs.filter((o) => o !== "TRAFFIC_LIGHT_MARKER").map((o) => OVL_SHORT[o] || o.slice(0, 2));
         const hzLabels = cell.hazards_uncertain
           ? ["态?"]
-          : hzs.map((h) => HAZ_SHORT[h] || h.slice(0, 1));
+          : hzs.map((h) => {
+              if (h === "ICE_SEALED") return `冰${cell.freeze_turns_left || 3}`;
+              if (h === "PETRIFIED" && (cell.petrify_layers || 1) > 1) return `石${cell.petrify_layers}`;
+              if (h === "COAGULATED" && (cell.coag_layers || 1) > 1) return `凝${cell.coag_layers}`;
+              return HAZ_SHORT[h] || h.slice(0, 1);
+            });
         const mkTxt = MARK_SHORT[cell.corner_mark || "NONE"] || "";
         const botParts = [...ovLabels, ...hzLabels];
         if (mkTxt) botParts.push(mkTxt);
@@ -1868,9 +1942,51 @@
     } else if (kind === "HAZARD") {
       cell.hazards_uncertain = false;
       cell.hazards = cell.hazards || [];
-      const i = cell.hazards.indexOf(value);
-      if (i >= 0 && isSingleCellClick) cell.hazards.splice(i, 1);
-      else if (i < 0) cell.hazards.push(value);
+      if (activeGame === "tos" && value === "FROZEN") {
+        const sub = activeBoardHazardSubtype.FROZEN || "FROZEN";
+        if (sub === "FROZEN") {
+          const had = cell.hazards.includes("FROZEN");
+          cell.hazards = cell.hazards.filter((h) => h !== "FROZEN" && h !== "ICE_SEALED");
+          cell.freeze_turns_left = 0;
+          if (!(had && isSingleCellClick)) cell.hazards.push("FROZEN");
+        } else {
+          const turns = parseInt(sub.split("_").pop(), 10) || 3;
+          const hadSame = cell.hazards.includes("ICE_SEALED") && (cell.freeze_turns_left || 3) === turns;
+          cell.hazards = cell.hazards.filter((h) => h !== "FROZEN" && h !== "ICE_SEALED");
+          if (hadSame && isSingleCellClick) {
+            cell.freeze_turns_left = 0;
+          } else {
+            cell.hazards.push("ICE_SEALED");
+            cell.freeze_turns_left = turns;
+          }
+        }
+      } else if (activeGame === "tos" && value === "PETRIFIED") {
+        const sub = activeBoardHazardSubtype.PETRIFIED || "PETRIFY_1";
+        const layers = parseInt(sub.split("_").pop(), 10) || 1;
+        const hadSame = cell.hazards.includes("PETRIFIED") && (cell.petrify_layers || 1) === layers;
+        if (hadSame && isSingleCellClick) {
+          cell.hazards = cell.hazards.filter((h) => h !== "PETRIFIED");
+          cell.petrify_layers = 0;
+        } else {
+          if (!cell.hazards.includes("PETRIFIED")) cell.hazards.push("PETRIFIED");
+          cell.petrify_layers = layers;
+        }
+      } else if (activeGame === "tos" && value === "COAGULATED") {
+        const sub = activeBoardHazardSubtype.COAGULATED || "COAG_1";
+        const layers = parseInt(sub.split("_").pop(), 10) || 1;
+        const hadSame = cell.hazards.includes("COAGULATED") && (cell.coag_layers || 1) === layers;
+        if (hadSame && isSingleCellClick) {
+          cell.hazards = cell.hazards.filter((h) => h !== "COAGULATED");
+          cell.coag_layers = 0;
+        } else {
+          if (!cell.hazards.includes("COAGULATED")) cell.hazards.push("COAGULATED");
+          cell.coag_layers = layers;
+        }
+      } else {
+        const i = cell.hazards.indexOf(value);
+        if (i >= 0 && isSingleCellClick) cell.hazards.splice(i, 1);
+        else if (i < 0) cell.hazards.push(value);
+      }
       if (activeGame !== "tos") {
         cell.pad_flags = [...cell.hazards];
       }
@@ -2330,10 +2446,35 @@
     document.querySelectorAll("#stripElemButtons .brush-btn").forEach((btn, idx) => {
       btn.classList.toggle("active", !!(bx && bx.elem_mask && bx.elem_mask[idx]));
     });
-    const curRace = bx && bx.class_id === "ICON_RACE_SHIELD" ? (bx.race_shield || "NONE") : "NONE";
+    const supportsRace = bx && (bx.class_id === "ICON_RACE_SHIELD" || bx.class_id === "ICON_PUZZLE" || bx.ui_id === "UI_FORBID_RACE_ORB");
+    const curRace = supportsRace ? (bx.race_shield || "NONE") : "NONE";
     document.querySelectorAll("#stripRaceRow .mini-pill-btn").forEach((btn) => {
       btn.classList.toggle("active", !!(bx && btn.dataset.race === curRace));
     });
+
+    const subRow = document.getElementById("stripSubtypeRow");
+    if (subRow) {
+      const sk = (bxSpec && bxSpec.subtype_kind) || "";
+      if (bx && sk && SUBTYPE_PILL_GROUPS[sk]) {
+        const curSub = bx.hazard_subtype || SUBTYPE_PILL_GROUPS[sk][0].id;
+        subRow.innerHTML = `<span style="font-size:11px;color:var(--text-muted);align-self:center;margin-right:2px;">子态:</span>`;
+        SUBTYPE_PILL_GROUPS[sk].forEach((opt) => {
+          const b = document.createElement("button");
+          b.className = "mini-pill-btn" + (curSub === opt.id ? " active" : "");
+          b.textContent = opt.zh;
+          b.onclick = () => {
+            bx.hazard_subtype = opt.id;
+            syncStripInspector();
+            renderMainCanvas();
+          };
+          subRow.appendChild(b);
+        });
+        subRow.classList.remove("hidden");
+      } else {
+        subRow.classList.add("hidden");
+        subRow.innerHTML = "";
+      }
+    }
     document.getElementById("btnToggleStrict").classList.toggle("active", !!(bx && bx.is_strict));
     document.getElementById("btnToggleEnch").classList.toggle("active", !!(bx && bx.is_enchanted));
     document.getElementById("btnToggleIgnoreBox").classList.toggle("active", !!(bx && bx.is_ignore_region));

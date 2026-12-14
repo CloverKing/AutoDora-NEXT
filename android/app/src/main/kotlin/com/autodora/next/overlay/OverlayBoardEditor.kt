@@ -203,7 +203,9 @@ class OverlayBoardEditorController(
                     BoardBrush.ToggleHazard(HazardBits.LUMINOUS, "流光"),
                     BoardBrush.ToggleHazard(HazardBits.PURGATORY_FIRE, "炼狱"),
                     BoardBrush.ToggleHazard(HazardBits.THORN, "荆棘"),
-                    BoardBrush.ToggleHazard(HazardBits.LOCKED_HURT, "锁定")
+                    BoardBrush.ToggleHazard(HazardBits.LOCKED_HURT, "锁定"),
+                    BoardBrush.ToggleTileFlag(TileFlagBits.BLESSED_SHIELD, "加护留底", R.string.editor_brush_blessed),
+                    BoardBrush.ToggleTileFlag(TileFlagBits.MUSIC_ORB, "音乐留底", R.string.editor_brush_music)
                 )
             )
         ),
@@ -220,6 +222,14 @@ class OverlayBoardEditorController(
                     BoardBrush.ToggleTileFlag(TileFlagBits.END_FORBIDDEN, "血浴"),
                     BoardBrush.ToggleTileFlag(TileFlagBits.SHATTERED, "碎裂"),
                     BoardBrush.ToggleTileFlag(TileFlagBits.STORM, "暴风")
+                ),
+                listOf(
+                    BoardBrush.ToggleTileFlag(TileFlagBits.STICKY_TILE, "黏腐", R.string.editor_brush_sticky),
+                    BoardBrush.ToggleTileFlag(TileFlagBits.STICKY_TILE, "光牢", R.string.editor_brush_light_prison, idSuffix = "_laser"),
+                    BoardBrush.ToggleTileFlag(TileFlagBits.MIASMA, "瘴气", R.string.editor_brush_miasma),
+                    BoardBrush.ToggleTileFlag(TileFlagBits.BARRIER_FIRST_WAVE_ONLY, "结界", R.string.editor_brush_barrier),
+                    BoardBrush.ToggleTileFlag(TileFlagBits.TIME_REDUCE, "缩时", R.string.editor_brush_time_reduce),
+                    BoardBrush.ToggleTileFlag(TileFlagBits.MUD_SWAMP, "泥沼", R.string.editor_brush_mud)
                 )
             )
         ),

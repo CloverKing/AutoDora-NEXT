@@ -1,7 +1,7 @@
 # 《神魔之塔》100% 纯真实双基座（`#1 BoardMasterV4` + `#2 BadgeMicroV4`）完整重训与缺口解锁作战手册
 
-> **适用范围**：神魔之塔（`tos`）100% 纯真实双异构盘面基座 **`#1 BoardMasterV4`**（全局 2D Transformer，`67.41 MiB FP32`）与 **`#2 BadgeMicroV4`**（`96×96` 双帧 `1.20×` 含格缝纯局部高频显微专家 + `#87` 盘外头像栏成员起动浮标，`29.21 MiB FP32`）。  
-> **核心原则**：**严格 100% 纯真实（`0` 合成盘面、`0` 百科拼贴、`0` 视频泄漏）**；每当未来收集到缺失机制的真机录屏/截图后，**对 `#1` 与 `#2` 两颗基座模型同步执行完整重训（Full Base Retrain）**，同时保留全部接口、槽位、参数与可选多 LoRA 扩展能力。
+> **适用范围**：神魔之塔（`tos`）100% 纯真实双异构盘面基座 **`#1 BoardMasterV4`**（全局 2D Transformer，`67.41 MiB FP32`）、**`#2 BadgeMicroV4`**（`96×96` 双帧 `1.20×` 含格缝纯局部高频显微专家 + `#87` 盘外头像栏成员起动浮标，`29.21 MiB FP32`）以及 **`#3 EnemyIconUnifiedV4`**（43 类 ABI 无损多敌人检测/读数/种族一体化模型，`37.61 MiB FP32`）。  
+> **核心原则**：**严格双锁纯真实门禁（`ml/verified_gate.py`，`status='REVIEWED' AND crop_verified=1 AND label_verified=1`，`unverified_samples_included == 0`）**；零合成盘面、零百科拼贴、零视频泄漏。每当在标定台完成新一波真机/实况素材审校后，严格按本手册的 **Wave 1 → 4 分阶段重训路线图与 6 步标准 SOP** 推进模型升级。
 
 ---
 
@@ -57,33 +57,43 @@
 
 每次你提供新一批手机录屏/截图（含上述缺口机制）后，严格按以下 6 步顺序执行：
 
-### Step 1：归档新真机素材并抽取纯净双帧（零黄金泄漏）
+### Step 1：归档新真机素材 / 存量语料挖掘并抽取纯净双帧（零黄金泄漏）
 ```powershell
-# A) 若为手机本地录屏：放入 backups/tos_user_recordings/<YYYYMMDD_tag>/ 并通过纯屏清洗或归档脚本提取
 $env:PYTHONPATH="."
-.\ml\.venv\Scripts\python.exe -u ml/tools/archive_and_ingest_user_tos_media.py
+# A) 标准化三游戏三源素材摄取（附件上传 / 手机拉取 / --download-url 互联网下载；自动剔除 AutoDora 路径标记帧并入列 Stage-1 RAW_SCENE）
+.\ml\.venv\Scripts\python.exe -u ml/tools/ingest_user_game_media.py --input "<video-or-screenshot>" --game tos --origin phone_pull
+.\ml\.venv\Scripts\python.exe -u ml/tools/ingest_user_game_media.py --download-url "<YouTube-URL>" --game tos --origin youtube_download --delete-raw-after-ingest
 
-# B) 若需补充 1080p YouTube 实况视频（纯游戏屏裁切 + 自动 col0/col5 对齐门控）
-.\ml\.venv\Scripts\python.exe -u ml/tools/fetch_tos_board_gap_youtube_1080p.py --round3 --per-query 2 --max-total-videos 16
+# B) 存量语料库与历史长视频挖掘（Batch P1 5 组 v4 全屏语料湖 + 20261125 精选全屏截图 + Batch P2 18 支历史 .mp4 Smart Sampler V2 重抽；显式跳过仅裁条旧批次 legacy_tos_yt_longtail_1080p）
+.\ml\.venv\Scripts\python.exe -u ml/tools/mine_stock_enemy_skill_corpus.py --dry-run --p1-budget 380
+.\ml\.venv\Scripts\python.exe -u ml/tools/mine_stock_enemy_skill_corpus.py --apply --p1-budget 380
 ```
 
-### Step 2：启动三游戏物理隔离 · 顺序有条件两阶段标定工作台（`⓪` 前置放行 → `①/②` 精标 + `🧩 专项标定区`）
+### Step 2：启动三游戏物理隔离 · 顺序有条件两阶段标定工作台（`⓪` 前置放行 → `①/②` 精标 + `🧩 专项标定区` + `/dossier`）
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
-# 启动统一 V4 三游戏隔离顺序标定工作台 (http://127.0.0.1:7870)
+# 启动统一 V4 三游戏隔离顺序标定工作台 (http://127.0.0.1:7870，内置 /dossier 128 项权威敌技检索档案)
 powershell -ExecutionPolicy Bypass -File ml\start-annotator.ps1 -OpenBrowser
 # 1) 顶栏选择目标游戏（神魔之塔 tos / 智龙迷城 0 pad0 / 经典智龙迷城 pad_classic，三游戏完全隔离）
 # 2) 必须先在「⓪ 原始抽帧质检」确认双帧清晰稳定、校准分区框后按 Enter 放行 (crop_verified=1)，方可解锁后续步骤（未过 ⓪ 的历史脏数据 100% 屏蔽）
-# 3) 在神魔「① 版面与队伍浮标精标」（含独立 6 槽队伍头像与 #87 起动浮标卡、无重复 7 大纯实图分区卡、零下拉框）与「② 敌技顶栏框标 (全百科119项·8分类+原位浮窗)」确认后按 Enter 保存 (label_verified=1)；可选使用「🧩 专项标定区」（已过⓪单格聚类速刷 / PP-OCRv5 全自动零手打敌技弹窗核验）
+# 3) 在神魔「① 版面与队伍浮标精标」（含 6 槽队伍头像与 #87 起动浮标、统一 4 态冻结/冰封与 1–3 层石化/凝结、加护/音乐留底与全地形纯实图画笔）与「② 敌技顶栏框标 (141→128 项逐项审校终版：102 转珠 + 26 非转珠硬负，含 3 类 7 种族直读与双图实貌浮窗)」确认后按 Enter 保存 (label_verified=1)；可选使用「🧩 专项标定区」（已过⓪单格聚类速刷 / PP-OCRv5 零手打弹窗核验）
 ```
 
-### Step 3：一键导出双锁认证纯净训练集（`verified_export_certificate.json`）
+### Step 3：一键导出双锁认证纯净训练集（`verified_export_certificate.json`）与重建 43 类无损图标库
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
-# 仅导出同时满足 crop_verified=1 & label_verified=1 & REVIEWED 的样本（0 伪标签混入），并签发训练证书
+# 1) 仅导出同时满足 crop_verified=1 & label_verified=1 & REVIEWED 的样本（0 伪标签混入），同步输出索引化 team_bar_idx 与真实 48×64 icon_digits_{train,val}.npz，并签发训练证书
 .\ml\.venv\Scripts\python.exe -u -m ml.tools.v3_annotator export-v4 --out ml/datasets/verified_v4
+
+# 2) 按最新 128 项审查名录无损重建 43 类敌技图标银行（36 活跃类 336 枚无损 PNG + 7 退役保留槽空置 + hard_neg_official_26/ 87 枚官方非转珠硬负，跨类污染 = 0）
+.\ml\.venv\Scripts\python.exe -u ml/tools/build_v3_icon_bank.py
 ```
-> **强制门禁（`ml/verified_gate.py`）**：五大训练脚本默认强制校验 `--data-dir` 下的 `verified_export_certificate.json`（`unverified_samples_included == 0`），严禁未审校伪标签混入重训！
+> **K.1 必改工程先决保障（已全部落地）**：
+> 1. `exporter.py`：`boards_6x5/6x8` 同步紧凑保存 `team_bar_a/b` + `team_bar_idx`（`#1 BoardMasterV4` 不再丢失 `#87` 头像浮标），并真实裁剪 `48×64` `icon_digits_{train,val}.npz`（`#3 EnemyIconUnifiedV4` 读数头端到端接入真实审校数字切片）；
+> 2. `train_board_master_v4.py`：若某次认证导出尚未含 `6×8` 审校盘，安全跳过 `6×8` 加载而绝不误用 `6×5` 30 格数组冒充 48 格导致张量崩溃；
+> 3. `build_v3_icon_bank.py` & `train_enemy_icon_v4.py`：以像素复核后的 **21 枚 3 类 7 种族映射**（`ICON_RACE_SHIELD` / `ICON_FORBID_ALL` 避消 7 种族彩虹盾 / `ICON_PUZZLE` 7 种族拼图）同时监督 `race8` 头，自动将 `hard_neg_official_26/` 全部 26 项非转珠官方图标（含 `#20 ICON143`、`#33 ICON005/156/006/672..675`、`#86 ICON1600..1606`）并入高优先级硬负池，安全跳过 7 个已退役空 ABI 槽位且保持 43 类 ONNX ABI 100% 向后兼容；
+> 4. `build_golden_regression_suites.py`：自动过滤旧库中误标正常暗珠的 `ice_sealed`（139 格）与 `thorn_img1`（2 格）脏标，并增量纳入 128 项审校顶栏黄金回归集 `tos_enemy_icon_v4_audited`。
+> 5. **强制门禁（`ml/verified_gate.py`）**：五大训练脚本默认强制校验 `--data-dir` 下的 `verified_export_certificate.json`（`unverified_samples_included == 0`），严禁绕过 `--allow-unverified` 晋级生产模型！
 
 ### Step 4：完整重训 `#1 BoardMasterV4` 基座（从头全量 55 轮，纯 `FP32` 导出）
 ```powershell
@@ -101,19 +111,40 @@ $env:PYTORCH_CUDA_ALLOC_CONF="max_split_size_mb:128"
 .\ml\.venv\Scripts\python.exe -u ml/train_badge_micro_v4.py --data-dir ml/datasets/verified_v4 --epochs 42 --batch-size 64 --samples-per-epoch 24000 --lr 1.2e-3 --promote-to-assets
 ```
 
+### Step 5B：完整重训 `#3 EnemyIconUnifiedV4`（43 类 ABI 清洗版，Phase A 12 轮 + Phase B 18 轮）
+```powershell
+$env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
+$env:PYTORCH_CUDA_ALLOC_CONF="max_split_size_mb:128"
+# 强制校验 verified_v4 双锁证书 + 无损 336 精灵银行 + hard_neg_official_26/ 硬负池 + 3 类 7 种族监督（RTX 4050 ~30–40 分钟）
+.\ml\.venv\Scripts\python.exe -u ml/train_enemy_icon_v4.py --data-dir ml/datasets/verified_v4 --phase-a-epochs 12 --phase-b-epochs 18 --promote-to-assets
+```
+
 ### Step 6：全三游戏黄金真机总检、冻结新版只读底座、同步文档与提交 `dev`
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
-# 1) 全三游戏 5 颗正式模型 246+ 黄金用例体检（零回退！）
+# 1) 刷新黄金真机回归库（自动过滤历史脏标 + 纳入 128 项审校顶栏）并全量体检（零回退！）
+.\ml\.venv\Scripts\python.exe -u ml/tools/build_golden_regression_suites.py --game all
 .\ml\.venv\Scripts\python.exe -u ml/tools/run_regression_gate.py --game all
 # 2) 冻结新一版 SHA-256 不可变基座（递增 --version v2 / v3 ...）
 .\ml\.venv\Scripts\python.exe ml/tools/freeze_base_checkpoints.py --model tos_board_master_v4 --version v2 --force
 .\ml\.venv\Scripts\python.exe ml/tools/freeze_base_checkpoints.py --model tos_badge_micro_v4 --version v2 --force
+.\ml\.venv\Scripts\python.exe ml/tools/freeze_base_checkpoints.py --model tos_enemy_icon_v4 --version v3 --force
 # 3) 全量 Python ML + Android JVM 单元测试
 .\ml\.venv\Scripts\python.exe -m unittest discover -s ml/tests -p "test_*.py" -v
 .\android\build-android.ps1 :core-vision:testDebugUnitTest
 ```
 最后同步更新本手册第 2 节状态表、`README.md`、`docs/ARCHITECTURE.md`、`ml/README.md`，提交至 `origin/dev`。
+
+---
+
+## 三点五、128 项审查后分阶段模型重训波次路线图（Wave 1 → 4）
+
+| 波次 | 触发门槛（双锁 `REVIEWED`） | 重训模型与方式 | 目标验收指标与晋级门禁 |
+| :--- | :--- | :--- | :--- |
+| **Wave 1**（当前即刻可跑） | 已审校 `UPPER_STRIP ≥ 205` 条 + 无损 336 精灵库 + `hard_neg_official_26/` 87 枚硬负 | **`#3 EnemyIconUnifiedV4` v3**（Phase A 12 + Phase B 18，从头纯净重训） | `36/36` 活跃类零误报、`26/26` 非转珠 `FP = 0`、3 类 7 种族 `race8 ≥ 98%`、第 43 类 `ICON_VOID_MARK` 激活、`72/72` + 审校黄金零回退 |
+| **Wave 2**（Batch P1+P2 审校后） | 标定台完成存量 Batch P1+P2 审校（`UPPER_STRIP ≥ 500`、`BOARDS ≥ 650`、`6×8 ≥ 20`） | **`#3 EnemyIconUnifiedV4` v4** + **`#1 BoardMasterV4` v2** + **`#2 BadgeMicroV4` v2** 三模同步全量重训 | 43 类实拍顶栏翻倍、解锁真实 `ICE_SEALED`（0 脏标）、`FOAM / FLAME / MIASMA / MUD_SWAMP / CORRODED / LIGHT_PRISON` 等长尾盘面头、`36/36` + 黄金全通 |
+| **Wave 3**（Batch P3 长尾补采后） | 对照 `batch_p3_gap_report.json` 补采 `< 5` 样本稀缺敌技并通过标定台双锁确认 | **三模增量 / 全量精修**（或按需挂载 `LoRA` 热验证后合入主干） | 高频与中频敌技实拍覆盖 `≥ 90%`、真机录屏端到端解盾零误报 |
+| **Wave 4**（日常双轨持续飞轮） | App 日常游玩导出 ZIP / 手机新录屏经 `ingest_user_game_media.py` 入列标定 | 按季度或版本大更周期滚动刷新 `verified_v4` 与冻结底座 `base_v{N}` | 严格通过三道 `regression_gate.py` 黄金 A/B 门禁后方可晋级 `assets/models/` |
 
 ---
 

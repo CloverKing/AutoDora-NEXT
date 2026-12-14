@@ -18,6 +18,7 @@ struct MatchGroup {
     uint8_t orbCount = 0;
     uint8_t enchantedCount = 0;
     uint8_t raceCount = 0;
+    uint8_t raceTypesMask = 0;   // 本组消除包含的具体种族掩码 (bit 0..6)
 
     // Geometry detections
     bool isExactCross5 = false;  // 严格 5 颗十字
@@ -52,6 +53,8 @@ struct SimulationResult {
     uint8_t totalEnchantedElementsMask = 0;
     uint8_t firstWaveRaceElementsMask = 0;
     uint8_t firstWaveRaceTypesMask = 0;
+    uint8_t totalRaceTypesMask = 0;        // 全回合消除的种族掩码 (含天降, 供避消种族彩虹盾判定)
+    uint8_t forbiddenRaceOrbsCleared = 0;  // 误消的避消种族符石颗数
     uint8_t totalRaceOrbsFirstWave = 0;
 
     std::array<uint8_t, kNumElements> firstWaveElementCombos{};
@@ -83,6 +86,10 @@ struct SimulationResult {
     uint8_t scorchingOrbsCleared = 0;  // #28/#96 灼热地型内被消除的符石数
     uint8_t priorityOrbsRemaining = 0;
     uint8_t reserveOrbsBroken = 0;
+    uint8_t blessedOrbsInitial = 0;    // 珠#06 符石加护初始数
+    uint8_t blessedOrbsRemaining = 0;  // 结算后残留加护数 (须 >= 1)
+    uint8_t musicOrbsInitial = 0;      // 珠#10 音乐符石初始数
+    uint8_t musicOrbsRemaining = 0;    // 结算后残留音乐珠数 (须 >= 1, 切忌消光!)
     uint16_t petrifiedAdjacentHits = 0;
     uint16_t coagulatedAdjacentHits = 0; // #5 凝结符石四邻每波解层命中数
 

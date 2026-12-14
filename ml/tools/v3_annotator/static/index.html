@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AutoDora V4 三游戏物理隔离 · 顺序有条件两阶段标定工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=27" />
+  <link rel="stylesheet" href="/static/styles.css?v=28" />
 </head>
 <body>
   <!-- Level-1 Topbar: Strict 3-Game Physical Switcher (Zero Mixed Queue) -->
@@ -26,6 +26,7 @@
     </nav>
     <div class="top-actions">
       <span class="stat-pill" id="globalStatPill">加载统计中...</span>
+      <a class="btn" id="btnOpenDossier" href="/dossier" target="_blank" rel="noopener" style="text-decoration:none;" title="打开《神魔之塔全量 128 项敌技图文档案》（含无损原图、版面实貌、物理规则与 App/C++20 映射）">📖 敌技全档案</a>
       <button class="btn" id="btnIngestRaw">📥 导入原始素材</button>
       <button class="btn" id="btnHelp">? 指南</button>
       <button class="btn btn-success" id="btnExportV4" title="仅导出通过 ⓪ 裁切质检 + 后续精标 (crop_verified=1 & label_verified=1) 的纯净样本并签发训练证书">⚡ 导出已标定 V4 训练集</button>
@@ -319,9 +320,10 @@
 
         <div class="card" id="cardHazards">
           <div class="card-title">
-            <span id="lblHazardsTitle">⑤ 20类单颗特殊符石状态 (纯珠体状态 · 含加护白盾[K] / 禁咒禁消⊘)</span>
+            <span id="lblHazardsTitle">⑤ 19类单颗特殊符石状态 (冻结/冰封4态合一 · 含加护白盾[K] / 禁咒禁消⊘)</span>
           </div>
           <div class="visual-grid cols-4" id="paletteHazards"></div>
+          <div class="subtype-pills-bar hidden" id="boardHazardSubtypeBar"></div>
           <details class="rare-drawer" id="rareHazardsDrawer">
             <summary>▸ 罕见历史预留珠态槽 (3项：腐化 / 枯藤 / 睡眠)</summary>
             <div class="visual-grid cols-3" id="paletteRareHazards" style="margin-top:5px;"></div>
@@ -357,10 +359,10 @@
           </div>
         </div>
 
-        <!-- Complete 8-Category 119-Item Visual Enemy Skill Picker (Zero Tiny Scroll Trap!) -->
+        <!-- Complete 8-Category 128-Item Visual Enemy Skill Picker (Zero Tiny Scroll Trap!) -->
         <div class="card">
           <div class="card-title">
-            <span>① 选择敌技图标 (全百科 98 项 + 7族 + 4印记 + 变体/特殊珠/非转珠 共 141 项)</span>
+            <span>① 选择敌技图标 (全百科 98 项 + 7族正/避消 + 4印记 + 特殊珠/非转珠 共 128 项)</span>
             <span class="badge badge-GREEN" id="stripPresetBrushBadge" title="未选中框时点击图标可预设下一次拉框的默认类别">画笔: 最低连击</span>
           </div>
           <div class="filter-row">
@@ -379,6 +381,7 @@
           </div>
           <div class="visual-grid cols-6" id="stripElemButtons"></div>
           <div class="race-pill-row" id="stripRaceRow"></div>
+          <div class="race-pill-row hidden" id="stripSubtypeRow"></div>
           <div class="filter-row" style="margin-top:2px;">
             <button class="btn" id="btnToggleStrict" style="flex:1;">严格限形 (S)</button>
             <button class="btn" id="btnToggleEnch" style="flex:1;">强化限定 (E)</button>
@@ -448,6 +451,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js?v=31"></script>
+  <script src="/static/app.js?v=34"></script>
 </body>
 </html>

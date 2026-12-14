@@ -1,5 +1,7 @@
 package com.autodora.next.vision
 
+import com.autodora.next.model.Element
+import com.autodora.next.model.RaceType
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -342,5 +344,59 @@ class EnemyIconOnnxClassifierTest {
         assertEquals("forbid_all", chip.id)
         assertEquals(1 shl 1, chip.paramElementMask)
         assertEquals("避消火·虚之印记(图标)", chip.label)
+    }
+
+    @Test
+    fun `Phase 2 fixes all 6 EnemyIconChipMapper bugs across Enchanted, ThreeElem, MinFirstCombo, AvoidRace, PuzzleRace, SecondWave, MaxElemOrbs`() {
+        val classes = EnemyIconMetaConfig.DEFAULT_CLASSES
+        val cfg = EnemyIconMetaConfig(classes, classes.associateWith { 0.60f }, stripH = 448, stripW = 768)
+        val probs = FloatArray(classes.size) { 0.01f }
+        listOf(
+            "ICON_ENCHANTED_BREAKTHROUGH",
+            "ICON_ORB_GROUP_SIZE",
+            "ICON_THREE_ELEMENTS",
+            "ICON_MIN_COMBO",
+            "ICON_FORBID_ALL",
+            "ICON_PUZZLE",
+            "ICON_COLUMN_CLEAR",
+            "ICON_MAX_ELEM_ORBS"
+        ).forEach { probs[classes.indexOf(it)] = 0.95f }
+
+        val instances = listOf(
+            // Bug 1: ICON_ENCHANTED_BREAKTHROUGH with elemMask must emit require_enchanted_elements (NOT dead specific_enchanted_shield!)
+            EnemyIconDetectedInstance("ICON_ENCHANTED_BREAKTHROUGH", 0.95f, floatArrayOf(0.10f, 0.14f, 0.16f, 0.24f), elemMask = Element.LIGHT.bitMask, isStrict = false, isEnchanted = true, hasDigit = false),
+            // Bug 2: ICON_ORB_GROUP_SIZE must NOT emit dead min_orb_group_size
+            EnemyIconDetectedInstance("ICON_ORB_GROUP_SIZE", 0.94f, floatArrayOf(0.18f, 0.14f, 0.24f, 0.24f), elemMask = 0, isStrict = false, isEnchanted = false, hasDigit = true, digitPrediction = IconDigitPrediction(2, 0.95f, ">=", 0.9f, "NUM", 0.9f)),
+            // Bug 3: ICON_THREE_ELEMENTS with explicit elemMask & enchanted must emit require_elements preserving mask+enchanted
+            EnemyIconDetectedInstance("ICON_THREE_ELEMENTS", 0.95f, floatArrayOf(0.26f, 0.14f, 0.32f, 0.24f), elemMask = Element.WATER.bitMask or Element.DARK.bitMask, isStrict = false, isEnchanted = true, hasDigit = false),
+            // Bug 4: ICON_MIN_COMBO with isStrict=true must emit min_first_combo
+            EnemyIconDetectedInstance("ICON_MIN_COMBO", 0.95f, floatArrayOf(0.34f, 0.14f, 0.40f, 0.24f), elemMask = 0, isStrict = true, isEnchanted = false, hasDigit = true, digitPrediction = IconDigitPrediction(7, 0.96f, ">=", 0.95f, "COM", 0.95f)),
+            // Bug 5a: ICON_FORBID_ALL with raceIdx=2 (DEMON) must emit forbid_race_orb_shield
+            EnemyIconDetectedInstance("ICON_FORBID_ALL", 0.96f, floatArrayOf(0.42f, 0.14f, 0.48f, 0.24f), elemMask = 0, isStrict = false, isEnchanted = false, hasDigit = false, raceIdx = RaceType.DEMON.code, raceProb = 0.92f),
+            // Bug 5b: ICON_PUZZLE with raceIdx=5 (DRAGON) must pass Dragon bitMask in paramElementMask
+            EnemyIconDetectedInstance("ICON_PUZZLE", 0.95f, floatArrayOf(0.50f, 0.14f, 0.56f, 0.24f), elemMask = Element.FIRE.bitMask, isStrict = true, isEnchanted = false, hasDigit = false, raceIdx = RaceType.DRAGON.code, raceProb = 0.91f),
+            // Bug 5c: ICON_COLUMN_CLEAR (#88 次批消除盾) with =2 must emit second_wave_combo (2 | 0x100)
+            EnemyIconDetectedInstance("ICON_COLUMN_CLEAR", 0.94f, floatArrayOf(0.58f, 0.14f, 0.64f, 0.24f), elemMask = 0, isStrict = false, isEnchanted = false, hasDigit = true, digitPrediction = IconDigitPrediction(2, 0.95f, "=", 0.92f, "COM", 0.92f)),
+            // Bug 6: Two ICON_MAX_ELEM_ORBS for same element must merge using minOf (max_element_orbs, NOT typo max_elem_orbs)
+            EnemyIconDetectedInstance("ICON_MAX_ELEM_ORBS", 0.94f, floatArrayOf(0.66f, 0.14f, 0.72f, 0.24f), elemMask = Element.WOOD.bitMask, isStrict = false, isEnchanted = false, hasDigit = true, digitPrediction = IconDigitPrediction(6, 0.95f, "<=", 0.92f, "NUM", 0.92f)),
+            EnemyIconDetectedInstance("ICON_MAX_ELEM_ORBS", 0.94f, floatArrayOf(0.74f, 0.14f, 0.80f, 0.24f), elemMask = Element.WOOD.bitMask, isStrict = false, isEnchanted = false, hasDigit = true, digitPrediction = IconDigitPrediction(4, 0.95f, "<=", 0.92f, "NUM", 0.92f))
+        )
+
+        val res = EnemyIconChipMapper.mapV3Instances(probs, cfg, instances, usedDedicatedDigitModel = true)
+        val byId = res.chips.associateBy { it.id }
+
+        assertTrue("require_enchanted_elements" in byId)
+        assertFalse("specific_enchanted_shield" in byId)
+        assertFalse("min_orb_group_size" in byId)
+
+        val reqElem = byId.getValue("require_elements")
+        val wdMask = Element.WATER.bitMask or Element.DARK.bitMask
+        assertEquals(wdMask or (wdMask shl 8), reqElem.paramElementMask)
+
+        assertEquals(7, byId.getValue("min_first_combo").paramInt)
+        assertEquals(RaceType.DEMON.bitMask, byId.getValue("forbid_race_orb_shield").paramInt)
+        assertEquals(RaceType.DRAGON.bitMask, byId.getValue("puzzle_shield").paramElementMask)
+        assertEquals(2 or 0x100, byId.getValue("second_wave_combo").paramInt)
+        assertEquals(4, byId.getValue("max_element_orbs").paramInt)
     }
 }

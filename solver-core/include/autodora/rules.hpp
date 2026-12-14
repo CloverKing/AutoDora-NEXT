@@ -109,6 +109,8 @@ struct PuzzleShieldRule {
     bool strictNoExternalTouch = true; // 严格不黏连外部同色珠
     int8_t requiredElement = -1;       // -1 = 任意同色, 0..5 = 指定颜色
     bool requireEnchanted = false;     // 强化拼图盾
+    uint8_t requiredRaceTypesMask = 0; // 7族拼图盾 (bit 0..6 = 神/魔/人/兽/龙/妖/机)
+    bool requireAnyRace = false;       // 任意种族拼图盾
 };
 
 struct CrossShieldRule {
@@ -125,11 +127,20 @@ struct ShapeShieldRule {
     uint8_t requireTCount = 0;
     uint8_t requireSquare2x2Count = 0;
     uint8_t requireSquare3x3Count = 0; // 正方 3x3 九宫盾 (毒果/聖果/靈罩 3x3)
-    uint8_t lElementsMask = 0;         // 0 = 任意色, 非 0 = 限定属性掩码
+    uint8_t lElementsMask = 0;         // 0 = 任意色, 非 0 = 限定属性掩码 (多色为 AND 各色均须成盾!)
     uint8_t tElementsMask = 0;
     uint8_t sq2x2ElementsMask = 0;
     uint8_t sq3x3ElementsMask = 0;
     bool strictShape = false;
+    bool requireDistinctColors = false; // 多组形状盾须为不同属性
+};
+
+// Official ToS #79 温律临界: Wave-1 orb difference balance between heating & cooling elements
+struct TempBalanceRule {
+    bool enabled = false;
+    uint8_t upElem = 1;       // 升温属性 (默认火 Fire=1)
+    uint8_t downElem = 0;     // 降温属性 (默认水 Water=0)
+    int8_t targetDelta = 0;   // 目标首批粒数差: W1[upElem] - W1[downElem] == targetDelta
 };
 
 struct RuleConfig {
@@ -142,6 +153,7 @@ struct RuleConfig {
     double diagonalPenaltyWeight = 0.45;   // 同分时优先稳健直线，仅在提 C/破盾/省步时斜转
     StartPointPreset startPreset = StartPointPreset::Any;
     int8_t fixedStartCell = -1;            // >=0 时强制从此格起手 (免 Root 问号‧转/风化‧转/烟雾重算专用!)
+    uint8_t requiredStartElementMask = 0;  // 指定属性符石起手盾 (bit 0..5 = 水火木光暗心, 非0时起手珠须属该掩码)
     bool allowHitWeatheredToClear = false; // 默认严避风化; 开启后允许故意撞掉风化解状态
 
     // --- Character Orb (角色符石起手与通行/停放地形) ---
@@ -183,7 +195,8 @@ struct RuleConfig {
     bool sameComboAcrossEliminatedElements = false; // 同属同 C
     Wave1KindMode wave1KindMode = Wave1KindMode::Any; // #57 首消相同種類盾 / #58 首消不同種類盾 (心符石通用)
     bool avoidSkyfallRisk = true;          // 固定 C / 奇偶盾时惩罚易意外天降残留结构
-    uint8_t minSecondWaveCombo = 0;        // 次批消除盾: 第2波(天降叠珠)最少 Combo
+    uint8_t minSecondWaveCombo = 0;        // 次批消除盾: 第2波(天降叠珠)最少 Combo (≥N)
+    int8_t exactSecondWaveCombo = -1;      // #88 次批消除盾精确模式: 第2波恰好 =N (-1 = 关闭)
     uint8_t requiredSecondWaveElementsMask = 0; // 次批消除盾: 第2波需含属性掩码
     bool requireEqualPairCombos = false;   // 双属/多属首消 Combo 同等盾 (#9 連擊相等盾)
     uint8_t equalPairElemA = 3;            // 默认光 (Light)
@@ -203,7 +216,9 @@ struct RuleConfig {
     bool requireAnyEnchantedOrb = false;       // 任意强化符石首消盾 (不限颜色)
     uint8_t requiredRaceElementsMask = 0;      // 指定属性种族符石首消盾
     uint8_t requiredRaceTypesMask = 0;         // 指定具体种族符石首消盾 (bit 0..6 = 神/魔/人/兽/龙/妖/机)
+    uint8_t forbidRaceTypesMask = 0;           // 消种族符石弱攻(避消·彩虹盾 ICON1488~1494, bit 0..6)
     bool requireAnyRaceOrb = false;            // 任意种族符石首消盾
+    TempBalanceRule tempBalance{};             // #79 温律临界 (双属首批粒数差值目标)
     bool requireCharOrbFirstWave = false;      // 角色符石首消盾 (起手/角色珠须纳入首批消除)
     bool forbidWeakenedOrbs = false;           // 避消弱化符石 (弱化围城等严禁消除弱化珠)
     bool requireLuminousOrbClear = false;      // 光晕/耀眼符石首消盾
@@ -224,10 +239,11 @@ struct RuleConfig {
     bool trailCorrosionEnabled = false;    // 全局轨迹腐蚀: 严禁重访已走过格子 (自避路径)
     uint8_t requiredUniqueCellsVisited = 0; // 要求路径踏过至少 K 个不重复格子 (如轨迹踏满)
     uint8_t maxMiasmaHits = 0;             // 允许经过瘴气/毒雾格次数
+    uint8_t maxMudHits = 0;                // #80 泥沼地形允许触碰次数 (默认 0 严避)
     bool mustClearElectrified = true;      // 电击珠必消
     bool mustClearBloodDrain = true;       // 化血珠必首消
     bool mustClearBurning = false;         // 燃烧/炼狱符石必消 (含炼狱之火/附着燃烧/燃烧地形格符石)
-    bool mustClearBomb = true;             // 炸弹珠必首消
+    bool mustClearBomb = false;            // 神魔爆破炸弹默认非必消(仅严避触碰扣血; PAD0 独立使用 pad0MustClearBombs=true)
     bool mustClearFoam = true;             // 泡沫珠需消四邻破裂
     bool mustClearLockedHurt = true;       // 受伤锁定必首消
     bool prioritizeLockedAtkDown = true;   // 减攻锁定高优清除

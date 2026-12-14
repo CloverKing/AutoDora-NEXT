@@ -285,7 +285,8 @@ object EnemyIconChipMapper {
         "ICON_THREE_ELEMENTS",
         "ICON_ORB_GROUP_SIZE",
         "ICON_ELEM_BURST",
-        "ICON_WAVE1_KIND"
+        "ICON_WAVE1_KIND",
+        "ICON_COLUMN_CLEAR"
     )
 
     private val MERGEABLE_MASK_CHIP_IDS = setOf(
@@ -294,6 +295,8 @@ object EnemyIconChipMapper {
         "clear_all_element",
         "keep_element_at_least_one",
         "unmatchable_elements",
+        "require_enchanted_elements",
+        "start_element_shield",
         "forbid_cross",
         "cross_shield",
         "l_shape",
@@ -476,26 +479,38 @@ object EnemyIconChipMapper {
             when (inst.classId) {
                 "ICON_PUZZLE" -> {
                     val el = lowestBitIndex(mask)
+                    val raceType = if (inst.raceIdx in 1..7 && inst.raceProb >= 0.58f) {
+                        RaceType.fromCode(inst.raceIdx)
+                    } else {
+                        RaceType.NONE
+                    }
+                    val raceMask = raceType.bitMask
                     val packed = (if (inst.isStrict) 1 else 0) or
                         (if (inst.isEnchanted) 2 else 0) or
                         (if (el in 0..5) ((el + 1) shl 2) else 0)
-                    val parts = ArrayList<String>(3)
+                    val parts = ArrayList<String>(4)
                     parts.add(if (inst.isStrict) "严格拼图盾" else "拼图盾")
                     if (inst.isEnchanted) parts.add("强化")
                     if (el in 0..5) parts.add(EnemyBadgeDigitExtractor.elementCodeNameCn(el))
+                    if (raceMask != 0) parts.add("${formatRaceMaskCn(raceMask)}族")
                     rawChips.add(
                         WaveShieldChip(
                             id = "puzzle_shield",
                             label = "${parts.joinToString("·")}(图标)",
                             category = ShieldCategory.SHAPE_AND_PUZZLE,
                             autoDetected = true,
-                            paramInt = packed
+                            paramInt = packed,
+                            paramElementMask = raceMask
                         )
                     )
                 }
                 "ICON_MIN_COMBO" -> {
                     if (numVal != null && numVal in 2..19) {
-                        rawChips.add(WaveShieldChip("min_combo", "≥ ${numVal}C(图标)", ShieldCategory.COMBO, autoDetected = true, paramInt = numVal))
+                        if (inst.isStrict) {
+                            rawChips.add(WaveShieldChip("min_first_combo", "首消 ≥ ${numVal}C(图标)", ShieldCategory.COMBO, autoDetected = true, paramInt = numVal))
+                        } else {
+                            rawChips.add(WaveShieldChip("min_combo", "≥ ${numVal}C(图标)", ShieldCategory.COMBO, autoDetected = true, paramInt = numVal))
+                        }
                     }
                 }
                 "ICON_MAX_COMBO" -> {
@@ -524,7 +539,23 @@ object EnemyIconChipMapper {
                     }
                 }
                 "ICON_FORBID_ALL" -> {
-                    if (mask != 0) {
+                    val avoidRace = if (inst.raceIdx in 1..7 && inst.raceProb >= 0.58f) {
+                        RaceType.fromCode(inst.raceIdx)
+                    } else {
+                        RaceType.NONE
+                    }
+                    if (avoidRace != RaceType.NONE) {
+                        val rMask = avoidRace.bitMask
+                        rawChips.add(
+                            WaveShieldChip(
+                                id = "forbid_race_orb_shield",
+                                label = "避消${formatRaceMaskCn(rMask)}族符石(图标)",
+                                category = ShieldCategory.COUNT_AND_ELEMENT,
+                                autoDetected = true,
+                                paramInt = rMask
+                            )
+                        )
+                    } else if (mask != 0) {
                         rawChips.add(WaveShieldChip("forbid_all", "禁消${formatMaskCn(mask)}(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
                     }
                 }
@@ -536,16 +567,33 @@ object EnemyIconChipMapper {
                     }
                 }
                 "ICON_THREE_ELEMENTS" -> {
-                    val k = if (numVal != null && numVal in 2..5) numVal else 3
-                    if (k == 5) {
-                        rawChips.add(WaveShieldChip("five_elements", "五属盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                    if (mask != 0) {
+                        val enchBits = if (inst.isEnchanted) (mask shl 8) else 0
+                        val enchSuffix = if (inst.isEnchanted) "强化" else ""
+                        rawChips.add(
+                            WaveShieldChip(
+                                id = "require_elements",
+                                label = "${formatMaskCn(mask)}${enchSuffix}盾(图标)",
+                                category = ShieldCategory.COUNT_AND_ELEMENT,
+                                autoDetected = true,
+                                paramInt = if (inst.isEnchanted) 1 else 0,
+                                paramElementMask = mask or enchBits
+                            )
+                        )
                     } else {
-                        rawChips.add(WaveShieldChip("three_elements", "${k}属同消盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = k))
+                        val k = if (numVal != null && numVal in 2..5) numVal else 3
+                        if (k == 5) {
+                            val cid = if (inst.isEnchanted) "five_elements_enchanted" else "five_elements"
+                            val lbl = if (inst.isEnchanted) "五属强化盾(图标)" else "五属盾(图标)"
+                            rawChips.add(WaveShieldChip(cid, lbl, ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
+                        } else {
+                            rawChips.add(WaveShieldChip("min_distinct_elements", "≥${k}属同消盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = k))
+                        }
                     }
                 }
                 "ICON_ENCHANTED_BREAKTHROUGH" -> {
                     if (mask != 0) {
-                        rawChips.add(WaveShieldChip("specific_enchanted_shield", "${formatMaskCn(mask)}强化盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
+                        rawChips.add(WaveShieldChip("require_enchanted_elements", "${formatMaskCn(mask)}强化盾(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramElementMask = mask))
                     } else {
                         rawChips.add(WaveShieldChip("any_enchanted_orb_shield", "强化突破(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true))
                     }
@@ -666,13 +714,26 @@ object EnemyIconChipMapper {
                     hasSticky = true
                 }
                 "ICON_MONOCHROME_DISGUISE" -> hasMonochrome = true
-                "ICON_COLUMN_CLEAR" -> rawChips.add(WaveShieldChip("all_columns_ameliorate", "纵横轮转/每列消除(图标)", ShieldCategory.SHAPE_AND_PUZZLE, autoDetected = true))
+                "ICON_COLUMN_CLEAR" -> {
+                    // Audited V4 slot for #88 次批消除盾 (Wave-2 cascade >=N or exact =N)
+                    val w2Val = if (numVal != null && numVal in 1..6) numVal else 1
+                    val exactBit = if (dp?.op == "=") 0x100 else 0
+                    val sym = if (exactBit != 0) "=" else "≥"
+                    rawChips.add(
+                        WaveShieldChip(
+                            id = "second_wave_combo",
+                            label = "次批 $sym${w2Val}C(图标)",
+                            category = ShieldCategory.COMBO,
+                            autoDetected = true,
+                            paramInt = w2Val or exactBit,
+                            paramElementMask = mask
+                        )
+                    )
+                }
                 "ICON_LUMINOUS" -> rawChips.add(WaveShieldChip("luminous_orb_shield", "流光符石盾(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
                 "ICON_WEAKENED_FORBID" -> rawChips.add(WaveShieldChip("forbid_weakened_orb", "禁消弱化珠(图标)", ShieldCategory.HAZARD_AND_PATH, autoDetected = true))
                 "ICON_ORB_GROUP_SIZE" -> {
-                    if (numVal != null && numVal in 2..9) {
-                        rawChips.add(WaveShieldChip("min_orb_group_size", "仅限≥${numVal}消(图标)", ShieldCategory.COUNT_AND_ELEMENT, autoDetected = true, paramInt = numVal, paramElementMask = mask))
-                    }
+                    // Audited: retired player-side 2-match team buff indicator; never emit dead enemy chip
                 }
                 "ICON_ELEM_BURST" -> {
                     if (numVal != null && numVal in 3..30 && mask != 0) {
@@ -734,6 +795,8 @@ object EnemyIconChipMapper {
                     "clear_all_element" -> "首消全${formatMaskCn(unionMask)}(图标)"
                     "keep_element_at_least_one" -> if (unionMask != 0) "留底${formatMaskCn(unionMask)}≥1(图标)" else "符石加护(图标)"
                     "unmatchable_elements" -> "${formatMaskCn(unionMask)}禁咒(图标)"
+                    "require_enchanted_elements" -> "${formatMaskCn(unionMask)}强化盾(图标)"
+                    "start_element_shield" -> "${formatMaskCn(unionMask)}起手盾(图标)"
                     "forbid_cross" -> "禁消${formatMaskCn(unionMask)}十字(图标)"
                     else -> c.label
                 }
@@ -742,27 +805,42 @@ object EnemyIconChipMapper {
                     paramInt = maxOf(prev.paramInt, c.paramInt),
                     paramElementMask = unionMask
                 )
-            } else if (c.id == "race_orb_shield") {
+            } else if (c.id == "require_elements") {
+                val reqMask = (prev.paramElementMask and 0x3F) or (c.paramElementMask and 0x3F)
+                val enchMask = ((prev.paramElementMask ushr 8) and 0x3F) or ((c.paramElementMask ushr 8) and 0x3F)
+                val enchSuffix = if (enchMask != 0) "强化" else ""
+                merged[c.id] = prev.copy(
+                    label = "${formatMaskCn(reqMask)}${enchSuffix}盾(图标)",
+                    paramInt = if (enchMask == reqMask && reqMask != 0) 1 else 0,
+                    paramElementMask = reqMask or ((enchMask and 0x3F) shl 8)
+                )
+            } else if (c.id == "race_orb_shield" || c.id == "forbid_race_orb_shield") {
                 val unionRace = (prev.paramInt or c.paramInt) and 0x7F
                 val unionElem = (prev.paramElementMask or c.paramElementMask) and 0x3F
-                val rLbl = if (unionRace != 0) "${formatRaceMaskCn(unionRace)}族符石盾(图标)" else "种族符石盾(图标)"
+                val rLbl = if (c.id == "forbid_race_orb_shield") {
+                    if (unionRace != 0) "避消${formatRaceMaskCn(unionRace)}族符石(图标)" else "避消种族符石(图标)"
+                } else {
+                    if (unionRace != 0) "${formatRaceMaskCn(unionRace)}族符石盾(图标)" else "种族符石盾(图标)"
+                }
                 merged[c.id] = prev.copy(
                     label = rLbl,
                     paramInt = unionRace,
                     paramElementMask = unionElem
                 )
             } else if (c.id == "puzzle_shield") {
-                merged[c.id] = if (c.paramInt > prev.paramInt) c else prev
-            } else if (c.id == "min_combo") {
+                val base = if (c.paramInt > prev.paramInt) c else prev
+                merged[c.id] = base.copy(paramElementMask = (prev.paramElementMask and 0xFF) or (c.paramElementMask and 0xFF))
+            } else if (c.id == "min_combo" || c.id == "min_first_combo") {
                 val best = maxOf(prev.paramInt, c.paramInt)
-                merged[c.id] = prev.copy(label = "≥${best}C(图标)", paramInt = best)
+                val lbl = if (c.id == "min_first_combo") "首消 ≥${best}C(图标)" else "≥${best}C(图标)"
+                merged[c.id] = prev.copy(label = lbl, paramInt = best)
             } else if (c.id == "max_combo") {
                 val best = if (prev.paramInt > 0 && c.paramInt > 0) minOf(prev.paramInt, c.paramInt) else maxOf(prev.paramInt, c.paramInt)
                 merged[c.id] = prev.copy(label = "≤${best}C(图标)", paramInt = best)
             } else if (c.id == "step_limit") {
                 val best = if (prev.paramInt > 0 && c.paramInt > 0) minOf(prev.paramInt, c.paramInt) else maxOf(prev.paramInt, c.paramInt)
                 merged[c.id] = prev.copy(label = "限${best}步(图标)", paramInt = best)
-            } else if (c.id == "max_elem_orbs" && prev.paramElementMask == c.paramElementMask) {
+            } else if (c.id == "max_element_orbs" && prev.paramElementMask == c.paramElementMask) {
                 val best = if (prev.paramInt > 0 && c.paramInt > 0) minOf(prev.paramInt, c.paramInt) else maxOf(prev.paramInt, c.paramInt)
                 merged[c.id] = prev.copy(paramInt = best)
             }

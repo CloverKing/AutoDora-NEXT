@@ -53,6 +53,8 @@ struct PathMetrics {
     uint8_t burningTileHits = 0;
     uint8_t trailBurningHits = 0;
     uint8_t miasmaHits = 0;
+    uint8_t mudHits = 0;
+    uint8_t timeReduceHits = 0;
     uint8_t witheredVineHits = 0;
     uint8_t weatheredClearedByHit = 0;
     uint8_t checkpointsReached = 0;

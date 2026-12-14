@@ -1,6 +1,14 @@
 {
-  "version": "2026.12-v2.3",
+  "version": "2026.12-v2.4",
   "rules": [
+    {
+      "id": "start_element_shield",
+      "chipId": "start_element_shield",
+      "label": "{elem}起手盾",
+      "category": "HAZARD_AND_PATH",
+      "pattern": "(?:(?:须|必须|只能|仅限)?(?:以|从|由)[ \\t]*([水火木光暗心]{1,4})(?:属性)?符石(?:起手|开始移动|开始转珠)|([水火木光暗心]{1,4})符石起手盾)",
+      "elementGroup": 1
+    },
     {
       "id": "forbid_cross",
       "chipId": "forbid_cross",

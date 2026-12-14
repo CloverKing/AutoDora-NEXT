@@ -302,19 +302,27 @@ object RuleComposer {
 
                 "puzzle_shield" -> {
                     // Parameterized Puzzle Shield:
-                    //  bit 0: strictNoExternalTouch (1=strict, 0=loose)
-                    //  bit 1: requireEnchanted (1=enchanted, 0=any)
-                    //  bits 2..5: requiredElement + 1 (0 => -1 any, 1..6 => 0..5 Water..Heart)
+                    //  paramInt:
+                    //    bit 0: strictNoExternalTouch (1=strict, 0=loose)
+                    //    bit 1: requireEnchanted (1=enchanted, 0=any)
+                    //    bits 2..5: requiredElement + 1 (0 => -1 any, 1..6 => 0..5 Water..Heart)
+                    //  paramElementMask:
+                    //    bits 0..6: requiredRaceTypesMask (7-race bitmask)
+                    //    bit 7 (0x80): requireAnyRace
                     val strict = (chip.paramInt and 1) != 0
                     val ench = (chip.paramInt and 2) != 0
                     val elemEncoded = (chip.paramInt ushr 2) and 0x0F
                     val reqElem = if (elemEncoded in 1..6) elemEncoded - 1 else -1
+                    val raceMask = chip.paramElementMask and 0x7F
+                    val anyRace = (chip.paramElementMask and 0x80) != 0
                     cfg = cfg.copy(
                         puzzle1 = cfg.puzzle1.copy(
                             enabled = true,
                             strictNoExternalTouch = strict,
                             requiredElement = reqElem,
-                            requireEnchanted = ench
+                            requireEnchanted = ench,
+                            requiredRaceTypesMask = cfg.puzzle1.requiredRaceTypesMask or raceMask,
+                            requireAnyRace = cfg.puzzle1.requireAnyRace || anyRace
                         )
                     )
                     highDifficultyShield = true
@@ -358,14 +366,17 @@ object RuleComposer {
                     cfg = cfg.copy(crossShield = cfg.crossShield.copy(forbidCross = true))
                 }
                 "l_shape" -> {
-                    // Official Skill #16 (L字限盾): strict exact 5 orbs!
-                    val cnt = if (chip.paramInt > 0) chip.paramInt.coerceIn(1, 3) else 1
+                    // Official Skill #16 (L字限盾): strict exact 5 orbs; multi-color uses AND per color!
+                    val rawCnt = if ((chip.paramInt and 0x0F) > 0) (chip.paramInt and 0x0F).coerceIn(1, 3) else 1
                     val em = chip.paramElementMask and 0x3F
+                    val distinctColors = (chip.paramInt and 0x20) != 0 || Integer.bitCount(em) >= 2
+                    val cnt = maxOf(rawCnt, Integer.bitCount(em)).coerceIn(1, 3)
                     cfg = cfg.copy(
                         shapeShield = cfg.shapeShield.copy(
                             requireLCount = maxOf(cfg.shapeShield.requireLCount, cnt),
                             lElementsMask = cfg.shapeShield.lElementsMask or em,
-                            strictShape = true
+                            strictShape = true,
+                            requireDistinctColors = cfg.shapeShield.requireDistinctColors || distinctColors
                         )
                     )
                     if (em != 0) {
@@ -375,14 +386,17 @@ object RuleComposer {
                     highDifficultyShield = true
                 }
                 "t_shape" -> {
-                    // Official Skill #15 (T字限盾): strict exact 5 orbs!
-                    val cnt = if (chip.paramInt > 0) chip.paramInt.coerceIn(1, 3) else 1
+                    // Official Skill #15 (T字限盾): strict exact 5 orbs; multi-color uses AND per color!
+                    val rawCnt = if ((chip.paramInt and 0x0F) > 0) (chip.paramInt and 0x0F).coerceIn(1, 3) else 1
                     val em = chip.paramElementMask and 0x3F
+                    val distinctColors = (chip.paramInt and 0x20) != 0 || Integer.bitCount(em) >= 2
+                    val cnt = maxOf(rawCnt, Integer.bitCount(em)).coerceIn(1, 3)
                     cfg = cfg.copy(
                         shapeShield = cfg.shapeShield.copy(
                             requireTCount = maxOf(cfg.shapeShield.requireTCount, cnt),
                             tElementsMask = cfg.shapeShield.tElementsMask or em,
-                            strictShape = true
+                            strictShape = true,
+                            requireDistinctColors = cfg.shapeShield.requireDistinctColors || distinctColors
                         )
                     )
                     if (em != 0) {
@@ -392,12 +406,15 @@ object RuleComposer {
                     highDifficultyShield = true
                 }
                 "square_2x2" -> {
-                    val cnt = if (chip.paramInt > 0) chip.paramInt.coerceIn(1, 3) else 1
+                    val rawCnt = if ((chip.paramInt and 0x0F) > 0) (chip.paramInt and 0x0F).coerceIn(1, 3) else 1
                     val em = chip.paramElementMask and 0x3F
+                    val distinctColors = (chip.paramInt and 0x20) != 0 || Integer.bitCount(em) >= 2
+                    val cnt = maxOf(rawCnt, Integer.bitCount(em)).coerceIn(1, 3)
                     cfg = cfg.copy(
                         shapeShield = cfg.shapeShield.copy(
                             requireSquare2x2Count = maxOf(cfg.shapeShield.requireSquare2x2Count, cnt),
-                            sq2x2ElementsMask = cfg.shapeShield.sq2x2ElementsMask or em
+                            sq2x2ElementsMask = cfg.shapeShield.sq2x2ElementsMask or em,
+                            requireDistinctColors = cfg.shapeShield.requireDistinctColors || distinctColors
                         )
                     )
                     if (em != 0) {
@@ -407,13 +424,16 @@ object RuleComposer {
                     highDifficultyShield = true
                 }
                 "square_3x3" -> {
-                    val cnt = if (chip.paramInt > 0) chip.paramInt.coerceIn(1, 2) else 1
+                    val rawCnt = if ((chip.paramInt and 0x0F) > 0) (chip.paramInt and 0x0F).coerceIn(1, 2) else 1
                     val em = chip.paramElementMask and 0x3F
+                    val distinctColors = (chip.paramInt and 0x20) != 0 || Integer.bitCount(em) >= 2
+                    val cnt = maxOf(rawCnt, Integer.bitCount(em)).coerceIn(1, 2)
                     cfg = cfg.copy(
                         shapeShield = cfg.shapeShield.copy(
                             requireSquare3x3Count = maxOf(cfg.shapeShield.requireSquare3x3Count, cnt),
                             sq3x3ElementsMask = cfg.shapeShield.sq3x3ElementsMask or em,
-                            strictShape = true
+                            strictShape = true,
+                            requireDistinctColors = cfg.shapeShield.requireDistinctColors || distinctColors
                         )
                     )
                     if (em != 0) {
@@ -439,10 +459,20 @@ object RuleComposer {
                     requiredUniqueCellsVisited = maxOf(cfg.requiredUniqueCellsVisited, chip.paramInt)
                 )
                 "second_wave_combo" -> {
-                    cfg = cfg.copy(
-                        minSecondWaveCombo = maxOf(cfg.minSecondWaveCombo, chip.paramInt.coerceAtLeast(1)),
-                        requiredSecondWaveElementsMask = cfg.requiredSecondWaveElementsMask or chip.paramElementMask
-                    )
+                    // Pack: low 8 bits = N (1..10), bit 8 (0x100) = exact mode (=N vs >=N)
+                    val isExact = (chip.paramInt and 0x100) != 0
+                    val n = (chip.paramInt and 0xFF).coerceIn(1, 10)
+                    cfg = if (isExact) {
+                        cfg.copy(
+                            exactSecondWaveCombo = n,
+                            requiredSecondWaveElementsMask = cfg.requiredSecondWaveElementsMask or chip.paramElementMask
+                        )
+                    } else {
+                        cfg.copy(
+                            minSecondWaveCombo = maxOf(cfg.minSecondWaveCombo, n),
+                            requiredSecondWaveElementsMask = cfg.requiredSecondWaveElementsMask or chip.paramElementMask
+                        )
+                    }
                     highDifficultyShield = true
                 }
                 "equal_pair_light_dark" -> {
@@ -493,6 +523,56 @@ object RuleComposer {
                         requiredRaceElementsMask = cfg.requiredRaceElementsMask or chip.paramElementMask,
                         requiredRaceTypesMask = cfg.requiredRaceTypesMask or raceTypesMask,
                         requireAnyRaceOrb = chip.paramElementMask == 0 && raceTypesMask == 0
+                    )
+                    highDifficultyShield = true
+                }
+                "forbid_race_orb_shield" -> {
+                    // Official UI_FORBID_RACE_ORB (消种族符石弱攻 · 避消 7 族彩虹盾 ICON1488~1494)
+                    val raceTypesMask = chip.paramInt and 0x7F
+                    if (raceTypesMask != 0) {
+                        cfg = cfg.copy(forbidRaceTypesMask = cfg.forbidRaceTypesMask or raceTypesMask)
+                        highDifficultyShield = true
+                    }
+                }
+                "start_element_shield" -> {
+                    // Official UI_ELEM_START_ORB (指定属性符石起手盾 ICON750~755)
+                    val startMask = chip.paramElementMask and 0x3F
+                    if (startMask != 0) {
+                        cfg = cfg.copy(
+                            requiredStartElementMask = cfg.requiredStartElementMask or startMask,
+                            startPreset = StartPointPreset.ANY
+                        )
+                        highDifficultyShield = true
+                    }
+                }
+                "exact_elem_orbs_shield" -> {
+                    // Official UI_WAVE1_SAME_DOUBLE_Q / UI_WAVE1_THREE_Q_ORBS (首批指定多色各恰好 =N 粒)
+                    val mask = chip.paramElementMask and 0x3F
+                    val targetN = chip.paramInt.coerceIn(3, 15)
+                    if (mask != 0) {
+                        for (e in 0 until 6) {
+                            if ((mask and (1 shl e)) != 0) {
+                                elemRules[e] = elemRules[e].copy(
+                                    exactFirstWaveOrbs = targetN,
+                                    priority = ElementPriority.HIGH
+                                )
+                            }
+                        }
+                        highDifficultyShield = true
+                    }
+                }
+                "temp_balance_shield" -> {
+                    // Official #79 温律临界: W1[upElem] - W1[downElem] == targetDelta
+                    val upEl = if (chip.paramElementMask != 0) (chip.paramElementMask and 0x0F).coerceIn(0, 5) else Element.FIRE.code
+                    val downEl = if (chip.paramElementMask != 0) ((chip.paramElementMask ushr 4) and 0x0F).coerceIn(0, 5) else Element.WATER.code
+                    val delta = chip.paramInt.coerceIn(-15, 15)
+                    cfg = cfg.copy(
+                        tempBalance = TempBalanceRule(
+                            enabled = true,
+                            upElem = upEl,
+                            downElem = downEl,
+                            targetDelta = delta
+                        )
                     )
                     highDifficultyShield = true
                 }

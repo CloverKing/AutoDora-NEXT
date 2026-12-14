@@ -161,7 +161,17 @@ data class PuzzleShieldRule(
     val enabled: Boolean = false,
     val strictNoExternalTouch: Boolean = true,
     val requiredElement: Int = -1,
-    val requireEnchanted: Boolean = false
+    val requireEnchanted: Boolean = false,
+    val requiredRaceTypesMask: Int = 0,
+    val requireAnyRace: Boolean = false
+)
+
+@Serializable
+data class TempBalanceRule(
+    val enabled: Boolean = false,
+    val upElem: Int = 1,
+    val downElem: Int = 0,
+    val targetDelta: Int = 0
 )
 
 @Serializable
@@ -184,7 +194,8 @@ data class ShapeShieldRule(
     val tElementsMask: Int = 0,
     val sq2x2ElementsMask: Int = 0,
     val sq3x3ElementsMask: Int = 0,
-    val strictShape: Boolean = false
+    val strictShape: Boolean = false,
+    val requireDistinctColors: Boolean = false
 )
 
 @Serializable
@@ -277,6 +288,7 @@ data class RuleConfig(
     val diagonalPenaltyWeight: Double = 0.45,
     val startPreset: StartPointPreset = StartPointPreset.ANY,
     val fixedStartCell: Int = -1,
+    val requiredStartElementMask: Int = 0,
     val allowHitWeatheredToClear: Boolean = false,
 
     val useCharacterOrb: Boolean = false,
@@ -313,6 +325,7 @@ data class RuleConfig(
     val wave1KindMode: Wave1KindMode = Wave1KindMode.ANY,
     val avoidSkyfallRisk: Boolean = true,
     val minSecondWaveCombo: Int = 0,
+    val exactSecondWaveCombo: Int = -1,
     val requiredSecondWaveElementsMask: Int = 0,
     val requireEqualPairCombos: Boolean = false,
     val equalPairElemA: Int = 3,
@@ -331,7 +344,9 @@ data class RuleConfig(
     val requireAnyEnchantedOrb: Boolean = false,
     val requiredRaceElementsMask: Int = 0,
     val requiredRaceTypesMask: Int = 0,
+    val forbidRaceTypesMask: Int = 0,
     val requireAnyRaceOrb: Boolean = false,
+    val tempBalance: TempBalanceRule = TempBalanceRule(),
     val requireCharOrbFirstWave: Boolean = false,
     val forbidWeakenedOrbs: Boolean = false,
     val requireLuminousOrbClear: Boolean = false,
@@ -350,10 +365,11 @@ data class RuleConfig(
     val trailCorrosionEnabled: Boolean = false,
     val requiredUniqueCellsVisited: Int = 0,
     val maxMiasmaHits: Int = 0,
+    val maxMudHits: Int = 0,
     val mustClearElectrified: Boolean = true,
     val mustClearBloodDrain: Boolean = true,
     val mustClearBurning: Boolean = false,
-    val mustClearBomb: Boolean = true,
+    val mustClearBomb: Boolean = false,
     val mustClearFoam: Boolean = true,
     val mustClearLockedHurt: Boolean = true,
     val prioritizeLockedAtkDown: Boolean = true,

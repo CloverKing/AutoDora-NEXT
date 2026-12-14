@@ -102,6 +102,11 @@ class OverlayTuningDrawerController(
     private var wave1KindVal = 5
     private var parityFirstOnly = true
     private var secondWaveVal = 1
+    private var secondWaveExact = false
+    private var exactMultiOrbsVal = 5
+    private var tempUpElem = Element.FIRE.code
+    private var tempDownElem = Element.WATER.code
+    private var tempDeltaVal = 0
     private var sameElemGroupsVal = 3
     private var sameElemTarget = -1
     private var equalElemsMask = (1 shl 3) or (1 shl 4)
@@ -340,7 +345,19 @@ class OverlayTuningDrawerController(
         byId["exact_first_combo"]?.paramInt?.let { if (it in 1..12) exactFirstComboVal = it }
         (byId["wave1_same_kind"] ?: byId["wave1_distinct_kind"])?.paramInt?.let { if (it in 1..10) wave1KindVal = it }
         (byId["odd_combo"] ?: byId["even_combo"])?.let { parityFirstOnly = it.paramInt != 1 }
-        byId["second_wave_combo"]?.paramInt?.let { if (it in 1..6) secondWaveVal = it }
+        byId["second_wave_combo"]?.paramInt?.let { p ->
+            val v = p and 0xFF
+            if (v in 1..6) secondWaveVal = v
+            secondWaveExact = (p and 0x100) != 0
+        }
+        byId["exact_elem_orbs_shield"]?.paramInt?.let { if (it in 3..15) exactMultiOrbsVal = it }
+        byId["temp_balance_shield"]?.let { c ->
+            tempDeltaVal = c.paramInt.coerceIn(-10, 10)
+            if (c.paramElementMask != 0) {
+                tempUpElem = (c.paramElementMask and 0x0F).coerceIn(0, 5)
+                tempDownElem = ((c.paramElementMask ushr 4) and 0x0F).coerceIn(0, 5)
+            }
+        }
         byId["same_elem_combos"]?.let {
             if (it.paramInt in 2..6) sameElemGroupsVal = it.paramInt
             sameElemTarget = if (it.paramElementMask != 0) {
@@ -1891,10 +1908,11 @@ class OverlayTuningDrawerController(
         val card0Highlight = activeComboLabels.isNotEmpty() || cfg.goalMode != StrategyGoalMode.HIGH_COMBO
 
         val elemChipIds = setOf(
-            "min_distinct_elements", "require_elements", "three_elements", "five_elements", "five_elements_enchanted",
+            "min_distinct_elements", "require_elements", "require_enchanted_elements", "three_elements", "five_elements", "five_elements_enchanted",
             "elem_burst_shield", "max_element_orbs", "keep_element_at_least_one",
             "anti_first_wave", "forbid_all", "clear_all_element", "unmatchable_elements",
             "digital_orb_count", "first_wave_full_clear", "any_enchanted_orb_shield", "race_orb_shield",
+            "forbid_race_orb_shield", "exact_elem_orbs_shield", "temp_balance_shield",
             "char_orb_first_wave", "starting_buoy_shield", "forbid_weakened_orb", "luminous_orb_shield"
         )
         val activeElemLabels = activeChips.filter { it.id in elemChipIds }.map { LocaleHelper.formatWaveChipLabel(lctx, it) }
@@ -1941,12 +1959,13 @@ class OverlayTuningDrawerController(
             else if (stepRangeChip != null) add(LocaleHelper.formatWaveChipLabel(lctx, stepRangeChip))
             else if (stepLimitChip != null) add(s(R.string.ov_step_limit_short, stepLimitChip.paramInt))
             else add("$effSteps${s(R.string.unit_steps)}")
+            byId["start_element_shield"]?.let { add(LocaleHelper.formatWaveChipLabel(lctx, it)) }
             add(s(R.string.tag_beam_fmt, effBeam))
             if ("traffic_light" in activeIds) add(s(R.string.shield_traffic_light))
             if (cfg.useCharacterOrb) add(s(R.string.tag_char_orb_fmt, cfg.characterOrbCol + 1))
         }.joinToString(" · ")
         val card4Highlight = exactStepsChip != null || stepRangeChip != null || stepLimitChip != null || "traffic_light" in activeIds ||
-            !cfg.useSystemSteps || !cfg.useSystemBeam || !cfg.useSystemDiagonal || cfg.useCharacterOrb || cfg.startPreset != StartPointPreset.ANY
+            "start_element_shield" in activeIds || !cfg.useSystemSteps || !cfg.useSystemBeam || !cfg.useSystemDiagonal || cfg.useCharacterOrb || cfg.startPreset != StartPointPreset.ANY
 
         val isHeartAll = (cfg.compatibleLinkMask.getOrElse(5) { 1 shl 5 } and 0x3F) == 0x3F
         val isLightDark = ((cfg.compatibleLinkMask.getOrElse(3) { 1 shl 3 } and (1 shl 4)) != 0) && !isHeartAll
@@ -2147,6 +2166,15 @@ class OverlayTuningDrawerController(
 
         if (curComboMode != "zero_combo") {
             body.addView(makeSubLabel(s(R.string.combo_extra_header), p))
+            fun upsertW2(n: Int, exact: Boolean) {
+                val packed = n.coerceIn(1, 6) or (if (exact) 0x100 else 0)
+                val lbl = s(if (exact) R.string.combo_second_wave_exact_fmt else R.string.combo_extra_second_wave, n)
+                onUpsertWaveChip(WaveShieldChip("second_wave_combo", lbl, ShieldCategory.COMBO, paramInt = packed))
+            }
+            fun upsertSameEl(n: Int, target: Int) {
+                val m = if (target in 0..5) (1 shl target) else 0
+                onUpsertWaveChip(WaveShieldChip("same_elem_combos", s(R.string.combo_extra_same_elem, n), ShieldCategory.COMBO, paramInt = n, paramElementMask = m))
+            }
             val exRow1 = hRow(bottomMarginDp = 4)
             exRow1.addView(makeToggle(s(R.string.combo_extra_same_c), "same_combo_elements" in activeIds, p, weight = 1f, aiHighlighted = isAi("same_combo_elements")) {
                 onToggleWaveChip(WaveShieldChip("same_combo_elements", s(R.string.combo_extra_same_c), ShieldCategory.COMBO))
@@ -2154,14 +2182,16 @@ class OverlayTuningDrawerController(
             exRow1.addView(makeToggle(s(R.string.shield_no_cascade), "no_cascade" in activeIds, p, weight = 1f, aiHighlighted = isAi("no_cascade")) {
                 onToggleWaveChip(WaveShieldChip("no_cascade", s(R.string.shield_no_cascade), ShieldCategory.COMBO))
             })
-            exRow1.addView(makeToggle(s(R.string.combo_extra_second_wave, secondWaveVal), "second_wave_combo" in activeIds, p, weight = 1f, marginEndDp = 0, aiHighlighted = isAi("second_wave_combo")) {
-                onToggleWaveChip(WaveShieldChip("second_wave_combo", s(R.string.combo_extra_second_wave, secondWaveVal), ShieldCategory.COMBO, paramInt = secondWaveVal))
+            val w2Lbl = s(if (secondWaveExact) R.string.combo_second_wave_exact_fmt else R.string.combo_extra_second_wave, secondWaveVal)
+            exRow1.addView(makeToggle(w2Lbl, "second_wave_combo" in activeIds, p, weight = 1f, marginEndDp = 0, aiHighlighted = isAi("second_wave_combo")) {
+                if ("second_wave_combo" in activeIds) ActiveStrategyStore.removeChip("second_wave_combo")
+                else upsertW2(secondWaveVal, secondWaveExact)
             })
             body.addView(exRow1)
             val exRow2 = hRow(bottomMarginDp = 4)
-            val sameMask = if (sameElemTarget in 0..5) (1 shl sameElemTarget) else 0
             exRow2.addView(makeToggle(s(R.string.combo_extra_same_elem, sameElemGroupsVal), "same_elem_combos" in activeIds, p, weight = 1f, aiHighlighted = isAi("same_elem_combos")) {
-                onToggleWaveChip(WaveShieldChip("same_elem_combos", s(R.string.combo_extra_same_elem, sameElemGroupsVal), ShieldCategory.COMBO, paramInt = sameElemGroupsVal, paramElementMask = sameMask))
+                if ("same_elem_combos" in activeIds) ActiveStrategyStore.removeChip("same_elem_combos")
+                else upsertSameEl(sameElemGroupsVal, sameElemTarget)
             })
             val eqJoined = (0..5).filter { (equalElemsMask and (1 shl it)) != 0 }.joinToString("=") { LocaleHelper.elementLabel(lctx, it) }
             val eqLbl = s(R.string.combo_extra_equal_multi_fmt, eqJoined)
@@ -2169,6 +2199,39 @@ class OverlayTuningDrawerController(
                 onToggleWaveChip(WaveShieldChip("equal_pair_light_dark", eqLbl, ShieldCategory.COMBO, paramElementMask = 0x100 or equalElemsMask))
             })
             body.addView(exRow2)
+            if ("second_wave_combo" in activeIds) {
+                val w2ModeRow = hRow(bottomMarginDp = 3)
+                w2ModeRow.addView(makeToggle(s(R.string.combo_second_wave_mode_min), !secondWaveExact, p, weight = 1f) {
+                    secondWaveExact = false; upsertW2(secondWaveVal, false)
+                })
+                w2ModeRow.addView(makeToggle(s(R.string.combo_second_wave_mode_exact), secondWaveExact, p, weight = 1f, marginEndDp = 0) {
+                    secondWaveExact = true; upsertW2(secondWaveVal, true)
+                })
+                body.addView(w2ModeRow)
+                val w2ValText = s(if (secondWaveExact) R.string.combo_value_exact_fmt else R.string.combo_value_min_fmt, secondWaveVal)
+                body.addView(makeStepperRow(w2ValText, p, {
+                    secondWaveVal = (secondWaveVal - 1).coerceIn(1, 6); upsertW2(secondWaveVal, secondWaveExact)
+                }, {
+                    secondWaveVal = (secondWaveVal + 1).coerceIn(1, 6); upsertW2(secondWaveVal, secondWaveExact)
+                }))
+            }
+            if ("same_elem_combos" in activeIds) {
+                body.addView(makeStepperRow(s(R.string.combo_value_exact_fmt, sameElemGroupsVal), p, {
+                    sameElemGroupsVal = (sameElemGroupsVal - 1).coerceIn(2, 6); upsertSameEl(sameElemGroupsVal, sameElemTarget)
+                }, {
+                    sameElemGroupsVal = (sameElemGroupsVal + 1).coerceIn(2, 6); upsertSameEl(sameElemGroupsVal, sameElemTarget)
+                }))
+                val seRow = hRow(bottomMarginDp = 4)
+                seRow.addView(makeToggle(s(R.string.puzzle_elem_any), sameElemTarget < 0, p, weight = 1.45f, marginEndDp = 3) {
+                    sameElemTarget = -1; upsertSameEl(sameElemGroupsVal, -1)
+                })
+                for (e in 0..5) {
+                    seRow.addView(makeElementBtn(e, sameElemTarget == e, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3, aiHighlighted = isAi("same_elem_combos")) {
+                        sameElemTarget = e; upsertSameEl(sameElemGroupsVal, e)
+                    })
+                }
+                body.addView(seRow)
+            }
             if ("equal_pair_light_dark" in activeIds) {
                 val eqRow = hRow(bottomMarginDp = 4)
                 for (e in 0..5) {
@@ -2498,6 +2561,114 @@ class OverlayTuningDrawerController(
         })
         body.addView(spRow2)
 
+        val spRow3 = hRow(bottomMarginDp = 4)
+        spRow3.addView(makeToggle(s(R.string.shield_forbid_race_orb), "forbid_race_orb_shield" in activeIds, p, weight = 1f, aiHighlighted = isAi("forbid_race_orb_shield")) {
+            if ("forbid_race_orb_shield" in activeIds) ActiveStrategyStore.removeChip("forbid_race_orb_shield")
+            else onUpsertWaveChip(WaveShieldChip("forbid_race_orb_shield", s(R.string.shield_forbid_race_orb), ShieldCategory.COUNT_AND_ELEMENT, paramInt = RaceType.GOD.bitMask))
+        })
+        spRow3.addView(makeToggle(s(R.string.shield_exact_elem_orbs), "exact_elem_orbs_shield" in activeIds, p, weight = 1f, aiHighlighted = isAi("exact_elem_orbs_shield")) {
+            if ("exact_elem_orbs_shield" in activeIds) ActiveStrategyStore.removeChip("exact_elem_orbs_shield")
+            else {
+                val defM = (1 shl Element.WATER.code) or (1 shl Element.FIRE.code)
+                onUpsertWaveChip(WaveShieldChip("exact_elem_orbs_shield", s(R.string.shield_exact_elem_orbs), ShieldCategory.COUNT_AND_ELEMENT, paramInt = exactMultiOrbsVal, paramElementMask = defM))
+            }
+        })
+        spRow3.addView(makeToggle(s(R.string.shield_temp_balance), "temp_balance_shield" in activeIds, p, weight = 1f, marginEndDp = 0, aiHighlighted = isAi("temp_balance_shield")) {
+            if ("temp_balance_shield" in activeIds) ActiveStrategyStore.removeChip("temp_balance_shield")
+            else onUpsertWaveChip(
+                WaveShieldChip(
+                    "temp_balance_shield", s(R.string.shield_temp_balance), ShieldCategory.COUNT_AND_ELEMENT,
+                    paramInt = tempDeltaVal,
+                    paramElementMask = (tempUpElem and 0x0F) or ((tempDownElem and 0x0F) shl 4)
+                )
+            )
+        })
+        body.addView(spRow3)
+
+        if ("forbid_race_orb_shield" in activeIds) {
+            val curAvoidMask = (byId["forbid_race_orb_shield"]?.paramInt ?: 0) and 0x7F
+            body.addView(makeSubLabel(s(R.string.forbid_race_select_label), p))
+            val avoidRaceRow = hRow(bottomMarginDp = 4)
+            RaceType.ALL_RACES.forEachIndexed { idx, race ->
+                val sel = (curAvoidMask and race.bitMask) != 0
+                avoidRaceRow.addView(
+                    makeChip(
+                        LocaleHelper.raceShortLabel(lctx, race),
+                        padH = 2,
+                        weight = 1f,
+                        marginEndDp = if (idx == RaceType.ALL_RACES.lastIndex) 0 else 3
+                    ) {
+                        val nextMask = curAvoidMask xor race.bitMask
+                        if (nextMask == 0) ActiveStrategyStore.removeChip("forbid_race_orb_shield")
+                        else onUpsertWaveChip(WaveShieldChip("forbid_race_orb_shield", s(R.string.shield_forbid_race_orb), ShieldCategory.COUNT_AND_ELEMENT, paramInt = nextMask))
+                    }.also {
+                        if (sel) styleChip(it, ACCENT_CRIMSON, Color.WHITE, ACCENT_CRIMSON)
+                        else styleChip(it, p.chipOffBg, p.chipOffText, p.chipOffStroke)
+                    }
+                )
+            }
+            body.addView(avoidRaceRow)
+        }
+        if ("exact_elem_orbs_shield" in activeIds) {
+            val curExMask = (byId["exact_elem_orbs_shield"]?.paramElementMask ?: 0) and 0x3F
+            fun saveExMulti(mask: Int, n: Int) {
+                if (mask == 0) ActiveStrategyStore.removeChip("exact_elem_orbs_shield")
+                else {
+                    val names = (0..5).filter { (mask and (1 shl it)) != 0 }.joinToString("") { LocaleHelper.elementLabel(lctx, it) }
+                    onUpsertWaveChip(WaveShieldChip("exact_elem_orbs_shield", s(R.string.exact_elem_orbs_fmt, names, n), ShieldCategory.COUNT_AND_ELEMENT, paramInt = n, paramElementMask = mask))
+                }
+            }
+            body.addView(makeSubLabel(s(R.string.exact_elem_orbs_label), p))
+            val exElRow = hRow(bottomMarginDp = 3)
+            for (e in 0..5) {
+                val bit = 1 shl e
+                exElRow.addView(makeElementBtn(e, (curExMask and bit) != 0, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3, aiHighlighted = isAi("exact_elem_orbs_shield")) {
+                    saveExMulti(curExMask xor bit, exactMultiOrbsVal)
+                })
+            }
+            body.addView(exElRow)
+            body.addView(makeStepperRow("= $exactMultiOrbsVal ${s(R.string.unit_orbs)}", p, {
+                exactMultiOrbsVal = (exactMultiOrbsVal - 1).coerceIn(3, 15); saveExMulti(curExMask, exactMultiOrbsVal)
+            }, {
+                exactMultiOrbsVal = (exactMultiOrbsVal + 1).coerceIn(3, 15); saveExMulti(curExMask, exactMultiOrbsVal)
+            }))
+        }
+        if ("temp_balance_shield" in activeIds) {
+            fun saveTempOv(up: Int, down: Int, delta: Int) {
+                val dStr = if (delta >= 0) "+$delta" else "$delta"
+                onUpsertWaveChip(
+                    WaveShieldChip(
+                        "temp_balance_shield",
+                        s(R.string.temp_balance_fmt, LocaleHelper.elementLabel(lctx, up), LocaleHelper.elementLabel(lctx, down), dStr),
+                        ShieldCategory.COUNT_AND_ELEMENT,
+                        paramInt = delta.coerceIn(-10, 10),
+                        paramElementMask = (up and 0x0F) or ((down and 0x0F) shl 4)
+                    )
+                )
+            }
+            body.addView(makeSubLabel(s(R.string.temp_balance_up_label), p))
+            val upRow = hRow(bottomMarginDp = 3)
+            for (e in 0..5) {
+                upRow.addView(makeElementBtn(e, tempUpElem == e, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3) {
+                    tempUpElem = e; saveTempOv(e, tempDownElem, tempDeltaVal)
+                })
+            }
+            body.addView(upRow)
+            body.addView(makeSubLabel(s(R.string.temp_balance_down_label), p))
+            val dnRow = hRow(bottomMarginDp = 3)
+            for (e in 0..5) {
+                dnRow.addView(makeElementBtn(e, tempDownElem == e, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3) {
+                    tempDownElem = e; saveTempOv(tempUpElem, e, tempDeltaVal)
+                })
+            }
+            body.addView(dnRow)
+            body.addView(makeStepperRow(if (tempDeltaVal >= 0) "Δ +$tempDeltaVal" else "Δ $tempDeltaVal", p, {
+                tempDeltaVal = (tempDeltaVal - 1).coerceIn(-10, 10); saveTempOv(tempUpElem, tempDownElem, tempDeltaVal)
+            }, {
+                tempDeltaVal = (tempDeltaVal + 1).coerceIn(-10, 10); saveTempOv(tempUpElem, tempDownElem, tempDeltaVal)
+            }))
+        }
+
         if ("race_orb_shield" in activeIds) {
             val curRaceMask = (byId["race_orb_shield"]?.paramInt ?: 0) and 0x7F
             body.addView(makeSubLabel(s(R.string.race_select_label), p))
@@ -2813,28 +2984,53 @@ class OverlayTuningDrawerController(
         val pElemEnc = if (pChip != null) (pChip.paramInt ushr 2) and 0x0F else 0
         val pElem = if (pElemEnc in 1..6) pElemEnc - 1 else -1
         val pShape = if (pChip != null) (pChip.paramInt ushr 8) and 0x0F else 0
-        fun savePuz(mode: Int, ench: Boolean, elem: Int, shape: Int) {
+        val pRaceMask = (pChip?.paramElementMask ?: 0) and 0x7F
+        fun savePuz(mode: Int, ench: Boolean, elem: Int, shape: Int, raceMask: Int = pRaceMask) {
             if (mode == 0) { ActiveStrategyStore.replaceGroup(WaveShieldCatalog.PUZZLE_EXCLUSIVE_IDS, null); return }
             val packed = (if (mode == 2) 1 else 0) or (if (ench) 2 else 0) or (if (elem in 0..5) ((elem + 1) shl 2) else 0) or ((shape and 0x0F) shl 8)
-            ActiveStrategyStore.replaceGroup(WaveShieldCatalog.PUZZLE_EXCLUSIVE_IDS, WaveShieldChip("puzzle_shield", s(if (mode == 2) R.string.puzzle_mode_strict else R.string.puzzle_mode_normal), ShieldCategory.SHAPE_AND_PUZZLE, paramInt = packed))
+            ActiveStrategyStore.replaceGroup(
+                WaveShieldCatalog.PUZZLE_EXCLUSIVE_IDS,
+                WaveShieldChip(
+                    "puzzle_shield",
+                    s(if (mode == 2) R.string.puzzle_mode_strict else R.string.puzzle_mode_normal),
+                    ShieldCategory.SHAPE_AND_PUZZLE,
+                    paramInt = packed,
+                    paramElementMask = raceMask and 0x7F
+                )
+            )
         }
         fun isAi(id: String): Boolean = byId[id]?.autoDetected == true
         val puzAi = WaveShieldCatalog.PUZZLE_EXCLUSIVE_IDS.any { isAi(it) }
         val pzRow = hRow(bottomMarginDp = 4)
-        pzRow.addView(makeToggle(s(R.string.puzzle_mode_off), pMode == 0, p, weight = 0.8f) { savePuz(0, false, -1, 0) })
-        pzRow.addView(makeToggle(s(R.string.puzzle_mode_normal), pMode == 1, p, weight = 1f, aiHighlighted = pMode == 1 && puzAi) { savePuz(1, pEnch, pElem, pShape) })
-        pzRow.addView(makeToggle(s(R.string.puzzle_mode_strict), pMode == 2, p, weight = 1f, marginEndDp = if (pMode > 0) 4 else 0, aiHighlighted = pMode == 2 && puzAi) { savePuz(2, pEnch, pElem, pShape) })
+        pzRow.addView(makeToggle(s(R.string.puzzle_mode_off), pMode == 0, p, weight = 0.8f) { savePuz(0, false, -1, 0, 0) })
+        pzRow.addView(makeToggle(s(R.string.puzzle_mode_normal), pMode == 1, p, weight = 1f, aiHighlighted = pMode == 1 && puzAi) { savePuz(1, pEnch, pElem, pShape, pRaceMask) })
+        pzRow.addView(makeToggle(s(R.string.puzzle_mode_strict), pMode == 2, p, weight = 1f, marginEndDp = if (pMode > 0) 4 else 0, aiHighlighted = pMode == 2 && puzAi) { savePuz(2, pEnch, pElem, pShape, pRaceMask) })
         if (pMode > 0) {
-            pzRow.addView(makeToggle(s(R.string.ov_puzzle_ench), pEnch, p, weight = 0.9f, marginEndDp = 0, aiHighlighted = pEnch && puzAi) { savePuz(pMode, !pEnch, pElem, pShape) })
+            pzRow.addView(makeToggle(s(R.string.ov_puzzle_ench), pEnch, p, weight = 0.9f, marginEndDp = 0, aiHighlighted = pEnch && puzAi) { savePuz(pMode, !pEnch, pElem, pShape, pRaceMask) })
         }
         body.addView(pzRow)
         if (pMode > 0) {
-            val pzColRow = hRow(bottomMarginDp = 4)
-            pzColRow.addView(makeToggle(s(R.string.puzzle_elem_any), pElem < 0, p, weight = 1.45f) { savePuz(pMode, pEnch, -1, pShape) })
+            val pzColRow = hRow(bottomMarginDp = 3)
+            pzColRow.addView(makeToggle(s(R.string.puzzle_elem_any), pElem < 0, p, weight = 1.45f) { savePuz(pMode, pEnch, -1, pShape, pRaceMask) })
             for (e in 0..5) {
-                pzColRow.addView(makeElementBtn(e, pElem == e, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3, aiHighlighted = puzAi) { savePuz(pMode, pEnch, e, pShape) })
+                pzColRow.addView(makeElementBtn(e, pElem == e, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3, aiHighlighted = puzAi) { savePuz(pMode, pEnch, e, pShape, pRaceMask) })
             }
             body.addView(pzColRow)
+            body.addView(makeSubLabel(s(R.string.puzzle_race_label), p))
+            val pzRaceRow = hRow(bottomMarginDp = 4)
+            pzRaceRow.addView(makeToggle(s(R.string.race_any), pRaceMask == 0, p, weight = 1.25f, marginEndDp = 3) { savePuz(pMode, pEnch, pElem, pShape, 0) })
+            RaceType.ALL_RACES.forEachIndexed { idx, race ->
+                val sel = (pRaceMask and race.bitMask) != 0
+                pzRaceRow.addView(
+                    makeChip(LocaleHelper.raceShortLabel(lctx, race), padH = 2, weight = 1f, marginEndDp = if (idx == RaceType.ALL_RACES.lastIndex) 0 else 3) {
+                        savePuz(pMode, pEnch, pElem, pShape, pRaceMask xor race.bitMask)
+                    }.also {
+                        if (sel) styleChip(it, ACCENT_PURPLE, Color.WHITE, ACCENT_PURPLE)
+                        else styleChip(it, p.chipOffBg, p.chipOffText, p.chipOffStroke)
+                    }
+                )
+            }
+            body.addView(pzRaceRow)
         }
 
         // Sub-group B: Independent Shape Shields — Unified "Shape + Count + Optional Element Color" model
@@ -3262,6 +3458,24 @@ class OverlayTuningDrawerController(
             onUpdateActivePresetConfig { it.copy(autoDetectStartingBuoy = !it.autoDetectStartingBuoy) }
         })
         body.addView(tlRow)
+        val startElemMask = (byId["start_element_shield"]?.paramElementMask ?: 0) and 0x3F
+        body.addView(makeSubLabel(s(R.string.start_element_label), p))
+        val seStartRow = hRow(bottomMarginDp = 4)
+        seStartRow.addView(makeToggle(s(R.string.puzzle_elem_any), startElemMask == 0, p, weight = 1.35f, marginEndDp = 3) {
+            ActiveStrategyStore.removeChip("start_element_shield")
+        })
+        for (e in 0..5) {
+            val bit = 1 shl e
+            seStartRow.addView(makeElementBtn(e, (startElemMask and bit) != 0, p, weight = 1f, marginEndDp = if (e == 5) 0 else 3, aiHighlighted = isAi("start_element_shield")) {
+                val next = startElemMask xor bit
+                if (next == 0) ActiveStrategyStore.removeChip("start_element_shield")
+                else {
+                    val names = (0..5).filter { (next and (1 shl it)) != 0 }.joinToString("") { LocaleHelper.elementLabel(lctx, it) }
+                    onUpsertWaveChip(WaveShieldChip("start_element_shield", s(R.string.start_element_fmt, names), ShieldCategory.HAZARD_AND_PATH, paramElementMask = next))
+                }
+            })
+        }
+        body.addView(seStartRow)
         val chRow = hRow(bottomMarginDp = if (cfg.useCharacterOrb) 4 else 0)
         chRow.addView(makeToggle(s(R.string.char_off), !cfg.useCharacterOrb, p, weight = 1f) {
             onUpdateActivePresetConfig { it.copy(useCharacterOrb = false) }
@@ -4103,10 +4317,11 @@ class OverlayTuningDrawerController(
 
     private fun resolveStrategyCardForIds(ids: Set<String>): Int? {
         val card1Ids = setOf(
-            "min_distinct_elements", "require_elements", "three_elements", "five_elements", "five_elements_enchanted",
+            "min_distinct_elements", "require_elements", "require_enchanted_elements", "three_elements", "five_elements", "five_elements_enchanted",
             "elem_burst_shield", "max_element_orbs", "keep_element_at_least_one",
             "anti_first_wave", "forbid_all", "clear_all_element", "unmatchable_elements",
             "digital_orb_count", "first_wave_full_clear", "any_enchanted_orb_shield", "race_orb_shield",
+            "forbid_race_orb_shield", "exact_elem_orbs_shield", "temp_balance_shield",
             "char_orb_first_wave", "starting_buoy_shield", "forbid_weakened_orb", "luminous_orb_shield"
         )
         val card2Ids = setOf(
@@ -4117,7 +4332,7 @@ class OverlayTuningDrawerController(
         val card3Ids = setOf(
             "traffic_light", "zero_trail_burning", "trail_corrosion", "step_hurt_minimize", "char_orb_terrain", "weijian_burst"
         )
-        val card4Ids = setOf("step_limit", "step_range", "exact_steps")
+        val card4Ids = setOf("step_limit", "step_range", "exact_steps", "start_element_shield")
         val card0Ids = setOf(
             "min_combo", "max_combo", "min_first_combo", "min_first_elem_combo",
             "exact_combo", "exact_first_combo", "wave1_same_kind", "wave1_distinct_kind",

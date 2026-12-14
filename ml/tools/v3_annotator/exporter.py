@@ -25,6 +25,8 @@ from PIL import Image, ImageDraw
 from ml.schema import TEAM_BAR_H, TEAM_BAR_W
 from ml.tools.v3_annotator.db import AnnotatorDB
 from ml.tools.v3_annotator.schema_v3 import (
+    DIGIT_OPS,
+    DIGIT_UNITS,
     cell_dict_to_47_vec_and_mask,
     cell_dict_to_68_vec_and_mask,
     cell_dict_to_pad_vec_and_mask,
@@ -381,7 +383,7 @@ def export_verified_v4_dataset(
                 "a": [], "b": [], "y": [], "m": [],
                 "unm_y": [], "unm_m": [],
                 "hig_y": [], "hig_m": [],
-                "ta": [], "tb": [], "buoy_y": [], "buoy_m": [],
+                "ta": [], "tb": [], "tb_idx": [], "buoy_y": [], "buoy_m": [],
                 "slot_y": [], "slot_m": [],
                 "w": [], "vid": [], "sid": [],
             }
@@ -406,6 +408,11 @@ def export_verified_v4_dataset(
     micro_records: list[dict[str, Any]] = []
     strip_records: list[dict[str, Any]] = []
     popup_records: list[dict[str, Any]] = []
+    digit_buckets: dict[str, dict[str, list[Any]]] = {
+        sp: {"img": [], "val": [], "op": [], "unit": []} for sp in ("train", "val")
+    }
+    op_to_idx = {k: i for i, k in enumerate(DIGIT_OPS)}
+    unit_to_idx = {k: i for i, k in enumerate(DIGIT_UNITS)}
     verified_sample_ids: list[str] = []
     counts_by_game_kind: Counter = Counter()
 
@@ -504,8 +511,13 @@ def export_verified_v4_dataset(
                     bucket["unm_m"].append(unm_m)
                     bucket["hig_y"].append(hig_y)
                     bucket["hig_m"].append(hig_m)
-                    bucket["ta"].append(ta_arr)
-                    bucket["tb"].append(tb_arr)
+                    if has_team_img:
+                        tb_slot_idx = len(bucket["ta"])
+                        bucket["ta"].append(ta_arr)
+                        bucket["tb"].append(tb_arr)
+                    else:
+                        tb_slot_idx = -1
+                    bucket["tb_idx"].append(np.int32(tb_slot_idx))
                     bucket["buoy_y"].append(np.int64(buoy_col))
                     bucket["buoy_m"].append(np.float32(buoy_m))
                     bucket["slot_y"].append(slot_y)
@@ -577,9 +589,11 @@ def export_verified_v4_dataset(
             ps = Path(r["media_a_path"])
             if not ps.is_file():
                 continue
-            im_s = Image.open(ps).convert("RGB").resize((768, 448), Image.Resampling.BILINEAR)
+            src_strip = Image.open(ps).convert("RGB")
+            im_s = src_strip.resize((768, 448), Image.Resampling.BILINEAR)
             rel_s = f"enemy_strips_v4_768x448/{sid}.png"
             im_s.save(out_dir / rel_s)
+            boxes = ann.get("boxes", [])
             strip_records.append({
                 "sample_id": sid,
                 "split": split,
@@ -588,11 +602,58 @@ def export_verified_v4_dataset(
                 "rel_path": rel_s,
                 "is_clean_negative": bool(ann.get("is_clean_negative", False)),
                 "is_exhaustive": bool(ann.get("is_exhaustive", True)),
-                "boxes": ann.get("boxes", []),
+                "boxes": boxes,
                 "crop_verified": True,
                 "label_verified": True,
                 "weight": round(weight, 3),
             })
+            # Extract verified 48x64 digit RoI patches for `#3 EnemyIconUnifiedV4` Path-B digit head
+            sw_s, sh_s = src_strip.size
+            non_digit_added = 0
+            for b in boxes:
+                if b.get("is_ignore_region") or b.get("digit_uncertain"):
+                    continue
+                bn = b.get("bbox_norm")
+                if not bn or len(bn) != 4:
+                    continue
+                x1, y1, x2, y2 = [float(v) for v in bn]
+                bw_n, bh_n = x2 - x1, y2 - y1
+                if bw_n < 0.01 or bh_n < 0.01:
+                    continue
+                is_cd_ign = str(b.get("digit_unit", "")).upper() == "CD_IGNORE"
+                has_explicit_digit = bool(b.get("has_digit")) and (b.get("digit_value") is not None)
+                is_clean_non_digit = (
+                    not b.get("is_hard_negative")
+                    and not b.get("has_digit")
+                    and not is_cd_ign
+                    and non_digit_added < 1
+                )
+                if not (has_explicit_digit or is_cd_ign or is_clean_non_digit):
+                    continue
+                pad_f = 0.04
+                px0 = max(0, int(round((x1 - bw_n * pad_f) * sw_s)))
+                py0 = max(0, int(round((y1 - bh_n * pad_f) * sh_s)))
+                px1 = min(sw_s, max(px0 + 4, int(round((x2 + bw_n * pad_f) * sw_s))))
+                py1 = min(sh_s, max(py0 + 4, int(round((y2 + bh_n * pad_f) * sh_s))))
+                patch_48x64 = np.asarray(
+                    src_strip.crop((px0, py0, px1, py1)).resize((64, 48), Image.Resampling.BILINEAR),
+                    dtype=np.uint8,
+                )
+                dbkt = digit_buckets[split]
+                dbkt["img"].append(patch_48x64)
+                if has_explicit_digit:
+                    dbkt["val"].append(max(0, min(99, int(b["digit_value"]))))
+                    dbkt["op"].append(op_to_idx.get(str(b.get("digit_op", "NONE")), 0))
+                    dbkt["unit"].append(unit_to_idx.get(str(b.get("digit_unit", "NONE")), 0))
+                elif is_cd_ign:
+                    dbkt["val"].append(100)
+                    dbkt["op"].append(0)
+                    dbkt["unit"].append(unit_to_idx.get("CD_IGNORE", 5))
+                else:
+                    dbkt["val"].append(100)
+                    dbkt["op"].append(0)
+                    dbkt["unit"].append(0)
+                    non_digit_added += 1
 
         elif kind == "ENEMY_POPUP":
             lines = ann.get("lines", [])
@@ -616,6 +677,16 @@ def export_verified_v4_dataset(
     def _save_tos_npz(path: Path, d: dict[str, list[Any]]) -> int:
         if not d["a"]:
             return 0
+        ta_stack = (
+            np.stack(d["ta"], axis=0)
+            if d["ta"]
+            else np.zeros((0, TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
+        )
+        tb_stack = (
+            np.stack(d["tb"], axis=0)
+            if d["tb"]
+            else np.zeros((0, TEAM_BAR_H, TEAM_BAR_W, 3), dtype=np.uint8)
+        )
         np.savez_compressed(
             path,
             frame_a=np.stack(d["a"], axis=0),
@@ -626,8 +697,9 @@ def export_verified_v4_dataset(
             unmatchable_mask=np.stack(d["unm_m"], axis=0),
             higanbana_label=np.stack(d["hig_y"], axis=0),
             higanbana_mask=np.stack(d["hig_m"], axis=0),
-            team_bar_a=np.stack(d["ta"], axis=0),
-            team_bar_b=np.stack(d["tb"], axis=0),
+            team_bar_a=ta_stack,
+            team_bar_b=tb_stack,
+            team_bar_idx=np.asarray(d["tb_idx"], dtype=np.int32),
             buoy_label=np.asarray(d["buoy_y"], dtype=np.int64),
             buoy_mask=np.asarray(d["buoy_m"], dtype=np.float32),
             member_attr_label=np.stack(d["slot_y"], axis=0),
@@ -638,6 +710,19 @@ def export_verified_v4_dataset(
         )
         exported_files.append(path.name)
         return len(d["a"])
+
+    def _save_digit_npz(path: Path, d: dict[str, list[Any]]) -> int:
+        if not d["img"]:
+            return 0
+        np.savez_compressed(
+            path,
+            images=np.stack(d["img"], axis=0),
+            digit_value=np.asarray(d["val"], dtype=np.int64),
+            op_idx=np.asarray(d["op"], dtype=np.int64),
+            unit_idx=np.asarray(d["unit"], dtype=np.int64),
+        )
+        exported_files.append(path.name)
+        return len(d["img"])
 
     def _save_pad_npz(path: Path, d: dict[str, list[Any]]) -> int:
         if not d["a"]:
@@ -675,6 +760,9 @@ def export_verified_v4_dataset(
         ntr = _save_pad_npz(out_dir / f"pad_classic_{spec_k}_verified_v1_train.npz", sp_d["train"])
         nva = _save_pad_npz(out_dir / f"pad_classic_{spec_k}_verified_v1_val.npz", sp_d["val"])
         padc_counts[spec_k] = {"train": ntr, "val": nva, "total": ntr + nva}
+
+    n_dig_tr = _save_digit_npz(out_dir / "icon_digits_train.npz", digit_buckets["train"])
+    n_dig_va = _save_digit_npz(out_dir / "icon_digits_val.npz", digit_buckets["val"])
 
     (out_dir / "badge_micro_verified_v4_manifest.json").write_text(
         json.dumps(micro_records, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -715,6 +803,7 @@ def export_verified_v4_dataset(
         "tos_boards_6x8": {"train": n_tos68_tr, "val": n_tos68_va, "total": n_tos68_tr + n_tos68_va},
         "tos_badge_micro_v4_patches": len(micro_records),
         "tos_enemy_strips_v4": len(strip_records),
+        "tos_icon_digits_v4": {"train": n_dig_tr, "val": n_dig_va, "total": n_dig_tr + n_dig_va},
         "popup_ocr_gold": len(popup_records),
         "pad0_boards": pad0_counts,
         "pad_classic_boards": padc_counts,

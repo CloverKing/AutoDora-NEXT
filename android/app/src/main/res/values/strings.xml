@@ -1184,4 +1184,36 @@
     <string name="pad_slot_disabled">已关闭</string>
     <string name="pad_current_wave_label">当前波次（用于「指定波次」触发）</string>
     <string name="pad_current_wave_fmt">当前波次 W%1$d</string>
+
+    <!-- Phase 2 Full 128-Item ToS Enemy Skill Coverage & Board Editor Parity -->
+    <string name="combo_second_wave_exact_fmt">次批恰好 =%1$dC</string>
+    <string name="combo_second_wave_mode_min">至少 ≥N</string>
+    <string name="combo_second_wave_mode_exact">恰好 =N</string>
+    <string name="shield_forbid_race_orb">避消种族珠</string>
+    <string name="forbid_race_select_label">避消 7 族符石（多选·消则弱攻）</string>
+    <string name="shield_exact_elem_orbs">多色各=N粒</string>
+    <string name="exact_elem_orbs_fmt">首批%1$s各=%2$d粒</string>
+    <string name="exact_elem_orbs_label">首批多色各恰好 =N 粒（双?/三?）</string>
+    <string name="exact_elem_orbs_step">每色首批须恰好消除粒数</string>
+    <string name="shield_temp_balance">温律临界</string>
+    <string name="temp_balance_fmt">温律(%1$s-%2$s=%3$s)</string>
+    <string name="temp_balance_up_label">升温属性(+)</string>
+    <string name="temp_balance_down_label">降温属性(-)</string>
+    <string name="temp_balance_delta_step">目标温差 (升温-降温)</string>
+    <string name="puzzle_race_label">拼图种族限制（选填·7族拼图盾）</string>
+    <string name="shield_start_element">指定属性起手</string>
+    <string name="start_element_fmt">%1$s起手盾</string>
+    <string name="start_element_label">指定起手符石属性（单/多选）</string>
+    <string name="policy_time_reduce">避缩时</string>
+    <string name="policy_mud">避泥沼</string>
+    <string name="policy_blessed">加护留底</string>
+    <string name="policy_music">音乐留底</string>
+    <string name="editor_brush_blessed">加护留底</string>
+    <string name="editor_brush_music">音乐留底</string>
+    <string name="editor_brush_sticky">黏腐</string>
+    <string name="editor_brush_light_prison">光牢</string>
+    <string name="editor_brush_miasma">瘴气</string>
+    <string name="editor_brush_barrier">结界</string>
+    <string name="editor_brush_time_reduce">缩时</string>
+    <string name="editor_brush_mud">泥沼</string>
 </resources>
