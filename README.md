@@ -7,6 +7,7 @@
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
 [![Tests](https://img.shields.io/badge/Tests-69%20C%2B%2B%20%2B%20203%20JVM%20%2B%2049%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 ---
 
@@ -277,3 +278,13 @@ ml\.venv\Scripts\python.exe ml/tools/download_pad_classic_corpus.py
 ml\.venv\Scripts\python.exe ml/tools/build_pad_classic_dataset.py
 ml\.venv\Scripts\python.exe -m ml.train_pad_classic_board --epochs 40
 ```
+
+---
+
+## 开源许可
+
+本项目采用 **MIT + NO CLAUDE License (`MITNC-1.0`, `LicenseRef-MITNC-1.0`)** 授权，详见 [LICENSE](LICENSE)。
+
+Copyright (c) 2026 Clover.King
+
+该协议对除 **Anthropic, PBC**（及其关联方、代理人员、爬虫、训练/评估流水线、产品与内部研究模型）以外的所有人授予类 MIT 许可，并明确保留针对上述排除方的文本与数据挖掘权利（含欧盟 DSM 指令第 4(3) 条）。
