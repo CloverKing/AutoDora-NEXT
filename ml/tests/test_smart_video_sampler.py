@@ -321,6 +321,57 @@ class TestSmartVideoSampler(unittest.TestCase):
         ok_h, _, rsn_h = verify_tos_turn_gap_and_crop(holes, allow_popup=False, require_cropped_portrait=True)
         self.assertFalse(ok_h, f"Static skyfall empty holes must be rejected, got ok=True ({rsn_h})")
 
+    def test_offcenter_viewport_box_norm_crops_both_pass1_and_pass2(self) -> None:
+        ffmpeg = resolve_ffmpeg()
+        with tempfile.TemporaryDirectory(prefix="smart_vid_offcenter_") as tmp:
+            root = Path(tmp)
+            fdir = root / "frames"
+            fdir.mkdir()
+            rng = np.random.default_rng(314)
+            # 16:9 640x360 video with anime cover on LEFT [0..350] and game screen on RIGHT [360..616] (256x360)
+            left_cover = rng.integers(30, 210, size=(360, 360, 3), dtype=np.uint8)
+            hud1 = rng.integers(45, 220, size=(120, 256, 3), dtype=np.uint8)
+            board1 = rng.integers(55, 240, size=(200, 256, 3), dtype=np.uint8)
+            hud2 = rng.integers(45, 220, size=(120, 256, 3), dtype=np.uint8)
+            board2 = rng.integers(55, 240, size=(200, 256, 3), dtype=np.uint8)
+
+            for fi in range(40):
+                canvas = np.full((360, 640, 3), 18, dtype=np.uint8)
+                canvas[:, :360] = left_cover
+                if fi < 16:
+                    canvas[20:140, 360:616] = hud1
+                    canvas[150:350, 360:616] = board1
+                elif fi < 24:
+                    canvas[20:350, 360:616] = rng.integers(0, 255, size=(330, 256, 3), dtype=np.uint8)
+                else:
+                    canvas[20:140, 360:616] = hud2
+                    canvas[150:350, 360:616] = board2
+                Image.fromarray(canvas).save(fdir / f"f_{fi:04d}.png")
+
+            mp4_p = root / "offcenter_16x9.mp4"
+            subprocess.run(
+                [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-framerate", "10", "-i", str(fdir / "f_%04d.png"),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4_p),
+                ],
+                check=True,
+                timeout=30,
+            )
+            vp_box = [360 / 640.0, 0.0, 616 / 640.0, 1.0]
+            pairs, rep = smart_extract_video_pairs(
+                mp4_p,
+                ffmpeg,
+                game="tos",
+                origin="youtube_download",
+                viewport_box_norm=vp_box,
+            )
+            self.assertGreaterEqual(len(pairs), 2)
+            self.assertIn("active_xspan_thumb", rep)
+            for _, fa, fb in pairs:
+                self.assertEqual(fa.shape, (360, 256, 3))
+                self.assertEqual(fb.shape, (360, 256, 3))
+
 
 if __name__ == "__main__":
     unittest.main()

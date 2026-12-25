@@ -2766,7 +2766,10 @@
       target_pairs: a.target_pairs,
     });
     if (!res.ok) {
-      alert("素材截取范围校验未通过：\n" + (res.errors || []).join("\n"));
+      const msg = (res.errors && res.errors.length)
+        ? res.errors.join("\n")
+        : (res.error || "服务端未返回错误详情（若刚更新过代码，请先重启标定台后端服务后再试）");
+      alert("素材截取范围校验未通过：\n" + msg);
       return;
     }
     currentSample = res.sample;
@@ -2806,7 +2809,10 @@
       run_prelabel: true,
     });
     if (!res.ok) {
-      alert("第一阶段质检校验未通过：\n" + (res.errors || []).join("\n"));
+      const msg = (res.errors && res.errors.length)
+        ? res.errors.join("\n")
+        : (res.error || "服务端未返回错误详情（若刚更新过代码，请先重启标定台后端服务后再试）");
+      alert("第一阶段质检校验未通过：\n" + msg);
       return;
     }
     currentSample = res.sample;

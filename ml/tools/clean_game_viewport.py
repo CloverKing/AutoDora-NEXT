@@ -267,9 +267,10 @@ def _locate_tos_viewport(
 
     vw = max(1, vx1 - vx0)
     vh = max(1, vy1 - vy0)
-    # Reject grossly invalid aspect ratios (e.g., 1185x1080 PiP slides or severely cut-off crops)
+    # Reject grossly invalid aspect ratios (e.g., 1185x1080 PiP slides or severely cut-off crops),
+    # while supporting iPad / tablet portrait captures (4:3 = 1.33 .. 21:9 = 2.45).
     ar = vh / float(vw)
-    if ar < 1.56 or ar > 2.45 or (bw / float(vw)) < 0.88:
+    if ar < 1.30 or ar > 2.45 or (bw / float(vw)) < 0.88:
         return None
 
     # Upper enemy + enemy skill icon HUD strip: strictly above team portrait bar (`by0 - 0.175*bw`)

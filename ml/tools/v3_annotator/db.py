@@ -520,7 +520,8 @@ class AnnotatorDB:
             _resolve_ffmpeg_robust,
             enqueue_raw_frame_pair_into_db,
         )
-        from ml.tools.smart_video_sampler import smart_extract_video_pairs
+        from ml.tools.smart_video_sampler import _is_fullres_tos_popup, smart_extract_video_pairs
+        from ml.tools.clean_game_viewport import locate_clean_viewport
         import numpy as np
 
         src_sample = self.get_sample(sample_id)
@@ -576,8 +577,19 @@ class AnnotatorDB:
                 game=game,
                 origin=origin,
                 max_pairs=max_ovr,
+                viewport_box_norm=norm_ann["viewport_box_norm"],
             )
+            already_cropped = True
+            # Drop obvious non-battle YouTube intro/outro/subscribe cards when real battle/popup turns exist
+            if len(pairs) > 1 and game == "tos":
+                battle_pairs = [
+                    p for p in pairs
+                    if _is_fullres_tos_popup(p[1]) or (locate_clean_viewport(game, [p[1]]) is not None)
+                ]
+                if battle_pairs:
+                    pairs = battle_pairs
             if not pairs:
+                already_cropped = False
                 # Fallback to preview frames so ultra-short clips still produce a usable Stage-0 scene
                 pa_prev = Path(str(src_sample["media_a_path"]))
                 pb_prev = Path(str(src_sample["media_b_path"])) if src_sample.get("media_b_path") else pa_prev
@@ -586,8 +598,16 @@ class AnnotatorDB:
                     arr_b = np.asarray(Image.open(pb_prev).convert("RGB"), dtype=np.uint8) if pb_prev.is_file() else arr_a
                     pairs = [(0.0, arr_a, arr_b)]
             for idx, (ts_s, arr_a, arr_b) in enumerate(pairs):
-                crop_a, vp_px = _crop_pil_vp(Image.fromarray(arr_a))
-                crop_b, _ = _crop_pil_vp(Image.fromarray(arr_b))
+                if already_cropped:
+                    crop_a = Image.fromarray(arr_a)
+                    crop_b = Image.fromarray(arr_b)
+                    cw_c, ch_c = crop_a.size
+                    orig_w = int(norm_ann.get("canvas_width") or cw_c)
+                    orig_h = int(norm_ann.get("canvas_height") or ch_c)
+                    vp_px = [int(round(vx1 * orig_w)), int(round(vy1 * orig_h)), int(round(vx2 * orig_w)), int(round(vy2 * orig_h))]
+                else:
+                    crop_a, vp_px = _crop_pil_vp(Image.fromarray(arr_a))
+                    crop_b, _ = _crop_pil_vp(Image.fromarray(arr_b))
                 last_vp_px = vp_px
                 last_size = [crop_a.width, crop_a.height]
                 pa = out_dir / f"{safe_stem}_f{idx:03d}_t{int(round(ts_s * 10)):05d}_a.png"

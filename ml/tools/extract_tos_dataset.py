@@ -307,9 +307,9 @@ def detect_tos_board(rgb: np.ndarray) -> Optional[BoardBox]:
     if board_h > img_h:
         return None
 
-    # Search for HP bar in the middle vertical band of the viewport
-    search_y0 = int(img_h * 0.36)
-    search_y1 = min(img_h - int(board_h * 0.90), int(img_h * 0.66))
+    # Search for HP bar in the middle vertical band of the viewport (supports 4:3 iPad .. 21:9 phone)
+    search_y0 = int(img_h * 0.28)
+    search_y1 = min(img_h - int(board_h * 0.88), int(img_h * 0.66))
     if search_y1 <= search_y0 + 8:
         search_y0 = max(0, img_h - board_h - int(vw * 0.25))
         search_y1 = max(search_y0 + 10, img_h - board_h + int(vw * 0.08))
@@ -344,6 +344,10 @@ def detect_tos_board(rgb: np.ndarray) -> Optional[BoardBox]:
             base_top - int(round(vw * 0.012)),
             base_top + int(round(vw * 0.014)),
         ]
+        # On 4:3 / 3:2 iPad captures (e.g. 744x1080), the 6x5 board sits flush against img_h
+        # (bottom == img_h), so base_top + board_h can overshoot img_h by a few pixels: clamp cleanly!
+        if base_top + board_h > img_h and (base_top + board_h - img_h) <= int(round(board_h * 0.05)):
+            candidate_tops.insert(0, max(0, img_h - board_h))
 
     best_box: Optional[BoardBox] = None
     best_score = -1.0

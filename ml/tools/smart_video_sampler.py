@@ -306,10 +306,14 @@ def _is_fullres_tos_popup(rgb: np.ndarray) -> bool:
         return False
     c_roi = rgb[int(h * 0.30) : int(h * 0.68), int(w * 0.10) : int(w * 0.90)].astype(np.float32)
     c_gray = 0.299 * c_roi[..., 0] + 0.587 * c_roi[..., 1] + 0.114 * c_roi[..., 2]
-    dark_f = float((c_gray < 54.0).mean())
+    c_chroma = c_roi.max(axis=-1) - c_roi.min(axis=-1)
+    # Real ToS long-press enemy skill popups have an achromatic charcoal modal box (med chroma <= 18,
+    # achromatic dark >= 44%), whereas dimmed non-turn battle boards keep saturated red/blue/green/purple orbs (med chroma ~40)!
+    ach_dark_f = float(((c_gray < 54.0) & (c_chroma < 26.0)).mean())
+    med_chroma = float(np.median(c_chroma))
     txt_f = float((c_gray > 180.0).mean())
     bot_v = float(rgb[int(h * 0.70) : int(h * 0.94), int(w * 0.08) : int(w * 0.92)].max(axis=-1).mean())
-    return bool(dark_f >= 0.46 and 0.006 <= txt_f <= 0.22 and bot_v < 98.0)
+    return bool(ach_dark_f >= 0.44 and med_chroma <= 18.0 and 0.006 <= txt_f <= 0.22 and bot_v < 98.0)
 
 
 def _canonical_phone_board_box(rgb: np.ndarray, game: str) -> tuple[tuple[int, int, int, int], int, int]:
@@ -638,14 +642,24 @@ def _select_plateau_timestamps(
     game: str,
     info: VideoStreamInfo,
     plan: SamplingPlan,
+    viewport_box_norm: list[float] | None = None,
 ) -> tuple[list[float], dict[str, Any]]:
     n = int(thumbs.shape[0])
     if n == 0:
         fallback_t = [round(min(max(0.0, info.duration_s * 0.35), max(0.0, info.duration_s - 0.1)), 2)]
         return fallback_t, {"strategy": "empty_scan_fallback", "scanned_frames": 0, "selected_pairs": 1}
 
-    gx0, gx1 = _detect_active_game_xspan(thumbs, game)
-    vp = thumbs[:, :, gx0:gx1, :]
+    if viewport_box_norm is not None and len(viewport_box_norm) == 4:
+        _, th_t, tw_t, _ = thumbs.shape
+        vx0 = max(0, min(tw_t - 8, int(round(float(viewport_box_norm[0]) * tw_t))))
+        vy0 = max(0, min(th_t - 8, int(round(float(viewport_box_norm[1]) * th_t))))
+        vx1 = max(vx0 + 8, min(tw_t, int(round(float(viewport_box_norm[2]) * tw_t))))
+        vy1 = max(vy0 + 8, min(th_t, int(round(float(viewport_box_norm[3]) * th_t))))
+        gx0, gx1 = vx0, vx1
+        vp = thumbs[:, vy0:vy1, vx0:vx1, :]
+    else:
+        gx0, gx1 = _detect_active_game_xspan(thumbs, game)
+        vp = thumbs[:, :, gx0:gx1, :]
     _, vh, vw, _ = vp.shape
 
     # Partition viewport into Enemy HUD strip vs Board region (handles portrait + pad0 native landscape)
@@ -717,15 +731,22 @@ def _select_plateau_timestamps(
     if game == "tos" and not is_pad0_landscape:
         c_roi = vp[:, int(vh * 0.30) : int(vh * 0.68), int(vw * 0.10) : int(vw * 0.90), :].astype(np.float32)
         c_gray = 0.299 * c_roi[..., 0] + 0.587 * c_roi[..., 1] + 0.114 * c_roi[..., 2]
-        dark_f = (c_gray < 54.0).mean(axis=(1, 2))
+        c_chroma = c_roi.max(axis=-1) - c_roi.min(axis=-1)
+        ach_dark_f = ((c_gray < 54.0) & (c_chroma < 26.0)).mean(axis=(1, 2))
+        med_chroma = np.median(c_chroma, axis=(1, 2))
         txt_f = (c_gray > 180.0).mean(axis=(1, 2))
         bot_v = bf[:, int(bf.shape[1] * 0.40) :, :, :].max(axis=-1).mean(axis=(1, 2))
-        is_popup = (dark_f >= 0.46) & (txt_f >= 0.006) & (txt_f <= 0.22) & (bot_v < 98.0)
+        is_popup = (ach_dark_f >= 0.44) & (med_chroma <= 18.0) & (txt_f >= 0.006) & (txt_f <= 0.22) & (bot_v < 98.0)
 
         # Global non-turn board dimming (wave transition, corridor walk, WARNING, team/enemy attack):
         # ToS multiplies board brightness by ~0.45x (capping board p90 < 152) while keeping team bar bright!
-        ty0_t = int(vh * 0.41)
-        ty1_t = max(ty0_t + 6, int(vh * 0.51))
+        # Adapt team-bar band upward for wider iPad / tablet screens (e.g. 744x1080, ar=1.45) while keeping 16:9..20:9 at [0.41..0.51].
+        w_over_h = vw / float(max(1, vh))
+        by0_est_r = max(0.35, 0.96 - w_over_h * (5.0 / 6.0))
+        ty0_r = min(0.41, max(0.24, by0_est_r - w_over_h * 0.175))
+        ty1_r = min(0.51, max(ty0_r + 0.07, by0_est_r - w_over_h * 0.030))
+        ty0_t = int(vh * ty0_r)
+        ty1_t = max(ty0_t + 6, int(vh * ty1_r))
         team_roi = vp[:, ty0_t:ty1_t, :, :].astype(np.float32)
         bv_t = bf.max(axis=-1)
         tv_t = team_roi.max(axis=-1)
@@ -1025,21 +1046,32 @@ def smart_extract_video_pairs(
     origin: str = "phone_pull",
     max_pairs: int | None = None,
     filter_autodora_overlays: bool = True,
+    viewport_box_norm: list[float] | None = None,
 ) -> tuple[list[tuple[float, np.ndarray, np.ndarray]], dict[str, Any]]:
     """
     Adaptive two-pass extractor returning `(pairs, sampling_report)` where each element of `pairs`
     is `(timestamp_s, frame_a_rgb_u8, frame_b_rgb_u8)` spaced by `0.33s`.
-    When `filter_autodora_overlays=True` (default), any decoded pair containing AutoDora's own
-    trajectory path lines, `起`/`终` rings, top-left orb-color dots, or floating drawer on the board
-    — or ToS non-turn-gap dimmed/WARNING/attack-animation frames — first attempts a nearby timestamp
-    rewind/step to rescue the clean static turn, and otherwise drops the polluted pair at extraction
-    time so it never enters staging or Workbench.
+    When `viewport_box_norm=[x1, y1, x2, y2]` is supplied (e.g. from human Pre-Stage-0 `SOURCE_CROP`),
+    BOTH Pass-1 plateau/dimming/dHash scanning AND Pass-2 decoded frames are cropped strictly to that
+    exact human-verified viewport rectangle (eliminating off-center 16:9 sidebar interference).
     """
     info = probe_video_stream_info(video_path, ffmpeg)
     plan = select_sampling_plan(info.duration_s, origin=origin, max_pairs_override=max_pairs)
     ts_arr, thumbs = _scan_lowres_timeline(video_path, ffmpeg, info, plan)
-    chosen_ts, report = _select_plateau_timestamps(ts_arr, thumbs, game, info, plan)
+    chosen_ts, report = _select_plateau_timestamps(
+        ts_arr, thumbs, game, info, plan, viewport_box_norm=viewport_box_norm
+    )
     report["plan"] = asdict(plan)
+
+    def _apply_vp_crop(arr: np.ndarray) -> np.ndarray:
+        if viewport_box_norm is None or len(viewport_box_norm) != 4:
+            return arr
+        h_a, w_a, _ = arr.shape
+        x1 = max(0, min(w_a - 4, int(round(float(viewport_box_norm[0]) * w_a))))
+        y1 = max(0, min(h_a - 4, int(round(float(viewport_box_norm[1]) * h_a))))
+        x2 = max(x1 + 4, min(w_a, int(round(float(viewport_box_norm[2]) * w_a))))
+        y2 = max(y1 + 4, min(h_a, int(round(float(viewport_box_norm[3]) * h_a))))
+        return arr[y1:y2, x1:x2].copy()
 
     pairs: list[tuple[float, np.ndarray, np.ndarray]] = []
     rejected_autodora = 0
@@ -1064,8 +1096,8 @@ def smart_extract_video_pairs(
                     timeout=30,
                 )
             if pa.is_file():
-                arr_a = np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8)
-                arr_b = np.asarray(Image.open(pb).convert("RGB"), dtype=np.uint8) if pb.is_file() else arr_a.copy()
+                arr_a = _apply_vp_crop(np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8))
+                arr_b = _apply_vp_crop(np.asarray(Image.open(pb).convert("RGB"), dtype=np.uint8)) if pb.is_file() else arr_a.copy()
                 return arr_a, arr_b
             return None
 
