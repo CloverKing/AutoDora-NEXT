@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-v1.0.0-2E7D32.svg)](https://github.com/CloverKing/AutoDora-NEXT/releases)
 [![Android](https://img.shields.io/badge/Android-10%20~%2016%2B%20(API%2029%E2%80%9335)-3DDC84.svg?logo=android&logoColor=white)](./android)
 [![C++20](https://img.shields.io/badge/Solver-C%2B%2B20%20NDK%2064--bit-00599C.svg?logo=cplusplus&logoColor=white)](./solver-core)
-[![Tests](https://img.shields.io/badge/Tests-76%20C%2B%2B%20%2B%20210%20JVM%20%2B%2057%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
+[![Tests](https://img.shields.io/badge/Tests-76%20C%2B%2B%20%2B%20210%20JVM%20%2B%2058%20ML%20Passing-2E7D32.svg)](#快速安装构建与测试)
 [![i18n](https://img.shields.io/badge/i18n-%E7%AE%80%E4%B8%AD%20%7C%20%E7%B9%81%E4%B8%AD%20%7C%20English-7B1FA2.svg)](#5-多语言主题与应用内更新)
 
 ---
@@ -249,7 +249,7 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取、存量语料挖掘与 ML 管线单测（57/57）
+### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取、存量语料挖掘与 ML 管线单测（58/58）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v

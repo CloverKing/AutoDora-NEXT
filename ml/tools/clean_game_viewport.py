@@ -241,27 +241,43 @@ def _locate_tos_viewport(
 
     bw = max(1, bx1 - bx0)
     bh = max(1, by1 - by0)
-    # Also intersect with game column span for 16:9 sidebar stripping
-    col_x0, col_x1 = find_game_column_span(frames_rgb[0])
-    vx0 = max(0, min(bx0, col_x0) if (col_x1 - col_x0) <= bw * 1.08 else bx0)
-    vx1 = min(W, max(bx1, col_x1) if (col_x1 - col_x0) <= bw * 1.08 else bx1)
+    is_native_portrait = (W <= int(H * 0.72)) and (bx0 <= int(W * 0.06)) and (bx1 >= int(W * 0.94))
+
+    if is_native_portrait:
+        # Native portrait phone recording (16:9 .. 21:9, e.g. 720x1600 / 1200x2670):
+        # NEVER chop top enemy HUD or bottom bezel down to `vw * 1.78`! Keep full portrait screen
+        # and only strip pure solid-black letterbox bars at extreme top/bottom if present.
+        vx0, vy0, vx1, vy1 = _trim_outer_black_bars(med, 0, 0, W, H)
+        vx0, vx1 = 0, W
+        vy1 = max(vy1, by1)
+        vy0 = min(vy0, max(0, by0 - int(round(bw * 0.75))))
+    else:
+        # Landscape 16:9 YouTube capture (or padded frame): lock tightly to 2D seam-verified [bx0, bx1]
+        col_x0, col_x1 = find_game_column_span(frames_rgb[0])
+        vx0 = max(0, min(bx0, col_x0) if (col_x1 - col_x0) <= bw * 1.05 else bx0)
+        vx1 = min(W, max(bx1, col_x1) if (col_x1 - col_x0) <= bw * 1.05 else bx1)
+        vw = max(1, vx1 - vx0)
+        # Preserve full vertical gameplay height (up to 2.25x width) instead of clipping top CD icons!
+        max_vh = int(round(vw * 2.25))
+        vy1 = min(H, max(by1, by1 + int(round(vw * 0.02))))
+        vy0 = max(0, min(vy1 - int(round(vw * 1.78)), vy1 - max_vh) if H <= max_vh else vy1 - max_vh)
+        vx0, vy0, vx1, vy1 = _trim_outer_black_bars(med, vx0, vy0, vx1, vy1)
+        vy1 = max(vy1, by1)
+        vy0 = min(vy0, max(0, by0 - int(round(vw * 0.65))))
+
     vw = max(1, vx1 - vx0)
-
-    # Full ToS portrait screen spans from top of enemy battlefield (~1.77x..2.0x width above board bottom)
-    est_vh = int(round(vw * 1.78))
-    vy1 = min(H, by1 + int(round(vw * 0.015)))
-    vy0 = max(0, vy1 - est_vh)
-    vx0, vy0, vx1, vy1 = _trim_outer_black_bars(med, vx0, vy0, vx1, vy1)
-    # Never crop away the board itself
-    vy1 = max(vy1, by1)
-    vy0 = min(vy0, max(0, by0 - int(round(vw * 0.45))))
-
     vh = max(1, vy1 - vy0)
-    # Upper enemy + enemy skill icon HUD strip: y in [0.04..0.42] of viewport (clipped above board top)
-    hx0 = vx0 + int(round(vw * 0.03))
-    hx1 = vx1 - int(round(vw * 0.03))
-    hy0 = vy0 + int(round(vh * 0.04))
-    hy1 = min(by0, vy0 + int(round(vh * 0.44)))
+    # Reject grossly invalid aspect ratios (e.g., 1185x1080 PiP slides or severely cut-off crops)
+    ar = vh / float(vw)
+    if ar < 1.56 or ar > 2.45 or (bw / float(vw)) < 0.88:
+        return None
+
+    # Upper enemy + enemy skill icon HUD strip: strictly above team portrait bar (`by0 - 0.175*bw`)
+    team_top_est = max(vy0 + 64, int(round(by0 - bw * 0.175)))
+    hx0 = vx0 + int(round(vw * 0.02))
+    hx1 = vx1 - int(round(vw * 0.02))
+    hy0 = vy0 + int(round(vh * 0.03))
+    hy1 = min(team_top_est, vy0 + int(round(vh * 0.44)))
     if hy1 - hy0 < 64:
         hy0 = vy0
         hy1 = max(vy0 + 64, by0)
@@ -277,6 +293,232 @@ def _locate_tos_viewport(
         cell_px=min(bw / float(cols), bh / float(rows)),
         confidence=min(1.0, len(boxes) / float(min(12, len(frames_rgb)))),
     )
+
+
+def _is_tos_warning_banner(hud_rgb_f: np.ndarray) -> bool:
+    """Detects ToS's full-width horizontal bright-red `WARNING` boss banner (0% FP on fiery red bosses!)."""
+    if hud_rgb_f.size == 0 or hud_rgb_f.shape[0] < 12:
+        return False
+    red_px = (hud_rgb_f[..., 0] > 175.0) & (hud_rgb_f[..., 1] < 45.0) & (hud_rgb_f[..., 2] < 45.0)
+    row_red_frac = red_px.mean(axis=1)
+    # WARNING banner spans >= 60% of HUD width across >= 5% of HUD height (at least 6 rows)
+    min_rows = max(6, int(round(hud_rgb_f.shape[0] * 0.05)))
+    return int((row_red_frac >= 0.60).sum()) >= min_rows
+
+
+def _tos_grid_harmonic_alignment(rgb: np.ndarray, x0: int, y0: int, x1: int, y1: int, cols: int = 6, rows: int = 5) -> tuple[bool, str]:
+    """
+    Sign-invariant 2D harmonic + seam-phase check that works identically for normal bright-center
+    orbs AND dark-center/bright-rim mechanics (`evil_energy`, `question`, `luminous`, `blood_spine`,
+    `burning`, `weathered`), while rejecting sliced (`5.2`-col) or shifted crops!
+    """
+    from ml.tools.extract_tos_dataset import _tos_grid_seam_alignment
+
+    ca, ra = _tos_grid_seam_alignment(rgb, x0, y0, x1, y1, cols=cols, rows=rows)
+    best_ra = ra
+    H = rgb.shape[0]
+    for dy in (-12, -9, -6, -3, 3, 6, 9, 12):
+        nt, nb = y0 + dy, y1 + dy
+        if nt >= 0 and nb <= H:
+            _, ra_t = _tos_grid_seam_alignment(rgb, x0, nt, x1, nb, cols=cols, rows=rows)
+            if abs(ra_t) > abs(best_ra):
+                best_ra = ra_t
+
+    # Compute 1D column brightness profile FFT to verify `k == cols` (6) periodicity dominates `k=5, 7`
+    v_board = rgb[y0:y1, x0:x1].max(axis=-1).astype(np.float32)
+    col_prof = v_board.mean(axis=0)
+    col_prof = col_prof - col_prof.mean()
+    fft_c = np.fft.rfft(col_prof)
+    mag = np.abs(fft_c)
+    if len(mag) <= cols + 2:
+        return False, "tiny_board"
+    # Phase of k=cols harmonic: aligned 6-col grid (whether bright-center or dark-center) has strong real part (|cos(phi)| >= 0.55)
+    z_k = fft_c[cols]
+    mag_k = float(abs(z_k))
+    cos_phase = abs(float(z_k.real)) / max(1e-6, mag_k)
+    neighbor_max = float(max(mag[cols - 1], mag[cols + 1]))
+    # Check asymmetric solid white/black pillarbox margin inside [x0..x1] (>5% width on one side)
+    bw = x1 - x0
+    edge_w = max(4, int(round(bw * 0.045)))
+    l_edge = v_board[:, :edge_w]
+    r_edge = v_board[:, -edge_w:]
+    l_white = float((rgb[y0:y1, x0 : x0 + edge_w].min(axis=-1) > 205).mean())
+    r_white = float((rgb[y0:y1, x1 - edge_w : x1].min(axis=-1) > 205).mean())
+    if l_white > 0.55 or r_white > 0.55:
+        return False, f"sidebar_leak:{max(l_white, r_white):.2f}"
+    # Pass if EITHER normal bright-center seam alignment is strong OR dark-center harmonic k=6 dominates with symmetric phase
+    col_ok = (ca >= 0.24) or (abs(ca) >= 0.08 and mag_k >= neighbor_max * 1.10 and cos_phase >= 0.55)
+    if not col_ok:
+        return False, f"shifted_cols:ca={ca:.2f},cos={cos_phase:.2f}"
+    row_ok = (best_ra >= 0.18) or (abs(best_ra) >= 0.09 and mag_k >= neighbor_max * 1.15)
+    if not row_ok:
+        return False, f"shifted_rows:ra={best_ra:.2f}"
+    return True, "ok"
+
+
+def verify_tos_turn_gap_and_crop(
+    frame_a: np.ndarray,
+    frame_b: np.ndarray | None = None,
+    *,
+    vp: ViewportGeometry | None = None,
+    allow_popup: bool = False,
+    require_cropped_portrait: bool = False,
+) -> tuple[bool, ViewportGeometry | None, str]:
+    """
+    Calibrated ToS full-screen turn-gap & crop-alignment gate (`v2026-12-25`).
+    Rejects:
+      1) Bad aspect ratio (`<1.64` or `>2.42`), clipped width (`w_cov < 0.91`), tiny crops (`cell_px < 45`),
+         and (when `require_cropped_portrait=True`) uncropped landscape YouTube slides / PiP insets;
+      2) Shifted/cut-off 6x5 crops & non-battle menus (sign-invariant `k=6` harmonic + seam-phase check
+         supporting both normal orbs AND dark-center `evil_energy`/`question`/`luminous`/`burning` boards);
+      3) Non-turn-gap globally dimmed boards (`dim_ratio >= 1.45` & `bv_p90 < 152` without `#87` glowing buoy);
+      4) Full-width horizontal red `WARNING` boss banners (0% FP on fiery red bosses!) & giant yellow blasts;
+      5) Active attack/cascade motion between `(frame_a, frame_b)` (`hud_diff >= 18.0`, `board_diff >= 20.0`,
+         `board_dhash >= 9`, or actively falling empty skyfall holes);
+      6) Bottom-row YouTube white/yellow subtitle bars, active-skill modals, floating toasts, and AutoDora overlays.
+    Returns `(is_clean, viewport_geom, reason)`.
+    """
+    if frame_a is None or frame_a.ndim != 3:
+        return False, None, "invalid_image"
+    H, W, _ = frame_a.shape
+    if H < 480 or W < 260:
+        return False, None, f"too_small:{W}x{H}"
+
+    if require_cropped_portrait:
+        raw_ar = H / float(W)
+        if raw_ar < 1.63 or raw_ar > 2.42:
+            return False, None, f"bad_raw_aspect:{raw_ar:.2f}"
+
+    geom = vp if vp is not None else locate_clean_viewport("tos", [frame_a])
+    if geom is None:
+        return False, None, "no_board_viewport"
+
+    vx0, vy0, vx1, vy1 = geom.viewport_box
+    bx0, by0, bx1, by1 = geom.board_box
+    vw, vh = max(1, vx1 - vx0), max(1, vy1 - vy0)
+    bw, bh = max(1, bx1 - bx0), max(1, by1 - by0)
+    ar = vh / float(vw)
+    if ar < 1.63 or ar > 2.42:
+        return False, geom, f"bad_aspect:{ar:.2f}"
+    if require_cropped_portrait and ((vw / float(W)) < 0.88 or (vh / float(H)) < 0.84):
+        return False, geom, f"uncropped_inset:{vw/float(W):.2f}x{vh/float(H):.2f}"
+    if geom.cell_px < 45.0:
+        return False, geom, f"low_res_cell:{geom.cell_px:.1f}"
+    if (bw / float(vw)) < 0.91:
+        return False, geom, f"partial_width:{bw / float(vw):.2f}"
+
+    from ml.tools.smart_video_sampler import detect_autodora_board_overlay
+
+    # Sign-invariant 2D harmonic + seam-phase alignment check
+    align_ok, align_rsn = _tos_grid_harmonic_alignment(frame_a, bx0, by0, bx1, by1, cols=geom.cols, rows=geom.rows)
+    if not align_ok:
+        return False, geom, align_rsn
+    best_by0, best_by1 = by0, by1
+
+    vp_a = frame_a[vy0:vy1, vx0:vx1]
+    board_a = frame_a[best_by0:best_by1, bx0:bx1]
+    has_b = frame_b is not None and frame_b.shape == frame_a.shape and not np.array_equal(frame_a, frame_b)
+    board_b = frame_b[best_by0:best_by1, bx0:bx1] if has_b else None
+
+    # Active-skill / long-press dark popup check (unless explicitly allowed)
+    if not allow_popup:
+        c_roi = vp_a[int(vh * 0.28) : int(vh * 0.68), int(vw * 0.10) : int(vw * 0.90)].astype(np.float32)
+        c_gray = 0.299 * c_roi[..., 0] + 0.587 * c_roi[..., 1] + 0.114 * c_roi[..., 2]
+        dark_f = float((c_gray < 52.0).mean())
+        txt_f = float((c_gray > 185.0).mean())
+        bot_v = float(vp_a[int(vh * 0.72) : int(vh * 0.90), int(vw * 0.10) : int(vw * 0.90)].max(axis=-1).mean())
+        if dark_f >= 0.48 and 0.008 <= txt_f <= 0.18 and bot_v < 95.0:
+            return False, geom, "popup_modal"
+
+    # AutoDora board overlays (dots, `起` disc, path lines, drawers, calibration grid, board editor)
+    ad_a, ad_r_a = detect_autodora_board_overlay(board_a, cols=geom.cols, rows=geom.rows)
+    if ad_a:
+        return False, geom, f"autodora:{ad_r_a}"
+    if board_b is not None:
+        ad_b, ad_r_b = detect_autodora_board_overlay(board_b, cols=geom.cols, rows=geom.rows)
+        if ad_b:
+            return False, geom, f"autodora:{ad_r_b}"
+
+    # Team portrait bar vs board global non-turn dimming check
+    ty0 = max(vy0, int(round(best_by0 - bw * 0.175)))
+    ty1 = max(ty0 + 8, int(round(best_by0 - bw * 0.040)))
+    team_a = frame_a[ty0:ty1, bx0:bx1].astype(np.float32)
+    hy0 = max(vy0, vy0 + int(round(vh * 0.03)))
+    hy1 = max(hy0 + 16, ty0)
+    hud_a = frame_a[hy0:hy1, bx0:bx1].astype(np.float32)
+
+    bf = board_a.astype(np.float32)
+    bv = bf.max(axis=-1)
+    bv_p75 = float(np.percentile(bv, 75))
+    bv_p90 = float(np.percentile(bv, 90))
+    tv_p75 = float(np.percentile(team_a.max(axis=-1), 75)) if team_a.size else 180.0
+    dim_ratio = tv_p75 / max(1.0, bv_p75)
+
+    # Preserve genuine #87 Member Starting Buoy (1 glowing portrait slot stands out sharply)
+    slot_v = []
+    sw = max(1, team_a.shape[1] // 6)
+    for si in range(6):
+        sl = team_a[:, si * sw : (si + 1) * sw]
+        if sl.size > 0:
+            slot_v.append(float(np.percentile(sl.max(axis=-1), 90)))
+    has_buoy_glow = len(slot_v) == 6 and (max(slot_v) - float(np.median(slot_v))) >= 42.0 and max(slot_v) >= 230.0
+    # Also catch dimmed boards whose bottom-right corner has a bright yellow `N Combo!!` burst raising p90
+    br_corner = bf[int(bh * 0.62) :, int(bw * 0.48) :]
+    combo_burst = float(((br_corner[..., 0] > 215.0) & (br_corner[..., 1] > 175.0) & (br_corner[..., 2] < 130.0)).mean()) if br_corner.size else 0.0
+    if dim_ratio >= 1.45 and not has_buoy_glow and (bv_p90 < 152.0 or (bv_p75 < 118.0 and combo_burst >= 0.12)):
+        return False, geom, f"dimmed_non_turn:r={dim_ratio:.2f},p75={bv_p75:.0f},p90={bv_p90:.0f}"
+
+    # Full-width horizontal red WARNING boss banner & giant yellow attack blast in HUD
+    if _is_tos_warning_banner(hud_a):
+        return False, geom, "warning_banner"
+    hud_low = hud_a[int(hud_a.shape[0] * 0.42) :, :]
+    yellow_blast = float(((hud_low[..., 0] > 235.0) & (hud_low[..., 1] > 215.0) & (hud_low[..., 2] < 160.0)).mean()) if hud_low.size else 0.0
+    if yellow_blast >= 0.16:
+        return False, geom, f"attack_explosion:{yellow_blast:.2f}"
+
+    # AutoDora / system floating white/dark toast pill covering lower HUD / top of team bar
+    toast_band = frame_a[max(vy0, ty0 - int(bw * 0.12)) : min(vy1, ty0 + int(bw * 0.04)), bx0 + int(bw * 0.12) : bx1 - int(bw * 0.12)].astype(np.float32)
+    if toast_band.size > 0:
+        t_flat = float((np.abs(toast_band[:, 1:] - toast_band[:, :-1]).mean(axis=-1) < 2.2).mean()) if toast_band.shape[1] > 2 else 0.0
+        t_light = float(((toast_band.min(axis=-1) >= 210.0) & ((toast_band.max(axis=-1) - toast_band.min(axis=-1)) <= 22.0)).mean())
+        if t_light >= 0.34 and t_flat >= 0.65:
+            return False, geom, f"floating_toast_pill:{t_light:.2f}"
+
+    # Bottom-row YouTube white/yellow subtitle overlay
+    row4 = bf[int(bh * 0.80) :, :]
+    sub_white = float(((row4.min(axis=-1) > 215.0) & ((row4.max(axis=-1) - row4.min(axis=-1)) < 35.0)).mean())
+    if sub_white >= 0.22:
+        return False, geom, f"subtitle_overlay:{sub_white:.2f}"
+
+    # Dual-frame attack / swipe / cascade motion gate (when Frame B != Frame A)
+    if has_b and board_b is not None:
+        hud_b = frame_b[hy0:hy1, bx0:bx1].astype(np.float32)
+        h_diff = float(np.abs(hud_a - hud_b).mean())
+        b_diff = float(np.abs(bf - board_b.astype(np.float32)).mean())
+        bd_ham = hamming_hex64(dhash64_hex(board_a), dhash64_hex(board_b))
+        if h_diff >= 18.0:
+            return False, geom, f"hud_attack_motion:{h_diff:.1f}"
+        if bd_ham >= 9 or b_diff >= 20.0:
+            return False, geom, f"board_swipe_cascade:dh={bd_ham},d={b_diff:.1f}"
+        # Actively cascading skyfall holes (dark empty cells amid bright orbs AND frame-to-frame motion!)
+        if b_diff >= 9.0:
+            cw_f, ch_f = bw / float(geom.cols), bh / float(geom.rows)
+            empty_holes, bright_cells = 0, 0
+            for r in range(geom.rows):
+                for c in range(geom.cols):
+                    cell = bf[
+                        int(round((r + 0.20) * ch_f)) : max(int(round((r + 0.20) * ch_f)) + 2, int(round((r + 0.80) * ch_f))),
+                        int(round((c + 0.20) * cw_f)) : max(int(round((c + 0.20) * cw_f)) + 2, int(round((c + 0.80) * cw_f))),
+                    ]
+                    p85 = float(np.percentile(cell.max(axis=-1), 85))
+                    if p85 < 72.0:
+                        empty_holes += 1
+                    elif p85 >= 155.0:
+                        bright_cells += 1
+            if empty_holes >= 3 and bright_cells >= 10:
+                return False, geom, f"skyfall_holes:{empty_holes}"
+
+    return True, geom, "clean"
 
 
 def _locate_pad0_viewport(

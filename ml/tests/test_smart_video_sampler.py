@@ -249,6 +249,38 @@ class TestSmartVideoSampler(unittest.TestCase):
                 self.assertFalse(detect_autodora_board_overlay(fa[352:672], 6, 5)[0])
                 self.assertFalse(detect_autodora_board_overlay(fb[352:672], 6, 5)[0])
 
+    def test_pass1_and_pass2_reject_tos_dimmed_non_turn_and_warning_banners(self) -> None:
+        rng = np.random.default_rng(20261225)
+        n = 60
+        th, tw = 160, 72  # 20:9 portrait thumb
+        thumbs = np.zeros((n, th, tw, 3), dtype=np.uint8)
+        # Frames 0..19: bright playable turn-gap static board + bright team bar
+        hud_clean = rng.integers(40, 190, size=(1, 60, tw, 3), dtype=np.uint8)
+        team_bright = rng.integers(140, 240, size=(1, 18, tw, 3), dtype=np.uint8)
+        board_bright = rng.integers(60, 245, size=(1, 72, tw, 3), dtype=np.uint8)
+        thumbs[0:20, 6:66] = hud_clean
+        thumbs[0:20, 66:84] = team_bright
+        thumbs[0:20, 84:156] = board_bright
+
+        # Frames 20..39: ToS non-turn dimmed corridor/attack (board dimmed 0.42x while team stays bright!)
+        thumbs[20:40, 6:66] = rng.integers(40, 160, size=(1, 60, tw, 3), dtype=np.uint8)
+        thumbs[20:40, 66:84] = team_bright
+        thumbs[20:40, 84:156] = (board_bright.astype(np.float32) * 0.40).astype(np.uint8)
+
+        # Frames 40..59: Red WARNING boss banner across HUD + dimmed board
+        thumbs[40:60, 6:66] = (220, 18, 18)
+        thumbs[40:60, 66:84] = team_bright
+        thumbs[40:60, 84:156] = (board_bright.astype(np.float32) * 0.42).astype(np.uint8)
+
+        ts = np.arange(n, dtype=np.float64) * 0.5
+        info = VideoStreamInfo(duration_s=30.0, width=720, height=1600, fps=30.0)
+        plan = SamplingPlan(tier="T2_short_clip", duration_s=30.0, scan_fps=2.0, trim_start_s=0.0, trim_end_s=0.0, max_pairs=10)
+        chosen_ts, _ = _select_plateau_timestamps(ts, thumbs, "tos", info, plan)
+        self.assertGreaterEqual(len(chosen_ts), 1)
+        # ONLY the bright playable turn (0..10s) may be picked; dimmed (10..20s) & WARNING (20..30s) must be skipped!
+        for t in chosen_ts:
+            self.assertLess(t, 10.0, f"Dimmed or WARNING timestamp leaked: {chosen_ts}")
+
 
 if __name__ == "__main__":
     unittest.main()

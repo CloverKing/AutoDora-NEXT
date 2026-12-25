@@ -92,6 +92,8 @@ class BoardBox:
     corner_dark_ratio: float
     orb_contrast_ratio: float
     rim_peak_ratio: float
+    col_align: float = 0.0
+    row_align: float = 0.0
 
     @property
     def width(self) -> int:
@@ -133,12 +135,38 @@ def rgb_to_hsv_np(rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     return h, s, mx
 
 
+def _tos_grid_seam_alignment(rgb: np.ndarray, x0: int, y0: int, x1: int, y1: int, cols: int = 6, rows: int = 5) -> tuple[float, float]:
+    """
+    Measures 2D 6x5 inter-cell dark-seam vs orb-center brightness contrast for `[x0:x1, y0:y1]`.
+    Properly aligned ToS boards have strong positive contrast (`col_align >= 0.28`, `row_align >= 0.24`),
+    whereas shifted/sliced YouTube crops or non-board UIs drop near 0 or negative.
+    """
+    h_img, w_img, _ = rgb.shape
+    x0, y0 = max(0, int(x0)), max(0, int(y0))
+    x1, y1 = min(w_img, int(x1)), min(h_img, int(y1))
+    if (x1 - x0) < cols * 16 or (y1 - y0) < rows * 16:
+        return -1.0, -1.0
+    v_board = rgb[y0:y1, x0:x1].max(axis=-1).astype(np.float32)
+    col_prof = v_board.mean(axis=0)
+    row_prof = v_board.mean(axis=1)
+    bw, bh = len(col_prof), len(row_prof)
+    cw, ch = bw / float(cols), bh / float(rows)
+    sx_vals = [float(col_prof[max(0, int(round(k * cw)) - 2) : min(bw, int(round(k * cw)) + 2)].mean()) for k in range(1, cols)]
+    cx_vals = [float(col_prof[int(round((k + 0.26) * cw)) : max(int(round((k + 0.26) * cw)) + 1, int(round((k + 0.74) * cw)))].mean()) for k in range(cols)]
+    sy_vals = [float(row_prof[max(0, int(round(k * ch)) - 2) : min(bh, int(round(k * ch)) + 2)].mean()) for k in range(1, rows)]
+    cy_vals = [float(row_prof[int(round((k + 0.26) * ch)) : max(int(round((k + 0.26) * ch)) + 1, int(round((k + 0.74) * ch)))].mean()) for k in range(rows)]
+    col_align = (float(np.mean(cx_vals)) - float(np.mean(sx_vals))) / max(1.0, float(np.mean(cx_vals)))
+    row_align = (float(np.mean(cy_vals)) - float(np.mean(sy_vals))) / max(1.0, float(np.mean(cy_vals)))
+    return float(col_align), float(row_align)
+
+
 def find_game_column_span(rgb: np.ndarray) -> Tuple[int, int]:
     """
     Locate the horizontal [x0, x1] span of the vertical ToS game viewport.
     - If frame is already portrait (W <= H * 0.72), returns (0, W).
-    - If frame is landscape 16:9 YouTube capture with sidebars/overlays, locates the
-      coral-pink HP bar horizontal extent OR the central ~9:16 portrait strip!
+    - If frame is landscape 16:9 YouTube capture with sidebars/overlays, uses the coral-pink HP
+      bar left-edge anchor PLUS multi-width 6-column 2D dark-seam alignment (so `<100%` depleted HP
+      bars NEVER underestimate the viewport width or slice off Column 5!).
     """
     h, w, _ = rgb.shape
     if w <= int(h * 0.72):
@@ -150,57 +178,115 @@ def find_game_column_span(rgb: np.ndarray) -> Tuple[int, int]:
     hh, ss, vv = rgb_to_hsv_np(band)
     pink = ((hh >= 328.0) | (hh <= 20.0)) & (ss >= 0.28) & (vv >= 0.45)
 
-    # Row with longest contiguous coral-pink run (>= 18% of height, i.e., ~35% of portrait width)
-    min_run = max(40, int(h * 0.16))
+    # Row with longest contiguous coral-pink run (>= 12% of height to catch partially depleted HP bars!)
+    min_run = max(36, int(h * 0.12))
     best_len = 0
     best_span: Optional[Tuple[int, int]] = None
+    best_hp_row = int(h * 0.50)
 
     for row_idx in range(pink.shape[0]):
         row = pink[row_idx]
         if int(row.sum()) < min_run:
             continue
-        # Bridge tiny 1-3px gaps (e.g. HP digits / slash)
         padded = np.convolve(row.astype(np.int32), np.ones(7, dtype=np.int32), mode="same") > 0
         xs = np.flatnonzero(padded)
         if xs.size < min_run:
             continue
-        # Find longest contiguous segment
         splits = np.where(np.diff(xs) > 12)[0] + 1
         for seg in np.split(xs, splits):
             seg_len = int(seg[-1] - seg[0] + 1)
             if seg_len > best_len and seg_len <= int(h * 0.68):
                 best_len = seg_len
                 best_span = (int(seg[0]), int(seg[-1]))
+                best_hp_row = y0 + row_idx
 
+    candidates: list[tuple[int, int]] = []
     if best_span is not None:
-        # In ToS, the coral HP bar spans roughly [0.095*gw .. 0.945*gw] (~85% of viewport width)
         bar_l, bar_r = best_span
         bar_w = bar_r - bar_l
-        est_gw = int(round(bar_w / 0.85))
-        # Clamp reasonable portrait width (9:16..9:21 of screen height)
-        est_gw = max(int(h * 0.42), min(int(h * 0.62), est_gw))
-        est_left = max(0, int(round(bar_l - est_gw * 0.095)))
-        est_right = min(w, est_left + est_gw)
+        # Candidate widths: (1) full HP bar estimate, (2) standard 9:16, 9:18, 9:19.5, 9:20 portrait widths
+        # anchored to `bar_l` (left edge of HP bar is FIXED regardless of current HP percentage!)
+        cand_gws = [
+            int(round(bar_w / 0.85)),
+            int(round(h * 9.0 / 16.0)),
+            int(round(h * 9.0 / 18.0)),
+            int(round(h * 9.0 / 19.5)),
+            int(round(h * 9.0 / 20.0)),
+            int(round(h * 0.54)),
+        ]
+        for gw_raw in cand_gws:
+            gw = max(int(h * 0.42), min(int(h * 0.62), gw_raw))
+            for l_frac in (0.088, 0.095, 0.105):
+                xl = max(0, int(round(bar_l - gw * l_frac)))
+                xr = min(w, xl + gw)
+                if xr - xl >= int(h * 0.40):
+                    candidates.append((xl, xr))
 
-        # Refine left/right edges against bright YouTube sidebars (common white/light-grey script panels
-        # beside the vertical phone capture): trim outer columns whose lower-half median luminance > 0.72.
-        low_band = rgb[int(h * 0.58):int(h * 0.94), est_left:est_right]
-        if low_band.size > 0:
-            col_luma = low_band.max(axis=2).mean(axis=0) / 255.0
-            trim_l = 0
-            while trim_l < min(45, col_luma.size // 6) and col_luma[trim_l] > 0.68:
-                trim_l += 1
-            trim_r = 0
-            while trim_r < min(45, col_luma.size // 6) and col_luma[col_luma.size - 1 - trim_r] > 0.68:
-                trim_r += 1
-            est_left += trim_l
-            est_right -= trim_r
-        return est_left, est_right
+    # Also add centered 9:16 / 9:19.5 fallback candidates
+    for frac in (9.0 / 16.0, 9.0 / 19.5, 9.0 / 20.0):
+        gw = int(round(h * frac))
+        xl = max(0, (w - gw) // 2)
+        candidates.append((xl, min(w, xl + gw)))
 
-    # Fallback: centered 9:16 portrait strip inside 16:9 canvas
-    est_gw = int(round(h * 9.0 / 16.0))
-    left = max(0, (w - est_gw) // 2)
-    return left, min(w, left + est_gw)
+    # Score candidate (xl, xr) spans via 6-column dark-seam alignment in the board region!
+    best_xspan = candidates[0]
+    best_align_score = -1e9
+    seen_cand: set[tuple[int, int]] = set()
+    for xl, xr in candidates:
+        key = (xl // 3, xr // 3)
+        if key in seen_cand:
+            continue
+        seen_cand.add(key)
+        gw = xr - xl
+        bh = int(round(gw * 5.0 / 6.0))
+        by0 = min(max(0, best_hp_row + int(round(gw * 0.022))), max(0, h - bh))
+        by1 = min(h, by0 + bh)
+        if by1 - by0 < int(bh * 0.92):
+            continue
+        ca, ra = _tos_grid_seam_alignment(rgb, xl, by0, xr, by1, cols=6, rows=5)
+        # Penalize bright white/beige YouTube sidebars leaking into left/right 4% edges
+        low_band = rgb[by0:by1, xl:xr]
+        edge_w = max(4, gw // 25)
+        edge_white = float(
+            (low_band[:, :edge_w].min(axis=-1) > 195).mean()
+            + (low_band[:, -edge_w:].min(axis=-1) > 195).mean()
+        ) * 0.5
+        sc = ca * 1.6 + ra * 0.8 - edge_white * 1.2
+        if sc > best_align_score:
+            best_align_score = sc
+            best_xspan = (xl, xr)
+
+    est_left, est_right = best_xspan
+    # Fine horizontal edge snap (+/-12px) maximizing 6-column seam alignment
+    gw0 = est_right - est_left
+    bh0 = int(round(gw0 * 5.0 / 6.0))
+    by0_ref = min(max(0, best_hp_row + int(round(gw0 * 0.022))), max(0, h - bh0))
+    by1_ref = min(h, by0_ref + bh0)
+    if by1_ref - by0_ref >= int(bh0 * 0.92):
+        best_fine_sc = _tos_grid_seam_alignment(rgb, est_left, by0_ref, est_right, by1_ref)[0]
+        for dx in (-12, -8, -4, 4, 8, 12):
+            nl, nr = est_left + dx, est_right + dx
+            if nl < 0 or nr > w:
+                continue
+            ca_f, _ = _tos_grid_seam_alignment(rgb, nl, by0_ref, nr, by1_ref)
+            if ca_f > best_fine_sc + 0.015:
+                best_fine_sc = ca_f
+                est_left, est_right = nl, nr
+
+    # Trim outer solid bright-white YouTube sidebars if any remain
+    low_band = rgb[int(h * 0.58) : int(h * 0.94), est_left:est_right]
+    if low_band.size > 0:
+        col_luma = low_band.max(axis=2).mean(axis=0) / 255.0
+        col_chroma = (low_band.max(axis=2) - low_band.min(axis=2)).mean(axis=0) / 255.0
+        trim_l = 0
+        while trim_l < min(36, col_luma.size // 8) and col_luma[trim_l] > 0.76 and col_chroma[trim_l] < 0.14:
+            trim_l += 1
+        trim_r = 0
+        while trim_r < min(36, col_luma.size // 8) and col_luma[col_luma.size - 1 - trim_r] > 0.76 and col_chroma[col_luma.size - 1 - trim_r] < 0.14:
+            trim_r += 1
+        est_left += trim_l
+        est_right -= trim_r
+    return est_left, est_right
 
 
 def detect_tos_board(rgb: np.ndarray) -> Optional[BoardBox]:
@@ -338,19 +424,32 @@ def detect_tos_board(rgb: np.ndarray) -> Optional[BoardBox]:
             )
         )
         if is_valid:
-            score = dark_ratio * 1.5 + contrast_ratio * 1.2 + rim_ratio * 0.8 + best_hp_cov
+            ca, ra = _tos_grid_seam_alignment(rgb, vx0, top, vx1, bottom, cols=6, rows=5)
+            # Fine vertical lock (+/-15px, step 3px) to snap exactly to inter-row dark seams
+            best_top_f, best_bot_f, best_ra_f = top, bottom, ra
+            for dy in (-15, -12, -9, -6, -3, 3, 6, 9, 12, 15):
+                nt, nb = top + dy, bottom + dy
+                if nt < 0 or nb > img_h:
+                    continue
+                _, ra_t = _tos_grid_seam_alignment(rgb, vx0, nt, vx1, nb, cols=6, rows=5)
+                if ra_t > best_ra_f + 0.015:
+                    best_ra_f = ra_t
+                    best_top_f, best_bot_f = nt, nb
+            score = dark_ratio * 1.5 + contrast_ratio * 1.2 + rim_ratio * 0.8 + best_hp_cov + max(0.0, ca) * 0.9 + max(0.0, best_ra_f) * 0.6
             if score > best_score:
                 best_score = score
                 best_box = BoardBox(
                     left=vx0,
-                    top=top,
+                    top=best_top_f,
                     right=vx1,
-                    bottom=bottom,
+                    bottom=best_bot_f,
                     hp_y=hp_y,
                     hp_coverage=round(best_hp_cov, 3),
                     corner_dark_ratio=round(dark_ratio, 3),
                     orb_contrast_ratio=round(contrast_ratio, 3),
                     rim_peak_ratio=round(rim_ratio, 3),
+                    col_align=round(ca, 3),
+                    row_align=round(best_ra_f, 3),
                 )
 
     return best_box

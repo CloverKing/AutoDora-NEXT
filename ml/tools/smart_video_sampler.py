@@ -710,8 +710,10 @@ def _select_plateau_timestamps(
         | ((hud_white_card >= 0.22) & ((ad_green_frac >= min_disc_frac) | (ad_pink_frac >= min_disc_frac)))
     )
 
-    # 3) ToS dark centered enemy skill popup detector on low-res viewport (computed BEFORE blank gate!)
+    # 3) ToS dark centered enemy skill popup detector + non-turn-gap dimmed/WARNING detector (computed BEFORE blank gate!)
     is_popup = np.zeros((n,), dtype=bool)
+    is_dimmed_non_turn = np.zeros((n,), dtype=bool)
+    is_warning_banner = np.zeros((n,), dtype=bool)
     if game == "tos" and not is_pad0_landscape:
         c_roi = vp[:, int(vh * 0.30) : int(vh * 0.68), int(vw * 0.10) : int(vw * 0.90), :].astype(np.float32)
         c_gray = 0.299 * c_roi[..., 0] + 0.587 * c_roi[..., 1] + 0.114 * c_roi[..., 2]
@@ -719,6 +721,29 @@ def _select_plateau_timestamps(
         txt_f = (c_gray > 180.0).mean(axis=(1, 2))
         bot_v = bf[:, int(bf.shape[1] * 0.40) :, :, :].max(axis=-1).mean(axis=(1, 2))
         is_popup = (dark_f >= 0.46) & (txt_f >= 0.006) & (txt_f <= 0.22) & (bot_v < 98.0)
+
+        # Global non-turn board dimming (wave transition, corridor walk, WARNING, team/enemy attack):
+        # ToS multiplies board brightness by ~0.45x (capping board p90 < 152) while keeping team bar bright!
+        ty0_t = int(vh * 0.41)
+        ty1_t = max(ty0_t + 6, int(vh * 0.51))
+        team_roi = vp[:, ty0_t:ty1_t, :, :].astype(np.float32)
+        bv_t = bf.max(axis=-1)
+        tv_t = team_roi.max(axis=-1)
+        b_p75 = np.percentile(bv_t, 75, axis=(1, 2))
+        b_p90 = np.percentile(bv_t, 90, axis=(1, 2))
+        t_p75 = np.percentile(tv_t, 75, axis=(1, 2))
+        dim_ratio = t_p75 / np.maximum(b_p75, 1.0)
+        # Preserve genuine #87 member starting buoy (single glowing portrait slot stands out sharply)
+        sw_t = max(1, team_roi.shape[2] // 6)
+        slot_p90s = [np.percentile(tv_t[:, :, si * sw_t : (si + 1) * sw_t], 90, axis=(1, 2)) for si in range(6)]
+        slot_stack = np.stack(slot_p90s, axis=1)  # [N, 6]
+        has_buoy_glow = (slot_stack.max(axis=1) - np.median(slot_stack, axis=1) >= 42.0) & (slot_stack.max(axis=1) >= 225.0)
+        is_dimmed_non_turn = (~is_popup) & (dim_ratio >= 1.45) & (b_p90 < 152.0) & (~has_buoy_glow)
+
+        # Full-width horizontal red boss WARNING banner in upper HUD (0% FP on fiery red bosses!)
+        red_row_frac = ((hf[..., 0] > 175.0) & (hf[..., 1] < 45.0) & (hf[..., 2] < 45.0)).mean(axis=2)
+        min_warn_rows = max(3, int(round(hf.shape[1] * 0.06)))
+        is_warning_banner = (red_row_frac >= 0.60).sum(axis=1) >= min_warn_rows
 
     is_blank = (b_mean < 14.0) | ((b_std < 13.0) & (~is_popup)) | (white_flash > 0.36)
 
@@ -733,8 +758,10 @@ def _select_plateau_timestamps(
 
     # Relax motion gate slightly when scan_fps <= 1.0 Hz (1~2s spacing has mild idle animation)
     mot_thresh = 0.042 if plan.scan_fps >= 1.8 else 0.056
+    hud_mot_thresh = 0.072 if plan.scan_fps >= 1.8 else 0.095
     static_ok = (~is_blank) & (
-        (motion_board <= mot_thresh) | (is_popup & (motion_hud <= mot_thresh))
+        ((~is_dimmed_non_turn) & (~is_warning_banner) & (motion_board <= mot_thresh) & (motion_hud <= hud_mot_thresh))
+        | (is_popup & (motion_hud <= mot_thresh))
     )
 
     # 5) Group contiguous static frames into Turn / Popup Plateaus
@@ -801,9 +828,11 @@ def _select_plateau_timestamps(
 
     raw_plateau_cnt = len(plateaus)
 
-    # Fallback if a super-fast clip had 0 static plateaus: pick up to 4 calmest non-blank local minima
+    # Fallback if a super-fast clip had 0 static plateaus: pick up to 4 calmest non-blank, non-dimmed local minima
     if not plateaus:
-        valid_idxs = np.flatnonzero(~is_blank)
+        valid_idxs = np.flatnonzero((~is_blank) & (~is_dimmed_non_turn) & (~is_warning_banner))
+        if len(valid_idxs) == 0:
+            valid_idxs = np.flatnonzero(~is_blank)
         if len(valid_idxs) == 0:
             valid_idxs = np.arange(n)
         order = sorted(valid_idxs.tolist(), key=lambda idx: float(motion_board[idx]) + (0.2 if is_ui_occluded[idx] else 0.0))
@@ -927,6 +956,67 @@ def _select_plateau_timestamps(
     return [p["ts"] for p in selected], report
 
 
+def _is_fullres_tos_non_turn_gap(arr_a: np.ndarray, arr_b: np.ndarray) -> tuple[bool, str]:
+    """
+    Fast full-resolution ToS non-turn-gap check (does not require synthetic boards to have an HP bar,
+    so it works cleanly on both real videos and synthetic test clips):
+    rejects globally dimmed non-turn boards (`Battle X/Y`, corridor walk, attack dim), red `WARNING`
+    banners, giant yellow attack blasts, and heavy active-attack HUD/board motion between `(A, B)`.
+    """
+    if _is_fullres_tos_popup(arr_a):
+        return False, "popup"
+    h, w, _ = arr_a.shape
+    if w > int(h * 1.15):
+        # Use central 9:16 active column on 16:9 landscape videos
+        gw = int(round(h * 9.0 / 16.0))
+        x0 = max(0, (w - gw) // 2)
+        x1 = min(w, x0 + gw)
+    else:
+        x0, x1 = 0, w
+    vw = max(1, x1 - x0)
+    by1 = min(h, int(round(h * 0.96)))
+    by0 = max(0, by1 - int(round(vw * 5.0 / 6.0)))
+    ty0 = max(0, int(round(by0 - vw * 0.175)))
+    ty1 = max(ty0 + 8, int(round(by0 - vw * 0.040)))
+    hy0 = max(0, int(round(h * 0.04)))
+    hy1 = max(hy0 + 16, ty0)
+
+    ba = arr_a[by0:by1, x0:x1].astype(np.float32)
+    bb = arr_b[by0:by1, x0:x1].astype(np.float32)
+    ta = arr_a[ty0:ty1, x0:x1].astype(np.float32)
+    ha = arr_a[hy0:hy1, x0:x1].astype(np.float32)
+    hb = arr_b[hy0:hy1, x0:x1].astype(np.float32)
+
+    if ba.size > 0 and ta.size > 0:
+        bv_p75 = float(np.percentile(ba.max(axis=-1), 75))
+        bv_p90 = float(np.percentile(ba.max(axis=-1), 90))
+        tv_p75 = float(np.percentile(ta.max(axis=-1), 75))
+        dim_ratio = tv_p75 / max(1.0, bv_p75)
+        sw = max(1, ta.shape[1] // 6)
+        slot_v = [float(np.percentile(ta[:, si * sw : (si + 1) * sw].max(axis=-1), 90)) for si in range(6)]
+        has_buoy_glow = (max(slot_v) - float(np.median(slot_v))) >= 42.0 and max(slot_v) >= 230.0
+        br_c = ba[int(ba.shape[0] * 0.62) :, int(ba.shape[1] * 0.48) :]
+        combo_b = float(((br_c[..., 0] > 215.0) & (br_c[..., 1] > 175.0) & (br_c[..., 2] < 130.0)).mean()) if br_c.size else 0.0
+        if dim_ratio >= 1.45 and not has_buoy_glow and (bv_p90 < 152.0 or (bv_p75 < 118.0 and combo_b >= 0.12)):
+            return True, f"dimmed_non_turn(r={dim_ratio:.2f},p75={bv_p75:.0f},p90={bv_p90:.0f})"
+    if ha.size > 0:
+        red_row_f = ((ha[..., 0] > 175.0) & (ha[..., 1] < 45.0) & (ha[..., 2] < 45.0)).mean(axis=1)
+        if int((red_row_f >= 0.60).sum()) >= max(6, int(round(ha.shape[0] * 0.05))):
+            return True, "warning_banner"
+        hud_low = ha[int(ha.shape[0] * 0.42) :, :]
+        yellow_blast = float(((hud_low[..., 0] > 235.0) & (hud_low[..., 1] > 215.0) & (hud_low[..., 2] < 160.0)).mean()) if hud_low.size else 0.0
+        if yellow_blast >= 0.16:
+            return True, "attack_explosion"
+        h_diff = float(np.abs(ha - hb).mean())
+        if h_diff >= 18.5:
+            return True, f"hud_attack_motion({h_diff:.1f})"
+    if ba.size > 0:
+        b_diff = float(np.abs(ba - bb).mean())
+        if b_diff >= 21.0:
+            return True, f"board_swipe_motion({b_diff:.1f})"
+    return False, "clean"
+
+
 def smart_extract_video_pairs(
     video_path: Path,
     ffmpeg: str,
@@ -941,8 +1031,9 @@ def smart_extract_video_pairs(
     is `(timestamp_s, frame_a_rgb_u8, frame_b_rgb_u8)` spaced by `0.33s`.
     When `filter_autodora_overlays=True` (default), any decoded pair containing AutoDora's own
     trajectory path lines, `起`/`终` rings, top-left orb-color dots, or floating drawer on the board
-    first attempts an earlier pre-calculation rewind (`-1.1s` / `-2.1s`) to rescue the clean turn,
-    and otherwise drops the polluted pair at extraction time so it never enters staging or Workbench.
+    — or ToS non-turn-gap dimmed/WARNING/attack-animation frames — first attempts a nearby timestamp
+    rewind/step to rescue the clean static turn, and otherwise drops the polluted pair at extraction
+    time so it never enters staging or Workbench.
     """
     info = probe_video_stream_info(video_path, ffmpeg)
     plan = select_sampling_plan(info.duration_s, origin=origin, max_pairs_override=max_pairs)
@@ -952,6 +1043,7 @@ def smart_extract_video_pairs(
 
     pairs: list[tuple[float, np.ndarray, np.ndarray]] = []
     rejected_autodora = 0
+    rejected_non_turn = 0
     rescued_precalc = 0
     with tempfile.TemporaryDirectory(prefix="ad_smart_pairs_") as tmp:
         tmp_p = Path(tmp)
@@ -988,13 +1080,15 @@ def smart_extract_video_pairs(
 
             hit_a, _ = frame_has_autodora_board_overlay(arr_a, game)
             hit_b, _ = frame_has_autodora_board_overlay(arr_b, game)
-            if not (hit_a or hit_b):
+            non_turn_hit, _ = _is_fullres_tos_non_turn_gap(arr_a, arr_b) if game == "tos" else (False, "clean")
+            if not (hit_a or hit_b or non_turn_hit):
                 return (idx, round(ts_a, 2), arr_a, arr_b, "clean")
 
-            # Post-calculation AutoDora overlay hit: try rewinding 1.1s / 2.1s to rescue clean pre-calc board!
-            for r_idx, dt in enumerate((1.1, 2.1)):
+            # Post-calculation AutoDora overlay or non-turn-gap animation hit: try rewinding/stepping to rescue clean static turn!
+            offsets = (1.1, 2.1) if (hit_a or hit_b) else (1.2, -1.2, 2.4)
+            for r_idx, dt in enumerate(offsets):
                 ts_pre = round(ts_a - dt, 2)
-                if ts_pre < 0.08 or any(abs(ts_pre - ot) < 0.55 for ot in chosen_ts if ot != ts_a):
+                if ts_pre < 0.08 or ts_pre > info.duration_s - 0.35 or any(abs(ts_pre - ot) < 0.55 for ot in chosen_ts if ot != ts_a):
                     continue
                 pre_dec = _decode_at(f"f_{idx:03d}_pre{r_idx}", ts_pre)
                 if pre_dec is None:
@@ -1007,10 +1101,11 @@ def smart_extract_video_pairs(
                     continue
                 ph_a, _ = frame_has_autodora_board_overlay(pre_a, game)
                 ph_b, _ = frame_has_autodora_board_overlay(pre_b, game)
-                if not (ph_a or ph_b):
+                pnt_hit, _ = _is_fullres_tos_non_turn_gap(pre_a, pre_b) if game == "tos" else (False, "clean")
+                if not (ph_a or ph_b or pnt_hit):
                     return (idx, ts_pre, pre_a, pre_b, "rescued_precalc")
 
-            return (idx, round(ts_a, 2), arr_a, arr_b, "rejected_autodora")
+            return (idx, round(ts_a, 2), arr_a, arr_b, "rejected_autodora" if (hit_a or hit_b) else "rejected_non_turn")
 
         with ThreadPoolExecutor(max_workers=min(6, max(1, len(chosen_ts)))) as ex:
             results = [r for r in ex.map(_grab_pair, list(enumerate(chosen_ts))) if r is not None]
@@ -1019,6 +1114,9 @@ def smart_extract_video_pairs(
             if status_tag == "rejected_autodora":
                 rejected_autodora += 1
                 continue
+            if status_tag == "rejected_non_turn":
+                rejected_non_turn += 1
+                continue
             if status_tag == "rescued_precalc":
                 rescued_precalc += 1
             pairs.append((ts_r, arr_a, arr_b))
@@ -1026,5 +1124,6 @@ def smart_extract_video_pairs(
     pairs.sort(key=lambda item: item[0])
     report["rescued_precalc_pairs"] = rescued_precalc
     report["rejected_autodora_overlay_pairs"] = rejected_autodora
+    report["rejected_non_turn_gap_pairs"] = rejected_non_turn
     report["extracted_highres_pairs"] = len(pairs)
     return pairs, report

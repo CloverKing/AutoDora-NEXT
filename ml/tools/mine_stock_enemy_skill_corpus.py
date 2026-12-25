@@ -59,6 +59,7 @@ from ml.tools.clean_game_viewport import (  # noqa: E402
     dhash64_hex,
     locate_clean_viewport,
     resolve_ffmpeg,
+    verify_tos_turn_gap_and_crop,
 )
 from ml.tools.corpus_registry import CorpusRegistry, hamming_hex64  # noqa: E402
 from ml.tools.ingest_user_game_media import (  # noqa: E402
@@ -163,37 +164,36 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _is_clean_tos_battle_frame(rgb: np.ndarray) -> tuple[bool, Any, str]:
+def _is_clean_tos_battle_frame(
+    rgb: np.ndarray,
+    rgb_b: np.ndarray | None = None,
+    *,
+    require_cropped_portrait: bool = False,
+) -> tuple[bool, Any, str]:
     """
-    Verifies a ToS full-screen candidate frame is an actual un-occluded battle scene
-    (rejects menus, team-edit screens, YouTube guide slides, active-skill confirmation
-    modals, attack/combo flashes, and AutoDora overlays while preserving legitimate dark
-    mechanics like black-hole / blackout / question / evil-energy).
+    Verifies a ToS full-screen candidate frame pair is an actual un-occluded, properly aligned
+    turn-gap static battle scene (rejects shifted/cut-off crops, bad aspect ratios, menus,
+    team-edit screens, active-skill modals, dimmed non-turn transitions, WARNING banners,
+    mid-attack/cascade motion, YouTube subtitles, floating toasts, and AutoDora overlays).
     Returns `(is_clean, viewport_result_or_None, reason)`.
     """
-    h, w, _ = rgb.shape
-    if h < 480 or w < 240:
-        return False, None, "too_small"
-    ad_hit, ad_reason = frame_has_autodora_board_overlay(rgb, "tos")
-    if ad_hit:
-        return False, None, f"autodora:{ad_reason}"
-    vp = locate_clean_viewport("tos", [rgb])
-    if vp is None:
-        return False, None, "no_board_viewport"
-    vx0, vy0, vx1, vy1 = vp.viewport_box
-    vp_rgb = rgb[vy0:vy1, vx0:vx1]
-    if _detect_popup_modal(vp_rgb):
-        return False, vp, "popup_modal"
+    ok_tg, vp, reason = verify_tos_turn_gap_and_crop(
+        rgb, rgb_b, allow_popup=False, require_cropped_portrait=require_cropped_portrait
+    )
+    if not ok_tg or vp is None:
+        return False, vp, reason
     bx0, by0, bx1, by1 = vp.board_box
     hx0, hy0, hx1, hy1 = vp.hud_box
     board_a = rgb[by0:by1, bx0:bx1]
     hud_a = rgb[hy0:hy1, hx0:hx1]
+    board_b = rgb_b[by0:by1, bx0:bx1] if (rgb_b is not None and rgb_b.shape == rgb.shape) else None
     bc, hc, br, hr = _classify_region_cleanliness(
         board_a,
         hud_a,
         used_fallback_geom=False,
         cols=int(vp.cols),
         rows=int(vp.rows),
+        board_b=board_b,
     )
     if not bc:
         return False, vp, f"dirty_board:{br}"
@@ -535,12 +535,14 @@ def mine_batch_p1a_corpus_lake(
                 skipped_already_enqueued += 1
                 continue
             va: Path = cand["_va"]
+            vb: Path = cand["_vb"]
             try:
                 rgb = np.asarray(Image.open(va).convert("RGB"), dtype=np.uint8)
+                rgb_b = np.asarray(Image.open(vb).convert("RGB"), dtype=np.uint8) if (vb.is_file() and vb != va) else None
             except Exception:
                 continue
-            # Reject menus, active-skill modals, YouTube guide text cards, attack flashes, or AutoDora overlays
-            ok_battle, _vp, reason = _is_clean_tos_battle_frame(rgb)
+            # Reject shifted/cut-off crops, dimmed non-turn frames, attacks, modals, subtitles, or AutoDora overlays
+            ok_battle, _vp, reason = _is_clean_tos_battle_frame(rgb, rgb_b, require_cropped_portrait=True)
             if not ok_battle:
                 if reason.startswith("autodora:"):
                     skipped_autodora += 1
@@ -659,7 +661,7 @@ def mine_batch_p1b_20261125_screenshots(
                 skipped_dup += 1
                 continue
             rgb = np.asarray(im, dtype=np.uint8)
-            ok_battle, _vp, reason = _is_clean_tos_battle_frame(rgb)
+            ok_battle, _vp, reason = _is_clean_tos_battle_frame(rgb, require_cropped_portrait=True)
             if not ok_battle:
                 if reason.startswith("autodora:"):
                     skipped_autodora += 1
@@ -833,7 +835,7 @@ def mine_batch_p2_remine_videos(
         v_novp = 0
 
         for p_i, (ts_s, fa, fb) in enumerate(pairs):
-            ok_a, vp, reason_a = _is_clean_tos_battle_frame(fa)
+            ok_a, vp, reason_a = _is_clean_tos_battle_frame(fa, fb)
             if not ok_a or vp is None:
                 if reason_a.startswith("autodora:"):
                     v_ad += 1
@@ -842,12 +844,7 @@ def mine_batch_p2_remine_videos(
                     v_novp += 1
                     total_skipped_no_vp += 1
                 continue
-            ad_b, _ = frame_has_autodora_board_overlay(fb, "tos")
-            if ad_b:
-                v_ad += 1
-                total_skipped_autodora += 1
-                continue
-            # Crop active gameplay column on 16:9 YouTube recordings so stored RAW_SCENE is clean portrait viewport!
+            # Keep full native portrait height on phone videos; crop 16:9 YouTube sidebars tightly!
             vx0, vy0, vx1, vy1 = vp.viewport_box
             va_rgb = fa[vy0:vy1, vx0:vx1]
             vb_rgb = fb[vy0:vy1, vx0:vx1]

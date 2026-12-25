@@ -85,6 +85,7 @@ from ml.tools.clean_game_viewport import (  # noqa: E402
     is_authentic_title,
     locate_clean_viewport,
     resolve_ffmpeg,
+    verify_tos_turn_gap_and_crop,
 )
 from ml.tools.corpus_registry import CorpusRegistry, VALID_GAMES  # noqa: E402
 from ml.tools.smart_video_sampler import probe_video_stream_info, smart_extract_video_pairs  # noqa: E402
@@ -676,6 +677,12 @@ def ingest_user_game_media(
             rows=rows,
             board_b=board_b,
         )
+        # For ToS real battle frames, also enforce calibrated turn-gap & crop-alignment gate
+        if game == "tos" and not used_fallback and board_clean and hud_clean:
+            ok_tg, _vp_tg, tg_reason = verify_tos_turn_gap_and_crop(fa, fb, vp=vp, allow_popup=False)
+            if not ok_tg:
+                board_clean, hud_clean = False, False
+                board_reason, hud_reason = tg_reason, tg_reason
 
         ba_p_str, bb_p_str, hd_p_str, ta_p_str, tb_p_str, audit_p_str = "", "", "", "", "", ""
         if board_clean:
@@ -829,9 +836,15 @@ def ingest_user_game_media(
         try:
             eff_vid_wb = video_id.strip() or f"{stem_clean}_{file_sha[:8]}"
             for sc in scenes:
-                if sc.get("board_reason") == "no_game_board_detected" and not sc.get("hud_clean"):
+                b_rsn = str(sc.get("board_reason", ""))
+                if b_rsn == "no_game_board_detected" and not sc.get("hud_clean"):
                     continue
-                if str(sc.get("board_reason", "")).startswith("autodora_"):
+                if b_rsn.startswith((
+                    "autodora_", "autodora:", "dimmed_non_turn:", "warning_banner:",
+                    "attack_explosion:", "hud_attack_motion:", "board_swipe_cascade:",
+                    "skyfall_holes:", "bad_aspect:", "shifted_cols:", "shifted_rows:",
+                    "partial_width:", "floating_toast_pill:", "subtitle_overlay:",
+                )):
                     continue
                 sid_enq = enqueue_raw_frame_pair_into_db(
                     wb_db,

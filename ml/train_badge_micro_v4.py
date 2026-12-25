@@ -979,6 +979,13 @@ def train_and_export_badge_micro_v4(
     vm = ev_full["masks"][is_board_cell]
     all_real = np.ones((len(vp),), dtype=bool)
 
+    prev_meta_d: dict[str, Any] = {}
+    if (stage2_finetune or resume_ckpt is not None) and meta_out.is_file():
+        try:
+            prev_meta_d = json.loads(meta_out.read_text(encoding="utf-8"))
+        except Exception:
+            prev_meta_d = {}
+
     haz_ths, haz_metrics = _calibrate_v4_thresholds_with_single_video_support(
         vp[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
         vt[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
@@ -987,6 +994,7 @@ def train_and_export_badge_micro_v4(
         all_tr_m[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
         HAZARD_NAMES,
         all_real_mask=all_real,
+        prior_thresholds=prev_meta_d.get("hazard_thresholds"),
     )
     ovl_ths, ovl_metrics = _calibrate_v4_thresholds_with_single_video_support(
         vp[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
@@ -996,6 +1004,7 @@ def train_and_export_badge_micro_v4(
         all_tr_m[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
         TILE_OVERLAY_NAMES,
         all_real_mask=all_real,
+        prior_thresholds=prev_meta_d.get("tile_overlay_thresholds"),
     )
     extra_ths, extra_metrics = _calibrate_v4_thresholds_with_single_video_support(
         vp[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
@@ -1005,6 +1014,7 @@ def train_and_export_badge_micro_v4(
         all_tr_m[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
         EXTRA_STATE_NAMES_V4,
         all_real_mask=all_real,
+        prior_thresholds=prev_meta_d.get("extra_state_thresholds"),
     )
     active_haz = sum(1 for m in haz_metrics.values() if not m["fail_safe"])
     active_ovl = sum(1 for m in ovl_metrics.values() if not m["fail_safe"])

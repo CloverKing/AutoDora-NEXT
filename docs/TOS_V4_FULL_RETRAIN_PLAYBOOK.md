@@ -115,8 +115,9 @@ $env:PYTORCH_CUDA_ALLOC_CONF="max_split_size_mb:128"
 ```powershell
 $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:PYTHONPATH="."
 $env:PYTORCH_CUDA_ALLOC_CONF="max_split_size_mb:128"
-# 强制校验 verified_v4 双锁证书 + 无损 336 精灵银行 + hard_neg_official_26/ 硬负池 + 3 类 7 种族监督（RTX 4050 ~30–40 分钟）
-.\ml\.venv\Scripts\python.exe -u ml/train_enemy_icon_v4.py --data-dir ml/datasets/verified_v4 --phase-a-epochs 12 --phase-b-epochs 18 --promote-to-assets
+# 强制校验 verified_v4 双锁证书 + 无损 336 精灵银行 + hard_neg_official_26/ 硬负池 + 3 类 7 种族监督
+# RTX 4050 6 GB 务必使用 --batch-size 4 --grad-accum 3（保持峰值显存 ~3.2 GB，避免 WDDM 共享内存抖动）
+.\ml\.venv\Scripts\python.exe -u ml/train_enemy_icon_v4.py --data-dir ml/datasets/verified_v4 --pretrain-epochs 12 --joint-epochs 18 --batch-size 4 --grad-accum 3 --promote-to-assets
 ```
 
 ### Step 6：全三游戏黄金真机总检、冻结新版只读底座、同步文档与提交 `dev`

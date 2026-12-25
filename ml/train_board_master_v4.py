@@ -631,6 +631,7 @@ def _calibrate_v4_thresholds_with_single_video_support(
     tr_msks: np.ndarray,
     names: list[str],
     all_real_mask: np.ndarray,
+    prior_thresholds: dict[str, float] | None = None,
 ) -> tuple[dict[str, float], dict[str, Any]]:
     """
     Pure-real `27,000+`-cell zero/near-zero-FP threshold calibration:
@@ -706,6 +707,23 @@ def _calibrate_v4_thresholds_with_single_video_support(
                 metrics[name]["fp"] = fp_cnt
                 metrics[name]["val_neg_fp"] = fp_cnt
                 metrics[name]["recall"] = round(tp_at / max(1, pos_cnt), 4) if pos_cnt > 0 else 0.0
+        elif not found and prior_thresholds and name in prior_thresholds and name != "ICE_SEALED":
+            prev_th = float(prior_thresholds[name])
+            if 0.50 <= prev_th < 1.0 and (~yt).any():
+                neg_p = yp[~yt]
+                adj_th = float(max(prev_th, min(0.985, float(np.quantile(neg_p, 0.9998)) + 0.02)))
+                fp_cnt = int((neg_p >= adj_th).sum())
+                fp_rate = fp_cnt / float(len(neg_p))
+                if fp_rate <= 0.0005:
+                    tp_at = int((yp[yt] >= adj_th).sum()) if pos_cnt > 0 else 0
+                    ths[name] = round(adj_th, 3)
+                    metrics[name]["threshold"] = round(adj_th, 3)
+                    metrics[name]["fail_safe"] = False
+                    metrics[name]["calibration_mode"] = "stage2_prior_verified_zero_fp"
+                    metrics[name]["tp"] = tp_at
+                    metrics[name]["fp"] = fp_cnt
+                    metrics[name]["val_neg_fp"] = fp_cnt
+                    metrics[name]["recall"] = round(tp_at / max(1, pos_cnt), 4) if pos_cnt > 0 else 0.0
     return ths, metrics
 
 
@@ -1174,6 +1192,13 @@ def train_and_export_board_master_v4(
     vm65 = ev65["masks"].reshape(-1, OUTPUT_DIM_V4)
     all_real_mask = np.ones((len(vp65),), dtype=bool)
 
+    prev_meta_d: dict[str, Any] = {}
+    if (stage2_finetune or resume_ckpt is not None) and meta_out.is_file():
+        try:
+            prev_meta_d = json.loads(meta_out.read_text(encoding="utf-8"))
+        except Exception:
+            prev_meta_d = {}
+
     haz_ths, haz_metrics = _calibrate_v4_thresholds_with_single_video_support(
         vp65[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
         vt65[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
@@ -1182,6 +1207,7 @@ def train_and_export_board_master_v4(
         all_tr_m[:, SLICE_HAZARDS[0] : SLICE_HAZARDS[1]],
         HAZARD_NAMES,
         all_real_mask=all_real_mask,
+        prior_thresholds=prev_meta_d.get("hazard_thresholds"),
     )
     ovl_ths, ovl_metrics = _calibrate_v4_thresholds_with_single_video_support(
         vp65[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
@@ -1191,6 +1217,7 @@ def train_and_export_board_master_v4(
         all_tr_m[:, SLICE_TILE_OVERLAY[0] : SLICE_TILE_OVERLAY[1]],
         TILE_OVERLAY_NAMES,
         all_real_mask=all_real_mask,
+        prior_thresholds=prev_meta_d.get("tile_overlay_thresholds"),
     )
     extra_ths, extra_metrics = _calibrate_v4_thresholds_with_single_video_support(
         vp65[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
@@ -1200,6 +1227,7 @@ def train_and_export_board_master_v4(
         all_tr_m[:, SLICE_EXTRA_STATES_V4[0] : SLICE_EXTRA_STATES_V4[1]],
         EXTRA_STATE_NAMES_V4,
         all_real_mask=all_real_mask,
+        prior_thresholds=prev_meta_d.get("extra_state_thresholds"),
     )
     active_haz = sum(1 for m in haz_metrics.values() if not m["fail_safe"])
     active_ovl = sum(1 for m in ovl_metrics.values() if not m["fail_safe"])
