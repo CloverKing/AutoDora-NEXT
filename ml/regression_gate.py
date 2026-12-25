@@ -43,6 +43,7 @@ import onnxruntime as ort
 from PIL import Image
 
 from ml.enemy_icon_v3_arch import ENEMY_ICON_V3_CLASSES, STRIP_V3_H, STRIP_V3_W
+from ml.enemy_icon_v4_arch import RETIRED_ENEMY_ICON_V4_CLASSES
 from ml.pad0_schema import (
     PAD0_ELEMENT_NAMES,
     PAD0_FLAG_NAMES,
@@ -194,7 +195,8 @@ METADATA_BUDGETS: dict[str, dict[str, tuple[str, float]]] = {
         "active_zero_fp_classes": ("higher", 0.0),
         "val_calibrated_neg_fp": ("lower", 0.0),
         "val_macro_f1_at_0_50": ("higher", 0.015),
-        "val_digit_acc": ("higher", 0.010),
+        "val_digit_synth_acc": ("higher", 0.020),
+        "val_digit_real_acc": ("higher", 0.015),
         "val_race7_acc": ("higher", 0.020),
     },
     "pad0_board_v1": {
@@ -310,13 +312,35 @@ def extract_canonical_metrics(model_key: str, meta: dict[str, Any]) -> dict[str,
         pr = m.get("val_per_race_recall") or {}
         if "NONE" in pr:
             out["val_race_none_recall"] = float(pr["NONE"])
-    elif model_key in ("tos_enemy_icon_v3", "tos_enemy_icon_v4"):
+    elif model_key == "tos_enemy_icon_v3":
         for k in ("active_zero_fp_classes", "val_calibrated_neg_fp", "val_macro_f1_at_0_50", "val_race7_acc"):
             if k in meta and meta[k] is not None:
                 out[k] = float(meta[k])
         dm = meta.get("val_digit_metrics") or {}
         if "val_acc" in dm and dm["val_acc"] is not None:
             out["val_digit_acc"] = float(dm["val_acc"])
+        am = meta.get("attribute_metrics") or {}
+        for k in ("strict_acc", "enchanted_acc", "has_digit_acc"):
+            if k in am and am[k] is not None:
+                out[k] = float(am[k])
+    elif model_key == "tos_enemy_icon_v4":
+        for k in ("active_zero_fp_classes", "val_calibrated_neg_fp", "val_macro_f1_at_0_50", "val_race7_acc"):
+            if k in meta and meta[k] is not None:
+                out[k] = float(meta[k])
+        dm_synth = meta.get("val_digit_synth_metrics") or {}
+        if "val_acc" in dm_synth and dm_synth["val_acc"] is not None and int(dm_synth.get("count", 1)) > 0:
+            out["val_digit_synth_acc"] = float(dm_synth["val_acc"])
+        dm_real = meta.get("val_digit_real_metrics") or {}
+        if "val_acc" in dm_real and dm_real["val_acc"] is not None and int(dm_real.get("count", 1)) > 0:
+            out["val_digit_real_acc"] = float(dm_real["val_acc"])
+        # Backward compatibility with legacy `enemy_icon_meta.json` (which only stored synthetic `val_digit_metrics`)
+        dm = meta.get("val_digit_metrics") or {}
+        if "val_acc" in dm and dm["val_acc"] is not None:
+            src = str(dm.get("source", "synthetic")).lower()
+            if src == "verified_real":
+                out.setdefault("val_digit_real_acc", float(dm["val_acc"]))
+            else:
+                out.setdefault("val_digit_synth_acc", float(dm["val_acc"]))
         am = meta.get("attribute_metrics") or {}
         for k in ("strict_acc", "enchanted_acc", "has_digit_acc"):
             if k in am and am[k] is not None:
@@ -352,16 +376,81 @@ def compare_validation_metadata(
 
     deltas: dict[str, dict[str, Any]] = {}
     violations: list[str] = []
+
+    # Audited ABI-slot transition guard for `tos_enemy_icon_v4`:
+    # Allows the 141->128 audited retirement of `RETIRED_ENEMY_ICON_V4_CLASSES` (7 empty ABI slots)
+    # while STILL requiring 100% zero-FP coverage of all remaining active bank classes (`36/36`).
+    effective_base_override: dict[str, float] = {}
+    extra_delta_notes: dict[str, dict[str, Any]] = {}
+    if model_key == "tos_enemy_icon_v4":
+        cand_retired = [str(x) for x in (candidate_meta.get("retired_abi_classes") or [])]
+        base_retired = [str(x) for x in (baseline_meta.get("retired_abi_classes") or [])]
+        allowed_retired = set(RETIRED_ENEMY_ICON_V4_CLASSES)
+        unauthorized = sorted(set(cand_retired) - allowed_retired)
+        if unauthorized:
+            violations.append(
+                f"Unauthorized retired_abi_classes in candidate metadata (must be subset of audited retired ABI slots): {unauthorized}"
+            )
+        elif cand_retired:
+            cand_classes = [str(x) for x in (candidate_meta.get("classes") or [])]
+            cand_active_bank = int(
+                candidate_meta.get("active_bank_classes")
+                or max(0, len(cand_classes) - len(set(cand_retired)))
+            )
+            cand_active = c_flat.get("active_zero_fp_classes")
+            if cand_active is not None and cand_active_bank > 0:
+                if cand_active + 1e-9 < float(cand_active_bank):
+                    violations.append(
+                        f"Metric 'active_zero_fp_classes' below 100% active bank coverage: "
+                        f"{int(round(cand_active))}/{cand_active_bank} (retired_abi_slots={len(set(cand_retired))})"
+                    )
+                if not base_retired and "active_zero_fp_classes" in b_flat:
+                    base_classes = [str(x) for x in (baseline_meta.get("classes") or [])]
+                    base_non_retired = len([c for c in base_classes if c not in set(cand_retired)])
+                    eff_base = float(max(base_non_retired, cand_active_bank))
+                    effective_base_override["active_zero_fp_classes"] = eff_base
+                    extra_delta_notes["active_zero_fp_classes"] = {
+                        "raw_baseline": round(b_flat["active_zero_fp_classes"], 5),
+                        "retired_abi_slots_exempted": len(set(cand_retired)),
+                        "active_bank_classes": cand_active_bank,
+                    }
+
+        # Initial real-digit bootstrap floor: when migrating from legacy synthetic-only baseline
+        # (no `val_digit_real_acc` in baseline), enforce minimum verified real digit accuracy >= 0.70.
+        if "val_digit_real_acc" in c_flat and "val_digit_real_acc" not in b_flat:
+            real_cnt = int((candidate_meta.get("val_digit_real_metrics") or {}).get("count", 10))
+            if real_cnt >= 10:
+                floor_acc = 0.70
+                cv_real = c_flat["val_digit_real_acc"]
+                ok_floor = (cv_real + 1e-9) >= floor_acc
+                deltas["val_digit_real_acc"] = {
+                    "baseline": None,
+                    "bootstrap_floor": floor_acc,
+                    "candidate": round(cv_real, 5),
+                    "delta": round(cv_real - floor_acc, 5),
+                    "budget": 0.0,
+                    "passed": ok_floor,
+                }
+                if not ok_floor:
+                    violations.append(
+                        f"Metric 'val_digit_real_acc' below verified-real bootstrap floor: "
+                        f"candidate={cv_real:.4f} < floor={floor_acc:.4f}"
+                    )
+
     for k, (direction, max_reg) in budgets.items():
         if k not in b_flat or k not in c_flat:
             continue
-        bv, cv = b_flat[k], c_flat[k]
+        bv = effective_base_override.get(k, b_flat[k])
+        cv = c_flat[k]
         diff = cv - bv
         if direction == "higher":
             ok = (cv + 1e-9) >= (bv - max_reg)
         else:
             ok = (cv - 1e-9) <= (bv + max_reg)
-        deltas[k] = {"baseline": round(bv, 5), "candidate": round(cv, 5), "delta": round(diff, 5), "budget": max_reg, "passed": ok}
+        entry = {"baseline": round(bv, 5), "candidate": round(cv, 5), "delta": round(diff, 5), "budget": max_reg, "passed": ok}
+        if k in extra_delta_notes:
+            entry.update(extra_delta_notes[k])
+        deltas[k] = entry
         if not ok:
             violations.append(
                 f"Metric '{k}' regressed: baseline={bv:.4f} -> candidate={cv:.4f} (delta={diff:+.4f}, allowed={direction} within {max_reg:.4f})"

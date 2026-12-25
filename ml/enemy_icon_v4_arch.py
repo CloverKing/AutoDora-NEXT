@@ -58,6 +58,18 @@ BG_CLASS_IDX = NUM_ENEMY_ICON_V4_CLASSES                # 43 = explicit BACKGROU
 NUM_ROI_VERIFY_CLASSES = NUM_ENEMY_ICON_V4_CLASSES + 1  # 44
 ROI_EXPAND_RATIO = 1.18
 
+# Canonical audited 7 empty ABI slots intentionally retired in the 141->128 enemy skill audit
+# (kept in `ENEMY_ICON_V4_CLASSES` solely for 43-class ONNX ABI backward compatibility).
+RETIRED_ENEMY_ICON_V4_CLASSES: tuple[str, ...] = (
+    "ICON_FORBID_CROSS",
+    "ICON_SQUARE_2X2",
+    "ICON_SQUARE_3X3",
+    "ICON_MAX_ELEM_ORBS",
+    "ICON_COLUMN_CLEAR",
+    "ICON_ORB_GROUP_SIZE",
+    "ICON_ODD_EVEN_COMBO",
+)
+
 
 def in_graph_roi_crop(
     image: torch.Tensor,

@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from ml.enemy_icon_v4_arch import RETIRED_ENEMY_ICON_V4_CLASSES  # noqa: E402
 from ml.export_onnx import export_pad0_board_to_onnx  # noqa: E402
 from ml.pad0_board_arch import Pad0BoardNetV1  # noqa: E402
 from ml.regression_gate import (  # noqa: E402
@@ -32,6 +33,8 @@ from ml.regression_gate import (  # noqa: E402
     compare_validation_metadata,
     evaluate_and_promote_candidate,
 )
+from ml.tools.v3_annotator.exporter import assign_stratified_video_splits  # noqa: E402
+from ml.tools.v3_annotator.schema_v3 import ENEMY_ICON_V4_CLASSES  # noqa: E402
 from ml.supplement_loader import (  # noqa: E402
     cap_supplement_weights,
     discover_supplement_pack_dirs,
@@ -241,6 +244,95 @@ class TestRegressionGateAndSupplements(unittest.TestCase):
             self.assertIsNotNone(rep["backup_dir"])
             self.assertTrue((Path(rep["backup_dir"]) / "pad0_board_v1.onnx").is_file())
             self.assertEqual(json.loads(prod_meta.read_text(encoding="utf-8"))["real_val_metrics"]["basic6_acc"], 0.981)
+
+    def test_enemy_icon_v4_audited_abi_retirement_and_dual_track_digit_gate(self) -> None:
+        legacy_classes = [c for c in ENEMY_ICON_V4_CLASSES if c != "ICON_VOID_MARK"]  # 42 legacy classes
+        legacy_base = {
+            "classes": legacy_classes,
+            "active_zero_fp_classes": 42,
+            "val_calibrated_neg_fp": 0,
+            "val_digit_metrics": {"val_acc": 0.9804, "op_acc": 0.9858, "unit_acc": 0.9831},
+            "val_race7_acc": 1.0,
+        }
+        cand_ok = {
+            "classes": list(ENEMY_ICON_V4_CLASSES),  # 43 classes (36 active + 7 audited retired)
+            "active_zero_fp_classes": 36,
+            "active_bank_classes": 36,
+            "retired_abi_classes": list(RETIRED_ENEMY_ICON_V4_CLASSES),
+            "val_calibrated_neg_fp": 0,
+            "val_digit_metrics": {"val_acc": 0.7500, "source": "verified_real", "count": 70},
+            "val_digit_real_metrics": {"val_acc": 0.7500, "source": "verified_real", "count": 70},
+            "val_digit_synth_metrics": {"val_acc": 0.9750, "source": "synthetic_benchmark", "count": 400},
+            "val_race7_acc": 1.0,
+        }
+        res_ok = compare_validation_metadata("tos_enemy_icon_v4", legacy_base, cand_ok)
+        self.assertTrue(res_ok["passed"], f"Expected PASS, got violations: {res_ok['violations']}")
+        self.assertEqual(res_ok["deltas"]["active_zero_fp_classes"]["retired_abi_slots_exempted"], 7)
+
+        # Dropping 1 active class (35/36) MUST still FAIL!
+        cand_drop = json.loads(json.dumps(cand_ok))
+        cand_drop["active_zero_fp_classes"] = 35
+        res_drop = compare_validation_metadata("tos_enemy_icon_v4", legacy_base, cand_drop)
+        self.assertFalse(res_drop["passed"])
+
+        # Attempting to retire an unauthorized active class MUST FAIL!
+        cand_unauth = json.loads(json.dumps(cand_ok))
+        cand_unauth["retired_abi_classes"] = [*RETIRED_ENEMY_ICON_V4_CLASSES, "ICON_PUZZLE"]
+        res_unauth = compare_validation_metadata("tos_enemy_icon_v4", legacy_base, cand_unauth)
+        self.assertFalse(res_unauth["passed"])
+        self.assertTrue(any("Unauthorized" in v for v in res_unauth["violations"]))
+
+        # Real-digit bootstrap below 0.70 floor MUST FAIL!
+        cand_low_real = json.loads(json.dumps(cand_ok))
+        cand_low_real["val_digit_real_metrics"]["val_acc"] = 0.62
+        res_low_real = compare_validation_metadata("tos_enemy_icon_v4", legacy_base, cand_low_real)
+        self.assertFalse(res_low_real["passed"])
+
+        # Synthetic digit benchmark regressing > 0.020 MUST FAIL!
+        cand_low_synth = json.loads(json.dumps(cand_ok))
+        cand_low_synth["val_digit_synth_metrics"]["val_acc"] = 0.950
+        res_low_synth = compare_validation_metadata("tos_enemy_icon_v4", legacy_base, cand_low_synth)
+        self.assertFalse(res_low_synth["passed"])
+
+    def test_stratified_video_split_balances_rare_mechanics_with_zero_leakage(self) -> None:
+        rows = []
+        # 1 singleton video with ICE_SEALED -> MUST land in train (never train=0!)
+        rows.append({
+            "game": "tos", "kind": "BOARD_PAIR", "video_id": "v_singleton_ice", "cols": 6, "rows": 5,
+            "annotation_json": json.dumps({"cols": 6, "rows": 5, "cells": [{"hazards": ["ICE_SEALED"], "overlays": [], "race": "NONE", "corner_mark": "NONE"}]}),
+        })
+        # 2 videos with WEATHERED -> MUST land 1 in train AND 1 in val!
+        for i in range(2):
+            rows.append({
+                "game": "tos", "kind": "BOARD_PAIR", "video_id": f"v_weathered_{i}", "cols": 6, "rows": 5,
+                "annotation_json": json.dumps({"cols": 6, "rows": 5, "cells": [{"hazards": ["WEATHERED"], "overlays": [], "race": "NONE", "corner_mark": "NONE"}]}),
+            })
+        # 3 videos with BLACK_WHITE -> MUST cover BOTH train and val!
+        for i in range(3):
+            rows.append({
+                "game": "tos", "kind": "BOARD_PAIR", "video_id": f"v_bw_{i}", "cols": 6, "rows": 5,
+                "annotation_json": json.dumps({"cols": 6, "rows": 5, "cells": [{"hazards": ["BLACK_WHITE"], "overlays": [], "race": "NONE", "corner_mark": "NONE"}]}),
+            })
+        # 2 videos with pure negative UPPER_STRIP -> MUST cover BOTH train and val!
+        for i in range(2):
+            rows.append({
+                "game": "tos", "kind": "UPPER_STRIP", "video_id": f"v_pure_neg_{i}", "cols": 6, "rows": 5,
+                "annotation_json": json.dumps({"boxes": [], "is_clean_negative": True}),
+            })
+        # Add 12 plain videos so overall ratio stays well-behaved
+        for i in range(12):
+            rows.append({
+                "game": "tos", "kind": "BOARD_PAIR", "video_id": f"v_plain_{i:02d}", "cols": 6, "rows": 5,
+                "annotation_json": json.dumps({"cols": 6, "rows": 5, "cells": [{"hazards": [], "overlays": [], "race": "NONE", "corner_mark": "NONE"}]}),
+            })
+
+        split_map, stats = assign_stratified_video_splits(rows, val_ratio=0.20)
+        self.assertEqual(split_map[("tos", "v_singleton_ice")], "train")
+        self.assertEqual({split_map[("tos", "v_weathered_0")], split_map[("tos", "v_weathered_1")]}, {"train", "val"})
+        self.assertEqual({split_map[("tos", f"v_bw_{i}")] for i in range(3)}, {"train", "val"})
+        self.assertEqual({split_map[("tos", "v_pure_neg_0")], split_map[("tos", "v_pure_neg_1")]}, {"train", "val"})
+        self.assertEqual(stats["tos"]["multi_video_tags_both_splits"], stats["tos"]["multi_video_tags_total"])
+        self.assertEqual(stats["tos"]["singleton_tags_in_train"], stats["tos"]["singleton_tags_total"])
 
 
 if __name__ == "__main__":

@@ -52,6 +52,7 @@ from ml.enemy_icon_v4_arch import (  # noqa: E402
     GRID_V4_W,
     NUM_ENEMY_ICON_V4_CLASSES,
     NUM_ROI_VERIFY_CLASSES,
+    RETIRED_ENEMY_ICON_V4_CLASSES,
     STRIP_V4_H,
     STRIP_V4_W,
     TOPK_V4_INSTANCES,
@@ -1848,10 +1849,29 @@ def train_and_export_enemy_icon_v4(
     best_ep = 0
     history: list[dict[str, Any]] = []
     dig_rng = random.Random(2026)
+    dig_va_synth = _build_synth_digit_val_set(count=400, seed=9091)
+    if dig_tr is not None and len(dig_tr["images"]) > 0:
+        _pb_bg_imgs = dig_tr["images"]
+        _pb_bg_val = dig_tr["digit_value"]
+        _pb_bg_op = dig_tr["op_idx"]
+        _pb_bg_unit = dig_tr["unit_idx"]
+    else:
+        _pb_bg_imgs = np.stack(
+            [np.full((DIGIT_ROI_H, DIGIT_ROI_W, 3), c, dtype=np.uint8) for c in ((28, 32, 46), (52, 34, 30), (30, 48, 36))],
+            axis=0,
+        )
+        _pb_bg_val = np.full((len(_pb_bg_imgs),), 100, dtype=np.int64)
+        _pb_bg_op = np.zeros((len(_pb_bg_imgs),), dtype=np.int64)
+        _pb_bg_unit = np.zeros((len(_pb_bg_imgs),), dtype=np.int64)
+    phase_b_dyn_digit_ds = DynamicIconDigitTrainDataset(
+        _pb_bg_imgs, _pb_bg_val, _pb_bg_op, _pb_bg_unit, dynamic_per_epoch=4000, seed=3037
+    )
+    dig_synth_cursor = 0
 
     for ep in range(1, joint_epochs + 1):
         t0 = time.time()
         strip_ds.set_epoch(ep)
+        phase_b_dyn_digit_ds.set_epoch(ep)
         if lora_session:
             set_lora_train_mode(model, freeze_bn_stats=True)
         else:
@@ -1878,29 +1898,48 @@ def train_and_export_enemy_icon_v4(
                 roi_out = model.roi_verifier.forward_logits(crops)
                 loss_s2 = _compute_stage2_loss(roi_out, t_cls, t_attr9, t_elk, t_race, t_dv, t_do, t_du)
 
-                loss_dig_aux = loss_s1 * 0.0
-                if dig_tr is not None and len(dig_tr["images"]) >= 24:
-                    d_idxs = [dig_rng.randrange(len(dig_tr["images"])) for _ in range(24)]
-                    dx = torch.from_numpy(dig_tr["images"][d_idxs]).to(device).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
-                    dv_t = torch.from_numpy(dig_tr["digit_value"][d_idxs]).to(device, dtype=torch.long)
-                    do_t = torch.from_numpy(dig_tr["op_idx"][d_idxs]).to(device, dtype=torch.long)
-                    du_t = torch.from_numpy(dig_tr["unit_idx"][d_idxs]).to(device, dtype=torch.long)
-                    dout = model.roi_verifier.forward_logits(dx)
-                    cd_m = du_t == UNIT_TO_IDX["CD_IGNORE"]
-                    l_cd_bg = (
-                        F.cross_entropy(
-                            dout["cls43"][cd_m].float(),
-                            torch.full((int(cd_m.sum()),), BG_CLASS_IDX, dtype=torch.long, device=device),
-                        )
-                        if cd_m.any()
-                        else loss_s1 * 0.0
+                # Mix verified real digit crops + procedural `0..99` digit replay so Phase B
+                # adapts to real battle fonts WITHOUT catastrophically forgetting unseen digits!
+                d_imgs_l: list[np.ndarray] = []
+                d_vals_l: list[int] = []
+                d_ops_l: list[int] = []
+                d_units_l: list[int] = []
+                n_real_dig = 12 if (dig_tr is not None and len(dig_tr["images"]) > 0) else 0
+                n_synth_dig = 24 - n_real_dig
+                if n_real_dig > 0 and dig_tr is not None:
+                    d_idxs = [dig_rng.randrange(len(dig_tr["images"])) for _ in range(n_real_dig)]
+                    for di in d_idxs:
+                        d_imgs_l.append(dig_tr["images"][di])
+                        d_vals_l.append(int(dig_tr["digit_value"][di]))
+                        d_ops_l.append(int(dig_tr["op_idx"][di]))
+                        d_units_l.append(int(dig_tr["unit_idx"][di]))
+                for _ in range(n_synth_dig):
+                    s_im, s_v, s_o, s_u = phase_b_dyn_digit_ds._synth_one(dig_synth_cursor)
+                    dig_synth_cursor += 1
+                    d_imgs_l.append(s_im)
+                    d_vals_l.append(int(s_v))
+                    d_ops_l.append(int(s_o))
+                    d_units_l.append(int(s_u))
+                dx = torch.from_numpy(np.stack(d_imgs_l, axis=0)).to(device).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
+                dv_t = torch.tensor(d_vals_l, device=device, dtype=torch.long)
+                do_t = torch.tensor(d_ops_l, device=device, dtype=torch.long)
+                du_t = torch.tensor(d_units_l, device=device, dtype=torch.long)
+                dout = model.roi_verifier.forward_logits(dx)
+                cd_m = du_t == UNIT_TO_IDX["CD_IGNORE"]
+                l_cd_bg = (
+                    F.cross_entropy(
+                        dout["cls43"][cd_m].float(),
+                        torch.full((int(cd_m.sum()),), BG_CLASS_IDX, dtype=torch.long, device=device),
                     )
-                    loss_dig_aux = (
-                        0.45 * F.cross_entropy(dout["digit_val"].float(), dv_t)
-                        + 0.25 * F.cross_entropy(dout["digit_op"].float(), do_t)
-                        + 0.25 * F.cross_entropy(dout["digit_unit"].float(), du_t)
-                        + 0.35 * l_cd_bg
-                    )
+                    if cd_m.any()
+                    else loss_s1 * 0.0
+                )
+                loss_dig_aux = (
+                    0.45 * F.cross_entropy(dout["digit_val"].float(), dv_t)
+                    + 0.25 * F.cross_entropy(dout["digit_op"].float(), do_t)
+                    + 0.25 * F.cross_entropy(dout["digit_unit"].float(), du_t)
+                    + 0.35 * l_cd_bg
+                )
 
                 loss = (loss_s1 + 1.15 * loss_s2 + loss_dig_aux) / float(max(1, grad_accum))
 
@@ -1954,6 +1993,7 @@ def train_and_export_enemy_icon_v4(
         neg_fp_55 = int((val_probs[val_y.sum(axis=1) == 0] >= 0.55).any(axis=1).sum())
         roi_val = _eval_stage2_roi_val(eval_net.roi_verifier, va_imgs, va_boxes_all, va_neg, device, use_amp, amp_dtype)
         dig_val = _eval_digit_val(eval_net.roi_verifier, dig_va, device, use_amp, amp_dtype)
+        dig_synth_val = _eval_digit_val(eval_net.roi_verifier, dig_va_synth, device, use_amp, amp_dtype)
         race_val = _eval_race_val(eval_net.roi_verifier, va_bank, va_neg, device, use_amp, amp_dtype)
         multi3_rec = _eval_multi_enemy_recall(eval_net, multi3_u8, multi3_boxes, device, use_amp, amp_dtype)
 
@@ -1962,7 +2002,8 @@ def train_and_export_enemy_icon_v4(
             + 0.16 * roi_val["cls43_acc"]
             + 0.12 * roi_val["elem6_exact"]
             + 0.14 * multi3_rec
-            + 0.12 * dig_val["val_acc"]
+            + 0.06 * dig_val["val_acc"]
+            + 0.06 * dig_synth_val["val_acc"]
             + 0.10 * race_val
             + 0.06 * roi_val["bg_veto"]
             - 0.0008 * neg_fp_55
@@ -1980,6 +2021,7 @@ def train_and_export_enemy_icon_v4(
             "val_strict_acc": roi_val["strict_acc"],
             "val_ench_acc": roi_val["ench_acc"],
             "val_digit_acc": round(dig_val["val_acc"], 4),
+            "val_digit_synth_acc": round(dig_synth_val["val_acc"], 4),
             "val_race7_acc": round(race_val, 4),
             "val_multi3_rec": round(multi3_rec, 4),
             "val_neg_fp_055": neg_fp_55,
@@ -2045,9 +2087,18 @@ def train_and_export_enemy_icon_v4(
     cal_neg_fp = int(((val_probs[neg_mask] >= th_vec[None, :]).any(axis=1)).sum())
 
     final_roi = _eval_stage2_roi_val(export_net.roi_verifier, va_imgs, va_boxes_all, va_neg, device, False, amp_dtype)
-    final_dig = _eval_digit_val(export_net.roi_verifier, dig_va, device, False, amp_dtype)
+    final_dig_real = _eval_digit_val(export_net.roi_verifier, dig_va, device, False, amp_dtype)
+    dig_va_synth = _build_synth_digit_val_set(count=400, seed=9091)
+    final_dig_synth = _eval_digit_val(export_net.roi_verifier, dig_va_synth, device, False, amp_dtype)
     final_race = _eval_race_val(export_net.roi_verifier, va_bank, va_neg, device, False, amp_dtype)
     final_multi3 = _eval_multi_enemy_recall(export_net, multi3_u8, multi3_boxes, device, False, amp_dtype)
+
+    active_bank_classes = _active_bank_classes(tr_bank)
+    retired_abi_classes = [c for c in ENEMY_ICON_V4_CLASSES if c not in set(active_bank_classes)]
+    real_dig_cnt = int(len(dig_va["images"])) if (dig_va is not None and "images" in dig_va) else 0
+    final_dig_real_tagged = {**final_dig_real, "count": real_dig_cnt, "source": "verified_real"}
+    final_dig_synth_tagged = {**final_dig_synth, "count": int(len(dig_va_synth["images"])), "source": "synthetic_benchmark"}
+    final_dig = final_dig_real_tagged if real_dig_cnt > 0 else final_dig_synth_tagged
 
     candidate_onnx = run_dir / "candidate_enemy_icon_v4.onnx"
     parity_diff = export_enemy_icon_v4_to_onnx(export_net, candidate_onnx)
@@ -2077,11 +2128,15 @@ def train_and_export_enemy_icon_v4(
         "digit_units": DIGIT_UNITS,
         "class_thresholds": thresholds,
         "active_zero_fp_classes": active_cnt,
+        "active_bank_classes": len(active_bank_classes),
+        "retired_abi_classes": retired_abi_classes,
         "total_classes": NUM_ENEMY_ICON_V4_CLASSES,
         "val_negative_strips": n_val_neg,
         "val_calibrated_neg_fp": cal_neg_fp,
         "val_stage2_roi_metrics": final_roi,
         "val_digit_metrics": final_dig,
+        "val_digit_real_metrics": final_dig_real_tagged,
+        "val_digit_synth_metrics": final_dig_synth_tagged,
         "val_race7_acc": round(final_race, 4),
         "val_multi3_rec": round(final_multi3, 4),
         "supplement_audit": supp_audit,
@@ -2319,6 +2374,40 @@ def _eval_multi_enemy_recall(
                     used_slots.add(best_k)
                     matched_gt += 1
     return float(matched_gt / max(1, total_gt))
+
+
+def _build_synth_digit_val_set(count: int = 400, seed: int = 9091) -> dict[str, np.ndarray]:
+    """Deterministic held-out synthetic digit RoI benchmark (`0..99`, ops, units & `CD_IGNORE`)."""
+    bg_swatches = np.stack(
+        [
+            np.full((DIGIT_ROI_H, DIGIT_ROI_W, 3), c, dtype=np.uint8)
+            for c in ((28, 32, 46), (52, 34, 30), (30, 48, 36), (44, 34, 56), (48, 44, 30), (24, 38, 50))
+        ],
+        axis=0,
+    )
+    n_bg = len(bg_swatches)
+    ds = DynamicIconDigitTrainDataset(
+        bg_swatches,
+        np.full((n_bg,), 100, dtype=np.int64),
+        np.zeros((n_bg,), dtype=np.int64),
+        np.zeros((n_bg,), dtype=np.int64),
+        dynamic_per_epoch=count,
+        seed=seed,
+    )
+    ds.set_epoch(1)
+    imgs, vals, ops, units = [], [], [], []
+    for i in range(count):
+        im, v, o, u = ds._synth_one(i)
+        imgs.append(im)
+        vals.append(int(v))
+        ops.append(int(o))
+        units.append(int(u))
+    return {
+        "images": np.stack(imgs, axis=0),
+        "digit_value": np.asarray(vals, dtype=np.int64),
+        "op_idx": np.asarray(ops, dtype=np.int64),
+        "unit_idx": np.asarray(units, dtype=np.int64),
+    }
 
 
 @torch.no_grad()

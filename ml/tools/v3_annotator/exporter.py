@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,209 @@ def assign_video_split(video_id: str, val_ratio: float = 0.20) -> str:
     """Deterministic `video_id`-level hash split guaranteeing ZERO cross-split video leakage!"""
     h = int(hashlib.md5(video_id.encode("utf-8")).hexdigest()[:8], 16)
     return "val" if (h % 1000) < int(val_ratio * 1000) else "train"
+
+
+def _extract_row_stratification_tags(row: Any, ann: dict[str, Any], game: str) -> set[str]:
+    """Extracts rare-mechanic / icon / negative-strip stratification tags for one verified sample."""
+    tags: set[str] = set()
+    kind = str(row["kind"])
+    if kind == "BOARD_PAIR":
+        cols = int(ann.get("cols", row["cols"] or 6))
+        rows_n = int(ann.get("rows", row["rows"] or 5))
+        if (cols, rows_n) != (6, 5):
+            tags.add(f"GRID_{cols}x{rows_n}")
+        cells = ann.get("cells") or []
+        if game == "tos":
+            if int(ann.get("starting_buoy_col", 0) or 0) > 0:
+                tags.add("TEAM_BUOY")
+            if bool(ann.get("is_disguised_illusion", False)):
+                tags.add("DISGUISED")
+            for c in cells:
+                if c.get("ignore_cell"):
+                    continue
+                if not c.get("hazards_uncertain"):
+                    for h in c.get("hazards") or []:
+                        if h:
+                            tags.add(f"H:{h}")
+                if not c.get("overlays_uncertain"):
+                    for o in c.get("overlays") or []:
+                        if o:
+                            tags.add(f"O:{o}")
+                rc = str(c.get("race", "NONE") or "NONE")
+                if rc not in ("NONE", "UNCERTAIN"):
+                    tags.add(f"R:{rc}")
+                mk = str(c.get("corner_mark", "NONE") or "NONE")
+                if mk not in ("NONE", "UNCERTAIN"):
+                    tags.add(f"M:{mk}")
+        else:
+            for c in cells:
+                if c.get("ignore_cell"):
+                    continue
+                for fl in (c.get("pad_flags") or c.get("hazards") or []):
+                    if fl:
+                        tags.add(f"PF:{fl}")
+    elif kind == "UPPER_STRIP":
+        boxes = ann.get("boxes") or []
+        active_boxes = [b for b in boxes if not b.get("is_hard_negative") and not b.get("is_ignore_region")]
+        if len(boxes) == 0 or (bool(ann.get("is_clean_negative", False)) and len(active_boxes) == 0):
+            tags.add("STRIP_PURE_NEG")
+        for b in active_boxes:
+            cid = str(b.get("class_id") or "")
+            if cid:
+                tags.add(f"IC:{cid}")
+            if not b.get("digit_uncertain") and b.get("has_digit") and b.get("digit_value") is not None:
+                tags.add("IC_DIGIT")
+            if int(b.get("race_idx", 0) or 0) > 0:
+                tags.add("IC_RACE")
+    elif kind == "ENEMY_POPUP":
+        tags.add("POPUP_OCR")
+    return tags
+
+
+def assign_stratified_video_splits(
+    verified_rows: list[Any],
+    *,
+    val_ratio: float = 0.20,
+    locked_splits: dict[str, str] | None = None,
+) -> tuple[dict[tuple[str, str], str], dict[str, Any]]:
+    """
+    Deterministic, zero-video-leakage, rare-mechanic-aware video-level train/val splitter.
+
+    Guarantees per game:
+      1. Every `video_id` is assigned atomically to either `"train"` or `"val"` across ALL kinds
+         (`BOARD_PAIR`, `UPPER_STRIP`, `ENEMY_POPUP`, `badge_micro`).
+      2. Singleton rare tags (`df == 1` video) prefer `"train"` so rare mechanisms are never
+         starved with `train == 0` unless explicitly locked to `"val"`.
+      3. Multi-video tags (`df >= 2` videos) are greedily balanced so BOTH `"train"` and `"val"`
+         receive at least 1 video whenever feasible, while keeping overall sample ratio near `val_ratio`.
+    """
+    locks = locked_splits or {}
+    by_game_vids: dict[str, set[str]] = defaultdict(set)
+    vid_samples: dict[tuple[str, str], int] = Counter()
+    vid_tags: dict[tuple[str, str], set[str]] = defaultdict(set)
+
+    for r in verified_rows:
+        game = str(r["game"] or "tos")
+        if game not in ("tos", "pad0", "pad_classic"):
+            game = "tos"
+        vid = str(r["video_id"])
+        key = (game, vid)
+        by_game_vids[game].add(vid)
+        vid_samples[key] += 1
+        try:
+            ann = json.loads(r["annotation_json"] or "{}")
+        except Exception:
+            ann = {}
+        vid_tags[key].update(_extract_row_stratification_tags(r, ann, game))
+
+    split_map: dict[tuple[str, str], str] = {}
+    stats: dict[str, Any] = {}
+
+    for game, vids in sorted(by_game_vids.items()):
+        tag_to_vids: dict[str, set[str]] = defaultdict(set)
+        for v in vids:
+            for t in vid_tags[(game, v)]:
+                tag_to_vids[t].add(v)
+        df: dict[str, int] = {t: len(vs) for t, vs in tag_to_vids.items()}
+
+        tag_train_cnt: Counter = Counter()
+        tag_val_cnt: Counter = Counter()
+        tag_rem_cnt: Counter = Counter(df)
+        train_samples = 0
+        val_samples = 0
+        total_samples = sum(vid_samples[(game, v)] for v in vids)
+
+        def _commit(v: str, sp: str) -> None:
+            nonlocal train_samples, val_samples
+            split_map[(game, v)] = sp
+            n_s = vid_samples[(game, v)]
+            if sp == "val":
+                val_samples += n_s
+            else:
+                train_samples += n_s
+            for t in vid_tags[(game, v)]:
+                tag_rem_cnt[t] -= 1
+                if sp == "val":
+                    tag_val_cnt[t] += 1
+                else:
+                    tag_train_cnt[t] += 1
+
+        # 1) Honor explicit video split locks first
+        unassigned: list[str] = []
+        for v in sorted(vids):
+            lk = locks.get(v)
+            if lk in ("train", "val"):
+                _commit(v, lk)
+            else:
+                unassigned.append(v)
+
+        # 2) Place rarest-tag videos first, deterministically tie-broken by MD5
+        def _sort_key(v: str) -> tuple[int, int, int, str]:
+            ts = vid_tags[(game, v)]
+            min_df = min((df[t] for t in ts), default=999999)
+            n_rare = sum(1 for t in ts if df[t] <= 5)
+            h_hex = hashlib.md5(f"{game}:{v}".encode("utf-8")).hexdigest()[:8]
+            return (min_df, -n_rare, -vid_samples[(game, v)], h_hex)
+
+        unassigned.sort(key=_sort_key)
+
+        for v in unassigned:
+            ts = vid_tags[(game, v)]
+            n_s = vid_samples[(game, v)]
+            must_train = any(df[t] >= 2 and tag_train_cnt[t] == 0 and (tag_rem_cnt[t] - 1) == 0 for t in ts)
+            must_val = any(
+                df[t] >= 2 and tag_val_cnt[t] == 0 and tag_train_cnt[t] >= 1 and (tag_rem_cnt[t] - 1) == 0
+                for t in ts
+            )
+            has_singleton = any(df[t] == 1 for t in ts)
+
+            need_train = sum(1.0 / df[t] for t in ts if df[t] >= 2 and tag_train_cnt[t] == 0)
+            need_val = sum(
+                1.0 / df[t]
+                for t in ts
+                if df[t] >= 2 and tag_val_cnt[t] == 0 and (tag_train_cnt[t] >= 1 or (tag_rem_cnt[t] - 1) >= 1)
+            )
+            urgent_val = any(df[t] >= 2 and tag_val_cnt[t] == 0 and (tag_rem_cnt[t] - 1) <= 1 for t in ts)
+
+            if must_train:
+                chosen = "train"
+            elif must_val and not has_singleton:
+                chosen = "val"
+            elif has_singleton:
+                chosen = "train"
+            elif need_train > need_val + 1e-6:
+                chosen = "train"
+            elif need_val > need_train + 1e-6:
+                val_cap = max(1, int(round(total_samples * (val_ratio + 0.12))))
+                chosen = "val" if (urgent_val or (val_samples + n_s) <= val_cap) else "train"
+            else:
+                assigned_total = train_samples + val_samples
+                cur_val_frac = (val_samples / float(assigned_total)) if assigned_total > 0 else 0.0
+                if cur_val_frac < val_ratio and (val_samples + n_s) <= max(1, int(round(total_samples * (val_ratio + 0.08)))):
+                    chosen = "val"
+                else:
+                    chosen = "train"
+
+            _commit(v, chosen)
+
+        multi_tags = [t for t, c in df.items() if c >= 2]
+        both_covered = sum(1 for t in multi_tags if tag_train_cnt[t] >= 1 and tag_val_cnt[t] >= 1)
+        single_tags = [t for t, c in df.items() if c == 1]
+        single_in_train = sum(1 for t in single_tags if tag_train_cnt[t] >= 1)
+        stats[game] = {
+            "total_videos": len(vids),
+            "train_videos": sum(1 for v in vids if split_map[(game, v)] == "train"),
+            "val_videos": sum(1 for v in vids if split_map[(game, v)] == "val"),
+            "train_samples": train_samples,
+            "val_samples": val_samples,
+            "actual_val_sample_ratio": round(val_samples / float(max(1, total_samples)), 4),
+            "multi_video_tags_total": len(multi_tags),
+            "multi_video_tags_both_splits": both_covered,
+            "singleton_tags_total": len(single_tags),
+            "singleton_tags_in_train": single_in_train,
+        }
+
+    return split_map, stats
 
 
 def crop_cell_patch_64(board_img: Image.Image, cols: int, rows: int, cell_idx: int, mode: str = "FULL") -> Image.Image:
@@ -374,6 +577,8 @@ def export_verified_v4_dataset(
             continue
         verified_rows.append(r)
 
+    video_split_map, stratification_stats = assign_stratified_video_splits(verified_rows, val_ratio=0.20)
+
     train_vids: dict[str, set[str]] = {"tos": set(), "pad0": set(), "pad_classic": set()}
     val_vids: dict[str, set[str]] = {"tos": set(), "pad0": set(), "pad_classic": set()}
 
@@ -423,7 +628,7 @@ def export_verified_v4_dataset(
         kind = str(r["kind"])
         sid = str(r["sample_id"])
         vid = str(r["video_id"])
-        split = assign_video_split(vid)
+        split = video_split_map.get((game, vid), assign_video_split(vid))
         (val_vids if split == "val" else train_vids)[game].add(vid)
 
         ann = json.loads(r["annotation_json"])
@@ -798,6 +1003,8 @@ def export_verified_v4_dataset(
         "rejected_samples_excluded": rejected_count,
         "total_verified_samples": len(verified_sample_ids),
         "zero_video_leakage_verified": True,
+        "split_strategy": "video_stratified_rare_balanced_v1",
+        "stratification_stats": stratification_stats,
         "verified_counts_by_game_and_kind": dict(counts_by_game_kind),
         "tos_boards_6x5": {"train": n_tos65_tr, "val": n_tos65_va, "total": n_tos65_tr + n_tos65_va},
         "tos_boards_6x8": {"train": n_tos68_tr, "val": n_tos68_va, "total": n_tos68_tr + n_tos68_va},

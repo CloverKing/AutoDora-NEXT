@@ -227,6 +227,12 @@ def _load_existing_wb_raw_hashes(wb_db_path: Path) -> tuple[set[str], dict[str, 
     """
     Loads existing `RAW_SCENE` sample IDs and `(hud_dhash, board_dhash)` pairs from `annotations.sqlite`
     for fast cross-DB deduplication.
+    Notes:
+      - `existing_sids` tracks ALL statuses (avoiding SQLite primary-key collisions).
+      - `by_video` / `all_hud_hashes` exclude `REJECTED` rows from prior automated `stock_p*` or
+        `youtube_download` batches (whose broken legacy crops were intentionally retired and should
+        be re-mined with the fixed viewport/turn-gap extractor), while still honoring every
+        `REVIEWED` / `PENDING` frame AND manually rejected `phone_pull` / `chat_attachment` frames.
     """
     existing_sids: set[str] = set()
     by_video: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -238,10 +244,14 @@ def _load_existing_wb_raw_hashes(wb_db_path: Path) -> tuple[set[str], dict[str, 
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
-            "SELECT sample_id, video_id, media_a_path, status FROM samples WHERE game='tos' AND kind='RAW_SCENE'"
+            "SELECT sample_id, video_id, source_dataset, media_a_path, status FROM samples WHERE game='tos' AND kind='RAW_SCENE'"
         ).fetchall()
         for r in rows:
             existing_sids.add(str(r["sample_id"]))
+            st = str(r["status"] or "")
+            src_ds = str(r["source_dataset"] or "")
+            if st == "REJECTED" and (src_ds.startswith("stock_p") or src_ds == "youtube_download"):
+                continue
             mp = Path(str(r["media_a_path"] or ""))
             if not mp.is_file():
                 continue
@@ -861,9 +871,11 @@ def mine_batch_p2_remine_videos(
 
             sid = f"raw__tos__stock_p2__{vid_id}__r{p_i:03d}_{hh[:6]}"
             if sid in existing_sids:
-                v_dup += 1
-                total_skipped_dup += 1
-                continue
+                sid = f"raw__tos__stock_p2v2__{vid_id}__r{p_i:03d}_{hh[:6]}_{bh[:4]}"
+                if sid in existing_sids:
+                    v_dup += 1
+                    total_skipped_dup += 1
+                    continue
 
             pa = v_dir / f"r{p_i:03d}_t{int(round(ts_s * 10)):05d}_a.png"
             pb = v_dir / f"r{p_i:03d}_t{int(round(ts_s * 10)):05d}_b.png"

@@ -89,9 +89,9 @@ $env:NO_PROXY="127.0.0.1,localhost"; $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $e
 .\ml\.venv\Scripts\python.exe -u ml/tools/build_v3_icon_bank.py
 ```
 > **K.1 必改工程先决保障（已全部落地）**：
-> 1. `exporter.py`：`boards_6x5/6x8` 同步紧凑保存 `team_bar_a/b` + `team_bar_idx`（`#1 BoardMasterV4` 不再丢失 `#87` 头像浮标），并真实裁剪 `48×64` `icon_digits_{train,val}.npz`（`#3 EnemyIconUnifiedV4` 读数头端到端接入真实审校数字切片）；
-> 2. `train_board_master_v4.py`：若某次认证导出尚未含 `6×8` 审校盘，安全跳过 `6×8` 加载而绝不误用 `6×5` 30 格数组冒充 48 格导致张量崩溃；
-> 3. `build_v3_icon_bank.py` & `train_enemy_icon_v4.py`：以像素复核后的 **21 枚 3 类 7 种族映射**（`ICON_RACE_SHIELD` / `ICON_FORBID_ALL` 避消 7 种族彩虹盾 / `ICON_PUZZLE` 7 种族拼图）同时监督 `race8` 头，自动将 `hard_neg_official_26/` 全部 26 项非转珠官方图标（含 `#20 ICON143`、`#33 ICON005/156/006/672..675`、`#86 ICON1600..1606`）并入高优先级硬负池，安全跳过 7 个已退役空 ABI 槽位且保持 43 类 ONNX ABI 100% 向后兼容；
+> 1. `exporter.py`：`boards_6x5/6x8` 同步紧凑保存 `team_bar_a/b` + `team_bar_idx`（`#1 BoardMasterV4` 不再丢失 `#87` 头像浮标），真实裁剪 `48×64` `icon_digits_{train,val}.npz`（`#3 EnemyIconUnifiedV4` 读数头端到端接入真实审校数字切片），并升级 **`assign_stratified_video_splits` 稀缺机制视频级零泄漏分层切分**（确保单视频稀缺机制 100% 进 `train`、多视频稀缺机制与纯负顶栏同时覆盖 `train/val`）；
+> 2. `train_board_master_v4.py` & `train_badge_micro_v4.py`：若某次认证导出尚未含 `6×8` 审校盘，安全跳过 `6×8` 加载而绝不误用 `6×5` 30 格数组冒充 48 格；并在小验证集（`pos_cnt < 60`）下取零误报近峰值区间中位保守阈值，避免如 `BLESSED_SHIELD` 飙升至 `0.991` 导致召回骤降；
+> 3. `build_v3_icon_bank.py`、`train_enemy_icon_v4.py` & `regression_gate.py`：以像素复核后的 **21 枚 3 类 7 种族映射**（`ICON_RACE_SHIELD` / `ICON_FORBID_ALL` 避消 7 种族彩虹盾 / `ICON_PUZZLE` 7 种族拼图）同时监督 `race8` 头，自动将 `hard_neg_official_26/` 全部 26 项非转珠官方图标并入硬负池；Phase B 同步采用 **实拍+程序化 `0..99` 数字防遗忘混训** 与 **合成/实拍数字双轨评测**；`regression_gate.py` 严格按白名单 `RETIRED_ENEMY_ICON_V4_CLASSES`（7 退役空 ABI 槽）校验 `36/36` 活跃类 100% 零误报与合成/实拍数字双轨指标（绝不放松黄金真机零回退底线）；
 > 4. `build_golden_regression_suites.py`：自动过滤旧库中误标正常暗珠的 `ice_sealed`（139 格）与 `thorn_img1`（2 格）脏标，并增量纳入 128 项审校顶栏黄金回归集 `tos_enemy_icon_v4_audited`。
 > 5. **强制门禁（`ml/verified_gate.py`）**：五大训练脚本默认强制校验 `--data-dir` 下的 `verified_export_certificate.json`（`unverified_samples_included == 0`），严禁绕过 `--allow-unverified` 晋级生产模型！
 

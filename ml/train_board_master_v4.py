@@ -676,8 +676,14 @@ def _calibrate_v4_thresholds_with_single_video_support(
                     cand_rows.append((f1, float(round(th, 3)), tp, fp))
             if cand_rows:
                 peak_f1 = max(r[0] for r in cand_rows)
-                near_peak = [r for r in cand_rows if r[0] >= peak_f1 - 0.015]
-                _, best_th, best_tp, best_fp = max(near_peak, key=lambda r: r[1])
+                near_peak = sorted([r for r in cand_rows if r[0] >= peak_f1 - 0.015], key=lambda r: r[1])
+                if pos_cnt < 60:
+                    # On small verified val slices (e.g., 65 boards), picking the extreme upper
+                    # bound of near_peak can saturate to ~0.995 and hurt real-device recall;
+                    # pick the conservative median threshold within the already zero-FP near-peak set.
+                    _, best_th, best_tp, best_fp = near_peak[len(near_peak) // 2]
+                else:
+                    _, best_th, best_tp, best_fp = near_peak[-1]
                 found = True
 
         ths[name] = best_th
