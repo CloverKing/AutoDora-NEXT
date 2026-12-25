@@ -54,6 +54,7 @@ def _maybe_hot_reload_atlas_and_schema(handler: Any) -> None:
         # Rebind reloaded lint & normalizer functions into `db` module so live saves accept new schema items without server restart!
         _db_mod.lint_and_normalize_board = _schema_v3_mod.lint_and_normalize_board
         _db_mod.lint_and_normalize_raw_scene = _schema_v3_mod.lint_and_normalize_raw_scene
+        _db_mod.lint_and_normalize_source_crop = _schema_v3_mod.lint_and_normalize_source_crop
         _db_mod.lint_and_normalize_strip = _schema_v3_mod.lint_and_normalize_strip
         _db_mod.make_default_board_annotation = _schema_v3_mod.make_default_board_annotation
         _db_mod.preview_parse_popup_lines = _schema_v3_mod.preview_parse_popup_lines
@@ -185,7 +186,7 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
             if route == "/api/samples":
                 kind_q = qs.get("kind", ["BOARD_PAIR"])[0]
                 game_q = qs.get("game", ["tos"])[0]
-                crop_only = (kind_q != "RAW_SCENE") and (qs.get("crop_verified_only", ["1"])[0] != "0")
+                crop_only = (kind_q not in ("RAW_SCENE", "SOURCE_CROP")) and (qs.get("crop_verified_only", ["1"])[0] != "0")
                 res = self.db.list_samples(
                     kind=kind_q,
                     game=game_q,
@@ -347,6 +348,20 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
                 )
                 return self._send_json(res)
 
+            if route.startswith("/api/source_crop/") and route.endswith("/approve"):
+                sid = urllib.parse.unquote(route[len("/api/source_crop/"):-len("/approve")])
+                res = self.db.approve_source_crop(
+                    sample_id=sid,
+                    crop_ann=body.get("annotation", {}),
+                    target_pairs=int(body.get("target_pairs", 0)),
+                )
+                return self._send_json(res, status=200 if res.get("ok") else 400)
+
+            if route.startswith("/api/source_crop/") and route.endswith("/auto_box"):
+                sid = urllib.parse.unquote(route[len("/api/source_crop/"):-len("/auto_box")])
+                res = self.db.auto_detect_source_crop_box(sample_id=sid)
+                return self._send_json(res, status=200 if res.get("ok") else 404)
+
             if route.startswith("/api/raw_scene/") and route.endswith("/approve"):
                 sid = urllib.parse.unquote(route[len("/api/raw_scene/"):-len("/approve")])
                 run_pre = bool(body.get("run_prelabel", True))
@@ -363,8 +378,14 @@ class AnnotatorRequestHandler(BaseHTTPRequestHandler):
                 raw_paths = [Path(p) for p in body.get("paths", []) if str(p).strip()]
                 game = str(body.get("game", "tos"))
                 origin = str(body.get("origin", "phone_pull"))
+                stage = str(body.get("stage", "raw_scene"))
                 res = ingest_raw_videos_or_staging_to_workbench(
-                    self.db, raw_paths, game=game, origin=origin, target_pairs=int(body.get("target_pairs", 0))
+                    self.db,
+                    raw_paths,
+                    game=game,
+                    origin=origin,
+                    target_pairs=int(body.get("target_pairs", 0)),
+                    stage=stage,
                 )
                 return self._send_json({"ok": True, **res})
 

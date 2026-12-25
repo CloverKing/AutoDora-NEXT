@@ -53,6 +53,7 @@ from ml.tools.v3_annotator.schema_v3 import (  # noqa: E402
     make_default_board_annotation,
     make_default_cell,
     make_default_raw_scene_annotation,
+    make_default_source_crop_annotation,
     vec_47_to_cell_dict,
     vec_68_to_cell_dict,
     vec_pad_to_cell_dict,
@@ -1196,6 +1197,148 @@ class V4OnnxPrelabeler:
         return self._popup_helper.prelabel_popup(popup_img, box_norm=box_norm)
 
 
+def enqueue_source_crop_into_db(
+    db: AnnotatorDB,
+    *,
+    source_path: Path,
+    game: str = "tos",
+    video_id: str,
+    origin: str = "phone_pull",
+    title: str = "",
+    sample_id: str = "",
+    sample_weight: float = 2.0,
+    target_pairs: int = 0,
+) -> str:
+    """
+    Pre-Stage-0 (`SOURCE_CROP`) Registration:
+      - Preserves the 100% UNCROPPED full raw canvas (never pre-chops 16:9 sidebars!).
+      - For videos: rapidly grabs 2 representative uncropped full-canvas frames (~20% and ~55% of
+        duration via ffmpeg `-ss`) so the user can align the outer game screen box ONCE per video.
+      - For images: uses the full uncropped image directly.
+      - Pre-fills an editable initial `viewport_box_norm` via `locate_clean_viewport` (defaulting to
+        `[0, 0, 1, 1]` when undetected).
+    """
+    from ml.tools.clean_game_viewport import locate_clean_viewport
+    import subprocess
+
+    sp = Path(source_path).resolve()
+    if not sp.is_file():
+        return ""
+    video_exts = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
+    is_vid = sp.suffix.lower() in video_exts
+    media_type = "video" if is_vid else "image"
+
+    prev_dir = db.db_path.parent / "source_crop_previews" / game / video_id
+    prev_dir.mkdir(parents=True, exist_ok=True)
+    duration_s = 0.0
+
+    if is_vid:
+        ffmpeg_bin = _resolve_ffmpeg_robust()
+        try:
+            proc = subprocess.run(
+                [ffmpeg_bin, "-i", str(sp)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+            )
+            import re as _re
+            m_dur = _re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
+            if m_dur:
+                duration_s = int(m_dur.group(1)) * 3600 + int(m_dur.group(2)) * 60 + float(m_dur.group(3))
+        except Exception:
+            duration_s = 0.0
+
+        t1 = max(0.3, min(duration_s * 0.22, max(0.3, duration_s - 0.5))) if duration_s > 1.5 else 0.2
+        t2 = max(t1 + 0.5, min(duration_s * 0.58, max(0.5, duration_s - 0.5))) if duration_s > 3.0 else t1
+        pa = prev_dir / "preview_a.jpg"
+        pb = prev_dir / "preview_b.jpg"
+
+        def _grab_uncropped(ts_sec: float, out_jpg: Path) -> bool:
+            try:
+                subprocess.run(
+                    [
+                        ffmpeg_bin, "-y", "-ss", f"{ts_sec:.2f}", "-i", str(sp),
+                        "-frames:v", "1", "-q:v", "2", str(out_jpg),
+                    ],
+                    capture_output=True,
+                    timeout=20,
+                )
+                return out_jpg.is_file() and out_jpg.stat().st_size > 200
+            except Exception:
+                return False
+
+        ok_a = _grab_uncropped(t1, pa)
+        if not ok_a:
+            ok_a = _grab_uncropped(0.0, pa)
+        if not ok_a:
+            return ""
+        ok_b = _grab_uncropped(t2, pb)
+        if not ok_b:
+            pb = pa
+    else:
+        pa = sp
+        pb = sp
+
+    fa = np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8)
+    h, w, _ = fa.shape
+    vp = locate_clean_viewport(game, [fa])
+    if vp is not None:
+        vx0, vy0, vx1, vy1 = vp.viewport_box
+        vp_norm = [
+            round(vx0 / float(w), 5),
+            round(vy0 / float(h), 5),
+            round(vx1 / float(w), 5),
+            round(vy1 / float(h), 5),
+        ]
+        cols, rows = int(vp.cols), int(vp.rows)
+        tier, u_sc = "AMBER", 0.45
+    else:
+        vp_norm = [0.0, 0.0, 1.0, 1.0]
+        cols, rows = 6, 5
+        tier, u_sc = "RED", 0.85
+
+    ann = make_default_source_crop_annotation(
+        game=game,
+        media_type=media_type,
+        source_media_path=str(sp),
+        origin=origin,
+        viewport_box_norm=vp_norm,
+        cols=cols,
+        rows=rows,
+        canvas_width=w,
+        canvas_height=h,
+        duration_s=duration_s,
+        target_pairs=target_pairs,
+    )
+    sid = sample_id or f"crop__{game}__{video_id}"
+    dim_str = f"{w}x{h}" + (f" · {duration_s:.0f}s" if is_vid and duration_s > 0 else " · 图")
+    db.upsert_prelabeled_sample(
+        sample_id=sid,
+        kind="SOURCE_CROP",
+        video_id=video_id,
+        source_dataset=origin,
+        dimension=dim_str,
+        title=title or sp.name,
+        cols=cols,
+        rows=rows,
+        media_a_path=str(pa.resolve()),
+        media_b_path=str(pb.resolve()),
+        extra_media_path=str(sp),
+        triage_tier=tier,
+        uncertainty_score=u_sc,
+        mechanic_tags=[f"SOURCE_{media_type.upper()}", f"{cols}x{rows}"],
+        annotation=ann,
+        sample_weight=sample_weight,
+        game=game,
+        crop_verified=0,
+        label_verified=0,
+        force_pending=True,
+    )
+    return sid
+
+
 def enqueue_raw_frame_pair_into_db(
     db: AnnotatorDB,
     *,
@@ -1209,6 +1352,7 @@ def enqueue_raw_frame_pair_into_db(
     ts_s: float = 0.0,
     sample_weight: float = 2.0,
     skip_autodora_overlays: bool = True,
+    parent_raw_id: str = "",
 ) -> str:
     """
     Computes initial Stage-1 crop box proposals (`board_box_norm`, `team_bar_box_norm`,
@@ -1308,6 +1452,7 @@ def enqueue_raw_frame_pair_into_db(
         game=game,
         crop_verified=0,
         label_verified=0,
+        parent_raw_id=parent_raw_id,
         force_pending=True,
     )
     return sid
@@ -1319,11 +1464,15 @@ def ingest_raw_videos_or_staging_to_workbench(
     game: str = "tos",
     origin: str = "phone_pull",
     target_pairs: int = 0,
+    stage: str = "raw_scene",
 ) -> dict[str, int]:
     """
-    Extracts `(raw_a, raw_b)` pairs from raw `.mp4` videos / screenshots (or folders thereof)
-    using the duration-adaptive Two-Pass Smart Video Sampler (`2s` clips -> `60m+` videos!)
-    into `<workspace>/raw_inbox/<game>/` and enqueues Stage-1 `RAW_SCENE` items in `db`.
+    Imports raw `.mp4` videos / screenshots (or folders thereof) into the Workbench:
+      - `stage == "source_crop"`: registers each uncropped raw video / image into Pre-Stage-0
+        `SOURCE_CROP` (`✂ 素材截取范围标定`) first so the user locks the exact outer game screen
+        box ONCE per video before extracting frames into Stage-0 `RAW_SCENE`.
+      - `stage == "raw_scene"` (legacy direct path): extracts `(raw_a, raw_b)` pairs via Smart Video
+        Sampler into `<workspace>/raw_inbox/<game>/` and enqueues Stage-0 `RAW_SCENE` items directly.
     """
     from ml.tools.smart_video_sampler import smart_extract_video_pairs
     video_exts = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
@@ -1341,14 +1490,30 @@ def ingest_raw_videos_or_staging_to_workbench(
     raw_inbox.mkdir(parents=True, exist_ok=True)
     ffmpeg_bin: str | None = None
     enqueued_scenes = 0
+    enqueued_source_crops = 0
     processed_files = 0
 
     for fp in files:
-        # Skip already-cropped derivative folders if someone points at user_media_staging root
-        if fp.parent.name in ("boards", "team_bars", "enemy_huds", "qa", "verified_crops", "raw_inbox"):
+        if fp.parent.name in ("boards", "team_bars", "enemy_huds", "qa", "verified_crops", "raw_inbox", "source_crop_previews", "verified_viewports"):
             continue
         ext = fp.suffix.lower()
         vid_id = f"{game}_{fp.stem[-28:]}"
+
+        if stage == "source_crop":
+            sid_c = enqueue_source_crop_into_db(
+                db,
+                source_path=fp,
+                game=game,
+                video_id=vid_id,
+                origin=origin,
+                title=fp.name,
+                target_pairs=int(target_pairs or 0),
+            )
+            if sid_c:
+                enqueued_source_crops += 1
+            processed_files += 1
+            continue
+
         out_sub = raw_inbox / vid_id
         out_sub.mkdir(parents=True, exist_ok=True)
 
@@ -1399,4 +1564,8 @@ def ingest_raw_videos_or_staging_to_workbench(
             processed_files += 1
 
     db.commit()
-    return {"processed_files": processed_files, "enqueued_raw_scenes": enqueued_scenes}
+    return {
+        "processed_files": processed_files,
+        "enqueued_raw_scenes": enqueued_scenes,
+        "enqueued_source_crops": enqueued_source_crops,
+    }

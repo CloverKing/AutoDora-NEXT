@@ -586,11 +586,65 @@ class TestV3AnnotatorSuite(unittest.TestCase):
                         self.assertTrue(burst_spec["hot"])
                         for g_id in ("tos", "pad0", "pad_classic"):
                             wf = sc["game_workflows"][g_id]
-                            self.assertEqual(wf["main_steps"][0]["mode"], "RAW")
+                            self.assertEqual(wf["main_steps"][0]["mode"], "CROP")
+                            self.assertEqual(wf["main_steps"][1]["mode"], "RAW")
                             for sp in wf["special_tabs"]:
                                 self.assertTrue(sp["prereq"])
                                 self.assertIn("what", sp["spec"])
                                 self.assertIn("gate", sp["spec"])
+
+                    # 3b) Pre-Stage-0 SOURCE_CROP end-to-end: uncropped 16:9 image -> human crop -> exact Stage-0 RAW_SCENE -> cascade reject
+                    full_16x9 = root / "yt_sidebar_16x9.png"
+                    canvas = np.full((540, 960, 3), 210, dtype=np.uint8)  # bright pink-ish sidebars
+                    canvas[:, 288:672] = np.array([34, 48, 72], dtype=np.uint8)  # centered 384x540 game viewport
+                    Image.fromarray(canvas).save(full_16x9)
+                    req_ing = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/ingest_raw",
+                        data=json.dumps({
+                            "paths": [str(full_16x9)],
+                            "game": "tos",
+                            "origin": "youtube_download",
+                            "stage": "source_crop",
+                        }).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_ing) as r_ing:
+                        ing_res = json.loads(r_ing.read().decode("utf-8"))
+                        self.assertTrue(ing_res["ok"])
+                        self.assertEqual(ing_res["enqueued_source_crops"], 1)
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=SOURCE_CROP&game=tos&crop_verified_only=0") as r_sc_q:
+                        sc_items = json.loads(r_sc_q.read().decode("utf-8"))["items"]
+                        self.assertEqual(len(sc_items), 1)
+                        crop_sid = sc_items[0]["sample_id"]
+                    # Approve exact human viewport_box_norm=[0.30, 0.0, 0.70, 1.0] -> exact 384x540 Stage-0 RAW_SCENE
+                    crop_s = db.get_sample(crop_sid)
+                    assert crop_s is not None
+                    crop_ann = crop_s["annotation"]
+                    crop_ann["viewport_box_norm"] = [0.30, 0.0, 0.70, 1.0]
+                    req_ca = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/source_crop/{urllib.parse.quote(crop_sid)}/approve",
+                        data=json.dumps({"annotation": crop_ann}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_ca) as r_ca:
+                        ca_res = json.loads(r_ca.read().decode("utf-8"))
+                        self.assertTrue(ca_res["ok"])
+                        self.assertEqual(ca_res["cropped_size"], [384, 540])
+                        self.assertEqual(len(ca_res["spawned_raw_scenes"]), 1)
+                        spawned_raw_sid = ca_res["spawned_raw_scenes"][0]
+                    raw_child = db.get_sample(spawned_raw_sid)
+                    assert raw_child is not None
+                    self.assertEqual(raw_child["parent_raw_id"], crop_sid)
+                    with Image.open(raw_child["media_a_path"]) as im_chk:
+                        self.assertEqual(im_chk.size, (384, 540))
+                    # Rejecting SOURCE_CROP cascades rejection to spawned RAW_SCENE child
+                    db.save_sample_annotation(crop_sid, crop_ann, status="REJECTED")
+                    self.assertEqual(db.get_sample(spawned_raw_sid)["status"], "REJECTED")
+                    # SOURCE_CROP must never leak into verified_v4 training export
+                    cert_sc = export_verified_v4_dataset(db, root / "v4_sc_check")
+                    self.assertEqual(cert_sc["total_verified_samples"], 0)
 
                     # 4) Dirty `crop_verified=0` board & patch MUST NOT appear in `/api/samples` or `/api/clusters`!
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/samples?kind=BOARD_PAIR&game=tos") as r_bs:

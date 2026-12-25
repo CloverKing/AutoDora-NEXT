@@ -249,7 +249,7 @@ powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :core-model:t
 powershell -ExecutionPolicy Bypass -File android/build-android.ps1 :app:assembleRelease --max-workers=1
 ```
 
-### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取、存量语料挖掘与 ML 管线单测（60/60）
+### 4. PC 端权威库清洗、三游戏防回退门禁、标准素材摄取、存量语料挖掘与 ML 管线单测（61/61）
 
 ```powershell
 ml\.venv\Scripts\python.exe -m unittest discover -s ml\tests -v

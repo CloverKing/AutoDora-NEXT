@@ -281,6 +281,46 @@ class TestSmartVideoSampler(unittest.TestCase):
         for t in chosen_ts:
             self.assertLess(t, 10.0, f"Dimmed or WARNING timestamp leaked: {chosen_ts}")
 
+    def test_verify_tos_rejects_asymmetric_sidebars_and_static_skyfall_holes(self) -> None:
+        from ml.tools.clean_game_viewport import verify_tos_turn_gap_and_crop
+
+        # Synthesize a crisp 384x768 ToS portrait battle frame (6x5 board + bright team bar + HP bar)
+        h, w = 768, 384
+        base = np.full((h, w, 3), 26, dtype=np.uint8)
+        rng = np.random.default_rng(77)
+        base[30:350, 8 : w - 8] = rng.integers(30, 150, size=(320, w - 16, 3), dtype=np.uint8)
+        base[355:412, 4 : w - 4] = rng.integers(120, 220, size=(57, w - 8, 3), dtype=np.uint8)
+        base[416:430, 10 : w - 10] = np.array([235, 85, 115], dtype=np.uint8)  # Pink HP bar
+        palette = [(40, 160, 240), (235, 65, 55), (50, 200, 75), (245, 215, 45), (175, 70, 235), (240, 105, 170)]
+        im = Image.fromarray(base)
+        dr = ImageDraw.Draw(im)
+        for r in range(5):
+            for c in range(6):
+                x0, y0 = c * 64, 434 + r * 64
+                dr.ellipse((x0 + 6, y0 + 6, x0 + 58, y0 + 58), fill=palette[(r * 6 + c) % len(palette)])
+        clean_f = np.asarray(im, dtype=np.uint8)
+
+        # 1) Asymmetric left pink sidebar leak (22px pink strip pushing board right & clipping col 6)
+        pink_sh = clean_f.copy()
+        pink_sh[:, :22] = np.array([235, 165, 175], dtype=np.uint8)
+        pink_sh[:, 22:] = clean_f[:, :-22]
+        ok_p, _, rsn_p = verify_tos_turn_gap_and_crop(pink_sh, allow_popup=False, require_cropped_portrait=True)
+        self.assertFalse(ok_p, f"Asymmetric pink sidebar must be rejected, got ok=True ({rsn_p})")
+
+        # 2) Asymmetric left black sidebar leak (24px black strip)
+        blk_sh = clean_f.copy()
+        blk_sh[:, :24] = 4
+        blk_sh[:, 24:] = clean_f[:, :-24]
+        ok_b, _, rsn_b = verify_tos_turn_gap_and_crop(blk_sh, allow_popup=False, require_cropped_portrait=True)
+        self.assertFalse(ok_b, f"Asymmetric black sidebar must be rejected, got ok=True ({rsn_b})")
+
+        # 3) Static mid-skyfall pure-black empty holes (>=4 missing orbs on bright board)
+        holes = clean_f.copy()
+        for r, c in ((0, 1), (0, 2), (1, 1), (1, 2), (2, 2)):
+            holes[434 + r * 64 : 434 + (r + 1) * 64, c * 64 : (c + 1) * 64] = 6
+        ok_h, _, rsn_h = verify_tos_turn_gap_and_crop(holes, allow_popup=False, require_cropped_portrait=True)
+        self.assertFalse(ok_h, f"Static skyfall empty holes must be rejected, got ok=True ({rsn_h})")
+
 
 if __name__ == "__main__":
     unittest.main()

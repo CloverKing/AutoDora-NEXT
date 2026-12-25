@@ -565,7 +565,7 @@ def export_verified_v4_dataset(
         if r["status"] == "REJECTED":
             rejected_count += 1
             continue
-        if r["kind"] == "RAW_SCENE":
+        if r["kind"] in ("RAW_SCENE", "SOURCE_CROP"):
             continue
         is_verified = (
             r["status"] == "REVIEWED"

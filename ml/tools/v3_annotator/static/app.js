@@ -69,7 +69,8 @@
   let imgTeamA = null;
   let activePaletteGame = "tos";
 
-  // Stage-1 RAW_SCENE Interactive Crop Box State
+  // Pre-Stage-0 SOURCE_CROP & Stage-0 RAW_SCENE Interactive Crop Box State
+  let sourceCropDrag = null; // { mode: 'MOVE'|'RESIZE', handle?, x0, y0, orig }
   let activeRawBoxKey = "board_box_norm";
   let rawDrag = null; // { mode: 'MOVE'|'RESIZE', boxKey, corner?, x0, y0, orig }
 
@@ -138,6 +139,7 @@
 
   function getGamePipelineStats(gId = activeGame) {
     const def = {
+      source_crop_total: 0, source_crop_pending: 0, source_crop_flagged: 0, source_crop_approved: 0, source_crop_rejected: 0,
       raw_total: 0, raw_pending: 0, raw_flagged: 0, raw_approved: 0, raw_rejected: 0,
       board_unlocked: 0, board_pending: 0, board_flagged: 0, board_verified: 0,
       strip_unlocked: 0, strip_pending: 0, strip_flagged: 0, strip_verified: 0,
@@ -156,6 +158,7 @@
 
   function formatStepCountText(mode, gp, isSpecial = false) {
     const fl = (n) => (n > 0 ? ` · ❓${n}` : "");
+    if (mode === "CROP") return `待框 ${gp.source_crop_pending}${fl(gp.source_crop_flagged)} · 已定 ${gp.source_crop_approved}`;
     if (mode === "RAW") return `待检 ${gp.raw_pending}${fl(gp.raw_flagged)} · 已放行 ${gp.raw_approved}`;
     if (mode === "BOARD") return gp.board_unlocked > 0 ? `待标 ${gp.board_pending}${fl(gp.board_flagged)} · ✓${gp.board_verified}` : "🔒 需先过⓪";
     if (mode === "STRIP") return gp.strip_unlocked > 0 ? `待标 ${gp.strip_pending}${fl(gp.strip_flagged)} · ✓${gp.strip_verified}` : "🔒 需先过⓪";
@@ -211,12 +214,13 @@
     const gPad0 = getGamePipelineStats("pad0");
     const gPadC = getGamePipelineStats("pad_classic");
 
+    const cpTag = (gp) => (gp.source_crop_pending > 0 ? `✂待框${gp.source_crop_pending} · ` : "");
     const elTos = document.getElementById("gtStatTos");
-    if (elTos) elTos.textContent = `⓪待检${gTos.raw_pending}/已过${gTos.raw_approved} · ①盘✓${gTos.board_verified} · ②敌✓${gTos.strip_verified}`;
+    if (elTos) elTos.textContent = `${cpTag(gTos)}⓪待检${gTos.raw_pending}/已过${gTos.raw_approved} · ①盘✓${gTos.board_verified} · ②敌✓${gTos.strip_verified}`;
     const elPad0 = document.getElementById("gtStatPad0");
-    if (elPad0) elPad0.textContent = `⓪待检${gPad0.raw_pending}/已过${gPad0.raw_approved} · ①盘✓${gPad0.board_verified}`;
+    if (elPad0) elPad0.textContent = `${cpTag(gPad0)}⓪待检${gPad0.raw_pending}/已过${gPad0.raw_approved} · ①盘✓${gPad0.board_verified}`;
     const elPadC = document.getElementById("gtStatPadClassic");
-    if (elPadC) elPadC.textContent = `⓪待检${gPadC.raw_pending}/已过${gPadC.raw_approved} · ①盘✓${gPadC.board_verified}`;
+    if (elPadC) elPadC.textContent = `${cpTag(gPadC)}⓪待检${gPadC.raw_pending}/已过${gPadC.raw_approved} · ①盘✓${gPadC.board_verified}`;
 
     const cur = getGamePipelineStats(activeGame);
     const vReadyAll = latestStats.verified_ready_for_training || 0;
@@ -225,7 +229,7 @@
     renderWorkflowNav();
   }
 
-  const REF_VER = "34";
+  const REF_VER = "35";
 
   const SUBTYPE_PILL_GROUPS = {
     FREEZE_4: [
@@ -977,6 +981,7 @@
 
     const ws = document.getElementById("mainWorkspace");
     const rightPane = document.getElementById("rightInspector");
+    const cropPane = document.getElementById("sourceCropInspectorPane");
     const rawPane = document.getElementById("rawInspectorPane");
     const boardPane = document.getElementById("boardPalettePane");
     const stripPane = document.getElementById("stripInspectorPane");
@@ -1043,6 +1048,7 @@
     } else {
       ws.classList.remove("single-pane");
       rightPane.classList.remove("hidden");
+      if (cropPane) cropPane.classList.toggle("hidden", mode !== "CROP");
       rawPane.classList.toggle("hidden", mode !== "RAW");
       boardPane.classList.toggle("hidden", mode !== "BOARD");
       stripPane.classList.toggle("hidden", mode !== "STRIP");
@@ -1060,6 +1066,7 @@
   }
 
   function defaultZoomForMode(mode = currentMode) {
+    if (mode === "CROP") return 1.0;
     if (mode === "RAW") return 1.0;
     if (mode === "BOARD") return 1.4;
     if (mode === "STRIP") return 1.15;
@@ -1082,12 +1089,13 @@
     const histGrp = document.getElementById("historyBtnGroup");
     const btnSave = document.getElementById("btnSaveNext");
     const btnRej = document.getElementById("btnReject");
-    const hasDual = (currentMode === "RAW" || currentMode === "BOARD") && (!currentSample || !!imgB);
+    const hasDual = (currentMode === "CROP" || currentMode === "RAW" || currentMode === "BOARD") && (!currentSample || !!imgB);
     if (dualGrp) dualGrp.classList.toggle("hidden", !hasDual);
-    if (histGrp) histGrp.classList.toggle("hidden", currentMode === "RAW");
+    if (histGrp) histGrp.classList.toggle("hidden", currentMode === "RAW" || currentMode === "CROP");
     if (btnSave) {
-      btnSave.className = currentMode === "RAW" ? "btn btn-success" : "btn btn-primary";
+      btnSave.className = (currentMode === "RAW" || currentMode === "CROP") ? "btn btn-success" : "btn btn-primary";
       const lblMap = {
+        CROP: "✓ 确认屏框并抽帧送入 ⓪ (Enter)",
         RAW: "✓ 裁切放行并下一张 (Enter)",
         BOARD: "✓ 确认整盘并下一张 (Enter)",
         STRIP: "✓ 确认敌技并下一张 (Enter)",
@@ -1096,11 +1104,14 @@
       btnSave.textContent = lblMap[currentMode] || "✓ 保存并下一张 (Enter)";
     }
     if (btnRej) {
-      btnRej.textContent = currentMode === "RAW" ? "✕ 废帧剔除 (X)" : "✕ 剔除此样本 (X)";
+      btnRej.textContent = currentMode === "CROP"
+        ? "✕ 剔除无效素材 (X)"
+        : (currentMode === "RAW" ? "✕ 废帧剔除 (X)" : "✕ 剔除此样本 (X)");
     }
   }
 
   function currentApiKind() {
+    if (currentMode === "CROP") return "SOURCE_CROP";
     if (currentMode === "RAW") return "RAW_SCENE";
     if (currentMode === "STRIP") return "UPPER_STRIP";
     if (currentMode === "POPUP") return "ENEMY_POPUP";
@@ -1114,7 +1125,7 @@
     const status = document.getElementById("selStatus").value;
     const mech = encodeURIComponent(document.getElementById("inpMechanic").value.trim());
     const q = encodeURIComponent(document.getElementById("inpSearch").value.trim());
-    const cropOnly = kind === "RAW_SCENE" ? "0" : "1";
+    const cropOnly = (kind === "RAW_SCENE" || kind === "SOURCE_CROP") ? "0" : "1";
     const data = await apiGet(`/api/samples?kind=${kind}&game=${game}&crop_verified_only=${cropOnly}&triage=${triage}&status=${status}&mechanic=${mech}&q=${q}&limit=250`);
     sampleList = data.items || [];
     renderSampleSidebar();
@@ -1124,7 +1135,9 @@
       currentSample = null;
       currentIndex = -1;
       ctx.clearRect(0, 0, mainCanvas.width, mainCanvas.height);
-      setStatus("当前筛选条件下没有样本");
+      setStatus(kind === "SOURCE_CROP"
+        ? "当前游戏暂无待定屏框的原始素材（可点右上角「📥 导入原始素材」导入未裁切视频或截图）"
+        : "当前筛选条件下没有样本");
     }
   }
 
@@ -1178,7 +1191,11 @@
     document.getElementById("sampleMetaInfo").textContent =
       `[${idx + 1}/${sampleList.length}] [${(currentSample.game || activeGame).toUpperCase()}] ${currentSample.video_id} (${currentSample.cols}×${currentSample.rows})`;
 
-    if (currentMode === "RAW") {
+    if (currentMode === "CROP") {
+      syncSourceCropInspector();
+      renderMainCanvas();
+      updateSourceCropPreviews();
+    } else if (currentMode === "RAW") {
       syncRawInspector();
       renderMainCanvas();
       updateRawCropPreviews();
@@ -1420,6 +1437,110 @@
     }
   }
 
+  function syncSourceCropInspector() {
+    if (!currentSample || currentMode !== "CROP") return;
+    const a = currentSample.annotation;
+    const g = a.game || currentSample.game || "tos";
+    document.getElementById("lblCropGameBadge").textContent = g.toUpperCase();
+    document.getElementById("selCropGame").value = g;
+    const badge = document.getElementById("cropMediaBadge");
+    if (a.media_type === "video") {
+      badge.textContent = `视频 · ${(a.duration_s || 0).toFixed(0)}s`;
+      badge.className = "badge badge-AMBER";
+    } else {
+      badge.textContent = "原始截图";
+      badge.className = "badge badge-GREEN";
+    }
+    const spec = `${a.cols || 6}x${a.rows || 5}`;
+    const specSel = document.getElementById("selCropGridSpec");
+    if (specSel && [...specSel.options].some((o) => o.value === spec)) specSel.value = spec;
+    const mpInp = document.getElementById("inpCropMaxPairs");
+    if (mpInp) mpInp.value = String(a.target_pairs || 0);
+    syncSourceCropPixelInputs();
+  }
+
+  function syncSourceCropPixelInputs() {
+    if (!currentSample || currentMode !== "CROP" || !imgA) return;
+    const b = currentSample.annotation.viewport_box_norm || [0, 0, 1, 1];
+    const w = imgA.width, h = imgA.height;
+    const px1 = Math.round(b[0] * w), py1 = Math.round(b[1] * h);
+    const px2 = Math.round(b[2] * w), py2 = Math.round(b[3] * h);
+    const cw = Math.max(1, px2 - px1), ch = Math.max(1, py2 - py1);
+    document.getElementById("inpCropX1").value = String(px1);
+    document.getElementById("inpCropY1").value = String(py1);
+    document.getElementById("inpCropX2").value = String(px2);
+    document.getElementById("inpCropY2").value = String(py2);
+    document.getElementById("lblCropOrigSize").textContent = `原图: ${w}×${h}`;
+    document.getElementById("lblCropOutSize").textContent = `裁出: ${cw}×${ch}`;
+    document.getElementById("lblCropAspect").textContent = `高宽比: ${(ch / cw).toFixed(2)}`;
+  }
+
+  function updateSourceCropPreviews() {
+    if (!currentSample || currentMode !== "CROP" || !imgA) return;
+    const a = currentSample.annotation;
+    const b = a.viewport_box_norm || [0, 0, 1, 1];
+    const src = (showingFrameB && imgB) ? imgB : imgA;
+    const w = src.width, h = src.height;
+    const x1 = b[0] * w, y1 = b[1] * h, x2 = b[2] * w, y2 = b[3] * h;
+    const cw = Math.max(4, x2 - x1), ch = Math.max(4, y2 - y1);
+
+    const drawEdgeZoom = (canvasId, isRight) => {
+      const cv = document.getElementById(canvasId);
+      if (!cv) return;
+      const g = cv.getContext("2d");
+      g.fillStyle = "#0b0e14";
+      g.fillRect(0, 0, cv.width, cv.height);
+      const bandY0 = y1 + ch * 0.42;
+      const bandH = Math.max(16, ch * 0.54);
+      const outW = cw * 0.05;
+      const inW = cw * 0.16;
+      const sx0 = isRight ? (x2 - inW) : (x1 - outW);
+      const sw = outW + inW;
+      const clipX0 = Math.max(0, sx0);
+      const clipX1 = Math.min(w, sx0 + sw);
+      if (clipX1 > clipX0) {
+        const dx0 = ((clipX0 - sx0) / sw) * cv.width;
+        const dw = ((clipX1 - clipX0) / sw) * cv.width;
+        g.drawImage(src, clipX0, bandY0, clipX1 - clipX0, bandH, dx0, 0, dw, cv.height);
+      }
+      const lineX = isRight ? (inW / sw) * cv.width : (outW / sw) * cv.width;
+      g.save();
+      g.strokeStyle = "#10b981";
+      g.lineWidth = 2.2;
+      g.setLineDash([5, 3]);
+      g.beginPath(); g.moveTo(lineX, 0); g.lineTo(lineX, cv.height); g.stroke();
+      g.restore();
+    };
+    drawEdgeZoom("cropPreviewEdgeL", false);
+    drawEdgeZoom("cropPreviewEdgeR", true);
+
+    const fullCv = document.getElementById("cropPreviewFull");
+    if (fullCv) {
+      const g = fullCv.getContext("2d");
+      g.fillStyle = "#0b0e14";
+      g.fillRect(0, 0, fullCv.width, fullCv.height);
+      const scale = Math.min(fullCv.width / cw, fullCv.height / ch);
+      const dw = cw * scale, dh = ch * scale;
+      const ox = (fullCv.width - dw) / 2, oy = (fullCv.height - dh) / 2;
+      g.drawImage(src, x1, y1, cw, ch, ox, oy, dw, dh);
+      const cols = a.cols || 6;
+      g.save();
+      g.strokeStyle = "rgba(56, 189, 248, 0.55)";
+      g.setLineDash([3, 3]);
+      g.lineWidth = 1.0;
+      for (let c = 1; c < cols; c++) {
+        const gx = ox + (c * dw) / cols;
+        g.beginPath(); g.moveTo(gx, oy + dh * 0.45); g.lineTo(gx, oy + dh); g.stroke();
+      }
+      g.strokeStyle = "#10b981";
+      g.setLineDash([]);
+      g.lineWidth = 1.6;
+      g.strokeRect(ox, oy, dw, dh);
+      g.restore();
+    }
+    syncSourceCropPixelInputs();
+  }
+
   function syncRawInspector() {
     if (!currentSample || currentMode !== "RAW") return;
     const a = currentSample.annotation;
@@ -1496,6 +1617,66 @@
 
   function renderMainCanvas() {
     if (!currentSample || !imgA) return;
+    if (currentMode === "CROP") {
+      const fitScale = Math.min(1.0, 920 / Math.max(1, imgA.width), 660 / Math.max(1, imgA.height));
+      mainCanvas.width = Math.round(imgA.width * fitScale * zoom);
+      mainCanvas.height = Math.round(imgA.height * fitScale * zoom);
+      const activeImg = (showingFrameB && imgB) ? imgB : imgA;
+      ctx.drawImage(activeImg, 0, 0, mainCanvas.width, mainCanvas.height);
+
+      if (peekingRaw || overlayMode === "RAW") return;
+      const a = currentSample.annotation;
+      const b = a.viewport_box_norm || [0, 0, 1, 1];
+      const rx = b[0] * mainCanvas.width;
+      const ry = b[1] * mainCanvas.height;
+      const rw = (b[2] - b[0]) * mainCanvas.width;
+      const rh = (b[3] - b[1]) * mainCanvas.height;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(2, 6, 23, 0.62)";
+      ctx.fillRect(0, 0, mainCanvas.width, ry);
+      ctx.fillRect(0, ry + rh, mainCanvas.width, mainCanvas.height - (ry + rh));
+      ctx.fillRect(0, ry, rx, rh);
+      ctx.fillRect(rx + rw, ry, mainCanvas.width - (rx + rw), rh);
+
+      const cols = a.cols || 6;
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.60)";
+      for (let c = 1; c < cols; c++) {
+        const gx = rx + (c * rw) / cols;
+        ctx.beginPath(); ctx.moveTo(gx, ry + rh * 0.44); ctx.lineTo(gx, ry + rh); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.strokeStyle = "#10b981";
+      ctx.lineWidth = 2.6;
+      ctx.strokeRect(rx, ry, rw, rh);
+
+      const outW = Math.round((b[2] - b[0]) * imgA.width);
+      const outH = Math.round((b[3] - b[1]) * imgA.height);
+      const lbl = `✂ 游戏画面屏框 (${outW}×${outH} · ${cols}列参考)`;
+      ctx.font = "bold 12px Microsoft YaHei UI, sans-serif";
+      const tw = ctx.measureText(lbl).width + 12;
+      const ly = ry >= 24 ? ry - 22 : ry + 4;
+      ctx.fillStyle = "rgba(6, 78, 59, 0.92)";
+      ctx.fillRect(rx, ly, tw, 20);
+      ctx.fillStyle = "#a7f3d0";
+      ctx.fillText(lbl, rx + 6, ly + 14);
+
+      ctx.fillStyle = "#10b981";
+      ctx.strokeStyle = "#022c22";
+      ctx.lineWidth = 1.2;
+      const handles = [
+        [rx, ry], [rx + rw, ry], [rx, ry + rh], [rx + rw, ry + rh],
+        [rx + rw / 2, ry], [rx + rw / 2, ry + rh], [rx, ry + rh / 2], [rx + rw, ry + rh / 2],
+      ];
+      handles.forEach(([hx, hy]) => {
+        ctx.fillRect(hx - 5, hy - 5, 10, 10);
+        ctx.strokeRect(hx - 5, hy - 5, 10, 10);
+      });
+      ctx.restore();
+      return;
+    }
     if (currentMode === "RAW") {
       const fitScale = Math.min(1.0, 680 / Math.max(1, imgA.height));
       mainCanvas.width = Math.round(imgA.width * fitScale * zoom);
@@ -2119,6 +2300,36 @@
   mainCanvas.addEventListener("mousedown", (ev) => {
     if (panState || ev.button === 1 || ev.altKey) return;
     if (!currentSample) return;
+    if (currentMode === "CROP") {
+      const rect = mainCanvas.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      const b = currentSample.annotation.viewport_box_norm || [0, 0, 1, 1];
+      const tolX = 12 / Math.max(1, rect.width);
+      const tolY = 12 / Math.max(1, rect.height);
+      const handles = [
+        ["nw", b[0], b[1]], ["ne", b[2], b[1]], ["sw", b[0], b[3]], ["se", b[2], b[3]],
+        ["n", (b[0] + b[2]) / 2, b[1]], ["s", (b[0] + b[2]) / 2, b[3]],
+        ["w", b[0], (b[1] + b[3]) / 2], ["e", b[2], (b[1] + b[3]) / 2],
+      ];
+      const hitH = handles.find(([, hx, hy]) => Math.abs(nx - hx) <= tolX && Math.abs(ny - hy) <= tolY);
+      if (hitH) {
+        sourceCropDrag = { mode: "RESIZE", handle: hitH[0], orig: [...b] };
+        return;
+      }
+      if (ny >= b[1] && ny <= b[3]) {
+        if (Math.abs(nx - b[0]) <= tolX) { sourceCropDrag = { mode: "RESIZE", handle: "w", orig: [...b] }; return; }
+        if (Math.abs(nx - b[2]) <= tolX) { sourceCropDrag = { mode: "RESIZE", handle: "e", orig: [...b] }; return; }
+      }
+      if (nx >= b[0] && nx <= b[2]) {
+        if (Math.abs(ny - b[1]) <= tolY) { sourceCropDrag = { mode: "RESIZE", handle: "n", orig: [...b] }; return; }
+        if (Math.abs(ny - b[3]) <= tolY) { sourceCropDrag = { mode: "RESIZE", handle: "s", orig: [...b] }; return; }
+      }
+      if (nx >= b[0] && nx <= b[2] && ny >= b[1] && ny <= b[3]) {
+        sourceCropDrag = { mode: "MOVE", x0: nx, y0: ny, orig: [...b] };
+      }
+      return;
+    }
     if (currentMode === "RAW") {
       const rect = mainCanvas.getBoundingClientRect();
       const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
@@ -2243,6 +2454,30 @@
       panState.vp.scrollTop = panState.st0 - (ev.clientY - panState.y0);
       return;
     }
+    if (currentMode === "CROP" && sourceCropDrag && currentSample) {
+      const rect = mainCanvas.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      if (sourceCropDrag.mode === "MOVE") {
+        const dx = nx - sourceCropDrag.x0;
+        const dy = ny - sourceCropDrag.y0;
+        const [ox1, oy1, ox2, oy2] = sourceCropDrag.orig;
+        const bw = ox2 - ox1, bh = oy2 - oy1;
+        const nx1 = Math.max(0, Math.min(1 - bw, ox1 + dx));
+        const ny1 = Math.max(0, Math.min(1 - bh, oy1 + dy));
+        currentSample.annotation.viewport_box_norm = [nx1, ny1, nx1 + bw, ny1 + bh];
+      } else if (sourceCropDrag.mode === "RESIZE") {
+        let [x1, y1, x2, y2] = sourceCropDrag.orig;
+        if (sourceCropDrag.handle.includes("w")) x1 = Math.min(x2 - 0.12, nx);
+        if (sourceCropDrag.handle.includes("e")) x2 = Math.max(x1 + 0.12, nx);
+        if (sourceCropDrag.handle.includes("n")) y1 = Math.min(y2 - 0.18, ny);
+        if (sourceCropDrag.handle.includes("s")) y2 = Math.max(y1 + 0.18, ny);
+        currentSample.annotation.viewport_box_norm = [x1, y1, x2, y2];
+      }
+      updateSourceCropPreviews();
+      renderMainCanvas();
+      return;
+    }
     if (currentMode === "RAW" && rawDrag && currentSample) {
       const rect = mainCanvas.getBoundingClientRect();
       const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
@@ -2313,6 +2548,10 @@
     if (panState) {
       panState.vp.classList.remove("panning");
       panState = null;
+      return;
+    }
+    if (currentMode === "CROP" && sourceCropDrag) {
+      sourceCropDrag = null;
       return;
     }
     if (currentMode === "RAW" && rawDrag) {
@@ -2505,6 +2744,50 @@
     renderMainCanvas();
   }
 
+  async function approveCurrentSourceCrop(isValidApproved = true) {
+    if (!currentSample || currentMode !== "CROP") return;
+    const a = currentSample.annotation;
+    a.is_valid_source = Boolean(isValidApproved);
+    a.game = document.getElementById("selCropGame").value;
+    const [cs, rs] = document.getElementById("selCropGridSpec").value.split("x").map((v) => parseInt(v, 10));
+    a.cols = cs || 6;
+    a.rows = rs || 5;
+    a.target_pairs = Math.max(0, parseInt(document.getElementById("inpCropMaxPairs").value || "0", 10) || 0);
+
+    setStatus(
+      a.is_valid_source
+        ? (a.media_type === "video"
+            ? "⏳ 正在按人工精准屏框对整支视频智能抽帧并送入 ⓪ 队列（请稍候数秒）..."
+            : "✂ 正在按人工精准屏框裁切并送入 ⓪ 队列...")
+        : "✕ 正在剔除无效原始素材..."
+    );
+    const res = await apiPost(`/api/source_crop/${encodeURIComponent(currentSample.sample_id)}/approve`, {
+      annotation: a,
+      target_pairs: a.target_pairs,
+    });
+    if (!res.ok) {
+      alert("素材截取范围校验未通过：\n" + (res.errors || []).join("\n"));
+      return;
+    }
+    currentSample = res.sample;
+    sampleList[currentIndex].status = currentSample.status;
+    sampleList[currentIndex].crop_verified = currentSample.crop_verified;
+    const nSpawn = (res.spawned_raw_scenes || []).length;
+    const sz = res.cropped_size ? `${res.cropped_size[0]}×${res.cropped_size[1]}` : "";
+    setStatus(
+      a.is_valid_source
+        ? `✓ 屏框已确认 (${sz})，已精准抽帧送入 ⓪ 队列共 ${nSpawn} 组纯净双帧！`
+        : `✕ 已剔除无效原始素材 ${currentSample.sample_id}`
+    );
+    await refreshGlobalStats();
+    renderSampleSidebar();
+    if (currentIndex + 1 < sampleList.length) {
+      await openSampleAt(currentIndex + 1);
+    } else {
+      renderMainCanvas();
+    }
+  }
+
   async function approveCurrentRawScene(isClearApproved = true) {
     if (!currentSample || currentMode !== "RAW") return;
     const a = currentSample.annotation;
@@ -2546,6 +2829,16 @@
 
   async function saveCurrentSample(advanceNext = false, overrideStatus = "REVIEWED") {
     if (!currentSample) return;
+    if (currentMode === "CROP") {
+      if (overrideStatus === "FLAGGED") {
+        currentSample.annotation.game = document.getElementById("selCropGame").value;
+        const [cs, rs] = document.getElementById("selCropGridSpec").value.split("x").map((v) => parseInt(v, 10));
+        currentSample.annotation.cols = cs || 6;
+        currentSample.annotation.rows = rs || 5;
+      } else {
+        return approveCurrentSourceCrop(overrideStatus !== "REJECTED");
+      }
+    }
     if (currentMode === "RAW") {
       if (overrideStatus === "FLAGGED") {
         const a = currentSample.annotation;
@@ -2895,6 +3188,60 @@
     document.getElementById("selTriage").onchange = () => loadSampleQueue();
     document.getElementById("selStatus").onchange = () => loadSampleQueue();
 
+    // Pre-Stage-0 SOURCE_CROP Inspector bindings
+    document.getElementById("btnCropFullFrame").onclick = () => {
+      if (!currentSample || currentMode !== "CROP") return;
+      currentSample.annotation.viewport_box_norm = [0.0, 0.0, 1.0, 1.0];
+      updateSourceCropPreviews();
+      renderMainCanvas();
+      setStatus("⤢ 已一键铺满全图 [0, 0, W, H]");
+    };
+    document.getElementById("btnCropAutoDetect").onclick = async () => {
+      if (!currentSample || currentMode !== "CROP") return;
+      setStatus("⚡ 正在运行 AI 自动屏框初定位...");
+      const res = await apiPost(`/api/source_crop/${encodeURIComponent(currentSample.sample_id)}/auto_box`, {});
+      if (!res.ok) return alert("自动初定位失败: " + (res.error || ""));
+      currentSample.annotation.viewport_box_norm = res.viewport_box_norm || [0, 0, 1, 1];
+      if (res.cols && res.rows) {
+        currentSample.annotation.cols = res.cols;
+        currentSample.annotation.rows = res.rows;
+      }
+      syncSourceCropInspector();
+      updateSourceCropPreviews();
+      renderMainCanvas();
+      setStatus(res.detected ? "⚡ AI 自动初定位完成（请核对左右边界放大镜后再确认）" : "⚠ 未检出自动侧栏，已回退全图，请手动拖框");
+    };
+    ["inpCropX1", "inpCropY1", "inpCropX2", "inpCropY2"].forEach((id) => {
+      document.getElementById(id).onchange = () => {
+        if (!currentSample || currentMode !== "CROP" || !imgA) return;
+        const w = Math.max(1, imgA.width), h = Math.max(1, imgA.height);
+        let x1 = Math.max(0, Math.min(w - 8, parseInt(document.getElementById("inpCropX1").value || "0", 10) || 0));
+        let y1 = Math.max(0, Math.min(h - 8, parseInt(document.getElementById("inpCropY1").value || "0", 10) || 0));
+        let x2 = Math.max(x1 + 8, Math.min(w, parseInt(document.getElementById("inpCropX2").value || String(w), 10) || w));
+        let y2 = Math.max(y1 + 8, Math.min(h, parseInt(document.getElementById("inpCropY2").value || String(h), 10) || h));
+        currentSample.annotation.viewport_box_norm = [x1 / w, y1 / h, x2 / w, y2 / h];
+        updateSourceCropPreviews();
+        renderMainCanvas();
+      };
+    });
+    document.getElementById("selCropGridSpec").onchange = (e) => {
+      if (!currentSample || currentMode !== "CROP") return;
+      const [cs, rs] = e.target.value.split("x").map((v) => parseInt(v, 10));
+      currentSample.annotation.cols = cs || 6;
+      currentSample.annotation.rows = rs || 5;
+      updateSourceCropPreviews();
+      renderMainCanvas();
+    };
+    document.getElementById("selCropGame").onchange = (e) => {
+      if (!currentSample || currentMode !== "CROP") return;
+      currentSample.annotation.game = e.target.value;
+      syncSourceCropInspector();
+    };
+    document.getElementById("inpCropMaxPairs").onchange = (e) => {
+      if (!currentSample || currentMode !== "CROP") return;
+      currentSample.annotation.target_pairs = Math.max(0, parseInt(e.target.value || "0", 10) || 0);
+    };
+
     // Stage-1 Raw Inspector bindings (Single action bar at top; zero duplicate checkboxes/buttons!)
     ["chkRawHasBoard", "chkRawHasHud", "chkRawHasPopup"].forEach((cid) => {
       document.getElementById(cid).onchange = () => {
@@ -3133,6 +3480,7 @@
         updateFrameBtns();
         renderMainCanvas();
         if (currentMode === "RAW") updateRawCropPreviews();
+        if (currentMode === "CROP") updateSourceCropPreviews();
         return;
       }
       if (ev.key === "Enter") { ev.preventDefault(); await saveCurrentSample(true, "REVIEWED"); return; }
@@ -3266,11 +3614,11 @@
   }
 
   function showIngestRawModal() {
-    document.getElementById("modalTitle").textContent = "📥 导入原始视频 / 截图目录至第一阶段 (⓪ 原始抽帧与三区质检)";
+    document.getElementById("modalTitle").textContent = "📥 导入原始视频 / 截图目录至工作台";
     document.getElementById("modalBody").innerHTML = `
       <div style="display:flex;flex-direction:column;gap:10px;">
         <p style="font-size:12.5px;color:var(--text-muted);">
-          输入本地视频文件（<code>.mp4</code>）、截图或目录路径（如 <code>backups/tos_user_recordings</code>），工作台将自动抽取双帧对并送入 <b>⓪ 原始抽帧与三区质检</b> 队列。
+          输入本地视频文件（<code>.mp4</code>）、截图或目录路径（如 <code>backups/tos_user_recordings</code>）。默认先送入 <b>✂ 素材截取范围标定</b>，在未裁切原画上人工确认游戏画面边界后再按精准屏框抽帧送入 <b>⓪</b>。
         </p>
         <div class="filter-row">
           <select id="mdlIngestGame" style="max-width:210px;">
@@ -3280,8 +3628,12 @@
           </select>
           <input type="text" id="mdlIngestPath" placeholder="例如: backups/tos_user_recordings/ingested_inbox" />
         </div>
+        <label class="toggle-row" style="font-size:12.5px;color:#6ee7b7;padding:4px 0;">
+          <span>✂ 先进入「素材截取范围标定」人工锁屏框后再抽帧（推荐 · 彻底杜绝 16:9 侧栏偏切）</span>
+          <input type="checkbox" id="mdlUseSourceCrop" checked />
+        </label>
         <div style="display:flex;justify-content:flex-end;gap:8px;">
-          <button class="btn btn-primary" id="mdlBtnRunIngest">开始抽帧入列</button>
+          <button class="btn btn-primary" id="mdlBtnRunIngest">开始导入入列</button>
         </div>
       </div>
     `;
@@ -3290,14 +3642,25 @@
     document.getElementById("mdlBtnRunIngest").onclick = async () => {
       const p = document.getElementById("mdlIngestPath").value.trim();
       const g = document.getElementById("mdlIngestGame").value;
+      const useCrop = document.getElementById("mdlUseSourceCrop").checked;
       if (!p) return alert("请输入有效的视频或目录路径");
-      setStatus(`⏳ 正在从 ${p} 抽取双帧并建立第一阶段质检队列...`);
-      const res = await apiPost("/api/ingest_raw", { paths: [p], game: g, origin: "workbench_import" });
+      setStatus(useCrop ? `⏳ 正在为 ${p} 生成未裁切原画预览并入列「✂ 素材截取范围标定」...` : `⏳ 正在从 ${p} 抽取双帧并建立 ⓪ 质检队列...`);
+      const res = await apiPost("/api/ingest_raw", {
+        paths: [p],
+        game: g,
+        origin: "workbench_import",
+        stage: useCrop ? "source_crop" : "raw_scene",
+      });
       if (!res.ok) return alert("导入失败: " + (res.error || "未知错误"));
       document.getElementById("infoModal").classList.remove("open");
-      setStatus(`✓ 成功处理 ${res.processed_files} 个素材，新增 ${res.enqueued_raw_scenes} 组待质检原始双帧！`);
+      if (useCrop) {
+        setStatus(`✓ 成功导入 ${res.processed_files} 个素材，新增 ${res.enqueued_source_crops || 0} 项待定屏框素材！`);
+      } else {
+        setStatus(`✓ 成功处理 ${res.processed_files} 个素材，新增 ${res.enqueued_raw_scenes || 0} 组待质检原始双帧！`);
+      }
+      if (g !== activeGame) activeGame = g;
       await refreshGlobalStats();
-      await switchMode("RAW");
+      await switchMode(useCrop ? "CROP" : "RAW");
     };
   }
 
@@ -3330,7 +3693,9 @@
     await refreshGlobalStats();
     // Always start at Stage 0 (`⓪`) when raw frames await inspection, enforcing sequential `⓪ -> ①` workflow!
     const gp = getGamePipelineStats("tos");
-    await switchMode(gp.raw_pending > 0 || gp.board_unlocked === 0 ? "RAW" : "BOARD");
+    await switchMode(
+      gp.source_crop_pending > 0 ? "CROP" : (gp.raw_pending > 0 || gp.board_unlocked === 0 ? "RAW" : "BOARD")
+    );
   }
 
   init();

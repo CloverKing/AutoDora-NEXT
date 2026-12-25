@@ -801,6 +801,76 @@ def vec_pad_to_cell_dict(vec: list[float] | Any, game: str = "pad0") -> dict[str
     return cell
 
 
+def make_default_source_crop_annotation(
+    game: str = "tos",
+    media_type: str = "video",
+    source_media_path: str = "",
+    origin: str = "phone_pull",
+    viewport_box_norm: list[float] | None = None,
+    cols: int = 6,
+    rows: int = 5,
+    canvas_width: int = 0,
+    canvas_height: int = 0,
+    duration_s: float = 0.0,
+    target_pairs: int = 0,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 4,
+        "game": game,
+        "media_type": media_type if media_type in ("video", "image") else "image",
+        "source_media_path": str(source_media_path or ""),
+        "origin": str(origin or "phone_pull"),
+        "is_valid_source": True,
+        "viewport_box_norm": viewport_box_norm or [0.0, 0.0, 1.0, 1.0],
+        "cols": int(cols),
+        "rows": int(rows),
+        "canvas_width": int(canvas_width),
+        "canvas_height": int(canvas_height),
+        "duration_s": round(float(duration_s), 2),
+        "target_pairs": max(0, int(target_pairs)),
+        "notes": "",
+    }
+
+
+def lint_and_normalize_source_crop(ann: dict[str, Any]) -> tuple[dict[str, Any], list[str], list[str]]:
+    out = copy.deepcopy(ann)
+    errors: list[str] = []
+    warnings: list[str] = []
+    out.setdefault("schema_version", 4)
+    game = str(out.get("game", "tos"))
+    if game not in ("tos", "pad0", "pad_classic"):
+        errors.append(f"非法游戏标识 '{game}'")
+        game = "tos"
+    out["game"] = game
+    mt = str(out.get("media_type", "image"))
+    out["media_type"] = mt if mt in ("video", "image") else "image"
+    out["source_media_path"] = str(out.get("source_media_path", "") or "")
+    out["origin"] = str(out.get("origin", "phone_pull") or "phone_pull")
+    out["is_valid_source"] = bool(out.get("is_valid_source", True))
+    out["cols"] = max(3, min(8, int(out.get("cols", 6))))
+    out["rows"] = max(3, min(8, int(out.get("rows", 5))))
+    out["canvas_width"] = max(0, int(out.get("canvas_width", 0)))
+    out["canvas_height"] = max(0, int(out.get("canvas_height", 0)))
+    out["duration_s"] = round(max(0.0, float(out.get("duration_s", 0.0))), 2)
+    out["target_pairs"] = max(0, int(out.get("target_pairs", 0)))
+
+    raw_b = out.get("viewport_box_norm", [0.0, 0.0, 1.0, 1.0])
+    if not isinstance(raw_b, list) or len(raw_b) != 4:
+        if out["is_valid_source"]:
+            errors.append("viewport_box_norm 坐标格式错误")
+        out["viewport_box_norm"] = [0.0, 0.0, 1.0, 1.0]
+    else:
+        x1, y1, x2, y2 = [max(0.0, min(1.0, float(v))) for v in raw_b]
+        if x2 < x1:
+            x1, x2 = x2, x1
+        if y2 < y1:
+            y1, y2 = y2, y1
+        if out["is_valid_source"] and ((x2 - x1) < 0.12 or (y2 - y1) < 0.18):
+            errors.append(f"素材截取范围框过小 ({x2 - x1:.2f}x{y2 - y1:.2f})，请框选完整游戏画面")
+        out["viewport_box_norm"] = [round(x1, 5), round(y1, 5), round(x2, 5), round(y2, 5)]
+    return out, errors, warnings
+
+
 def make_default_raw_scene_annotation(
     game: str = "tos",
     cols: int = 6,
@@ -1312,11 +1382,18 @@ def get_ui_schema_bundle() -> dict[str, Any]:
             "grid_specs": ["6x5", "6x6", "6x7", "6x8"],
             "main_steps": [
                 {
+                    "step_no": "✂",
+                    "mode": "CROP",
+                    "title": "✂ 素材截取范围标定",
+                    "prereq": None,
+                    "desc": "前置总闸(新)：在未裁切的原画/16:9直播视频上人工锁定精准游戏画面边界（彻底去除左右侧栏并保证6列符石0切边），同一视频只需标定1次即可按此精准屏框批量抽帧送入 ⓪！",
+                },
+                {
                     "step_no": "⓪",
                     "mode": "RAW",
                     "title": "⓪ 原始抽帧与四区质检",
                     "prereq": None,
-                    "desc": "前置总闸：检查双帧(A/B)清晰稳定无遮挡，标定敌人顶栏框、6槽队伍头像栏框、棋盘框(6×5~6×8)及可选弹窗框；放行后方可进入后续步骤。",
+                    "desc": "分区总闸：检查双帧(A/B)清晰稳定无遮挡，标定敌人顶栏框、6槽队伍头像栏框、棋盘框(6×5~6×8)及可选弹窗框；放行后方可进入后续步骤。",
                 },
                 {
                     "step_no": "①",
@@ -1369,11 +1446,18 @@ def get_ui_schema_bundle() -> dict[str, Any]:
             "grid_specs": ["6x5", "7x6", "5x4"],
             "main_steps": [
                 {
+                    "step_no": "✂",
+                    "mode": "CROP",
+                    "title": "✂ 素材截取范围标定",
+                    "prereq": None,
+                    "desc": "前置总闸(新)：在未裁切的原画/横竖屏视频上人工锁定 P&D 0 完整游戏画面范围（去除黑边或直播侧栏），同一视频标定1次即可精准抽帧送入 ⓪！",
+                },
+                {
                     "step_no": "⓪",
                     "mode": "RAW",
                     "title": "⓪ 原始抽帧与版面质检",
                     "prereq": None,
-                    "desc": "前置总闸：检查 P&D 0 横屏/竖屏双帧(A/B)清晰无拖影，对齐 5×4 / 6×5 / 7×6 棋盘网格框并放行 (crop_verified=1)。",
+                    "desc": "分区总闸：检查 P&D 0 横屏/竖屏双帧(A/B)清晰无拖影，对齐 5×4 / 6×5 / 7×6 棋盘网格框并放行 (crop_verified=1)。",
                 },
                 {
                     "step_no": "①",
@@ -1406,11 +1490,18 @@ def get_ui_schema_bundle() -> dict[str, Any]:
             "grid_specs": ["6x5", "7x6", "5x4"],
             "main_steps": [
                 {
+                    "step_no": "✂",
+                    "mode": "CROP",
+                    "title": "✂ 素材截取范围标定",
+                    "prereq": None,
+                    "desc": "前置总闸(新)：在未裁切的 16:9 日服/港台实况视频或截图上人工锁定经典 P&D 完整游戏画面边界（彻底消除左右直播侧栏偏切），标定1次即可精准抽帧送入 ⓪！",
+                },
+                {
                     "step_no": "⓪",
                     "mode": "RAW",
                     "title": "⓪ 原始抽帧与版面质检",
                     "prereq": None,
-                    "desc": "前置总闸：检查经典 P&D 双帧(A/B)清晰无攻击特效遮挡，对齐 5×4 / 6×5 / 7×6 棋盘网格框并放行 (crop_verified=1)。",
+                    "desc": "分区总闸：检查经典 P&D 双帧(A/B)清晰无攻击特效遮挡，对齐 5×4 / 6×5 / 7×6 棋盘网格框并放行 (crop_verified=1)。",
                 },
                 {
                     "step_no": "①",

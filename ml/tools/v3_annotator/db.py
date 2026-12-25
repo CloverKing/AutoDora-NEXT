@@ -23,6 +23,7 @@ from PIL import Image
 from ml.tools.v3_annotator.schema_v3 import (
     lint_and_normalize_board,
     lint_and_normalize_raw_scene,
+    lint_and_normalize_source_crop,
     lint_and_normalize_strip,
     make_default_board_annotation,
     preview_parse_popup_lines,
@@ -130,7 +131,7 @@ class AnnotatorDB:
             """
             UPDATE samples
             SET crop_verified = 1, label_verified = 1
-            WHERE status = 'REVIEWED' AND kind != 'RAW_SCENE' AND label_verified = 0;
+            WHERE status = 'REVIEWED' AND kind NOT IN ('RAW_SCENE', 'SOURCE_CROP') AND label_verified = 0;
             """
         )
 
@@ -170,7 +171,7 @@ class AnnotatorDB:
         tags_str = ",".join(sorted(set(mechanic_tags or [])))
         ann_str = json.dumps(annotation, ensure_ascii=False)
         dis_str = json.dumps(disagreement_indices or [])
-        if kind == "RAW_SCENE" or force_pending:
+        if kind in ("RAW_SCENE", "SOURCE_CROP") or force_pending:
             default_status = "PENDING"
         else:
             default_status = "AUTO_GREEN" if triage_tier == "GREEN" else "PENDING"
@@ -397,7 +398,10 @@ class AnnotatorDB:
             norm_ann = copy.deepcopy(annotation)
 
             if status != "REJECTED":
-                if kind == "RAW_SCENE":
+                if kind == "SOURCE_CROP":
+                    norm_ann["game"] = str(norm_ann.get("game") or row_game)
+                    norm_ann, errors, warnings = lint_and_normalize_source_crop(norm_ann)
+                elif kind == "RAW_SCENE":
                     norm_ann["game"] = str(norm_ann.get("game") or row_game)
                     norm_ann, errors, warnings = lint_and_normalize_raw_scene(norm_ann)
                 elif kind == "BOARD_PAIR":
@@ -434,18 +438,18 @@ class AnnotatorDB:
                 new_crop_v = 0
                 new_label_v = 0
             elif status == "FLAGGED":
-                new_crop_v = 0 if kind == "RAW_SCENE" else int(row["crop_verified"])
+                new_crop_v = 0 if kind in ("RAW_SCENE", "SOURCE_CROP") else int(row["crop_verified"])
                 new_label_v = 0
-            elif kind == "RAW_SCENE":
+            elif kind in ("RAW_SCENE", "SOURCE_CROP"):
                 new_crop_v = 1 if status == "REVIEWED" else 0
                 new_label_v = 0
             else:
                 new_crop_v = 1 if status == "REVIEWED" else int(row["crop_verified"])
                 new_label_v = 1 if status == "REVIEWED" else 0
 
-            new_cols = int(norm_ann.get("cols", row["cols"])) if kind in ("RAW_SCENE", "BOARD_PAIR") else int(row["cols"])
-            new_rows = int(norm_ann.get("rows", row["rows"])) if kind in ("RAW_SCENE", "BOARD_PAIR") else int(row["rows"])
-            new_game = str(norm_ann.get("game", row_game)) if kind in ("RAW_SCENE", "BOARD_PAIR") else row_game
+            new_cols = int(norm_ann.get("cols", row["cols"])) if kind in ("SOURCE_CROP", "RAW_SCENE", "BOARD_PAIR") else int(row["cols"])
+            new_rows = int(norm_ann.get("rows", row["rows"])) if kind in ("SOURCE_CROP", "RAW_SCENE", "BOARD_PAIR") else int(row["rows"])
+            new_game = str(norm_ann.get("game", row_game)) if kind in ("SOURCE_CROP", "RAW_SCENE", "BOARD_PAIR") else row_game
 
             new_disagreement_json = "[]" if status == "REVIEWED" else (row["disagreement_json"] or "[]")
             tags = self._extract_tags_from_annotation(kind, norm_ann)
@@ -471,10 +475,14 @@ class AnnotatorDB:
                     sample_id,
                 ),
             )
-            if kind == "RAW_SCENE" and (status == "REJECTED" or not bool(norm_ann.get("is_clear_and_stable", True))):
+            if kind in ("RAW_SCENE", "SOURCE_CROP") and (
+                status == "REJECTED"
+                or (kind == "RAW_SCENE" and not bool(norm_ann.get("is_clear_and_stable", True)))
+                or (kind == "SOURCE_CROP" and not bool(norm_ann.get("is_valid_source", True)))
+            ):
                 new_crop_v = 0
                 new_label_v = 0
-                # Cascade rejection to any downstream Stage-2 / Special samples spawned from this raw frame!
+                # Cascade rejection to any downstream samples spawned from this parent!
                 child_ids = [
                     r["sample_id"]
                     for r in self._conn.execute(
@@ -492,6 +500,177 @@ class AnnotatorDB:
             self._conn.commit()
             updated = self.get_sample(sample_id)
             return {"ok": True, "errors": [], "warnings": warnings, "sample": updated}
+
+    def approve_source_crop(
+        self,
+        sample_id: str,
+        crop_ann: dict[str, Any],
+        target_pairs: int = 0,
+    ) -> dict[str, Any]:
+        """
+        Pre-Stage-0 (`SOURCE_CROP`) -> Stage-0 (`RAW_SCENE`) Hand-off:
+          1. Validates & saves `SOURCE_CROP` (`REVIEWED, crop_verified=1`, or `REJECTED` if invalid).
+          2. Applies the exact human-verified `viewport_box_norm` to either:
+               - A raw uncropped image -> crops lossless viewport PNG and spawns 1 Stage-0 `RAW_SCENE`.
+               - A raw `.mp4/.mkv/...` video -> extracts clean static turn-gap pairs via Smart Video
+                 Sampler, crops EVERY pair by the EXACT human-verified `viewport_box_norm` (zero
+                 auto-crop drift!), and enqueues all cropped pairs into Stage-0 `RAW_SCENE`.
+        """
+        from ml.tools.v3_annotator.prelabel_engine import (
+            _resolve_ffmpeg_robust,
+            enqueue_raw_frame_pair_into_db,
+        )
+        from ml.tools.smart_video_sampler import smart_extract_video_pairs
+        import numpy as np
+
+        src_sample = self.get_sample(sample_id)
+        if src_sample is None:
+            return {"ok": False, "errors": [f"Source crop sample not found: {sample_id}"]}
+        if src_sample["kind"] != "SOURCE_CROP":
+            return {"ok": False, "errors": [f"Sample {sample_id} is {src_sample['kind']}, expected SOURCE_CROP"]}
+
+        is_valid = bool(crop_ann.get("is_valid_source", True))
+        target_status = "REVIEWED" if is_valid else "REJECTED"
+        save_res = self.save_sample_annotation(sample_id, crop_ann, status=target_status)
+        if not save_res["ok"]:
+            return save_res
+        if not is_valid:
+            return {"ok": True, "sample": save_res["sample"], "spawned_raw_scenes": []}
+
+        norm_ann = save_res["sample"]["annotation"]
+        game = str(norm_ann.get("game") or src_sample.get("game") or "tos")
+        media_type = str(norm_ann.get("media_type") or "image")
+        origin = str(norm_ann.get("origin") or src_sample.get("source_dataset") or "phone_pull")
+        vid = str(src_sample["video_id"])
+        title = str(src_sample["title"])
+        weight = float(src_sample["sample_weight"])
+        vx1, vy1, vx2, vy2 = [float(v) for v in norm_ann["viewport_box_norm"]]
+
+        out_dir = self.db_path.parent / "verified_viewports" / game / vid
+        out_dir.mkdir(parents=True, exist_ok=True)
+        safe_stem = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in sample_id)[-64:]
+
+        def _crop_pil_vp(im: Image.Image) -> tuple[Image.Image, list[int]]:
+            w, h = im.size
+            px1 = max(0, min(w - 4, int(round(vx1 * w))))
+            py1 = max(0, min(h - 4, int(round(vy1 * h))))
+            px2 = max(px1 + 4, min(w, int(round(vx2 * w))))
+            py2 = max(py1 + 4, min(h, int(round(vy2 * h))))
+            return im.crop((px1, py1, px2, py2)), [px1, py1, px2, py2]
+
+        spawned_raw: list[str] = []
+        last_vp_px = [0, 0, 0, 0]
+        last_size = [0, 0]
+
+        src_path_str = str(norm_ann.get("source_media_path") or src_sample.get("extra_media_path") or src_sample.get("media_a_path") or "")
+        src_path = Path(src_path_str) if src_path_str else Path(str(src_sample["media_a_path"]))
+
+        if media_type == "video" and src_path.is_file() and src_path.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov", ".avi"}:
+            ffmpeg_bin = _resolve_ffmpeg_robust()
+            max_ovr = int(target_pairs) if (target_pairs and int(target_pairs) > 0) else (
+                int(norm_ann.get("target_pairs", 0)) if int(norm_ann.get("target_pairs", 0)) > 0 else None
+            )
+            pairs, _ = smart_extract_video_pairs(
+                video_path=src_path,
+                ffmpeg=ffmpeg_bin,
+                game=game,
+                origin=origin,
+                max_pairs=max_ovr,
+            )
+            if not pairs:
+                # Fallback to preview frames so ultra-short clips still produce a usable Stage-0 scene
+                pa_prev = Path(str(src_sample["media_a_path"]))
+                pb_prev = Path(str(src_sample["media_b_path"])) if src_sample.get("media_b_path") else pa_prev
+                if pa_prev.is_file():
+                    arr_a = np.asarray(Image.open(pa_prev).convert("RGB"), dtype=np.uint8)
+                    arr_b = np.asarray(Image.open(pb_prev).convert("RGB"), dtype=np.uint8) if pb_prev.is_file() else arr_a
+                    pairs = [(0.0, arr_a, arr_b)]
+            for idx, (ts_s, arr_a, arr_b) in enumerate(pairs):
+                crop_a, vp_px = _crop_pil_vp(Image.fromarray(arr_a))
+                crop_b, _ = _crop_pil_vp(Image.fromarray(arr_b))
+                last_vp_px = vp_px
+                last_size = [crop_a.width, crop_a.height]
+                pa = out_dir / f"{safe_stem}_f{idx:03d}_t{int(round(ts_s * 10)):05d}_a.png"
+                pb = out_dir / f"{safe_stem}_f{idx:03d}_t{int(round(ts_s * 10)):05d}_b.png"
+                crop_a.save(pa)
+                crop_b.save(pb)
+                r_sid = enqueue_raw_frame_pair_into_db(
+                    self,
+                    raw_a_path=pa,
+                    raw_b_path=pb,
+                    game=game,
+                    video_id=vid,
+                    source_dataset=origin,
+                    title=title,
+                    sample_id=f"raw__{game}__{safe_stem}__f{idx:03d}",
+                    ts_s=float(ts_s),
+                    sample_weight=weight,
+                    skip_autodora_overlays=True,
+                    parent_raw_id=sample_id,
+                )
+                if r_sid:
+                    spawned_raw.append(r_sid)
+        else:
+            pa_src = src_path if src_path.is_file() else Path(str(src_sample["media_a_path"]))
+            pb_src = Path(str(src_sample["media_b_path"])) if src_sample.get("media_b_path") else pa_src
+            if not pa_src.is_file():
+                return {"ok": False, "errors": [f"Missing source media file: {pa_src}"]}
+            ima = Image.open(pa_src).convert("RGB")
+            imb = Image.open(pb_src).convert("RGB") if pb_src.is_file() else ima.copy()
+            crop_a, vp_px = _crop_pil_vp(ima)
+            crop_b, _ = _crop_pil_vp(imb)
+            last_vp_px = vp_px
+            last_size = [crop_a.width, crop_a.height]
+            pa = out_dir / f"{safe_stem}_vp_a.png"
+            pb = out_dir / f"{safe_stem}_vp_b.png"
+            crop_a.save(pa)
+            crop_b.save(pb)
+            r_sid = enqueue_raw_frame_pair_into_db(
+                self,
+                raw_a_path=pa,
+                raw_b_path=pb,
+                game=game,
+                video_id=vid,
+                source_dataset=origin,
+                title=title,
+                sample_id=f"raw__{game}__{safe_stem}__vp",
+                ts_s=0.0,
+                sample_weight=weight,
+                skip_autodora_overlays=False,
+                parent_raw_id=sample_id,
+            )
+            if r_sid:
+                spawned_raw.append(r_sid)
+
+        self.commit()
+        return {
+            "ok": True,
+            "sample": self.get_sample(sample_id),
+            "spawned_raw_scenes": spawned_raw,
+            "viewport_px": last_vp_px,
+            "cropped_size": last_size,
+        }
+
+    def auto_detect_source_crop_box(self, sample_id: str) -> dict[str, Any]:
+        """Runs auto-viewport detector on the full uncropped preview frame to propose `viewport_box_norm`."""
+        from ml.tools.clean_game_viewport import locate_clean_viewport
+        import numpy as np
+
+        s = self.get_sample(sample_id)
+        if s is None or s["kind"] != "SOURCE_CROP":
+            return {"ok": False, "error": f"Source crop sample not found: {sample_id}"}
+        pa = Path(str(s["media_a_path"]))
+        if not pa.is_file():
+            return {"ok": False, "error": f"Preview frame missing: {pa}"}
+        rgb = np.asarray(Image.open(pa).convert("RGB"), dtype=np.uint8)
+        h, w, _ = rgb.shape
+        game = str(s.get("game") or "tos")
+        vp = locate_clean_viewport(game, [rgb])
+        if vp is not None:
+            vx0, vy0, vx1, vy1 = vp.viewport_box
+            box = [round(vx0 / float(w), 5), round(vy0 / float(h), 5), round(vx1 / float(w), 5), round(vy1 / float(h), 5)]
+            return {"ok": True, "detected": True, "viewport_box_norm": box, "cols": int(vp.cols), "rows": int(vp.rows)}
+        return {"ok": True, "detected": False, "viewport_box_norm": [0.0, 0.0, 1.0, 1.0], "cols": 6, "rows": 5}
 
     def approve_raw_scene_crops(
         self,
@@ -1124,6 +1303,11 @@ class AnnotatorDB:
         by_game: dict[str, dict[str, int]] = {}
         by_game_pipeline: dict[str, dict[str, int]] = {
             g_id: {
+                "source_crop_total": 0,
+                "source_crop_pending": 0,
+                "source_crop_flagged": 0,
+                "source_crop_approved": 0,
+                "source_crop_rejected": 0,
                 "raw_total": 0,
                 "raw_pending": 0,
                 "raw_flagged": 0,
@@ -1155,7 +1339,7 @@ class AnnotatorDB:
             st = r["status"]
             cv = int(r["crop_verified"])
             lv = int(r["label_verified"])
-            is_v4_ready = (st == "REVIEWED" and cv == 1 and lv == 1 and k != "RAW_SCENE")
+            is_v4_ready = (st == "REVIEWED" and cv == 1 and lv == 1 and k not in ("RAW_SCENE", "SOURCE_CROP"))
             total_samples += cnt
             if is_v4_ready:
                 total_verified_ready += cnt
@@ -1173,11 +1357,13 @@ class AnnotatorDB:
             if is_v4_ready:
                 d["VERIFIED_READY"] += cnt
 
-            gd = by_game.setdefault(g, {"total": 0, "RAW_PENDING": 0, "STAGE2_PENDING": 0, "VERIFIED_READY": 0})
+            gd = by_game.setdefault(g, {"total": 0, "SOURCE_CROP_PENDING": 0, "RAW_PENDING": 0, "STAGE2_PENDING": 0, "VERIFIED_READY": 0})
             gd["total"] += cnt
-            if k == "RAW_SCENE" and st == "PENDING":
+            if k == "SOURCE_CROP" and st == "PENDING":
+                gd["SOURCE_CROP_PENDING"] += cnt
+            elif k == "RAW_SCENE" and st == "PENDING":
                 gd["RAW_PENDING"] += cnt
-            elif k != "RAW_SCENE" and cv == 1 and st in ("PENDING", "AUTO_GREEN"):
+            elif k not in ("RAW_SCENE", "SOURCE_CROP") and cv == 1 and st in ("PENDING", "AUTO_GREEN"):
                 gd["STAGE2_PENDING"] += cnt
             if is_v4_ready:
                 gd["VERIFIED_READY"] += cnt
@@ -1185,6 +1371,7 @@ class AnnotatorDB:
             gp = by_game_pipeline.setdefault(
                 g,
                 {
+                    "source_crop_total": 0, "source_crop_pending": 0, "source_crop_flagged": 0, "source_crop_approved": 0, "source_crop_rejected": 0,
                     "raw_total": 0, "raw_pending": 0, "raw_flagged": 0, "raw_approved": 0, "raw_rejected": 0,
                     "board_unlocked": 0, "board_pending": 0, "board_flagged": 0, "board_verified": 0,
                     "strip_unlocked": 0, "strip_pending": 0, "strip_flagged": 0, "strip_verified": 0,
@@ -1193,7 +1380,17 @@ class AnnotatorDB:
                     "verified_ready": 0,
                 },
             )
-            if k == "RAW_SCENE":
+            if k == "SOURCE_CROP":
+                gp["source_crop_total"] += cnt
+                if st == "PENDING":
+                    gp["source_crop_pending"] += cnt
+                elif st == "FLAGGED":
+                    gp["source_crop_flagged"] += cnt
+                elif st == "REVIEWED" and cv == 1:
+                    gp["source_crop_approved"] += cnt
+                elif st == "REJECTED":
+                    gp["source_crop_rejected"] += cnt
+            elif k == "RAW_SCENE":
                 gp["raw_total"] += cnt
                 if st == "PENDING":
                     gp["raw_pending"] += cnt

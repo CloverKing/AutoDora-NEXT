@@ -490,6 +490,62 @@ def verify_tos_turn_gap_and_crop(
     if sub_white >= 0.22:
         return False, geom, f"subtitle_overlay:{sub_white:.2f}"
 
+    # Full-height sidebar leak / shifted 6-column crop check on portrait ToS viewports
+    if require_cropped_portrait or (vw <= int(W * 0.99) or H / float(max(1, W)) >= 1.25):
+        mid_vp = vp_a[int(vh * 0.10) : max(int(vh * 0.10) + 16, int(vh * 0.90)), :, :].astype(np.float32).mean(axis=2)
+        if mid_vp.shape[1] >= 120:
+            col_m = mid_vp.mean(axis=0)
+            l_blk = 0
+            while l_blk < int(vw * 0.15) and col_m[l_blk] < 14.0:
+                l_blk += 1
+            r_blk = 0
+            while r_blk < int(vw * 0.15) and col_m[vw - 1 - r_blk] < 14.0:
+                r_blk += 1
+            if abs(l_blk - r_blk) / float(vw) >= 0.020:
+                return False, geom, f"asymmetric_black_sidebar:l={l_blk},r={r_blk}"
+            if (l_blk + r_blk) / float(vw) >= 0.080:
+                return False, geom, f"uncropped_black_sidebars:l={l_blk},r={r_blk}"
+
+            gx_mid = np.abs(np.diff(mid_vp, axis=1)).mean(axis=0)
+            lx0, lx1 = max(2, int(vw * 0.012)), max(4, int(vw * 0.10))
+            rx0, rx1 = min(vw - 5, int(vw * 0.90)), min(vw - 3, int(vw * 0.988))
+            l_edge = float(gx_mid[lx0:lx1].max()) if lx1 > lx0 else 0.0
+            r_edge = float(gx_mid[rx0:rx1].max()) if rx1 > rx0 else 0.0
+            max_e, min_e = max(l_edge, r_edge), max(1.0, min(l_edge, r_edge))
+            if max_e >= 38.0 and (max_e / min_e) >= 2.2:
+                return False, geom, f"asymmetric_sidebar_edge:l={l_edge:.0f},r={r_edge:.0f}"
+
+            # Alias-free k=6 circular phase check across board width (guards against inverted dark-center ? boards)
+            b_gray = 0.299 * bf[..., 0] + 0.587 * bf[..., 1] + 0.114 * bf[..., 2]
+            b_sat = bf.max(axis=-1) - bf.min(axis=-1)
+            c_en = (b_gray * 0.60 + b_sat * 0.60).mean(axis=0)
+            ks = max(3, int(round(bw * 0.010)) | 1)
+            c_sm = np.convolve(c_en, np.ones(ks) / ks, mode="same")
+            xs_c = np.arange(bw, dtype=np.float32) / float(bw)
+            z6_c = np.sum(c_sm * np.exp(-1j * 2.0 * np.pi * float(geom.cols) * xs_c))
+            fft_shift = float(np.angle(-z6_c)) / (2.0 * np.pi)
+            # Only flag strong horizontal phase shift when not an inverted dark-center full-? board
+            if abs(fft_shift) >= 0.135 and abs(fft_shift) <= 0.44 and (max_e >= 25.0 or abs(l_blk - r_blk) >= 6):
+                return False, geom, f"shifted_board_phase:s={fft_shift:+.2f},e={max_e:.0f}"
+
+    # Static pure-black skyfall empty holes inside a bright board (catches single-frame mid-cascade gaps)
+    cw_s, ch_s = bw / float(geom.cols), bh / float(geom.rows)
+    dark_holes, bright_orbs = 0, 0
+    for r in range(geom.rows):
+        for c in range(geom.cols):
+            cell = bf[
+                int(round((r + 0.22) * ch_s)) : max(int(round((r + 0.22) * ch_s)) + 2, int(round((r + 0.78) * ch_s))),
+                int(round((c + 0.22) * cw_s)) : max(int(round((c + 0.22) * cw_s)) + 2, int(round((c + 0.78) * cw_s))),
+            ]
+            c_v = float(cell.max(axis=-1).mean())
+            c_s = float((cell.max(axis=-1) - cell.min(axis=-1)).mean())
+            if c_v < 22.0 and c_s < 16.0:
+                dark_holes += 1
+            elif float(np.percentile(cell.max(axis=-1), 85)) >= 155.0:
+                bright_orbs += 1
+    if dark_holes >= 4 and bright_orbs >= 10:
+        return False, geom, f"static_skyfall_holes:{dark_holes}"
+
     # Dual-frame attack / swipe / cascade motion gate (when Frame B != Frame A)
     if has_b and board_b is not None:
         hud_b = frame_b[hy0:hy1, bx0:bx1].astype(np.float32)

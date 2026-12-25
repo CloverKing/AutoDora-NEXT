@@ -175,6 +175,78 @@
 
     <!-- Right Inspector / Game-Dedicated Palette Panel -->
     <aside class="panel panel-right" id="rightInspector">
+      <!-- Pre-Stage-0 Mode CROP (✂): Uncropped Full-Canvas Source Viewport Crop Calibration -->
+      <div id="sourceCropInspectorPane" class="hidden" style="display:flex;flex-direction:column;gap:9px;">
+        <div class="card" style="border-color:rgba(16,185,129,0.65);background:rgba(6,78,59,0.22);">
+          <div class="card-title">
+            <span style="color:#6ee7b7;">✂ 前置步骤：素材截取范围标定</span>
+            <span id="cropMediaBadge" class="badge badge-GREEN">原画</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);line-height:1.5;">
+            在<b>未裁切原画</b>上拖动绿色边框的 <b>8 个控点</b>（四角 + 四边中点）精准框出完整游戏画面、彻底剔除 16:9 左右侧栏。视频按 <span class="kbd">Space</span> 可切换两处时刻抽样帧；确认无切边后按 <b style="color:#6ee7b7;">✓ 确认屏框并抽帧送入 ⓪ (Enter)</b>，同一视频只需标定 <b>1 次</b>！
+          </div>
+          <div class="filter-row" style="font-size:11.5px;color:#cbd5e1;justify-content:space-between;padding-top:2px;">
+            <span id="lblCropOrigSize">原图: -</span>
+            <span id="lblCropOutSize" style="color:#6ee7b7;">裁出: -</span>
+            <span id="lblCropAspect">比例: -</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>精准边界微调 (像素坐标 · 实时联动)</span>
+            <span class="badge badge-GREEN" id="lblCropGameBadge">TOS</span>
+          </div>
+          <div class="filter-row">
+            <button class="btn" id="btnCropFullFrame" style="flex:1;" title="适合原生竖屏手机录屏，一键铺满 [0, 0, W, H]">⤢ 铺满全图</button>
+            <button class="btn btn-primary" id="btnCropAutoDetect" style="flex:1;" title="重新运行自动屏框初定位作为起点">⚡ AI 自动初定</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;font-size:11.5px;">
+            <label style="display:flex;align-items:center;gap:4px;">左 X1 <input type="number" id="inpCropX1" min="0" step="1" style="width:74px;" /></label>
+            <label style="display:flex;align-items:center;gap:4px;">右 X2 <input type="number" id="inpCropX2" min="4" step="1" style="width:74px;" /></label>
+            <label style="display:flex;align-items:center;gap:4px;">上 Y1 <input type="number" id="inpCropY1" min="0" step="1" style="width:74px;" /></label>
+            <label style="display:flex;align-items:center;gap:4px;">下 Y2 <input type="number" id="inpCropY2" min="4" step="1" style="width:74px;" /></label>
+          </div>
+          <div class="filter-row" style="margin-top:4px;align-items:center;">
+            <span style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;">辅助参考列线:</span>
+            <select id="selCropGridSpec" style="max-width:110px;">
+              <option value="6x5">6×5</option>
+              <option value="6x8">6×8</option>
+              <option value="7x6">7×6</option>
+              <option value="5x4">5×4</option>
+            </select>
+            <span style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;margin-left:4px;">抽帧上限:</span>
+            <input type="number" id="inpCropMaxPairs" min="0" max="200" value="0" title="0 = 按视频时长自动智能抽帧" style="max-width:64px;" />
+          </div>
+          <details class="rare-drawer">
+            <summary>⇄ 发现归错游戏？点击跨游戏迁移</summary>
+            <div class="filter-row" style="margin-top:4px;">
+              <select id="selCropGame">
+                <option value="tos">迁移至：神魔之塔 (tos)</option>
+                <option value="pad0">迁移至：智龙迷城 0 (pad0)</option>
+                <option value="pad_classic">迁移至：经典智龙迷城 (pad_classic)</option>
+              </select>
+            </div>
+          </details>
+        </div>
+
+        <div class="card raw-peek-card">
+          <div class="card-title"><span>🔍 左右边界 3× 放大质检 (绿虚线 = 裁切边)</span></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <div style="text-align:center;">
+              <canvas id="cropPreviewEdgeL" width="170" height="190" style="width:100%;height:auto;border-radius:6px;"></canvas>
+              <div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">左边界 (防侧栏漏入)</div>
+            </div>
+            <div style="text-align:center;">
+              <canvas id="cropPreviewEdgeR" width="170" height="190" style="width:100%;height:auto;border-radius:6px;"></canvas>
+              <div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">右边界 (防末列切珠)</div>
+            </div>
+          </div>
+          <div class="card-title" style="margin-top:4px;"><span>🔍 截取结果全景预览 (含列缝参考线)</span></div>
+          <canvas id="cropPreviewFull" width="352" height="360" style="width:100%;height:auto;border-radius:6px;"></canvas>
+        </div>
+      </div>
+
       <!-- Mode RAW (⓪): Stage-1 Raw Frame & Per-Game Region Crop QA Inspector (Zero Duplicate Action Buttons!) -->
       <div id="rawInspectorPane" style="display:flex;flex-direction:column;gap:9px;">
         <div class="card" style="border-color:rgba(56,189,248,0.55);background:rgba(15,23,42,0.78);">
@@ -451,6 +523,6 @@
     <div class="ref-hover-tip" id="refHoverTip"></div>
   </div>
 
-  <script src="/static/app.js?v=34"></script>
+  <script src="/static/app.js?v=35"></script>
 </body>
 </html>

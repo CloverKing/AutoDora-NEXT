@@ -547,6 +547,7 @@ def ingest_user_game_media(
     delete_raw_after_ingest: bool = False,
     enqueue_workbench: bool | None = None,
     workbench_db_path: Path | None = None,
+    source_crop_first: bool = False,
 ) -> dict[str, Any]:
     assert game in VALID_GAMES, f"Unsupported game: {game}"
     assert origin in VALID_ORIGINS, f"Unsupported origin: {origin} (expected one of {VALID_ORIGINS})"
@@ -824,10 +825,33 @@ def ingest_user_game_media(
                 )
                 registered_cnt += 1
 
-    # 5b) Enqueue extracted raw frame pairs into Two-Stage Annotator Workbench (`RAW_SCENE` queue)
+    # 5b) Enqueue into Annotator Workbench (either Pre-Stage-0 `SOURCE_CROP` or Stage-0 `RAW_SCENE`)
     do_wb = register_corpus if enqueue_workbench is None else bool(enqueue_workbench)
     enqueued_wb_cnt = 0
-    if do_wb and (scenes or popups):
+    if do_wb and source_crop_first:
+        from ml.tools.v3_annotator.db import AnnotatorDB
+        from ml.tools.v3_annotator.prelabel_engine import enqueue_source_crop_into_db
+
+        wb_db_file = workbench_db_path or (REPO_ROOT / "ml" / "datasets" / "v3_annotator_workspace" / "annotations.sqlite")
+        wb_db = AnnotatorDB(wb_db_file)
+        try:
+            eff_vid_wb = video_id.strip() or f"{stem_clean}_{file_sha[:8]}"
+            src_for_crop = archived_raw if (archived_raw and archived_raw.is_file()) else input_path
+            sid_c = enqueue_source_crop_into_db(
+                wb_db,
+                source_path=src_for_crop,
+                game=game,
+                video_id=eff_vid_wb,
+                origin=origin,
+                title=title.strip() or input_path.name,
+                target_pairs=int(target_pairs or 0),
+            )
+            if sid_c:
+                enqueued_wb_cnt = 1
+            wb_db.commit()
+        finally:
+            wb_db.close()
+    elif do_wb and (scenes or popups):
         from ml.tools.v3_annotator.db import AnnotatorDB
         from ml.tools.v3_annotator.prelabel_engine import enqueue_raw_frame_pair_into_db
 
@@ -842,8 +866,10 @@ def ingest_user_game_media(
                 if b_rsn.startswith((
                     "autodora_", "autodora:", "dimmed_non_turn:", "warning_banner:",
                     "attack_explosion:", "hud_attack_motion:", "board_swipe_cascade:",
-                    "skyfall_holes:", "bad_aspect:", "shifted_cols:", "shifted_rows:",
+                    "skyfall_holes:", "static_skyfall_holes:", "bad_aspect:", "shifted_cols:", "shifted_rows:",
                     "partial_width:", "floating_toast_pill:", "subtitle_overlay:",
+                    "asymmetric_black_sidebar:", "uncropped_black_sidebars:",
+                    "asymmetric_sidebar_edge:", "shifted_board_phase:",
                 )):
                     continue
                 sid_enq = enqueue_raw_frame_pair_into_db(
@@ -1017,7 +1043,8 @@ def main() -> int:
     ap.add_argument("--target-pairs", type=int, default=0, help="Max pairs override (0 = automatic duration- & origin-adaptive smart budget).")
     ap.add_argument("--delete-raw-after-ingest", action="store_true", help="Delete input raw media after separated clean assets are saved (default for --download-url).")
     ap.add_argument("--no-register", action="store_true", help="Skip CorpusRegistry SQLite registration.")
-    ap.add_argument("--no-workbench", action="store_true", help="Skip Stage-1 Annotator Workbench RAW_SCENE enqueueing.")
+    ap.add_argument("--no-workbench", action="store_true", help="Skip Annotator Workbench enqueueing.")
+    ap.add_argument("--source-crop-first", action="store_true", help="Register uncropped raw media in Pre-Stage-0 `SOURCE_CROP` so human confirms outer screen crop before Stage-0 extraction.")
     args = ap.parse_args()
 
     if args.download_url.strip():
@@ -1060,6 +1087,7 @@ def main() -> int:
         title=args.title,
         delete_raw_after_ingest=args.delete_raw_after_ingest,
         enqueue_workbench=(False if args.no_workbench else not args.no_register),
+        source_crop_first=bool(args.source_crop_first),
     )
     return 0
 
